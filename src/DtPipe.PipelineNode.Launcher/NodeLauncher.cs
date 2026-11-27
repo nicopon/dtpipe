@@ -19,14 +19,15 @@ public sealed record LaunchedBrick(string Id, bool IsSource, string Yaml);
 /// <see cref="ClientSecret"/> and <see cref="EndToEndKey"/> are the secrets already resolved from their references, and
 /// <see cref="ToString"/> prints neither. A <see cref="Runner"/> hosts no data and runs any fragment it is sent.
 /// <see cref="EndToEnd"/> turns on the end-to-end encryption of the data plane; the key is the node's own and goes nowhere else.
+/// <see cref="Authority"/> and <see cref="ClientId"/> name the issuer and the client the node gets its tokens as; left null, the host chooses.
 /// </summary>
 public sealed record LaunchSettings(string? Name, string? CoordinatorUrl, string? Description, string? ClientSecret, string DtPipe, bool Runner = false,
-    bool EndToEnd = false, string? EndToEndKey = null)
+    bool EndToEnd = false, string? EndToEndKey = null, string? Authority = null, string? ClientId = null)
 {
     // The record's own text would print every member, the two secrets included.
     private bool PrintMembers(StringBuilder builder)
     {
-        builder.Append($"Name = {Name}, CoordinatorUrl = {CoordinatorUrl}, Description = {Description}, DtPipe = {DtPipe}, Runner = {Runner}, EndToEnd = {EndToEnd}");
+        builder.Append($"Name = {Name}, CoordinatorUrl = {CoordinatorUrl}, Description = {Description}, DtPipe = {DtPipe}, Runner = {Runner}, EndToEnd = {EndToEnd}, Authority = {Authority}, ClientId = {ClientId}");
         return true;
     }
 }
@@ -71,6 +72,8 @@ public static class NodeLauncher
         if (builder.Configuration["DtPipeNode:DtPipe"] is not { Length: > 0 }) Set("DtPipeNode:DtPipe", settings.DtPipe);
 
         Set("DtPipeNode:Oidc:ClientSecret", settings.ClientSecret);
+        Set("DtPipeNode:Oidc:Authority", settings.Authority);
+        Set("DtPipeNode:Oidc:ClientId", settings.ClientId);
         if (settings.EndToEnd) Set($"{EncryptionSection}:Enabled", "true");
         Set($"{EncryptionSection}:PreSharedKey", settings.EndToEndKey);
         builder.Configuration.AddInMemoryCollection(overrides);

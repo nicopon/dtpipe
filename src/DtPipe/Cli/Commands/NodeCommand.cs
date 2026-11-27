@@ -42,6 +42,14 @@ public sealed class NodeCommand : Command
         {
             Description = "The node's secret at the identity provider, as a reference: keyring://alias, ${{NAME}} or @file (default: DtPipeNode__Oidc__ClientSecret)",
         };
+        var authority = new Option<string?>("--authority")
+        {
+            Description = "The issuer the node gets its tokens from (default: DtPipeNode__Oidc__Authority, else the one the coordinator names: for a coordinator's key, the one at the coordinator's own address)",
+        };
+        var clientId = new Option<string?>("--client-id")
+        {
+            Description = "The node's client at that issuer (default: DtPipeNode__Oidc__ClientId, else the identity a coordinator's key names, else the node's name)",
+        };
         var e2e = new Option<bool>("--e2e")
         {
             Description = "Seal every batch of the node's transfers end to end (default: DtPipeNode__EndToEndEncryption__Enabled); every node a transfer joins needs the same setting",
@@ -56,6 +64,8 @@ public sealed class NodeCommand : Command
         Options.Add(coordinator);
         Options.Add(description);
         Options.Add(clientSecret);
+        Options.Add(authority);
+        Options.Add(clientId);
         Options.Add(e2e);
         Options.Add(e2eKey);
         // The rest is the pipeline grammar, read by the lexer.
@@ -66,7 +76,7 @@ public sealed class NodeCommand : Command
             var tokens = parseResult.UnmatchedTokens.ToList();
             if (tokens.FirstOrDefault(IsSettingToken) is { } setting)
             {
-                Console.Error.WriteLine($"[ERROR] '{setting}': a node's settings come from the environment (DtPipeNode__*) or from --name, --coordinator, --description, --client-secret, --e2e and --e2e-key.");
+                Console.Error.WriteLine($"[ERROR] '{setting}': a node's settings come from the environment (DtPipeNode__*) or from --name, --coordinator, --description, --client-secret, --authority, --client-id, --e2e and --e2e-key.");
                 return 1;
             }
 
@@ -137,7 +147,7 @@ public sealed class NodeCommand : Command
 
             return await NodeHostEntry.RunAsync(
                 parseResult.GetValue(name), parseResult.GetValue(coordinator), parseResult.GetValue(description), secret, dtpipe, isRunner,
-                parseResult.GetValue(e2e), endToEndKey, bricks, ct);
+                parseResult.GetValue(e2e), endToEndKey, bricks, parseResult.GetValue(authority), parseResult.GetValue(clientId), ct);
         });
     }
 

@@ -57,6 +57,8 @@ public sealed class NodeCommandTests
             Assert.Contains("-j", help);
             Assert.Matches(@"--e2e\s", help);
             Assert.Contains("--e2e-key", help);
+            Assert.Contains("--authority", help);
+            Assert.Contains("--client-id", help);
         }
         finally
         {

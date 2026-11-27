@@ -84,6 +84,74 @@ public sealed class KeyTokenTests
     }
 
     [Fact]
+    public async Task A_Key_Beside_A_Provider_Is_Exchanged_At_The_Coordinator_Under_The_Identity_It_Names()
+    {
+        // The coordinator names the provider first and its own issuer second; the node gives no Authority, and a name that is not the identity's.
+        await WithKeyedCoordinatorAsync(async (url, key) =>
+        {
+            using var tokens = new OidcTokenClient(new NodeOidcOptions { ClientSecret = key }, "not-the-identity", url);
+
+            Assert.Equal("edge", tokens.ClientId);
+            var token = await tokens.GetAsync();
+
+            Assert.Equal(url, new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(token).Issuer);
+            using var http = new HttpClient();
+            http.DefaultRequestHeaders.Authorization = new("Bearer", token);
+            using var negotiated = await http.PostAsync(url + "/node-channel/negotiate?negotiateVersion=1", null, Ct);
+            Assert.Equal(HttpStatusCode.OK, negotiated.StatusCode);
+        });
+    }
+
+    [Fact]
+    public async Task A_Key_Is_Never_Sent_To_An_Issuer_Chosen_Among_Several_That_Is_Not_The_Coordinators()
+    {
+        await WithKeyedCoordinatorAsync(async (url, key) =>
+        {
+            // The node reaches the coordinator at another spelling of its address than the issuer it names: the metadata lists the
+            // provider and the key issuer, and neither is "here".
+            var elsewhere = url.Replace("127.0.0.1", "localhost");
+            using var tokens = new OidcTokenClient(new NodeOidcOptions { ClientSecret = key }, "edge", elsewhere);
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => tokens.GetAsync());
+
+            Assert.Contains("Oidc:Authority", refused.Message);
+            Assert.DoesNotContain(key, refused.Message);
+        });
+    }
+
+    [Fact]
+    public async Task A_Key_Goes_To_The_Only_Issuer_A_Coordinator_Names_Though_The_Node_Reaches_It_At_Another_Address()
+    {
+        var port = KestrelCoordinator.FreePort();
+        var url = $"http://127.0.0.1:{port}";
+        var state = Path.Combine(Path.GetTempPath(), "key-token-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(state);
+        var keyFile = Path.Combine(state, "runner.key");
+        var key = ClearKey.New("runner").Reveal();
+        await File.WriteAllTextAsync(keyFile, key + "\n", Ct);
+        try
+        {
+            using var coordinator = new KestrelCoordinator(url, state, provider: false, new Dictionary<string, string>
+            {
+                ["Identities:0:Id"] = "runner",
+                ["Identities:0:Groups:0"] = "runners",
+                ["Identities:0:Key"] = "@" + keyFile,
+            });
+            coordinator.UseKestrel(port);
+            coordinator.StartServer();
+
+            using var tokens = new OidcTokenClient(new NodeOidcOptions { ClientSecret = key }, "runner", url.Replace("127.0.0.1", "localhost"));
+            var token = await tokens.GetAsync();
+
+            Assert.Equal(url, new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(token).Issuer);
+        }
+        finally
+        {
+            if (Directory.Exists(state)) Directory.Delete(state, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_Secret_Read_From_A_File_Names_Neither_The_File_Nor_What_It_Holds()
     {
         var dir = Path.Combine(Path.GetTempPath(), "node-secret-" + Guid.NewGuid().ToString("N"));

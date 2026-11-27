@@ -361,9 +361,9 @@ the session keys unencrypted: keep it as private as the database.
 
 A node host (the runner, or a team's own) takes its coordinator's address and its secret, a key or
 the provider's (`DtPipeNode__CoordinatorUrl`, `DtPipeNode__Oidc__ClientSecret`, `@path` to read it
-from a file); its client is its name unless `DtPipeNode__Oidc__ClientId` says otherwise, and its
-issuer is the first one the coordinator names unless `DtPipeNode__Oidc__Authority` does: beside a
-provider, a node verified by a key sets it to the coordinator's address. Its rights are the
+from a file); its client is the identity its key names, else its name, unless `DtPipeNode__Oidc__ClientId` says otherwise, and its
+issuer is the first one the coordinator names unless `DtPipeNode__Oidc__Authority` (`--authority`) does,
+except for a key, which goes to the coordinator's own issuer, never to a provider beside it. Its rights are the
 coordinator's, never its own.
 
 A node gives each fragment's `dtpipe` child its edge compression on the command line

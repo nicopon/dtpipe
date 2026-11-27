@@ -136,10 +136,9 @@ public sealed class NodeCommandTests
         var dir = Directory.CreateTempSubdirectory("node-runner-").FullName;
 
         var psi = new ProcessStartInfo(DtPipeExecutableLocator.Path) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var arg in new[] { "node", "--runner", "--name", "runner-cmd", "--coordinator", coordinator.Url, "--client-secret", "${{NODE_COMMAND_SECRET}}" })
+        foreach (var arg in new[] { "node", "--runner", "--name", "runner-cmd", "--coordinator", coordinator.Url, "--client-secret", "${{NODE_COMMAND_SECRET}}", "--authority", idp.Url })
             psi.ArgumentList.Add(arg);
         psi.Environment["NODE_COMMAND_SECRET"] = Secret;
-        psi.Environment["DtPipeNode__Oidc__Authority"] = idp.Url;
         psi.Environment["DtPipeNode__StateDirectory"] = dir;
 
         using var process = Process.Start(psi)!;

@@ -155,7 +155,7 @@ through a function — SELECT my_function() passes a verb scan, hence the server
 `${{cursor://|default}}` stay in the announced text, the version and the fragment's job, and only the child resolves them. A value
 resolved at start would enter the version and the announcement. `[CI: CommandLineJobTests]` `[CI: PipelineNode.Tests NodeCommandTests]`
 System.CommandLine matches the options of the node (`--runner`, `--job`, `--name`, `--coordinator`, `--description`, `--client-secret`,
-`--e2e`, `--e2e-key`) and leaves every other token to the lexer (`TreatUnmatchedTokensAsErrors = false`). `NodeBricks` takes a branch for a brick
+`--authority`, `--client-id`, `--e2e`, `--e2e-key`) and leaves every other token to the lexer (`TreatUnmatchedTokensAsErrors = false`). `NodeBricks` takes a branch for a brick
 only if it reads (`input`) or writes (`output`), never both, never `from`; the alias is the id, a branch without one has none.
 `--runner` makes the node a runner (`LaunchSettings.Runner`: `RunAnyFragment()` and a default description): it hosts no data, so any
 token left to the lexer is refused by name and no brick is read, while without `--runner` a node with no brick is refused.

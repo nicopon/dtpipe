@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.PipelineNode.Hosting;
 
@@ -19,8 +20,10 @@ internal sealed class TokenRefusedException(string clientId, string provider, st
 /// <summary>
 /// Obtains this node's tokens from its OpenID Connect provider (client credentials), and reuses one
 /// until shortly before it expires; <c>fresh</c> asks for a new one, which is what TransportR's retry
-/// after a 401 needs. The provider is <c>Oidc:Authority</c> when given, else the one the coordinator's protected resource metadata names;
-/// its token endpoint comes from its discovery document, read once. The client is <c>Oidc:ClientId</c> when given, else the node's name, and
+/// after a 401 needs. The provider is <c>Oidc:Authority</c> when given, else the one the coordinator's protected resource metadata names:
+/// for a secret that is a coordinator's key (<see cref="CoordinatorApi.ClientIdOfKey"/>) the issuer at the coordinator's own address, so the
+/// key is never posted to another provider, else the first. Its token endpoint comes from its discovery document, read once. The client is
+/// <c>Oidc:ClientId</c> when given, else the identity a key names, else the node's name, and
 /// its secret <c>Oidc:ClientSecret</c> or <c>Oidc:ClientSecretFile</c>, read once when the client is made (<see cref="SecretReference"/>), or what a provider gives each time a token is requested. What the token entitles the node
 /// to is decided by the coordinator, never here.
 /// </summary>
@@ -28,15 +31,18 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
 {
     private static readonly TimeSpan Margin = TimeSpan.FromMinutes(2);
 
-    private readonly Func<CancellationToken, ValueTask<string>> _secret = SecretOf(options);
+    private readonly SecretSource _source = SecretOf(options);
+
+    /// <summary>How the secret is given: <see cref="Fixed"/> is the text of a value or a file, null for a provider, which only <see cref="Get"/> asks.</summary>
+    private sealed record SecretSource(string? Fixed, Func<CancellationToken, ValueTask<string>> Get);
 
     // A value or a file is read once, now: a start that cannot read it stops by the setting's name. A provider is asked each time a
     // token is requested, so a rotated key is the one a 401's retry presents. What it fails with is kept as the inner exception, out
     // of the message.
-    private static Func<CancellationToken, ValueTask<string>> SecretOf(NodeOidcOptions options)
+    private static SecretSource SecretOf(NodeOidcOptions options)
     {
         if (options.ClientSecretProvider is { } provider)
-            return async ct =>
+            return new SecretSource(null, async ct =>
             {
                 string secret;
                 try
@@ -52,11 +58,11 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
                     throw new InvalidOperationException($"The Oidc client secret provider failed: {ex.GetType().Name}.", ex);
                 }
                 return string.IsNullOrEmpty(secret) ? throw new InvalidOperationException("The Oidc client secret provider returned an empty secret.") : secret;
-            };
+            });
         var value = string.IsNullOrEmpty(options.ClientSecretFile)
             ? SecretReference.Read(options.ClientSecret, "DtPipeNode:Oidc:ClientSecret")
             : SecretReference.ReadFile(options.ClientSecretFile, "DtPipeNode:Oidc:ClientSecretFile");
-        return _ => ValueTask.FromResult(value);
+        return new SecretSource(value, _ => ValueTask.FromResult(value));
     }
 
     private sealed record Discovery([property: JsonPropertyName("token_endpoint")] string TokenEndpoint);
@@ -75,7 +81,10 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
     private volatile CachedToken? _cached;
     private long _generation;
 
-    public string ClientId => string.IsNullOrWhiteSpace(options.ClientId) ? nodeName : options.ClientId;
+    // The identity a key names: only a secret given as a value or a file is known before a token is asked, so a provider's is not read here.
+    private string? KeyClientId => CoordinatorApi.ClientIdOfKey(_source.Fixed);
+
+    public string ClientId => !string.IsNullOrWhiteSpace(options.ClientId) ? options.ClientId : KeyClientId ?? nodeName;
 
     /// <summary>Discards any cached token so the next <see cref="GetAsync"/> fetches a new one.</summary>
     public void Invalidate()
@@ -98,7 +107,7 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
             {
                 ["grant_type"] = "client_credentials",
                 ["client_id"] = ClientId,
-                ["client_secret"] = await _secret(ct),
+                ["client_secret"] = await _source.Get(ct),
             };
             if (!string.IsNullOrWhiteSpace(options.Scope)) form["scope"] = options.Scope;
             using var content = new FormUrlEncodedContent(form);
@@ -141,18 +150,35 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
         return discovery.TokenEndpoint;
     }
 
-    // The node posts its secret to whatever this names: a coordinator reached over HTTPS names a provider over HTTPS only.
+    // The node posts its secret to whatever this names: a coordinator reached over HTTPS names a provider over HTTPS only. A key goes to the
+    // issuer at the coordinator's own address and to no other, so a coordinator that also names a provider first never receives it there.
     private async Task<string> AuthorityOfCoordinatorAsync(CancellationToken ct)
     {
         var url = coordinatorUrl.TrimEnd('/') + "/.well-known/oauth-protected-resource";
         var metadata = await _http.GetFromJsonAsync<ResourceMetadata>(url, ct) ?? throw new InvalidOperationException($"{url}: empty document.");
-        var issuer = metadata.AuthorizationServers?.FirstOrDefault()
-            ?? throw new InvalidOperationException($"{coordinatorUrl} names no identity provider: set Oidc:Authority.");
+        var servers = metadata.AuthorizationServers ?? [];
+        var issuer = KeyClientId is null ? servers.FirstOrDefault() : KeyIssuerOf(servers);
+        if (issuer is null) throw new InvalidOperationException($"{coordinatorUrl} names no identity provider: set Oidc:Authority.");
         if (!Uri.TryCreate(issuer, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
             throw new InvalidOperationException($"{coordinatorUrl} names '{issuer}' as its identity provider, which is no address.");
         if (coordinatorUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && uri.Scheme != "https")
             throw new InvalidOperationException($"{coordinatorUrl} is reached over HTTPS but names an identity provider over HTTP: refused.");
         return issuer;
+    }
+
+    // The coordinator's own issuer, or the only one it names (behind a proxy its issuer is its public address, not the one the node reaches
+    // it at). Several, none of them its own address: which one holds the key is the operator's word.
+    private string? KeyIssuerOf(string[] servers)
+    {
+        var own = servers.FirstOrDefault(s => s.TrimEnd('/') == coordinatorUrl.TrimEnd('/'));
+        if (own is not null) return own;
+        return servers.Length switch
+        {
+            0 => null,
+            1 => servers[0],
+            _ => throw new InvalidOperationException(
+                $"{coordinatorUrl} names several issuers, none at its own address, and the node's secret is a coordinator's key: set Oidc:Authority (--authority) to the one that holds it."),
+        };
     }
 
     public void Dispose() => _http.Dispose();
