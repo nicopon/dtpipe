@@ -107,7 +107,7 @@ public sealed class ProviderPersonTests : IDisposable
         {
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Coordinator:Roles:Admin"] = listed }).Build();
             var rights = new RightsStore(MemoryRightsStore.At(Guid.NewGuid().ToString("N")), options, configuration);
-            rights.AddIdentity(new Identity("boss", "boss", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Account = "boss@x.test" });
+            rights.AddIdentity(new Identity("boss", "", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Account = "boss@x.test" });
             return rights;
         }
 

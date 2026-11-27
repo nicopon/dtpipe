@@ -52,7 +52,7 @@ public sealed record RightsBootstrap(BootstrapIdentity? Admin, IReadOnlyList<Boo
         if (SecretReference.Read(configuration, $"{Section}:AdminKey") is { } text)
         {
             var key = KeyOf(text, $"{Section}:AdminKey");
-            admin = new(key.ClientId, IdentityKinds.Person, key.ClientId, [], [], CoordinatorRoles.Admin, key.Hash, key.Hint);
+            admin = new(key.ClientId, IdentityKinds.Person, "", [], [], CoordinatorRoles.Admin, key.Hash, key.Hint);
         }
         var identities = new List<BootstrapIdentity>();
         foreach (var entry in configuration.GetSection($"{Section}:Identities").GetChildren().OrderBy(c => int.TryParse(c.Key, out var n) ? n : int.MaxValue))
@@ -64,7 +64,8 @@ public sealed record RightsBootstrap(BootstrapIdentity? Admin, IReadOnlyList<Boo
             var key = KeyOf(SecretReference.Read(configuration, $"{setting}:Key")
                 ?? throw new InvalidOperationException($"{setting}:Key is required: an identity the bootstrap adds is verified by the key the deployment gives it."), $"{setting}:Key");
             if (key.ClientId != id) throw new InvalidOperationException($"{setting}:Key opens another identity than '{id}': a key names the identity it opens.");
-            identities.Add(new(id, entry["Kind"]?.Trim() is { Length: > 0 } kind ? kind : IdentityKinds.Node, entry["Name"]?.Trim() is { Length: > 0 } name ? name : id,
+            var kind = entry["Kind"]?.Trim() is { Length: > 0 } kindText ? kindText : IdentityKinds.Node;
+            identities.Add(new(id, kind, entry["Name"]?.Trim() is { Length: > 0 } name ? name : kind == IdentityKinds.Node ? id : "",
                 entry.GetSection("Groups").Get<string[]>() ?? [], entry.GetSection("Pipelines").Get<string[]>() ?? [], entry["Role"], key.Hash, key.Hint,
                 entry.GetValue<bool?>("Runner") ?? false));
         }

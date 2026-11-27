@@ -1063,7 +1063,7 @@ def bricks_pass():
         # identity is added here when the rights predate the seed (a stack keeps its rights across restarts); the IdP client is in
         # idp-clients.json. The pipeline is armed for the check and undone after it.
         if not any(i["clientId"] == "monitor-1" for i in call("/api/rights")["identities"]):
-            call("/api/rights/identities", {"clientId": "monitor-1", "name": "monitor-1", "description": "Supervisor", "kind": "monitor"})
+            call("/api/rights/identities", {"clientId": "monitor-1", "description": "Supervisor", "kind": "monitor"})
         issuer = call("/api/rights")["idp"]["issuer"]
         status, monitor = sec.token_for(issuer, "monitor-1", "monitor-1-lab-secret")
         status_node, node = sec.token_for(issuer, "node-1", "node-1-lab-secret")
@@ -1110,7 +1110,7 @@ def bricks_pass():
         pid = "customers-mirror"
         mine = next((i for i in call("/api/rights")["identities"] if i["clientId"] == "launcher-1"), None)
         if mine is None:
-            call("/api/rights/identities", {"clientId": "launcher-1", "name": "launcher-1", "description": "Scheduler", "kind": "launcher", "pipelines": [pid]})
+            call("/api/rights/identities", {"clientId": "launcher-1", "description": "Scheduler", "kind": "launcher", "pipelines": [pid]})
         elif pid not in mine["pipelines"]:
             call("/api/rights/identities/launcher-1", {"pipelines": [*mine["pipelines"], pid]}, "PUT")
         issuer = call("/api/rights")["idp"]["issuer"]
@@ -1834,7 +1834,7 @@ def restart_pass():
         call("/api/me")
         if raw_me() != 200 or not kept["cookie"]:
             raise RuntimeError(f"the session cookie is not accepted before the restart: {raw_me()}")
-        call("/api/rights/identities", {"clientId": probe, "name": probe, "description": "Restart probe", "kind": "monitor"})
+        call("/api/rights/identities", {"clientId": probe, "description": "Restart probe", "kind": "monitor"})
         kept["identity"] = identities()[probe]
         # A library of seeds reads back the same commits after a restart that lost it, so the library holds a save of its own.
         saved = call(f"/api/library/{probe}", {"yaml": call(f"/api/library/{pipeline}")["yaml"] + "# restart probe\n", "message": "smoke: restart"}, "PUT")
@@ -1963,7 +1963,7 @@ def keys_pass():
         return f"{node}'s key exchanged at the coordinator (sub = client_id = {node}, iss = its address); its announcement taken, filed as {node}"
 
     def person_key():
-        made = identity_with_a_key({"clientId": person, "name": person, "kind": "person", "role": "reader"})
+        made = identity_with_a_key({"clientId": person, "kind": "person", "role": "reader"})
         kept["person"] = made
         status, access = sec.token_for(URL, person, made["key"])
         claims = claims_of(access) if access else {}

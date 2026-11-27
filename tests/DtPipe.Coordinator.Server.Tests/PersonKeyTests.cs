@@ -80,7 +80,7 @@ public sealed partial class PersonKeyTests : IDisposable
     private static async Task<HttpResponseMessage> AddAsync(WebApplicationFactory<Program> app, string id, string? role, string kind = IdentityKinds.Person, string auth = AuthModes.Key)
     {
         using var admin = Admin(app);
-        return await admin.PostAsJsonAsync("/api/rights/identities", new { clientId = id, name = id, kind, role, groups = new[] { "crm" }, auth }, Web, Ct);
+        return await admin.PostAsJsonAsync("/api/rights/identities", new { clientId = id, name = kind == IdentityKinds.Node ? id : null, kind, role, groups = new[] { "crm" }, auth }, Web, Ct);
     }
 
     private static async Task<string> KeyAsync(WebApplicationFactory<Program> app, string id)
@@ -200,7 +200,7 @@ public sealed partial class PersonKeyTests : IDisposable
         using var host = new CoordinatorHost(studioClientId: null, publicUrl: PublicUrl);
         // No bearer reaches /api without a studio's client, so the rights are written here.
         var rights = host.Services.GetRequiredService<RightsStore>();
-        rights.AddIdentity(new Identity("alice", "alice", "", [], Kind: IdentityKinds.Person) { Auth = new IdentityAuth(AuthModes.Key, []), Role = CoordinatorRoles.Reader });
+        rights.AddIdentity(new Identity("alice", "", "", [], Kind: IdentityKinds.Person) { Auth = new IdentityAuth(AuthModes.Key, []), Role = CoordinatorRoles.Reader });
         var key = rights.AddKey("alice", null, null).Key.Reveal();
 
         using var refused = await ExchangeAsync(host, "alice", key);
@@ -537,7 +537,7 @@ public sealed partial class PersonKeyTests : IDisposable
     {
         (string, string)[] keyed = [("Authority", "https://idp.example"), ("Ui:ClientSecret", "s"), ("PublicUrl", "https://c.example")];
         var rights = new RightsStore(MemoryRightsStore.At(Guid.NewGuid().ToString("N")), Options(keyed));
-        rights.AddIdentity(new Identity("ann", "ann", "", [], Kind: IdentityKinds.Person) { Auth = new IdentityAuth(AuthModes.Key, []), Role = CoordinatorRoles.Reader });
+        rights.AddIdentity(new Identity("ann", "", "", [], Kind: IdentityKinds.Person) { Auth = new IdentityAuth(AuthModes.Key, []), Role = CoordinatorRoles.Reader });
         KeyIssuer.CheckIdentities(rights, Options(keyed));
 
         var off = Assert.Throws<InvalidOperationException>(() => KeyIssuer.CheckIdentities(rights, Options([.. keyed, ("Auth:PersonKeys", "false")])));

@@ -241,16 +241,18 @@ public sealed class NodeChannelHub(
             Context.Abort();
             return;
         }
+        // Only a node has a name: a service of another kind is told by its client id.
+        var label = identity.IsNode ? identity.Name : identity.ClientId;
         if (!identity.Enabled)
         {
-            Refuse(identity.Name, $"'{clientId}' is disabled");
+            Refuse(label, $"'{clientId}' is disabled");
             Context.Abort();
             return;
         }
         // A service of another kind is no host: it is known, so it never waits for approval, and it is let in nowhere here.
         if (!identity.IsNode)
         {
-            Refuse(identity.Name, $"'{clientId}' is a {identity.Kind}, not a node");
+            Refuse(label, $"'{clientId}' is a {identity.Kind}, not a node");
             Context.Abort();
             return;
         }

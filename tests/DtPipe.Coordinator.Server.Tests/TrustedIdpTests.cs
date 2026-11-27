@@ -165,7 +165,7 @@ public sealed class TrustedIdpTests : IDisposable
 
     private void Provision()
     {
-        Rights.AddIdentity(new Identity("watch", "supervisor", "", [], Kind: IdentityKinds.Monitor));
+        Rights.AddIdentity(new Identity("watch", "", "", [], Kind: IdentityKinds.Monitor));
         Rights.AddIdentity(new Identity("node-1", "node-1", "", ["crm"]));
     }
 
@@ -204,7 +204,7 @@ public sealed class TrustedIdpTests : IDisposable
     public async Task A_Node_A_Stranger_And_A_Disabled_Monitor_Never_Reach_Health()
     {
         Provision();
-        Rights.AddIdentity(new Identity("off", "sleeping", "", [], false, IdentityKinds.Monitor));
+        Rights.AddIdentity(new Identity("off", "", "", [], false, IdentityKinds.Monitor));
 
         foreach (var subject in new[] { "node-1", "stranger", "off" })
         {
@@ -250,8 +250,8 @@ public sealed class TrustedIdpTests : IDisposable
     private void ProvisionLaunchers()
     {
         Provision();
-        Rights.AddIdentity(new Identity("cron", "scheduler", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
-        Rights.AddIdentity(new Identity("sleeping", "sleeper", "", [], false, IdentityKinds.Launcher, ["sales"]));
+        Rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
+        Rights.AddIdentity(new Identity("sleeping", "", "", [], false, IdentityKinds.Launcher, ["sales"]));
     }
 
     private static StringContent Launch(string pipeline = "sales") =>

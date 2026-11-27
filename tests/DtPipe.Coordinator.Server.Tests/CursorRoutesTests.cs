@@ -91,7 +91,7 @@ public sealed class CursorRoutesTests : IDisposable
     {
         Keep();
         var rights = _host.Services.GetRequiredService<RightsStore>();
-        rights.AddIdentity(new Identity("cron", "scheduler", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
+        rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
         using var launcher = _host.Bearer(CoordinatorHost.Service("cron"));
 
         using var api = await launcher.GetAsync(CoordinatorApi.Cursors("sales"), Ct);

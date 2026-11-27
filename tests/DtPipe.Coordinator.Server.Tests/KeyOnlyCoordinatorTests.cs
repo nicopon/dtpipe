@@ -264,7 +264,7 @@ public sealed partial class KeyOnlyCoordinatorTests : IDisposable
 
         // An administrator of that id is left as it is, and so is the rights' every other identity.
         var held = new RightsStore(MemoryRightsStore.At(Guid.NewGuid().ToString("N")), withProvider);
-        held.AddIdentity(new Identity("boss", "boss", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Account = "boss@x.test" });
+        held.AddIdentity(new Identity("boss", "", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Account = "boss@x.test" });
         var before = held.Snapshot().Audit!.Count;
         var (added, left) = held.Bootstrap(bootstrap);
         Assert.Empty(added);
@@ -274,7 +274,7 @@ public sealed partial class KeyOnlyCoordinatorTests : IDisposable
 
         // While an administrator with a live key exists, the key names nobody new.
         var served = new RightsStore(MemoryRightsStore.At(Guid.NewGuid().ToString("N")), withProvider);
-        served.AddIdentity(new Identity("ann", "ann", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Auth = new IdentityAuth(AuthModes.Key, []) });
+        served.AddIdentity(new Identity("ann", "", "", []) { Kind = IdentityKinds.Person, Role = CoordinatorRoles.Admin, Auth = new IdentityAuth(AuthModes.Key, []) });
         served.AddKey("ann", null, null);
         var (none, kept) = served.Bootstrap(bootstrap);
         Assert.Empty(none);

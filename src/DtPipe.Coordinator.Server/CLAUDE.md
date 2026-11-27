@@ -39,7 +39,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   on its node. A node whose identity is gone leaves the inventory with its last replica; one that is
   renamed is the same node under its new name, once its host announces again. An identity has a **kind**,
   which the rights give and the token never does: a `node` (the default) hosts fragments and belongs to
-  groups; a `monitor`, a `launcher` and a `person` belong to none and their names are labels, not a node's
+  groups and has a name, the one its jobs write in `brick:<node>/<brick>`; a `monitor`, a `launcher` and a `person` belong to none, have no name (one they carry is dropped) and are known by their client id
   (`RightsStore.NodeIdentity`, `SubjectOf` and `GroupsOf` ignore them). A `person` holds a `Role` (`admin`, `designer` or
   `reader`, cumulative) and is verified by a key, found by its id, or by the IdP, found by its `Account` (the value of
   `Coordinator:Roles:Claim`, compared without case, never its `sub`: one person per account). A client id is unique among the identities of every kind,
@@ -315,7 +315,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   that references no brick or is not in the job (`not-a-brick`, `no-branch`), all blocking, and a node with no connected replica
   (`offline`), which is not. A binding in a mode other than `strict` is judged by its node and its brick's id alone: the brick's
   version is whatever it was when the binding was checked. **Who a node is, the rights say; whether it is here, the inventory says.**
-  `unknown-node` is a name no enabled node identity carries (a monitor's name is no node's); a node with an identity that
+  `unknown-node` is a name no enabled node identity carries (a monitor has none); a node with an identity that
   no replica has announced yet (after a restart, until its host announces) is `offline`, in every mode, and its bricks are
   not known: `AutoPlacer.Plan` does not place the alias and the launch says the node has no connected replica.
   The bindings live beside the job. They are saved as given, an absent node included,

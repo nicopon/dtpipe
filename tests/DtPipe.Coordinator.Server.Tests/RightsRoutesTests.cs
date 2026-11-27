@@ -116,7 +116,7 @@ public sealed class RightsRoutesTests : IDisposable
     public async Task An_Admin_Adds_A_Monitor_Which_Has_No_Group_And_Is_Never_Connected()
     {
         using var created = await _admin.PostAsJsonAsync("/api/rights/identities",
-            new { clientId = "watch", name = "supervisor", description = "Reads /health", groups = new[] { "crm" }, kind = "monitor" }, Web, Ct);
+            new { clientId = "watch", description = "Reads /health", groups = new[] { "crm" }, kind = "monitor" }, Web, Ct);
         created.EnsureSuccessStatusCode();
         using var refused = await _admin.PostAsJsonAsync("/api/rights/identities", new { clientId = "odd", name = "odd", groups = new[] { "crm" }, kind = "scheduler" }, Web, Ct);
 
@@ -133,7 +133,7 @@ public sealed class RightsRoutesTests : IDisposable
     public async Task An_Admin_Adds_A_Launcher_With_Its_Pipelines_And_Edits_Them()
     {
         using var created = await _admin.PostAsJsonAsync("/api/rights/identities",
-            new { clientId = "cron", name = "scheduler", groups = new[] { "crm" }, kind = "launcher", pipelines = new[] { "sales", "crm-copy" } }, Web, Ct);
+            new { clientId = "cron", groups = new[] { "crm" }, kind = "launcher", pipelines = new[] { "sales", "crm-copy" } }, Web, Ct);
         created.EnsureSuccessStatusCode();
         using var edited = await _admin.PutAsJsonAsync("/api/rights/identities/cron", new { pipelines = new[] { "sales" } }, Web, Ct);
         edited.EnsureSuccessStatusCode();

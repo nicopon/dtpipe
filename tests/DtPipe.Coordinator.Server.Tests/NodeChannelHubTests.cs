@@ -183,7 +183,7 @@ public sealed class NodeChannelHubTests : IDisposable
     [Fact]
     public async Task A_Monitor_Is_Refused_At_The_Announcement_And_Is_Neither_Queued_Nor_A_Node()
     {
-        _rights.AddIdentity(new Identity("watch", "supervisor", "", [], Kind: IdentityKinds.Monitor));
+        _rights.AddIdentity(new Identity("watch", "", "", [], Kind: IdentityKinds.Monitor));
         var (hub, caller) = Connect("c1", "watch");
 
         await hub.Announce(Proposing("supervisor"));
@@ -197,7 +197,7 @@ public sealed class NodeChannelHubTests : IDisposable
     [Fact]
     public async Task A_Launcher_Is_Refused_At_The_Announcement_And_Is_Neither_Queued_Nor_A_Node()
     {
-        _rights.AddIdentity(new Identity("cron", "scheduler", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
+        _rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
         var (hub, caller) = Connect("c1", "cron");
 
         await hub.Announce(Proposing("scheduler"));

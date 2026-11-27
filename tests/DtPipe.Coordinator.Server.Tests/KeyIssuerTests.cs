@@ -66,7 +66,7 @@ public sealed class KeyIssuerTests : IDisposable
         return await admin.PostAsJsonAsync("/api/rights/identities", new
         {
             clientId = id,
-            name = id,
+            name = kind == IdentityKinds.Node ? id : null,
             kind,
             groups = new[] { "crm" },
             pipelines = new[] { "sales" },

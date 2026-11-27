@@ -23,7 +23,7 @@ public sealed class ServiceRoutesTests : IDisposable
     private HttpClient Launcher()
     {
         var rights = _host.Services.GetRequiredService<RightsStore>();
-        rights.AddIdentity(new Identity("cron", "scheduler", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
+        rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
         return _host.Bearer(CoordinatorHost.Service("cron"));
     }
 

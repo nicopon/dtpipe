@@ -10,12 +10,13 @@ namespace DtPipe.Coordinator.Server.Access;
 
 /// <summary>
 /// What the coordinator grants a client of an issuer it trusts, named by the <c>sub</c> of its tokens.
-/// <see cref="Name"/> is the one node name it may announce itself as, and belongs to the rights: a host
-/// only proposes one. <see cref="Groups"/> are the TransportR groups it belongs to. Its secret is never stored here: the IdP keeps
+/// <see cref="Name"/> is the one node name a node may announce itself as, and belongs to the rights: a host
+/// only proposes one. It is a node's alone (a job writes it in <c>brick:&lt;node&gt;/&lt;brick&gt;</c>); any other kind has none, and is known by its
+/// <see cref="ClientId"/>. <see cref="Groups"/> are the TransportR groups it belongs to. Its secret is never stored here: the IdP keeps
 /// it, or the rights keep a key's hash in <see cref="Auth"/>. <see cref="Kind"/> says what the coordinator grants it: a node (the default) hosts fragments
-/// and belongs to groups; a monitor only reads <c>/health</c>, belongs to none, and its name is a label that no node may carry; a
-/// launcher starts the runs of <see cref="Pipelines"/> and reads them, belongs to no group, and its name is a label too; a person
-/// signs in to the pages and the studio with the <see cref="Role"/> it holds, belongs to no group, and its name is a label too.
+/// and belongs to groups; a monitor only reads <c>/health</c> and belongs to none; a
+/// launcher starts the runs of <see cref="Pipelines"/> and reads them and belongs to no group; a person
+/// signs in to the pages and the studio with the <see cref="Role"/> it holds and belongs to no group.
 /// <see cref="ClientId"/> is unique among the identities of every kind, so an id written as the author of a change or a run names
 /// one identity. A node that is a <see cref="Runner"/> hosts no data and serves every group: the flows to and from its groups need no
 /// row of the matrix.
@@ -325,12 +326,12 @@ public sealed class RightsStore
     {
         var verified = added.Auth.Mode == AuthModes.Key ? ", verified by a key" : "";
         if (added.IsPerson)
-            return $"Identity {added.ClientId} added (person {added.Name}{(added.Account is { } account ? $" ({account})" : "")}, {added.Role}{verified})";
+            return $"Identity {added.ClientId} added (person{(added.Account is { } account ? $" {account}" : "")}, {added.Role}{verified})";
         return added.IsNode
             ? $"Identity {added.ClientId} added ({(added.Runner ? "runner" : "node")} {added.Name}, groups {string.Join(", ", added.Groups)}{verified})"
             : added.Kind == IdentityKinds.Launcher
-                ? $"Identity {added.ClientId} added ({added.Kind} {added.Name}, pipelines {string.Join(", ", added.Pipelines!)}{verified})"
-                : $"Identity {added.ClientId} added ({added.Kind} {added.Name}{verified})";
+                ? $"Identity {added.ClientId} added ({added.Kind}, pipelines {string.Join(", ", added.Pipelines!)}{verified})"
+                : $"Identity {added.ClientId} added ({added.Kind}{verified})";
     }
 
     /// <summary>
@@ -539,7 +540,10 @@ public sealed class RightsStore
         if (!IdentityKinds.All.Contains(kind))
             throw new ConflictException($"'{identity.ClientId}' is of kind '{kind}': the kinds are {string.Join(", ", IdentityKinds.All)}.");
         var name = identity.Name?.Trim() ?? "";
-        if (!PipelineLibrary.IsValidId(name)) throw new ConflictException($"'{name}' is not a {(kind == IdentityKinds.Node ? "node name" : "name")}: lowercase letters, digits and '-'.");
+        // Only a node has a name: it is what a job writes in `brick:<node>/<brick>`. Any other kind is known by its client id, so a name it
+        // carries (written by a client, or kept by a store from before) is dropped, as the groups and pipelines of a kind that has none are.
+        if (kind != IdentityKinds.Node) name = "";
+        else if (!PipelineLibrary.IsValidId(name)) throw new ConflictException($"'{name}' is not a node name: lowercase letters, digits and '-'.");
         var groups = (identity.Groups ?? []).Select(g => g.Trim()).Where(g => g.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         // Only a node belongs to groups: they are what the data plane admits it with, and a service of another kind is never admitted there.
         if (kind != IdentityKinds.Node) groups = [];
@@ -606,7 +610,7 @@ public sealed class RightsStore
     private static void CheckIdentities(IReadOnlyList<Identity> identities)
     {
         CheckRunnerGroups(identities);
-        foreach (var duplicate in identities.GroupBy(i => i.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
+        foreach (var duplicate in identities.Where(i => i.IsNode).GroupBy(i => i.Name, StringComparer.Ordinal).Where(g => g.Count() > 1))
             throw new ConflictException($"'{duplicate.Key}' is the node name of {string.Join(" and ", duplicate.Select(i => i.ClientId))}: a node name belongs to one identity.");
         foreach (var duplicate in identities.GroupBy(i => i.ClientId, StringComparer.Ordinal).Where(g => g.Count() > 1))
             throw new ConflictException($"'{duplicate.Key}' is the client id of more than one identity.");

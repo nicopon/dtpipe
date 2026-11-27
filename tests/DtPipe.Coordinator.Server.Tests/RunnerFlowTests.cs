@@ -87,7 +87,7 @@ public sealed class RunnerFlowTests : IDisposable
     [Fact]
     public void Only_A_Node_Can_Be_A_Runner()
     {
-        var refused = Assert.Throws<ConflictException>(() => _rights.AddIdentity(new Identity("watch", "supervisor", "", [], Kind: IdentityKinds.Monitor) { Runner = true }));
+        var refused = Assert.Throws<ConflictException>(() => _rights.AddIdentity(new Identity("watch", "", "", [], Kind: IdentityKinds.Monitor) { Runner = true }));
 
         Assert.Contains("only a node can be a runner", refused.Message);
     }

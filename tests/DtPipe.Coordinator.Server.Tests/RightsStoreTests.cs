@@ -246,7 +246,7 @@ public sealed class RightsStoreTests : IDisposable
         {
           "identities": [
             { "clientId": "a", "name": "node-a", "description": "A", "groups": ["crm"] },
-            { "clientId": "watch", "name": "supervisor", "description": "Reads /health", "kind": "monitor" }
+            { "clientId": "watch", "description": "Reads /health", "kind": "monitor" }
           ],
           "matrix": {}
         }
@@ -279,27 +279,46 @@ public sealed class RightsStoreTests : IDisposable
     {
         var store = StoreOf(Document);
 
-        store.AddIdentity(new Identity("watch", "supervisor", "", ["crm"], Kind: IdentityKinds.Monitor));
+        store.AddIdentity(new Identity("watch", "", "", ["crm"], Kind: IdentityKinds.Monitor));
 
         Assert.Empty(store.Find("watch")!.Groups);
         Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("c", "node-c", "", [])));
     }
 
     [Fact]
-    public void A_Name_Belongs_To_One_Identity_Whatever_Its_Kind_And_A_Kind_Is_One_Of_The_Known()
+    public void A_Node_Name_Belongs_To_One_Node_And_A_Kind_Is_One_Of_The_Known()
     {
         var store = StoreOf(WithMonitor);
 
-        Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("c", "supervisor", "", ["crm"])));
+        Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("c", "node-a", "", ["crm"])));
         Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("d", "node-d", "", ["crm"], Kind: "scheduler")));
+    }
+
+    [Fact]
+    public void Only_A_Node_Has_A_Name_And_One_A_Store_Kept_For_Another_Kind_Is_Ignored()
+    {
+        var store = StoreOf("""
+            {
+              "identities": [
+                { "clientId": "a", "name": "node-a", "description": "A", "groups": ["crm"] },
+                { "clientId": "watch", "name": "node-a", "description": "Reads /health", "kind": "monitor" }
+              ],
+              "matrix": {}
+            }
+            """);
+        store.AddIdentity(new Identity("cron", "scheduler", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
+
+        Assert.Equal("node-a", store.Find("a")!.Name);
+        Assert.Equal("", store.Find("watch")!.Name);
+        Assert.Equal("", store.Find("cron")!.Name);
     }
 
     private const string WithLauncher = """
         {
           "identities": [
             { "clientId": "a", "name": "node-a", "description": "A", "groups": ["crm"] },
-            { "clientId": "cron", "name": "scheduler", "description": "Nightly", "kind": "launcher", "pipelines": ["sales", "crm-copy", "sales"] },
-            { "clientId": "idle", "name": "idle", "description": "Lists none", "kind": "launcher" }
+            { "clientId": "cron", "description": "Nightly", "kind": "launcher", "pipelines": ["sales", "crm-copy", "sales"] },
+            { "clientId": "idle", "description": "Lists none", "kind": "launcher" }
           ],
           "matrix": {}
         }
@@ -337,7 +356,7 @@ public sealed class RightsStoreTests : IDisposable
     {
         var store = StoreOf(WithLauncher);
 
-        store.AddIdentity(new Identity("watch", "supervisor", "", [], Kind: IdentityKinds.Monitor, Pipelines: ["sales"]));
+        store.AddIdentity(new Identity("watch", "", "", [], Kind: IdentityKinds.Monitor, Pipelines: ["sales"]));
         Assert.Empty(store.Find("watch")!.Pipelines!);
         store.UpdateIdentity("cron", null, "Weekly", null, null);
         Assert.Equal(["crm-copy", "sales"], store.Find("cron")!.Pipelines);
@@ -345,7 +364,7 @@ public sealed class RightsStoreTests : IDisposable
         Assert.Equal(["alpha", "zeta"], store.Find("cron")!.Pipelines);
         Assert.Contains("pipelines crm-copy+sales → alpha+zeta", store.Snapshot().Audit![0].Change);
         Assert.Throws<ConflictException>(() => store.UpdateIdentity("cron", null, null, null, null, null, ["Not A Pipeline"]));
-        Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("bad", "bad", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["x y"])));
+        Assert.Throws<ConflictException>(() => store.AddIdentity(new Identity("bad", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["x y"])));
     }
 
     [Fact]

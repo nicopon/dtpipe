@@ -39,7 +39,7 @@ public sealed class BindingTests : IDisposable
               { "clientId": "node-c", "name": "node-c", "description": "", "groups": ["crm"] },
               { "clientId": "shop", "name": "shop", "description": "", "groups": ["crm"] },
               { "clientId": "node-off", "name": "node-off", "description": "", "groups": ["crm"], "enabled": false },
-              { "clientId": "watch", "name": "watch", "description": "", "kind": "monitor" } ], "matrix": {} }
+              { "clientId": "watch", "description": "", "kind": "monitor" } ], "matrix": {} }
             """);
         _rights = MemoryRightsStore.Rights(new CoordinatorServerOptions
         {
