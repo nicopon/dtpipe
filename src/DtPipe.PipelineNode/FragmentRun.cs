@@ -240,7 +240,7 @@ public sealed class FragmentRun : IAsyncDisposable
         var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
         try
         {
-            process.Start();
+            DtPipeProgram.Start(process);
         }
         catch
         {

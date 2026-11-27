@@ -34,13 +34,17 @@ public sealed class DtPipeVersionTests : IDisposable
     public async Task A_Binary_That_Fails_Or_Says_Anything_Else_Gives_No_Version(string script)
     {
         if (OperatingSystem.IsWindows()) return;
-        Assert.Null(await Binary(script).VersionAsync(TestContext.Current.CancellationToken));
+        var binary = Binary(script);
+        Assert.Null(await binary.VersionAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("it exited with", binary.VersionFailure);
     }
 
     [Fact]
-    public async Task A_Binary_That_Does_Not_Start_Gives_No_Version()
+    public async Task A_Binary_That_Does_Not_Start_Gives_No_Version_And_Its_Name()
     {
-        var missing = new DtPipeCommand(Path.Combine(_dir, "missing"), _dir, new Dictionary<string, string>());
+        var path = Path.Combine(_dir, "missing");
+        var missing = new DtPipeCommand(path, _dir, new Dictionary<string, string>());
         Assert.Null(await missing.VersionAsync(TestContext.Current.CancellationToken));
+        Assert.Contains($"the program '{path}' was not found", missing.VersionFailure);
     }
 }

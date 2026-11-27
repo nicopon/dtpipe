@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -26,6 +27,33 @@ public static class DtPipeProgram
         }
         start.FileName = FindHost(RuntimeEnvironment.GetRuntimeDirectory(), Environment.GetEnvironmentVariable("DOTNET_ROOT"));
         start.ArgumentList.Add(dtpipe);
+    }
+
+    /// <summary>
+    /// Starts <paramref name="process"/>. The runtime reports a program that is missing and a working directory that is
+    /// missing with one message that blames the directory, so a start that fails that way is rethrown naming which of the
+    /// two it was.
+    /// </summary>
+    public static void Start(Process process)
+    {
+        try
+        {
+            process.Start();
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == FileNotFound)
+        {
+            throw new InvalidOperationException(NotStarted(process.StartInfo), e);
+        }
+    }
+
+    private const int FileNotFound = 2;
+
+    internal static string NotStarted(ProcessStartInfo start)
+    {
+        if (!string.IsNullOrEmpty(start.WorkingDirectory) && !Directory.Exists(start.WorkingDirectory))
+            return $"dtpipe did not start: its working directory '{start.WorkingDirectory}' does not exist.";
+        return $"dtpipe did not start: the program '{start.FileName}' was not found. Name it in DtPipeNodeOptions.DtPipe "
+            + "(DtPipeNode__DtPipe), publish the dtpipe tool package beside the host (a dtpipe/ folder), or put dtpipe on the PATH.";
     }
 
     /// <summary>

@@ -141,7 +141,8 @@ internal sealed class NodeAgent : BackgroundService
         // brick without the columns its node could read.
         await _bricks.InspectAsync(ct);
         _dtpipeVersion = await _command.VersionAsync(ct);
-        if (_dtpipeVersion is null) _logger.LogWarning("{DtPipe} did not say its version: the node announces none", _dtpipePath);
+        if (_dtpipeVersion is null)
+            _logger.LogWarning("{DtPipe} did not say its version, so the node announces none: {Why}", _dtpipePath, _command.VersionFailure);
         else _logger.LogInformation("Node {Name} runs dtpipe {Version} from {DtPipe}", _options.Name, _dtpipeVersion, _dtpipePath);
 
         await ConnectAsync(hub, ct);

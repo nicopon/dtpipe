@@ -33,6 +33,24 @@ public class DtPipeProgramTests : IDisposable
     }
 
     [Fact]
+    public void A_program_that_is_missing_is_named_not_the_working_directory_that_exists()
+    {
+        Directory.CreateDirectory(_root);
+        var missing = Path.Combine(_root, "dtpipe-absent");
+        var start = new ProcessStartInfo { FileName = missing, WorkingDirectory = _root };
+        var thrown = Assert.Throws<InvalidOperationException>(() => DtPipeProgram.Start(new Process { StartInfo = start }));
+        Assert.Contains($"the program '{missing}' was not found", thrown.Message);
+        Assert.DoesNotContain("working directory", thrown.Message);
+    }
+
+    [Fact]
+    public void A_working_directory_that_is_missing_is_the_one_named()
+    {
+        var start = new ProcessStartInfo { FileName = "dtpipe", WorkingDirectory = Path.Combine(_root, "absent") };
+        Assert.Contains($"its working directory '{start.WorkingDirectory}' does not exist", DtPipeProgram.NotStarted(start));
+    }
+
+    [Fact]
     public void The_host_is_the_one_at_the_root_of_the_running_framework()
     {
         var name = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";

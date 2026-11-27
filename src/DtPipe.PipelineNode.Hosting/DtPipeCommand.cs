@@ -29,22 +29,29 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
 
     public string WorkingDirectory => workingDirectory;
 
+    /// <summary>Why the last <see cref="VersionAsync"/> returned null, or null when it did not.</summary>
+    public string? VersionFailure { get; private set; }
+
     /// <summary>
     /// What the binary says of itself (<c>dtpipe --version</c>, its name left out), or null when it does
     /// not start, fails or answers anything else: a version is information, never a reason to stop.
+    /// <see cref="VersionFailure"/> then says why.
     /// </summary>
     public async Task<string?> VersionAsync(CancellationToken ct)
     {
+        VersionFailure = null;
         try
         {
             var result = await RunAsync(["--version"], ct, TimeSpan.FromSeconds(15));
             var line = result.Stdout.Split('\n', 2)[0].Trim();
-            return result.Succeeded && line.StartsWith("dtpipe ", StringComparison.Ordinal) && line.Length > "dtpipe ".Length
-                ? line["dtpipe ".Length..].Trim()
-                : null;
+            if (result.Succeeded && line.StartsWith("dtpipe ", StringComparison.Ordinal) && line.Length > "dtpipe ".Length)
+                return line["dtpipe ".Length..].Trim();
+            VersionFailure = $"it exited with {result.ExitCode} and said '{(line.Length > 0 ? line : result.Diagnostic)}'";
+            return null;
         }
-        catch (Exception) when (!ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            VersionFailure = e.Message;
             return null;
         }
     }
@@ -68,7 +75,8 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
         psi.Environment["NO_COLOR"] = "1";
         psi.Environment["DTPIPE_NO_TUI"] = "1";
 
-        using var process = Process.Start(psi) ?? throw new InvalidOperationException("dtpipe did not start.");
+        using var process = new Process { StartInfo = psi };
+        DtPipeProgram.Start(process);
         // Bytes, not text: a command may write an Arrow IPC stream on stdout.
         var output = new MemoryStream();
         var stdout = process.StandardOutput.BaseStream.CopyToAsync(output, ct);
