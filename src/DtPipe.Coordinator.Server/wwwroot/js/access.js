@@ -7,7 +7,9 @@ let host = null;
 let rights = null;
 let matrixDraft = null;      // group -> Set(targets), while edited
 let adding = false;
+let editing = null;          // the client id of the identity whose panel is open, when one is
 let activeTab = null;        // node, launcher, monitor, person
+let pipelineIds = [];        // the library's pipelines, offered to a launcher's form; empty when the library cannot be read
 const openKeys = new Set();  // the identities whose keys are listed
 let keysOf = {};             // client id -> its keys as GET …/keys lists them: ids, last characters and dates, never a key
 // The visit on screen: `mount` and a `leave` that lets the person go are the only ones to advance it. A click and a read of the
@@ -25,7 +27,9 @@ export function mount(el) {
   rights = null;
   matrixDraft = null;
   adding = false;
+  editing = null;
   activeTab = null;
+  pipelineIds = [];
   openKeys.clear();
   keysOf = {};
   // Rights are an administrator's: any other role is told so here rather than met by a refusal of each request.
@@ -59,6 +63,9 @@ async function load() {
     const read = await api("/api/rights");
     if (page !== visit) return;
     rights = read;
+    // Only a convenience for the form: a library that cannot be read leaves the field to be typed.
+    pipelineIds = await api("/api/library").then((list) => list.map((p) => p.id).sort(), () => pipelineIds);
+    if (page !== visit) return;
     await Promise.all([...openKeys].map(listKeys));
   } catch (e) { toast(e.message); return; }
   if (page !== visit) return;
@@ -121,78 +128,37 @@ function keysRow(i, colspan = 8) {
   </td></tr>`;
 }
 
+// The identities of a kind, read only: a change is made in the panel `Edit` opens, which is the form that adds one.
 function renderIdentityTable(kind, items) {
-  if (kind === "node") {
-    const rows = items.map((i) => `
-      <tr data-identity="${esc(i.clientId)}">
-        <td><code>${esc(i.clientId)}</code></td>
-        <td>${verification(i)}</td>
-        <td><input class="mono narrow" data-field="name" value="${esc(i.name)}" aria-label="Node name of ${esc(i.clientId)}"></td>
-        <td><input class="mono" data-field="groups" value="${esc(i.groups.join(", "))}" list="groups-list" aria-label="Groups of ${esc(i.clientId)}, separated by commas"></td>
-        <td><input data-field="description" value="${esc(i.description)}" aria-label="Description of ${esc(i.clientId)}"></td>
-        <td><label class="check"><input type="checkbox" data-field="enabled" ${i.enabled ? "checked" : ""}> enabled</label>
-          <label class="check" title="No data, serves every group, needs no matrix row. Host runs with --runner."><input type="checkbox" data-field="runner" ${i.runner ? "checked" : ""}> runner</label></td>
-        <td>${i.connected ? `<span class="chip ok">connected</span>` : `<span class="chip">offline</span>`}</td>
-        <td class="actions-cell">
-          <button class="small" data-save-identity>Save</button>
-          <button class="small ghost" data-reconnect ${i.connected ? "" : "disabled"} title="Drop its control connection: its host connects again, under its current groups">Reconnect</button>
-          <button class="small ghost danger" data-remove-identity>Remove</button>
-        </td>
-      </tr>${keysRow(i, 8)}`).join("");
-    return `<table><tr><th>client</th><th>verified by</th><th>node name</th><th>groups</th><th>description</th><th></th><th>state</th><th></th></tr>
-      ${rows || `<tr><td colspan="8" class="hint">No node configured yet.</td></tr>`}</table>`;
-  }
-  if (kind === "launcher") {
-    const rows = items.map((i) => `
-      <tr data-identity="${esc(i.clientId)}">
-        <td><code>${esc(i.clientId)}</code></td>
-        <td>${verification(i)}</td>
-        <td><input class="mono narrow" data-field="name" value="${esc(i.name)}" aria-label="Name of ${esc(i.clientId)}"></td>
-        <td><input class="mono" data-field="pipelines" value="${esc((i.pipelines ?? []).join(", "))}" placeholder="none: it launches nothing" aria-label="Pipelines ${esc(i.clientId)} may launch, separated by commas"></td>
-        <td><input data-field="description" value="${esc(i.description)}" aria-label="Description of ${esc(i.clientId)}"></td>
-        <td><label class="check"><input type="checkbox" data-field="enabled" ${i.enabled ? "checked" : ""}> enabled</label></td>
-        <td class="actions-cell">
-          <button class="small" data-save-identity>Save</button>
-          <button class="small ghost danger" data-remove-identity>Remove</button>
-        </td>
-      </tr>${keysRow(i, 7)}`).join("");
-    return `<table><tr><th>client</th><th>verified by</th><th>name</th><th>pipelines it may launch</th><th>description</th><th></th><th></th></tr>
-      ${rows || `<tr><td colspan="7" class="hint">No launcher configured yet.</td></tr>`}</table>`;
-  }
-  if (kind === "monitor") {
-    const rows = items.map((i) => `
-      <tr data-identity="${esc(i.clientId)}">
-        <td><code>${esc(i.clientId)}</code></td>
-        <td>${verification(i)}</td>
-        <td><input class="mono narrow" data-field="name" value="${esc(i.name)}" aria-label="Name of ${esc(i.clientId)}"></td>
-        <td><input data-field="description" value="${esc(i.description)}" aria-label="Description of ${esc(i.clientId)}"></td>
-        <td><label class="check"><input type="checkbox" data-field="enabled" ${i.enabled ? "checked" : ""}> enabled</label></td>
-        <td class="actions-cell">
-          <button class="small" data-save-identity>Save</button>
-          <button class="small ghost danger" data-remove-identity>Remove</button>
-        </td>
-      </tr>${keysRow(i, 6)}`).join("");
-    return `<table><tr><th>client</th><th>verified by</th><th>name</th><th>description</th><th></th><th></th></tr>
-      ${rows || `<tr><td colspan="6" class="hint">No monitor configured yet.</td></tr>`}</table>`;
-  }
-  if (kind === "person") {
-    const rows = items.map((i) => `
-      <tr data-identity="${esc(i.clientId)}">
+  const tokens = (list, none) => list.length ? list.map((t) => `<span class="chip">${esc(t)}</span>`).join(" ") : `<span class="hint">${none}</span>`;
+  const summary = {
+    node: { heads: ["node name", "groups"], cells: (i) => [`<code>${esc(i.name)}</code>`, tokens(i.groups, "none")] },
+    launcher: { heads: ["pipelines it may launch"], cells: (i) => [tokens(i.pipelines ?? [], "none: it launches nothing")] },
+    monitor: { heads: [], cells: () => [] },
+    person: { heads: ["role"], cells: (i) => [esc(i.role ?? "")] },
+  }[kind];
+  if (!summary) return "";
+  const stateOf = (i) => [
+    i.enabled ? "" : `<span class="chip warn" title="Refused everywhere">disabled</span>`,
+    kind === "node" && i.runner ? `<span class="chip" title="No data, serves every group, needs no matrix row. Host runs with --runner.">runner</span>` : "",
+    kind === "node" ? (i.connected ? `<span class="chip ok">connected</span>` : `<span class="chip">offline</span>`) : "",
+  ].filter(Boolean).join(" ");
+  const columns = 5 + summary.heads.length;
+  const rows = items.map((i) => `
+      <tr data-identity="${esc(i.clientId)}" class="${i.clientId === editing ? "editing" : ""}">
         <td><code>${esc(i.clientId)}</code>${i.account ? `<div class="hint">${esc(i.account)}</div>` : ""}</td>
         <td>${verification(i)}</td>
-        <td><input class="mono narrow" data-field="name" value="${esc(i.name)}" aria-label="Name of ${esc(i.clientId)}"></td>
-        <td><select data-field="role" aria-label="Role of ${esc(i.clientId)}">${ROLES.map((r) => `<option ${r === i.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
-        <td><input data-field="description" value="${esc(i.description)}" aria-label="Description of ${esc(i.clientId)}"></td>
-        <td><label class="check"><input type="checkbox" data-field="enabled" ${i.enabled ? "checked" : ""}> enabled</label></td>
+        ${summary.cells(i).map((cell) => `<td class="wrap">${cell}</td>`).join("")}
+        <td class="wrap">${esc(i.description)}</td>
+        <td>${stateOf(i)}</td>
         <td class="actions-cell">
-          <button class="small" data-save-identity>Save</button>
+          <button class="small" data-edit-identity>Edit</button>
+          ${kind === "node" ? `<button class="small ghost" data-reconnect ${i.connected ? "" : "disabled"} title="Drop its control connection: its host connects again, under its current groups">Reconnect</button>` : ""}
           <button class="small ghost danger" data-remove-identity>Remove</button>
         </td>
-      </tr>${keysRow(i, 7)}`).join("");
-    return `<table><tr><th>client</th><th>verified by</th><th>name</th><th>role</th><th>description</th><th></th><th></th></tr>
-      ${rows || `<tr><td colspan="7" class="hint">No person configured yet.</td></tr>`}</table>`;
-  }
-  return "";
+      </tr>${keysRow(i, columns)}`).join("");
+  return `<table><tr><th>client</th><th>verified by</th>${summary.heads.map((h) => `<th>${h}</th>`).join("")}<th>description</th><th>state</th><th></th></tr>
+      ${rows || `<tr><td colspan="${columns}" class="hint">No ${kind} configured yet.</td></tr>`}</table>`;
 }
 
 function render() {
@@ -206,6 +172,10 @@ function render() {
   }
   const currentKind = KINDS.find((k) => k.id === activeTab) || KINDS[0];
   const items = rights.identities.filter((i) => i.kind === currentKind.id);
+  // The panel is the form that adds an identity of the kind on screen, or the same form holding the identity being edited.
+  const edited = editing ? rights.identities.find((i) => i.clientId === editing) : null;
+  if (editing && !edited) editing = null;
+  const panel = edited ? addForm(KINDS.find((k) => k.id === edited.kind) || currentKind, edited) : adding ? addForm(currentKind) : "";
   const tabs = KINDS.map((k) => {
     const count = rights.identities.filter((i) => i.kind === k.id).length;
     return `<button class="${k.id === currentKind.id ? "active" : ""}" data-kind-tab="${k.id}">${k.label} <span class="hint">${count}</span></button>`;
@@ -255,20 +225,8 @@ function render() {
     </section>` : ""}
 
     <section class="card">
-      <div class="card-head"><h2>Identities <span class="hint">who</span></h2><button data-add>${adding ? "Cancel" : "Add an identity"}</button></div>
-      ${adding ? `<div class="row add-identity">
-        <input type="hidden" id="a-kind" value="${currentKind.id}">
-        <span class="chip" style="font-weight:600">${esc(currentKind.label)}</span>
-        <input id="a-id" class="mono" placeholder="client id">
-        <select id="a-auth" aria-label="Verified by"><option value="key" ${rights.idp ? "" : "selected"}>verified by a key this coordinator makes</option>${rights.idp ? `<option value="idp" selected>verified by the identity provider</option>` : ""}</select>
-        <input id="a-name" class="mono" placeholder="name (the client id by default)">
-        <input id="a-groups" class="mono" data-for="node" placeholder="groups, separated by commas" list="groups-list">
-        <label class="check" data-for="node" title="No data, serves every group, needs no matrix row. Host runs with --runner."><input type="checkbox" id="a-runner"> runner</label>
-        <input id="a-pipelines" class="mono" data-for="launcher" placeholder="pipelines it may launch, separated by commas">
-        <select id="a-role" data-for="person" aria-label="Role">${ROLES.map((r) => `<option>${r}</option>`).join("")}</select>
-        <input id="a-account" class="mono" data-for="person-idp" placeholder="account at the provider (an email by default)">
-        <input id="a-description" placeholder="description">
-        <button class="primary" data-create>Create</button></div>` : ""}
+      <div class="card-head"><h2>Identities <span class="hint">who</span></h2>${edited ? "" : `<button data-add>${adding ? "Cancel" : "Add an identity"}</button>`}</div>
+      ${panel}
       <datalist id="groups-list">${groups.map((g) => `<option>${esc(g)}</option>`).join("")}</datalist>
       <div class="kind-tabs">${tabs}</div>
       ${renderIdentityTable(currentKind.id, items)}
@@ -288,6 +246,80 @@ function render() {
     </section>`;
   restore(kept, focused);
   shapeForm();
+  syncChips();
+}
+
+// The form that adds an identity of the kind on screen: only the fields that kind takes, each with its label and what it means. The
+// fields are plain inputs and selects, so a draw gives back what was typed (`typed`, `restore`); the chips only write into them.
+function addForm(kind, identity = null) {
+  const edit = identity !== null;
+  const val = (text) => (edit ? ` value="${esc(text ?? "")}"` : "");
+  // A label names its control by `for`, and the help is a hover tip beside it: nothing but the label sits inside the label element.
+  const field = (id, label, control, hint, extra = "") =>
+    `<div class="field ${extra}"><div class="flabel"><label for="${id}">${label}</label>${hint ? info(hint) : ""}</div>${control}</div>`;
+  const fixed = (label, text, hint) => `<div class="field"><div class="flabel"><span>${label}</span>${info(hint)}</div><span class="static">${text}</span></div>`;
+  const check = (id, label, hint, on) => `<span class="check-tip"><label class="check"><input type="checkbox" id="${id}"${on ? " checked" : ""}> ${label}</label>${info(hint)}</span>`;
+  const chips = (into, tokens) => tokens.length
+    ? `<div class="chips">${tokens.map((t) => `<button type="button" class="chip-toggle" data-into="${into}" data-toggle-token="${esc(t)}">${esc(t)}</button>`).join("")}</div>`
+    : "";
+  const parts = edit
+    ? [
+      fixed("Client id", `<code>${esc(identity.clientId)}</code>`, "An identity keeps its id: remove it and add another to change it."),
+      fixed("Verified by", identity.auth === "key" ? "A key this coordinator makes" : "The identity provider", "Fixed when the identity is added. Keys are made and revoked from its row."),
+      `<input type="hidden" id="a-auth" value="${esc(identity.auth)}">`,
+    ]
+    : [
+      field("a-id", "Client id", `<input id="a-id" class="mono" autocomplete="off">`, "Unique among every identity. It names this one in the audit and in the run history."),
+      rights.idp
+        ? field("a-auth", "Verified by", `<select id="a-auth"><option value="key">A key this coordinator makes</option><option value="idp" selected>The identity provider</option></select>`,
+          "A key is shown once, when you create the identity.")
+        : `<input type="hidden" id="a-auth" value="key">`,
+    ];
+  const checks = [];
+  if (kind.id === "node") {
+    parts.push(
+      field("a-name", "Name in jobs", `<input id="a-name" class="mono" autocomplete="off"${edit ? val(identity.name) : ` placeholder="same as the client id"`}>`,
+        `What a job writes in brick:<name>/<brick>. Lowercase letters, digits and “-”.${edit ? " Changing it cuts the node's connections: its host announces again under the new name." : ""}`),
+      field("a-groups", "Groups", `<input id="a-groups" class="mono" autocomplete="off"${val(identity?.groups.join(", "))}>${chips("a-groups", rights.groups)}`,
+        `Separated by commas. The flow matrix says what a group may send to another.${edit ? " A change cuts the node's connections." : ""}`, "wide"));
+    checks.push(check("a-runner", "Runner", "Hosts no data. It serves every group and needs no row of the matrix. Its host starts with --runner.", edit && identity.runner));
+  } else if (kind.id === "launcher") {
+    parts.push(field("a-pipelines", "Pipelines it may launch", `<input id="a-pipelines" class="mono" autocomplete="off"${val((identity?.pipelines ?? []).join(", "))}>${chips("a-pipelines", pipelineIds)}`,
+      "Separated by commas. None listed, none launched.", "wide"));
+  } else if (kind.id === "person") {
+    parts.push(
+      field("a-role", "Role", `<select id="a-role">${ROLES.map((r) => `<option${edit && r === identity.role ? " selected" : ""}>${r}</option>`).join("")}</select>`,
+        "Cumulative: an admin is also a designer and a reader."),
+      `<div class="field" data-for="person-idp"><div class="flabel"><label for="a-account">Account at the provider</label>${info("Its value for the roles claim, an email by default; compared without case.")}</div><input id="a-account" class="mono" autocomplete="off"${val(identity?.account)}></div>`);
+  }
+  if (edit) checks.push(check("a-enabled", "Enabled", "A disabled identity is refused everywhere, and its replicas are cut at once.", identity.enabled));
+  parts.push(field("a-description", "Description (optional)", `<input id="a-description"${val(identity?.description)}>`, "", "wide"));
+  if (checks.length) parts.push(`<div class="field wide checks">${checks.join("")}</div>`);
+  return `<div class="add-identity"${edit ? ` data-editing="${esc(identity.clientId)}"` : ""}>
+      <input type="hidden" id="a-kind" value="${kind.id}">
+      <h3>${edit ? `Edit ${kind.id} <code>${esc(identity.clientId)}</code>` : `New ${kind.id}`}</h3>
+      <div class="form-grid">${parts.join("")}</div>
+      <div class="row">${edit
+        ? `<button class="primary" data-save-edit>Save</button><button class="ghost" data-cancel-edit>Cancel</button>`
+        : `<button class="primary" data-create>Create</button><button class="ghost" data-add>Cancel</button>`}</div>
+    </div>`;
+}
+
+// A chip adds its token to the comma-separated field it names, or takes it out.
+function toggleToken(chip) {
+  const input = document.getElementById(chip.dataset.into);
+  if (!input) return;
+  const list = groupsOf(input.value);
+  const at = list.indexOf(chip.dataset.toggleToken);
+  if (at >= 0) list.splice(at, 1); else list.push(chip.dataset.toggleToken);
+  input.value = list.join(", ");
+  syncChips();
+}
+
+// A chip is on while its token is in the field it names: read from the field, so a draw that gives the typed text back is followed.
+function syncChips() {
+  for (const chip of host.querySelectorAll("[data-toggle-token]"))
+    chip.classList.toggle("on", groupsOf(document.getElementById(chip.dataset.into)?.value ?? "").includes(chip.dataset.toggleToken));
 }
 
 // What a person types in a field and has not sent is theirs: a draw leaves it where it is. A field is theirs while its value differs
@@ -296,7 +328,7 @@ function render() {
 function slotOf(el) {
   const owner = el.closest("[data-pending], [data-identity], [data-keys-of], .add-identity");
   if (!owner) return null;
-  const who = owner.matches(".add-identity") ? ["add"] : owner.matches("[data-pending]") ? ["pending", owner.dataset.pending]
+  const who = owner.matches(".add-identity") ? ["add", owner.dataset.editing ?? ""] : owner.matches("[data-pending]") ? ["pending", owner.dataset.pending]
     : owner.matches("[data-identity]") ? ["identity", owner.dataset.identity] : ["keys", owner.dataset.keysOf];
   const field = el.dataset.field ?? (el.hasAttribute("data-key-label") ? "label" : el.hasAttribute("data-key-expires") ? "expires" : el.id);
   return field ? JSON.stringify([...who, field]) : null;
@@ -364,10 +396,10 @@ function onChange(e) {
     t.checked ? row.add(t.dataset.to) : row.delete(t.dataset.to);
     render();
   } else if (t.id === "a-auth") shapeForm();
-  else if (t.id === "a-id" || t.id === "a-name") {
+  else if ((t.id === "a-id" || t.id === "a-name") && !document.querySelector(".add-identity[data-editing]")) {
     // A node is proposed a group of its own, named after it, until someone types another.
     const groups = document.getElementById("a-groups");
-    const name = document.getElementById("a-name").value.trim() || document.getElementById("a-id").value.trim();
+    const name = document.getElementById("a-name")?.value.trim() || document.getElementById("a-id").value.trim();
     if (groups && (!groups.value || groups.dataset.proposed === groups.value) && name) groups.value = groups.dataset.proposed = freeGroup(name);
   }
 }
@@ -436,8 +468,12 @@ async function onClick(e) {
   // name the object), and so does the window of a key it made.
   const page = visit;
   try {
-    if (b.dataset.kindTab !== undefined) {
+    if (b.dataset.toggleToken !== undefined) {
+      toggleToken(b);
+      return;
+    } else if (b.dataset.kindTab !== undefined) {
       activeTab = b.dataset.kindTab;
+      editing = null;
       render();
       return;
     } else if (b.dataset.accept !== undefined) {
@@ -451,11 +487,24 @@ async function onClick(e) {
     } else if (b.dataset.ignore !== undefined) {
       await api(`/api/rights/pending/${encodeURIComponent(waiting.dataset.pending)}/ignore`, {});
       toast(`${waiting.dataset.pending} set aside for 24 hours.`, "info");
-    } else if (b.dataset.add !== undefined) { adding = !adding; render(); return; }
-    else if (b.dataset.create !== undefined) {
+    } else if (b.dataset.add !== undefined) {
+      adding = !adding;
+      render();
+      return;
+    } else if (b.dataset.editIdentity !== undefined) {
+      editing = row.dataset.identity;
+      adding = false;
+      render();
+      document.querySelector(".add-identity")?.scrollIntoView({ block: "nearest" });
+      return;
+    } else if (b.dataset.cancelEdit !== undefined) {
+      editing = null;
+      render();
+      return;
+    } else if (b.dataset.create !== undefined) {
       const v = (id) => document.getElementById(id).value.trim();
-      const identity = { clientId: v("a-id"), name: v("a-name") || null, description: v("a-description"), kind: v("a-kind"), auth: v("a-auth") };
-      if (identity.kind === "node") Object.assign(identity, { groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
+      const identity = { clientId: v("a-id"), description: v("a-description"), kind: v("a-kind"), auth: v("a-auth") };
+      if (identity.kind === "node") Object.assign(identity, { name: v("a-name") || null, groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
       if (identity.kind === "launcher") identity.pipelines = groupsOf(v("a-pipelines"));
       if (identity.kind === "person") Object.assign(identity, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : null });
       const usage = usageOf(identity);
@@ -484,20 +533,17 @@ async function onClick(e) {
       if (!confirm(`Revoke key ${b.dataset.revokeKey} of ${id}? Its hosts disconnect and its sessions end.`)) return;
       await api(`/api/rights/identities/${encodeURIComponent(id)}/keys/${encodeURIComponent(b.dataset.revokeKey)}/revoke`, {});
       toast(`Key ${b.dataset.revokeKey} of ${id} revoked.`, "info");
-    } else if (b.dataset.saveIdentity !== undefined) {
-      const id = row.dataset.identity;
-      const sent = slotsIn(row);
-      await api(`/api/rights/identities/${encodeURIComponent(id)}`, {
-        clientId: id,
-        name: row.querySelector('[data-field="name"]').value.trim(),
-        description: row.querySelector('[data-field="description"]').value,
-        groups: groupsOf(row.querySelector('[data-field="groups"]')?.value ?? ""),
-        pipelines: groupsOf(row.querySelector('[data-field="pipelines"]')?.value ?? ""),
-        role: row.querySelector('[data-field="role"]')?.value ?? null,
-        enabled: row.querySelector('[data-field="enabled"]').checked,
-        runner: row.querySelector('[data-field="runner"]')?.checked,
-      }, "PUT");
-      if (page === visit) settle(sent);
+    } else if (b.dataset.saveEdit !== undefined) {
+      const id = editing;
+      const identity = rights.identities.find((i) => i.clientId === id);
+      const v = (name) => document.getElementById(name).value.trim();
+      // A field the identity's kind does not take is left out, and one left out stays as the identity has it.
+      const body = { clientId: id, description: document.getElementById("a-description").value, enabled: document.getElementById("a-enabled").checked };
+      if (identity.kind === "node") Object.assign(body, { name: v("a-name") || null, groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
+      if (identity.kind === "launcher") body.pipelines = groupsOf(v("a-pipelines"));
+      if (identity.kind === "person") Object.assign(body, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : undefined });
+      await api(`/api/rights/identities/${encodeURIComponent(id)}`, body, "PUT");
+      if (page === visit) { editing = null; render(); }
       toast(`${id} saved.`, "info");
     } else if (b.dataset.reconnect !== undefined) {
       const { disconnected } = await api(`/api/rights/identities/${encodeURIComponent(row.dataset.identity)}/reconnect`, {});
