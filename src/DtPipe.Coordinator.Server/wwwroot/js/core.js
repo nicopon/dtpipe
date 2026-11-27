@@ -491,15 +491,24 @@ export async function start() {
   // ?static renders once without the live stream (a headless browser waits on it forever).
   if (new URLSearchParams(location.search).has("static")) return;
 
-  const source = new EventSource("/api/events");
-  source.onopen = () => {
+  openStream();
+}
+// The stream is a WebSocket, which a proxy in front crosses where it may hold a streamed response whole. A lost socket is opened again
+// after a pause, and every opening reads the state again.
+function openStream() {
+  const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/events`);
+  socket.onopen = () => {
     store.connected = true;
     emit("connection");
     opened++;
     resync();
   };
-  source.onerror = () => { store.connected = false; emit("connection"); };
-  source.onmessage = (message) => {
+  socket.onclose = () => {
+    store.connected = false;
+    emit("connection");
+    setTimeout(openStream, 3000);
+  };
+  socket.onmessage = (message) => {
     const event = JSON.parse(message.data);
     if (held && event.type !== "log") held.push(event); else onEvent(event);
   };

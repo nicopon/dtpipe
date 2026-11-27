@@ -198,6 +198,8 @@ public static class CoordinatorServer
                 });
             return next(context);
         });
+        // The pages' event stream is a WebSocket.
+        app.UseWebSockets();
         app.UseAuthentication();
         // A page is opened by a person signed in, with a role: an admin view an admin's. Where a person may sign in with a key, the sign-in
         // form offers both ways; otherwise the provider's sign-in begins at once.

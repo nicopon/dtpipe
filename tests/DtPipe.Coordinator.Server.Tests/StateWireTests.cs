@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Text.Json;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Deployments;
@@ -223,68 +224,93 @@ public sealed class StateWireTests : IDisposable
         Assert.Equal(JsonValueKind.Null, replicas["00000002"].GetProperty("keyId").ValueKind);
     }
 
+    private static async Task<WebSocket> OpenStreamAsync(CoordinatorHost host, string? origin = null)
+    {
+        var client = host.Server.CreateWebSocketClient();
+        client.ConfigureRequest = request =>
+        {
+            request.Headers.Authorization = "Bearer " + CoordinatorHost.Person(CoordinatorHost.Reader);
+            if (origin is not null) request.Headers.Origin = origin;
+        };
+        return await client.ConnectAsync(new Uri("ws://localhost/api/events"), Ct);
+    }
+    private static async Task<JsonElement> NextFrameAsync(WebSocket socket, CancellationToken ct)
+    {
+        var buffer = new byte[256 * 1024];
+        var used = 0;
+        while (true)
+        {
+            var part = await socket.ReceiveAsync(buffer.AsMemory(used), ct);
+            if (part.MessageType == WebSocketMessageType.Close) throw new EndOfStreamException("The stream ended before the frame this test waits for.");
+            used += part.Count;
+            if (part.EndOfMessage) return JsonSerializer.Deserialize<JsonElement>(buffer.AsSpan(0, used));
+        }
+    }
     /// <summary>An event of the bus leaves with its number and the bus's id, a line replayed from the backlog says so and a live one does not, and the id is the same from one connection to the next.</summary>
     [Fact]
     public async Task The_Event_Stream_Numbers_The_Events_Of_The_Bus_And_Marks_The_Lines_It_Replays()
     {
         using var host = new CoordinatorHost();
         var bus = host.Services.GetRequiredService<EventBus>();
-        var client = host.Bearer(CoordinatorHost.Person(CoordinatorHost.Reader));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-
-        async Task<JsonElement> Next(StreamReader reader)
-        {
-            while (await reader.ReadLineAsync(timeout.Token) is { } line)
-                if (line.StartsWith("data: ", StringComparison.Ordinal)) return JsonSerializer.Deserialize<JsonElement>(line["data: ".Length..]);
-            throw new EndOfStreamException("The stream ended before the frame this test waits for.");
-        }
-
-        async Task<JsonElement> LogLine(StreamReader reader, string message)
+        async Task<JsonElement> LogLine(WebSocket socket, string message)
         {
             while (true)
             {
-                var frame = await Next(reader);
+                var frame = await NextFrameAsync(socket, timeout.Token);
                 if (frame.GetProperty("type").GetString() == "log" && frame.GetProperty("data").GetProperty("message").GetString() == message) return frame;
             }
         }
-
         bus.Publish("log", new NodeLogLine("coordinator", null, "Information", "before"));
-
         string boot;
         long beforeSeq;
-        using (var first = await client.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token))
-        using (var reader = new StreamReader(await first.Content.ReadAsStreamAsync(timeout.Token)))
+        using (var first = await OpenStreamAsync(host))
         {
             // The three snapshots come from no event of the bus.
             foreach (var type in new[] { "nodes", "state", "deployments" })
             {
-                var snapshot = await Next(reader);
+                var snapshot = await NextFrameAsync(first, timeout.Token);
                 Assert.Equal(type, snapshot.GetProperty("type").GetString());
                 Assert.False(snapshot.TryGetProperty("seq", out _) || snapshot.TryGetProperty("boot", out _) || snapshot.TryGetProperty("replay", out _));
             }
-
-            var replayed = await LogLine(reader, "before");
+            var replayed = await LogLine(first, "before");
             Assert.True(replayed.GetProperty("replay").GetBoolean());
             boot = replayed.GetProperty("boot").GetString()!;
             Assert.False(string.IsNullOrEmpty(boot));
             beforeSeq = replayed.GetProperty("seq").GetInt64();
-
             bus.Publish("log", new NodeLogLine("coordinator", null, "Information", "after"));
-            var live = await LogLine(reader, "after");
+            var live = await LogLine(first, "after");
             Assert.False(live.TryGetProperty("replay", out _));
             Assert.Equal(boot, live.GetProperty("boot").GetString());
             Assert.True(live.GetProperty("seq").GetInt64() > beforeSeq);
         }
-
-        using var second = await client.GetAsync("/api/events", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-        using var again = new StreamReader(await second.Content.ReadAsStreamAsync(timeout.Token));
-        var replayedAgain = await LogLine(again, "before");
+        using var second = await OpenStreamAsync(host);
+        var replayedAgain = await LogLine(second, "before");
         Assert.Equal(boot, replayedAgain.GetProperty("boot").GetString());
         Assert.Equal(beforeSeq, replayedAgain.GetProperty("seq").GetInt64());
         Assert.True(replayedAgain.GetProperty("replay").GetBoolean());
     }
-
+    /// <summary>The cookie rides a WebSocket's upgrade, which no CORS rule judges: a page of another origin is refused, and the page's own origin and a client that sends none are not.</summary>
+    [Fact]
+    public async Task The_Event_Stream_Refuses_A_Page_Of_Another_Origin()
+    {
+        using var host = new CoordinatorHost();
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => OpenStreamAsync(host, "https://elsewhere.example"));
+        Assert.Contains("403", refused.Message);
+        using var own = await OpenStreamAsync(host, "http://localhost");
+        Assert.Equal("nodes", (await NextFrameAsync(own, Ct)).GetProperty("type").GetString());
+        using var none = await OpenStreamAsync(host);
+        Assert.Equal("nodes", (await NextFrameAsync(none, Ct)).GetProperty("type").GetString());
+    }
+    [Fact]
+    public async Task The_Event_Stream_Answers_A_Request_That_Is_No_Upgrade_With_A_400()
+    {
+        using var host = new CoordinatorHost();
+        var client = host.Bearer(CoordinatorHost.Person(CoordinatorHost.Reader));
+        using var response = await client.GetAsync("/api/events", Ct);
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+    }
     [Fact]
     public void The_Journal_Keeps_The_State_Of_A_Run_As_A_Lowercase_Word_In_Its_Document_And_Reads_Every_Such_Document_Back()
     {

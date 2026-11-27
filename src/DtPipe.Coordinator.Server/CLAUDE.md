@@ -585,8 +585,11 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   with each process, so two processes are told apart by `boot`, which a coordinator that takes over behind the same address changes. The three
   snapshots written first (`nodes`, `state`, `deployments`) come from no event and carry neither. A `log` line sent from the backlog (the last
   150) carries `replay: true`, a live one carries no flag: `Subscribe` takes the backlog and the subscription under one lock, so an event is in
-  one and never in both, and on a connection under one `boot` a `seq` never follows a larger one. The stream has no `id:` and honours no
-  `Last-Event-ID`: a reader that needs more asks the routes. A reader ignores a member it does not know. The pages (`core.js`) take a `log`
+  one and never in both, and on a connection under one `boot` a `seq` never follows a larger one. The stream has no resumption: a reader that needs more asks the routes. **The stream is a WebSocket, never server-sent events**: a
+  proxy in front may hold a streamed response whole (the page never saw it open) and cut it after its idle timeout, where a WebSocket
+  crosses. `GET /api/events` answers 400 to a request that is no upgrade; each frame is one JSON text message; ping frames every 10 s keep a
+  quiet socket from an idle timeout; and an `Origin` that is not the request's own (`Coordinator:PublicUrl` makes it the public address) is
+  refused 403, since the cookie rides an upgrade that no CORS rule judges (a client that is no browser sends none). A reader ignores a member it does not know. The pages (`core.js`) take a `log`
   line when its `boot` is not the one they hold or its `seq` is past the greatest they took under it, and a frame with neither as they
   always did: a line is lost never, and a duplicate is possible only when `boot` changes. The mark lives beside `store.logs`, which Clear
   and the capacity cut would let a line back into. The Events tab's badge counts what is news to the page: a line replayed to its first
@@ -595,14 +598,14 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   reads `STATE_READS` (`core.js`, the one list `start()` reads too, `me` and `info` aside), holds the events that arrive meanwhile (all but
   `log` lines, which are no state) and applies them over the answers in the order they came, so an answer older than an event never
   undoes it; a stream that opens again while a read is pending hands the held events to the newer read, and only that one's answers are
-  applied. `onopen` suffices because the route subscribes to the bus before the response's first byte (`Subscribe` precedes every write,
-  and no middleware starts the response earlier): an event published after the subscription arrives on the stream and one published
+  applied. `onopen` suffices because the route subscribes to the bus before the upgrade (`Subscribe` precedes every write,
+  and no middleware upgrades earlier): an event published after the subscription arrives on the stream and one published
   before it is in the answers, while the read of `start()` precedes the stream and can miss the one published between the two. The page
   then tells the views `nodes`, `bricks`, `deployments`, `runs`, `journal`, `library` and `rights`, those that load their own data
   included. A read that fails or does not answer in 15 seconds is said in a toast, and the page keeps what the events made: it stays
   stale until the stream opens again. The "run over" line the Events view writes for a `run` event is written for an event the page
   received: a run that ended before the first opening or during a cut has none.
-  `[CI: StateWireTests (the frame)] [unchecked: the pages, which no test plays in a browser]`
+  `[CI: StateWireTests (the frame, the origin, the refusal of a request that is no upgrade)] [unchecked: the pages, which no test plays in a browser]`
 - **A transport line during a requested cancellation is shown as information, and nothing reads it.** `NodeLogLine.Category` is the
   category of the logger that wrote the line (`NodeLogForwarder` fills it); `NodeChannelHub.ReportLog` shows a warning or an error of
   `LogCategories.IsTransport` as information, with its label, when the replica that reported it holds runs and the requester asked to

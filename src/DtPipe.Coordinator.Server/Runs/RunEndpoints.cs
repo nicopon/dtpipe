@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -82,42 +83,68 @@ internal static partial class RunEndpoints
             return Results.Accepted();
         });
 
+        // A WebSocket and not server-sent events: a proxy in front may hold a streamed response whole, and a WebSocket crosses it. The frames
+        // are the stream's own, one JSON text message each.
         api.MapGet("/events", async (HttpContext context, EventBus bus, NodeInventory inventory, DeploymentManager deployments) =>
         {
-            context.Response.Headers.ContentType = "text/event-stream";
-            context.Response.Headers.CacheControl = "no-cache";
+            if (!context.WebSockets.IsWebSocketRequest)
+                return Results.Problem("This route is a WebSocket: a client opens it with an upgrade request.", statusCode: StatusCodes.Status400BadRequest);
+            // The cookie rides the upgrade, which no CORS rule judges: a page of another origin is refused here. A client that is no browser sends no Origin.
+            if (!OriginIsOurs(context.Request))
+                return Results.Problem("A page of another origin cannot open this stream.", statusCode: StatusCodes.Status403Forbidden);
             var json = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
-
-            async Task WriteAsync(EventFrame frame)
-            {
-                await context.Response.WriteAsync($"data: {JsonSerializer.Serialize(frame, json)}\n\n");
-                await context.Response.Body.FlushAsync();
-            }
 
             // An event of the bus carries its `seq` and the bus's `boot`, and `at`, when it happened, so a page opened later dates the
             // backlog it replays as it was, never as it loaded. A line sent from the backlog says `replay`; a live one carries no flag.
             // The backlog and the live events are split under the lock of `Subscribe`: an event is in one and never in both.
             EventFrame FrameOf(ServerEvent evt, bool replay) => new(evt.Type, evt.Data, evt.At, evt.Seq, bus.Boot, replay ? true : null);
 
-            // The subscription precedes the response's first byte because the page reads its state again when the stream opens: a response
-            // started before it would reopen the window in which an event reaches neither that read nor the stream.
+            // The subscription precedes the upgrade because the page reads its state again when the socket opens: an upgrade made before it
+            // would reopen the window in which an event reaches neither that read nor the stream.
             var (backlog, live, unsubscribe) = bus.Subscribe();
             try
             {
-                await WriteAsync(new("nodes", inventory.Snapshot(), null));
-                var plan = deployments.ActivePlan;
-                await WriteAsync(new("state", new { plan, run = deployments.CurrentRun(plan?.PipelineId) }, null));
-                await WriteAsync(new("deployments", await deployments.DeploymentsAsync(), null));
-                foreach (var evt in backlog.Where(e => e.Type == "log").TakeLast(150)) await WriteAsync(FrameOf(evt, replay: true));
-                await foreach (var evt in live.ReadAllAsync(context.RequestAborted)) await WriteAsync(FrameOf(evt, replay: false));
+                // Ping frames every few seconds keep a proxy's idle timeout from cutting a quiet socket.
+                using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(10) });
+                using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                // Nothing a page says is read, but only a read sees its close or its loss.
+                var listening = Task.Run(async () =>
+                {
+                    var buffer = new byte[256];
+                    try { while ((await socket.ReceiveAsync(buffer.AsMemory(), ended.Token)).MessageType != WebSocketMessageType.Close) { } }
+                    catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
+                    finally { ended.Cancel(); }
+                });
+                async Task WriteAsync(EventFrame frame) =>
+                    await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(frame, json), WebSocketMessageType.Text, true, ended.Token);
+                try
+                {
+                    await WriteAsync(new("nodes", inventory.Snapshot(), null));
+                    var plan = deployments.ActivePlan;
+                    await WriteAsync(new("state", new { plan, run = deployments.CurrentRun(plan?.PipelineId) }, null));
+                    await WriteAsync(new("deployments", await deployments.DeploymentsAsync(), null));
+                    foreach (var evt in backlog.Where(e => e.Type == "log").TakeLast(150)) await WriteAsync(FrameOf(evt, replay: true));
+                    await foreach (var evt in live.ReadAllAsync(ended.Token)) await WriteAsync(FrameOf(evt, replay: false));
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
+                ended.Cancel();
+                await listening;
+                if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                {
+                    try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); }
+                    catch (Exception ex) when (ex is WebSocketException or IOException) { }
+                }
             }
-            catch (OperationCanceledException) { }
             finally { unsubscribe(); }
+            return Results.Empty;
         });
     }
+    private static bool OriginIsOurs(HttpRequest request) =>
+        request.Headers.Origin.Count == 0
+        || string.Equals(request.Headers.Origin.ToString(), $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>One frame of <c>/api/events</c>. The three snapshots written first come from no event of the bus: they carry no <c>seq</c> or <c>boot</c>.</summary>
+/// <summary>One message of <c>/api/events</c>. The three snapshots written first come from no event of the bus: they carry no <c>seq</c> or <c>boot</c>.</summary>
 internal sealed record EventFrame(
     string Type, object Data, DateTimeOffset? At,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Seq = null,

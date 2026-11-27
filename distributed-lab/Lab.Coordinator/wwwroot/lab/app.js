@@ -373,9 +373,9 @@ function renderLog() {
 // ---------------------------------------------------------------- live events
 
 function connectEvents() {
-  const source = new EventSource("/api/events");
+  const source = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/events`);
   source.onopen = () => { $("conn").textContent = "coordinator connected"; $("conn").className = "pill on"; };
-  source.onerror = () => { $("conn").textContent = "reconnecting…"; $("conn").className = "pill off"; };
+  source.onclose = () => { $("conn").textContent = "reconnecting…"; $("conn").className = "pill off"; setTimeout(connectEvents, 3000); };
   source.onmessage = (message) => {
     const { type, data } = JSON.parse(message.data);
     switch (type) {
