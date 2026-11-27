@@ -42,8 +42,11 @@ A coordinator sees the service as a data node offering two source bricks: `order
 service's own code, and `numbers`, a standard dtpipe source. (The sample below adds two CSV sinks.)
 Each run of a fragment is a `dtpipe` child process, taken from the `dtpipe` tool package. A tool
 package cannot be a `PackageReference`, so it is downloaded, and the `PackageDownload` line stays in
-the service's own project. The machine needs the .NET and ASP.NET Core runtimes. Keep the node
-library, the `dtpipe` package and the coordinator on the same release.
+the service's own project. `dotnet publish` copies the package to a `dtpipe/` folder beside the
+service, so an image built from the publish folder carries it; publish with `-r <rid>` (for
+example `linux-x64`) to keep the natives of that platform only. The machine, or the image, needs
+the .NET and ASP.NET Core runtimes: `aspnet`, not `runtime`. Keep the node library, the `dtpipe`
+package and the coordinator on the same release.
 
 A service you can run is in [dtpipe-sandbox](https://github.com/nicopon/dtpipe-sandbox) under
 `src/ArrowSocketSource`. One script starts a coordinator image, a runner and the service, then runs

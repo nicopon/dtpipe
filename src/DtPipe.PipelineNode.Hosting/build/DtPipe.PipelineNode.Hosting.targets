@@ -1,13 +1,15 @@
 <Project>
   <!--
-    Tells a host where its build put the dtpipe tool package. The host adds the package with
-    <PackageDownload Include="dtpipe" Version="[x.y.z]" /> (a tool package cannot be a PackageReference), and this file
-    writes the folder of its DtPipe.dll into the host's runtimeconfig.json as DtPipe.ToolDirectory, which
-    DtPipeNodeOptions.DtPipe reads when the host names no dtpipe of its own. Without that package, nothing is written.
-    The path is the NuGet cache of the machine that built the host: a deployment copies the package beside the host
-    (a dtpipe/ folder), which the host looks for as well.
+    Tells a host where its build put the dtpipe tool package, and carries the package into what it publishes. The host adds the
+    package with <PackageDownload Include="dtpipe" Version="[x.y.z]" /> (a tool package cannot be a PackageReference).
+
+    A build writes the folder of the package's DtPipe.dll into the host's runtimeconfig.json as DtPipe.ToolDirectory, which
+    DtPipeNodeOptions.DtPipe reads when the host names no dtpipe of its own. That path is the NuGet cache of the machine that
+    built the host, so it does not exist where the host is deployed from a publish folder: a publish copies the package's
+    whole tool folder to dtpipe/ beside the host, which the host looks for as well. Set DtPipePublishTool to false for a host
+    that brings its own dtpipe. Without the package, nothing is written and nothing is copied.
   -->
-  <Target Name="DtPipeResolveTool" BeforeTargets="GenerateBuildRuntimeConfigurationFiles">
+  <Target Name="_DtPipeLocateTool">
     <ItemGroup>
       <_DtPipeDownload Include="@(PackageDownload)" Condition="'%(Identity)' == 'dtpipe'" />
     </ItemGroup>
@@ -19,10 +21,42 @@
     <ItemGroup Condition="'$(_DtPipeVersion)' != ''">
       <_DtPipeEntry Include="$(_DtPipeToolsRoot)*/any/DtPipe.dll" />
     </ItemGroup>
+  </Target>
+
+  <Target Name="DtPipeResolveTool" BeforeTargets="GenerateBuildRuntimeConfigurationFiles" DependsOnTargets="_DtPipeLocateTool">
     <ItemGroup Condition="'@(_DtPipeEntry)' != ''">
       <RuntimeHostConfigurationOption Include="DtPipe.ToolDirectory" Value="%(_DtPipeEntry.RootDir)%(_DtPipeEntry.Directory)" />
     </ItemGroup>
     <Warning Condition="'$(_DtPipeVersion)' != '' And '@(_DtPipeEntry)' == ''"
              Text="The dtpipe $(_DtPipeVersion) tool package is not in the NuGet cache ($(_DtPipeToolsRoot)): restore the project." />
+  </Target>
+
+  <Target Name="DtPipePublishTool" AfterTargets="ComputeResolvedFilesToPublishList" DependsOnTargets="_DtPipeLocateTool"
+          Condition="'$(DtPipePublishTool)' != 'false'">
+    <PropertyGroup Condition="'@(_DtPipeEntry)' != ''">
+      <_DtPipeToolDir>@(_DtPipeEntry->'%(RootDir)%(Directory)')</_DtPipeToolDir>
+      <_DtPipeRuntimesDir>$(_DtPipeToolDir)runtimes/</_DtPipeRuntimesDir>
+    </PropertyGroup>
+    <ItemGroup Condition="'@(_DtPipeEntry)' != ''">
+      <_DtPipeToolFile Include="$(_DtPipeToolDir)**" />
+    </ItemGroup>
+    <!-- A host published for a RuntimeIdentifier carries the natives of that platform alone: its RID, its OS family
+         (linux, win, osx) and the portable folders (unix, any), which hold managed assemblies the tool loads at start. -->
+    <PropertyGroup Condition="'@(_DtPipeEntry)' != '' And '$(RuntimeIdentifier)' != '' And Exists('$(_DtPipeRuntimesDir)')">
+      <_DtPipeOs>$(RuntimeIdentifier.Split('-')[0])</_DtPipeOs>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_DtPipeOs)' != ''">
+      <_DtPipeKeepRid Include="$(RuntimeIdentifier);$(_DtPipeOs);unix;any" />
+      <_DtPipeRidDir Include="$([System.IO.Directory]::GetDirectories('$(_DtPipeRuntimesDir)'))" />
+      <_DtPipeDropRid Include="@(_DtPipeRidDir)" Exclude="@(_DtPipeKeepRid->'$(_DtPipeRuntimesDir)%(Identity)')" />
+      <_DtPipeToolFile Remove="@(_DtPipeDropRid->'%(FullPath)/**')" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_DtPipeEntry)' != ''">
+      <ResolvedFileToPublish Include="@(_DtPipeToolFile)">
+        <RelativePath>dtpipe/%(_DtPipeToolFile.RecursiveDir)%(_DtPipeToolFile.Filename)%(_DtPipeToolFile.Extension)</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ResolvedFileToPublish>
+    </ItemGroup>
   </Target>
 </Project>

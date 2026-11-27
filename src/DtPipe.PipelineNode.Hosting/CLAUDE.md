@@ -58,12 +58,18 @@ none. One node per process, which is one replica of its node's identity; a secon
 - **A host runs the dtpipe it names, else the tool package its build placed, else the PATH's.** A path in `DtPipeNodeOptions.DtPipe`
   wins. Left at `dtpipe`, `DtPipeLocation` takes the `DtPipe.dll` of the `dtpipe` package that `build/DtPipe.PipelineNode.Hosting.targets`
   found for the host's `PackageDownload` (a tool package cannot be a `PackageReference`), written to the host's runtimeconfig as
-  `DtPipe.ToolDirectory`, else a `dtpipe/` folder beside the host. A `.dll` has no executable, so `DtPipeProgram.Apply`
+  `DtPipe.ToolDirectory`, else a `dtpipe/` folder beside the host. That setting is a path of the build machine's NuGet cache, which a
+  publish folder deployed elsewhere (an image) does not carry, so the targets also add the package's whole tool folder to the
+  publish list as `dtpipe/` (`DtPipePublishTool=false` for a host that brings its own dtpipe). A host published for a
+  `RuntimeIdentifier` gets the natives of that RID, its OS family and the portable `unix` and `any` folders, whose managed assemblies
+  the tool loads at start; without one, the natives of every platform, which is large. A program that cannot start is named by `DtPipeProgram.Start`, since the runtime blames the working
+  directory for a missing program, and `DtPipeCommand.VersionFailure` carries the cause into the start's warning. A `.dll` has no executable, so `DtPipeProgram.Apply`
   (`DtPipe.PipelineNode`) starts it through the dotnet host of the running runtime, with the dll as the first argument, in
   `FragmentRun` and `DtPipeCommand` alike; `NodeAgent` resolves the path once for both. The child needs the ASP.NET Core shared
   framework on the machine. The `PackageDownload` line stays in the host's own project: a package's props are read only after the
-  first restore, too late to add it. `[CI: Hosting.Tests DtPipeLocationTests; PipelineNode.Tests DtPipeProgramTests]`
-  `[unchecked: Windows; the package consumed end to end, the dtpipe child its dll starts]`
+  first restore, too late to add it. `[CI: Hosting.Tests DtPipeLocationTests, DtPipeVersionTests; PipelineNode.Tests DtPipeProgramTests]`
+  `[local: a consumer's image built from a publish folder, its node connected to the lab's stack]`
+  `[unchecked: Windows; the publish list, until a check publishes a consumer]`
 - **This library is the family's one package, and it carries the three projects under it.** The assemblies of `DtPipe.PipelineNode`,
   `DtPipe.Coordinator.Contracts` and `DtPipe.Jobs` ship in its `lib/` (`PrivateAssets="all"` on the references, `BundleProjectOutputs`
   in the project), so the packages those projects use are declared here too: a private reference carries none. The targets file ships
