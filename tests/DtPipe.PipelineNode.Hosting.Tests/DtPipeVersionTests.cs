@@ -24,7 +24,9 @@ public sealed class DtPipeVersionTests : IDisposable
     public async Task The_Version_Is_What_The_Binary_Prints_After_Its_Name()
     {
         if (OperatingSystem.IsWindows()) return;
-        Assert.Equal("1.9.0+abc123", await Binary("echo 'dtpipe 1.9.0+abc123'").VersionAsync(TestContext.Current.CancellationToken));
+        var (version, failure) = await Binary("echo 'dtpipe 1.9.0+abc123'").VersionAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("1.9.0+abc123", version);
+        Assert.Null(failure);
     }
 
     [Theory]
@@ -34,27 +36,27 @@ public sealed class DtPipeVersionTests : IDisposable
     public async Task A_Binary_That_Fails_Or_Says_Anything_Else_Gives_No_Version(string script)
     {
         if (OperatingSystem.IsWindows()) return;
-        var binary = Binary(script);
-        Assert.Null(await binary.VersionAsync(TestContext.Current.CancellationToken));
-        Assert.Contains("it exited with", binary.VersionFailure);
+        var (version, failure) = await Binary(script).VersionAsync(TestContext.Current.CancellationToken);
+        Assert.Null(version);
+        Assert.Contains("it exited with", failure);
     }
 
     [Fact]
     public async Task A_Failing_Binary_That_Writes_Both_Stdout_And_Stderr_Reports_Stderr()
     {
         if (OperatingSystem.IsWindows()) return;
-        var binary = Binary("echo 'dtpipe 1.9.0'; echo 'missing runtime' >&2; exit 1");
-        Assert.Null(await binary.VersionAsync(TestContext.Current.CancellationToken));
-        Assert.Contains("missing runtime", binary.VersionFailure);
-        Assert.DoesNotContain("1.9.0", binary.VersionFailure);
+        var (version, failure) = await Binary("echo 'dtpipe 1.9.0'; echo 'missing runtime' >&2; exit 1").VersionAsync(TestContext.Current.CancellationToken);
+        Assert.Null(version);
+        Assert.Contains("missing runtime", failure);
+        Assert.DoesNotContain("1.9.0", failure);
     }
 
     [Fact]
     public async Task A_Binary_That_Does_Not_Start_Gives_No_Version_And_Its_Name()
     {
         var path = Path.Combine(_dir, "missing");
-        var missing = new DtPipeCommand(path, _dir, new Dictionary<string, string>());
-        Assert.Null(await missing.VersionAsync(TestContext.Current.CancellationToken));
-        Assert.Contains($"the program '{path}' was not found", missing.VersionFailure);
+        var (version, failure) = await new DtPipeCommand(path, _dir, new Dictionary<string, string>()).VersionAsync(TestContext.Current.CancellationToken);
+        Assert.Null(version);
+        Assert.Contains($"the program '{path}' was not found", failure);
     }
 }

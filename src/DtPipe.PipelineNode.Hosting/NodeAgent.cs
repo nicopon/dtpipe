@@ -140,9 +140,9 @@ internal sealed class NodeAgent : BackgroundService
         // Schemas are inspected before the first announcement, so the coordinator never shows a
         // brick without the columns its node could read.
         await _bricks.InspectAsync(ct);
-        _dtpipeVersion = await _command.VersionAsync(ct);
+        (_dtpipeVersion, var versionFailure) = await _command.VersionAsync(ct);
         if (_dtpipeVersion is null)
-            _logger.LogWarning("{DtPipe} did not say its version, so the node announces none: {Why}", _dtpipePath, _command.VersionFailure);
+            _logger.LogWarning("{DtPipe} did not say its version, so the node announces none: {Why}", _dtpipePath, versionFailure);
         else _logger.LogInformation("Node {Name} runs dtpipe {Version} from {DtPipe}", _options.Name, _dtpipeVersion, _dtpipePath);
 
         await ConnectAsync(hub, ct);

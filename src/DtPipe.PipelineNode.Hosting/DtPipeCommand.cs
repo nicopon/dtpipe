@@ -29,31 +29,24 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
 
     public string WorkingDirectory => workingDirectory;
 
-    /// <summary>Why the last <see cref="VersionAsync"/> returned null, or null when it did not.</summary>
-    public string? VersionFailure { get; private set; }
-
     /// <summary>
-    /// What the binary says of itself (<c>dtpipe --version</c>, its name left out), or null when it does
+    /// What the binary says of itself (<c>dtpipe --version</c>, its name left out), or no version and why when it does
     /// not start, fails or answers anything else: a version is information, never a reason to stop.
-    /// <see cref="VersionFailure"/> then says why.
     /// </summary>
-    public async Task<string?> VersionAsync(CancellationToken ct)
+    public async Task<(string? Version, string? Failure)> VersionAsync(CancellationToken ct)
     {
-        VersionFailure = null;
         try
         {
             var result = await RunAsync(["--version"], ct, TimeSpan.FromSeconds(15));
             var line = result.Stdout.Split('\n', 2)[0].Trim();
             if (result.Succeeded && line.StartsWith("dtpipe ", StringComparison.Ordinal) && line.Length > "dtpipe ".Length)
-                return line["dtpipe ".Length..].Trim();
+                return (line["dtpipe ".Length..].Trim(), null);
             var said = !result.Succeeded && result.Diagnostic.Length > 0 ? result.Diagnostic : (line.Length > 0 ? line : result.Diagnostic);
-            VersionFailure = $"it exited with {result.ExitCode} and said '{said}'";
-            return null;
+            return (null, $"it exited with {result.ExitCode} and said '{said}'");
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            VersionFailure = e.Message;
-            return null;
+            return (null, e.Message);
         }
     }
 

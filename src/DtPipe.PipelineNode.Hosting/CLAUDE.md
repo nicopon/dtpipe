@@ -64,7 +64,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   whole tool folder to the publish list as `dtpipe/` (`DtPipePublishTool=false` for a host that brings its own dtpipe). A host published for a
   `RuntimeIdentifier` gets the natives of that RID, its OS family and the portable `unix` and `any` folders, whose managed assemblies
   the tool loads at start; without one, the natives of every platform, which is large. A program that cannot start is named by `DtPipeProgram.Start`, since the runtime blames the working
-  directory for a missing program, and `DtPipeCommand.VersionFailure` carries the cause into the start's warning. A `.dll` has no executable, so `DtPipeProgram.Apply`
+  directory for a missing program, and `DtPipeCommand.VersionAsync` returns that cause with no version, which the start's warning names. A `.dll` has no executable, so `DtPipeProgram.Apply`
   (`DtPipe.PipelineNode`) starts it through the dotnet host of the running runtime, with the dll as the first argument, in
   `FragmentRun` and `DtPipeCommand` alike; `NodeAgent` resolves the path once for both. The child needs the ASP.NET Core shared
   framework on the machine. The `PackageDownload` line stays in the host's own project: a package's props are read only after the
