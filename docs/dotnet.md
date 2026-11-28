@@ -50,7 +50,8 @@ package and the coordinator on the same release.
 
 A service you can run is in [dtpipe-sandbox](https://github.com/nicopon/dtpipe-sandbox) under
 `src/ArrowSocketSource`. One script starts a coordinator image, a runner and the service, then runs
-both pipelines three times, once after restarting the service, and checks the rows:
+both pipelines three times, once after restarting the service, then a fourth time with the service
+in a container built from its `Dockerfile`, and checks the rows:
 
 ```bash
 bash src/ArrowSocketSource/run.sh
