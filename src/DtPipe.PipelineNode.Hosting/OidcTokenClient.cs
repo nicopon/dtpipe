@@ -21,8 +21,8 @@ internal sealed class TokenRefusedException(string clientId, string provider, st
 /// Obtains this node's tokens from its OpenID Connect provider (client credentials), and reuses one
 /// until shortly before it expires; <c>fresh</c> asks for a new one, which is what TransportR's retry
 /// after a 401 needs. The provider is <c>Oidc:Authority</c> when given, else the one the coordinator's protected resource metadata names:
-/// for a secret that is a coordinator's key (<see cref="CoordinatorApi.ClientIdOfKey"/>) the issuer at the coordinator's own address, so the
-/// key is never posted to another provider, else the first. Its token endpoint comes from its discovery document, read once. The client is
+/// for a secret that is a coordinator's key (<see cref="CoordinatorApi.ClientIdOfKey"/>) the issuer at the coordinator's own address, or the
+/// only one it names, so the key never goes to a provider listed first; else the first. Its token endpoint comes from its discovery document, read once. The client is
 /// <c>Oidc:ClientId</c> when given, else the identity a key names, else the node's name, and
 /// its secret <c>Oidc:ClientSecret</c> or <c>Oidc:ClientSecretFile</c>, read once when the client is made (<see cref="SecretReference"/>), or what a provider gives each time a token is requested. What the token entitles the node
 /// to is decided by the coordinator, never here.
@@ -151,7 +151,7 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
     }
 
     // The node posts its secret to whatever this names: a coordinator reached over HTTPS names a provider over HTTPS only. A key goes to the
-    // issuer at the coordinator's own address and to no other, so a coordinator that also names a provider first never receives it there.
+    // issuer at the coordinator's own address, or to the only one it names, so a provider a coordinator lists first never receives it.
     private async Task<string> AuthorityOfCoordinatorAsync(CancellationToken ct)
     {
         var url = coordinatorUrl.TrimEnd('/') + "/.well-known/oauth-protected-resource";

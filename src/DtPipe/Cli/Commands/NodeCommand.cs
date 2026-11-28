@@ -44,7 +44,7 @@ public sealed class NodeCommand : Command
         };
         var authority = new Option<string?>("--authority")
         {
-            Description = "The issuer the node gets its tokens from (default: DtPipeNode__Oidc__Authority, else the one the coordinator names: for a coordinator's key, the one at the coordinator's own address)",
+            Description = "The issuer the node gets its tokens from (default: DtPipeNode__Oidc__Authority, else one the coordinator names: for a coordinator's key, the one at the coordinator's own address or the only one it names)",
         };
         var clientId = new Option<string?>("--client-id")
         {
@@ -76,7 +76,7 @@ public sealed class NodeCommand : Command
             var tokens = parseResult.UnmatchedTokens.ToList();
             if (tokens.FirstOrDefault(IsSettingToken) is { } setting)
             {
-                Console.Error.WriteLine($"[ERROR] '{setting}': a node's settings come from the environment (DtPipeNode__*) or from --name, --coordinator, --description, --client-secret, --authority, --client-id, --e2e and --e2e-key.");
+                Console.Error.WriteLine($"[ERROR] '{setting}': a node's settings come from the environment (DtPipeNode__*) or from the options 'dtpipe node --help' lists.");
                 return 1;
             }
 
