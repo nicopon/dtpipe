@@ -587,8 +587,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   150) carries `replay: true`, a live one carries no flag: `Subscribe` takes the backlog and the subscription under one lock, so an event is in
   one and never in both, and on a connection under one `boot` a `seq` never follows a larger one. The stream has no resumption: a reader that needs more asks the routes. **The stream is a WebSocket, never server-sent events**: a
   proxy in front may hold a streamed response whole (the page never saw it open) and cut it after its idle timeout, where a WebSocket
-  crosses. `GET /api/events` answers 400 to a request that is no upgrade; each frame is one JSON text message; ping frames every 10 s keep a
-  quiet socket from an idle timeout; and an `Origin` that is not the request's own (`Coordinator:PublicUrl` makes it the public address) is
+  crosses. `GET /api/events` answers 400 to a request that is no upgrade; each frame is one JSON text message; WebSocket ping frames
+  every 10 s (with a 20 s `KeepAliveTimeout`) and application-level `{"type":"ping"}` frames every 15 s of silence keep gateways from
+  timing out a quiet socket and let the page detect zombie connections; `ApplicationStopping` ends active streams on shutdown with a
+  bounded `CloseOutputAsync`; and an `Origin` that is not the request's own (`Coordinator:PublicUrl` makes it the public address) is
   refused 403, since the cookie rides an upgrade that no CORS rule judges (a client that is no browser sends none). A reader ignores a member it does not know. The pages (`core.js`) take a `log`
   line when its `boot` is not the one they hold or its `seq` is past the greatest they took under it, and a frame with neither as they
   always did: a line is lost never, and a duplicate is possible only when `boot` changes. The mark lives beside `store.logs`, which Clear
@@ -600,7 +602,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   undoes it; a stream that opens again while a read is pending hands the held events to the newer read, and only that one's answers are
   applied. `onopen` suffices because the route subscribes to the bus before the upgrade (`Subscribe` precedes every write,
   and no middleware upgrades earlier): an event published after the subscription arrives on the stream and one published
-  before it is in the answers, while the read of `start()` precedes the stream and can miss the one published between the two. The page
+  before it is in the answers. On initial `start()`, opening the stream performs the first `resync()` directly (with a short fallback read
+  if the socket takes longer to open); on reconnects it uses exponential backoff with jitter, a 45 s silence watchdog, `visibilitychange` /
+  `online` recovery, and a `/api/me` probe after repeated handshake failures so an expired session reloads to sign in again. The page
   then tells the views `nodes`, `bricks`, `deployments`, `runs`, `journal`, `library` and `rights`, those that load their own data
   included. A read that fails or does not answer in 15 seconds is said in a toast, and the page keeps what the events made: it stays
   stale until the stream opens again. The "run over" line the Events view writes for a `run` event is written for an event the page

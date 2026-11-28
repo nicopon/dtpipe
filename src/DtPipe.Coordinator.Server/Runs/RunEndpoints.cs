@@ -85,7 +85,7 @@ internal static partial class RunEndpoints
 
         // A WebSocket and not server-sent events: a proxy in front may hold a streamed response whole, and a WebSocket crosses it. The frames
         // are the stream's own, one JSON text message each.
-        api.MapGet("/events", async (HttpContext context, EventBus bus, NodeInventory inventory, DeploymentManager deployments) =>
+        api.MapGet("/events", async (HttpContext context, EventBus bus, NodeInventory inventory, DeploymentManager deployments, IHostApplicationLifetime lifetime) =>
         {
             if (!context.WebSockets.IsWebSocketRequest)
                 return Results.Problem("This route is a WebSocket: a client opens it with an upgrade request.", statusCode: StatusCodes.Status400BadRequest);
@@ -93,6 +93,7 @@ internal static partial class RunEndpoints
             if (!OriginIsOurs(context.Request))
                 return Results.Problem("A page of another origin cannot open this stream.", statusCode: StatusCodes.Status403Forbidden);
             var json = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
+            var streamOptions = context.RequestServices.GetService<EventStreamOptions>() ?? EventStreamOptions.Default;
 
             // An event of the bus carries its `seq` and the bus's `boot`, and `at`, when it happened, so a page opened later dates the
             // backlog it replays as it was, never as it loaded. A line sent from the backlog says `replay`; a live one carries no flag.
@@ -106,7 +107,7 @@ internal static partial class RunEndpoints
             {
                 // Ping frames every few seconds keep a proxy's idle timeout from cutting a quiet socket.
                 using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(10) });
-                using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
                 // Nothing a page says is read, but only a read sees its close or its loss.
                 var listening = Task.Run(async () =>
                 {
@@ -124,15 +125,34 @@ internal static partial class RunEndpoints
                     await WriteAsync(new("state", new { plan, run = deployments.CurrentRun(plan?.PipelineId) }, null));
                     await WriteAsync(new("deployments", await deployments.DeploymentsAsync(), null));
                     foreach (var evt in backlog.Where(e => e.Type == "log").TakeLast(150)) await WriteAsync(FrameOf(evt, replay: true));
-                    await foreach (var evt in live.ReadAllAsync(ended.Token)) await WriteAsync(FrameOf(evt, replay: false));
+                    while (!ended.Token.IsCancellationRequested)
+                    {
+                        while (live.TryRead(out var evt))
+                            await WriteAsync(FrameOf(evt, replay: false));
+                        using var beat = CancellationTokenSource.CreateLinkedTokenSource(ended.Token);
+                        beat.CancelAfter(streamOptions.HeartbeatInterval);
+                        try
+                        {
+                            if (!await live.WaitToReadAsync(beat.Token)) break;
+                        }
+                        catch (OperationCanceledException) when (!ended.Token.IsCancellationRequested)
+                        {
+                            // An application-level frame keeps L7 gateways and browser watchdogs aware that the stream is alive.
+                            await WriteAsync(new("ping", new { }, null));
+                        }
+                    }
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
-                ended.Cancel();
-                await listening;
+                finally
+                {
+                    ended.Cancel();
+                    await listening;
+                }
                 if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 {
-                    try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None); }
-                    catch (Exception ex) when (ex is WebSocketException or IOException) { }
+                    using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    try { await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, closeTimeout.Token); }
+                    catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
                 }
             }
             finally { unsubscribe(); }
@@ -150,6 +170,11 @@ internal sealed record EventFrame(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Seq = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Boot = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Replay = null);
+
+internal sealed record EventStreamOptions(TimeSpan HeartbeatInterval)
+{
+    public static readonly EventStreamOptions Default = new(TimeSpan.FromSeconds(15));
+}
 
 internal sealed record RunRequest(string? PipelineId = null);
 internal sealed record CancelRequest(string? RunId);

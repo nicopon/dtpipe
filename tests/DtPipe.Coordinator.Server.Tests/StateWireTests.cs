@@ -311,6 +311,31 @@ public sealed class StateWireTests : IDisposable
         using var response = await client.GetAsync("/api/events", Ct);
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
     }
+
+    [Fact]
+    public async Task A_Quiet_Event_Stream_Emits_Application_Ping_Frames_And_Closes_Cleanly()
+    {
+        using var host = new CoordinatorHost();
+        using var configured = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton(new EventStreamOptions(TimeSpan.FromMilliseconds(100)))));
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var client = configured.Server.CreateWebSocketClient();
+        client.ConfigureRequest = r => r.Headers.Authorization = "Bearer " + CoordinatorHost.Person(CoordinatorHost.Reader);
+        using var socket = await client.ConnectAsync(new Uri("ws://localhost/api/events"), timeout.Token);
+
+        foreach (var type in new[] { "nodes", "state", "deployments" })
+            Assert.Equal(type, (await NextFrameAsync(socket, timeout.Token)).GetProperty("type").GetString());
+
+        JsonElement ping;
+        do { ping = await NextFrameAsync(socket, timeout.Token); }
+        while (ping.GetProperty("type").GetString() != "ping");
+        Assert.Equal("ping", ping.GetProperty("type").GetString());
+
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+        var buf = new byte[64];
+        var last = await socket.ReceiveAsync(buf, timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, last.MessageType);
+    }
     [Fact]
     public void The_Journal_Keeps_The_State_Of_A_Run_As_A_Lowercase_Word_In_Its_Document_And_Reads_Every_Such_Document_Back()
     {

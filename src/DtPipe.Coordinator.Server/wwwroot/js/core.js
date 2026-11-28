@@ -461,10 +461,20 @@ async function readState() {
 // reading hands them to the newer, whose answers alone are applied.
 // A read that does not answer in time or fails leaves the state as the events made it, and says so.
 const RESYNC_TIMEOUT = 15000;
+const HEARTBEAT_TIMEOUT = 45000;
+const RECONNECT_BASE = 1000;
+const RECONNECT_MAX = 15000;
 // What the views are told once the state is read again, at each opening of the stream. A view that loads its own data (the library, the rights, the journal) does it on its kind.
 const RESYNC_KINDS = ["nodes", "bricks", "deployments", "runs", "journal", "library", "rights"];
 let held = null;
 let resyncs = 0;
+let activeSocket = null;
+let reconnectTimer = null;
+let watchdogTimer = null;
+let failedConnects = 0;
+let lastMessageAt = 0;
+let streamListenersBound = false;
+let settleInitial = null;
 
 async function resync() {
   const mine = ++resyncs;
@@ -481,35 +491,113 @@ async function resync() {
   if (failure) toast(`State may be stale: ${failure.message}`);
   for (const kind of RESYNC_KINDS) emit(kind);
   refreshHealth();
+  if (settleInitial) {
+    const done = settleInitial;
+    settleInitial = null;
+    done();
+  }
 }
 
 export async function start() {
-  const [me, info, state] = await Promise.all([api("/api/me"), api("/api/info"), readState()]);
-  Object.assign(store, { me, httpKeys: info.httpKeys, version: info.version, ...state });
-  emit("all");
-  refreshHealth();
+  const [me, info] = await Promise.all([api("/api/me"), api("/api/info")]);
+  Object.assign(store, { me, httpKeys: info.httpKeys, version: info.version });
   // ?static renders once without the live stream (a headless browser waits on it forever).
-  if (new URLSearchParams(location.search).has("static")) return;
+  if (new URLSearchParams(location.search).has("static")) {
+    Object.assign(store, await readState());
+    emit("all");
+    refreshHealth();
+    return;
+  }
 
+  bindStreamLifecycle();
+  let fallbackTimer = null;
+  const firstReady = new Promise((resolve) => {
+    settleInitial = () => { clearTimeout(fallbackTimer); resolve(); };
+  });
+  fallbackTimer = setTimeout(async () => {
+    if (!settleInitial) return;
+    const done = settleInitial;
+    settleInitial = null;
+    try {
+      Object.assign(store, await readState());
+      emit("all");
+      refreshHealth();
+    } catch (e) {
+      toast(`State may be stale: ${e.message}`);
+    } finally {
+      done();
+    }
+  }, 1500);
   openStream();
+  await firstReady;
 }
+
+function checkStream() {
+  if (activeSocket && activeSocket.readyState === WebSocket.OPEN) {
+    if (Date.now() - lastMessageAt > HEARTBEAT_TIMEOUT) activeSocket.close();
+  } else if (!activeSocket) {
+    openStream();
+  }
+}
+
+function bindStreamLifecycle() {
+  if (streamListenersBound) return;
+  streamListenersBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkStream();
+  });
+  window.addEventListener("online", checkStream);
+}
+
 // The stream is a WebSocket, which a proxy in front crosses where it may hold a streamed response whole. A lost socket is opened again
-// after a pause, and every opening reads the state again.
+// with exponential backoff and jitter, watches for silence past HEARTBEAT_TIMEOUT, and checks /api/me if handshakes keep failing.
 function openStream() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = null;
+  if (activeSocket && (activeSocket.readyState === WebSocket.CONNECTING || activeSocket.readyState === WebSocket.OPEN)) return;
+
   const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/api/events`);
+  activeSocket = socket;
+  let hadOpen = false;
+
+  const resetWatchdog = () => {
+    lastMessageAt = Date.now();
+    clearTimeout(watchdogTimer);
+    watchdogTimer = setTimeout(() => {
+      if (activeSocket === socket && socket.readyState === WebSocket.OPEN) socket.close();
+    }, HEARTBEAT_TIMEOUT);
+  };
+
   socket.onopen = () => {
+    if (activeSocket !== socket) return;
+    hadOpen = true;
+    failedConnects = 0;
     store.connected = true;
     emit("connection");
     opened++;
+    resetWatchdog();
     resync();
   };
   socket.onclose = () => {
+    clearTimeout(watchdogTimer);
+    watchdogTimer = null;
+    if (activeSocket === socket) activeSocket = null;
     store.connected = false;
     emit("connection");
-    setTimeout(openStream, 3000);
+    if (!hadOpen) {
+      failedConnects++;
+      // A WebSocket upgrade hides 401/403 behind code 1006; probe /api/me so an expired session reloads to sign in again.
+      if (failedConnects >= 2) api("/api/me").catch(() => {});
+    }
+    const base = Math.min(RECONNECT_MAX, RECONNECT_BASE * (2 ** Math.min(failedConnects, 4)));
+    const delay = Math.round(base * (0.75 + Math.random() * 0.5));
+    reconnectTimer = setTimeout(openStream, delay);
   };
   socket.onmessage = (message) => {
-    const event = JSON.parse(message.data);
+    resetWatchdog();
+    let event;
+    try { event = JSON.parse(message.data); } catch { return; }
+    if (event.type === "ping") return;
     if (held && event.type !== "log") held.push(event); else onEvent(event);
   };
 }

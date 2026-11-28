@@ -39,18 +39,24 @@ export function mount(el) {
   }
   host.addEventListener("click", onClick);
   host.addEventListener("change", onChange);
+  host.addEventListener("input", onInput);
+  host.addEventListener("submit", onSubmit);
+  host.addEventListener("keydown", onKeyDown);
   load();
 }
 
 export function update(kind) {
   if (!can("admin")) return;
   if (kind === "rights") load();
-  else if (["nodes", "bricks"].includes(kind)) render();
+  else if (kind === "library") refreshPipelines();
+  else if (kind === "nodes") render();
 }
+
+export const dirty = () => !!matrixDraft || hasUnsavedForm();
 
 // A person who refuses to lose the draft stays on the visit, its clicks in flight included.
 export function leave() {
-  if (matrixDraft && !confirm("Unsaved rights changes will be lost. Leave anyway?")) return false;
+  if ((matrixDraft || hasUnsavedForm()) && !confirm("Unsaved rights changes will be lost. Leave anyway?")) return false;
   visit++;
   return true;
 }
@@ -60,16 +66,26 @@ export function leave() {
 async function load() {
   const page = visit;
   try {
-    const read = await api("/api/rights");
+    // Only a convenience for the form: a library that cannot be read leaves the field to be typed.
+    const [read, list] = await Promise.all([
+      api("/api/rights"),
+      api("/api/library").catch(() => null),
+    ]);
     if (page !== visit) return;
     rights = read;
-    // Only a convenience for the form: a library that cannot be read leaves the field to be typed.
-    pipelineIds = await api("/api/library").then((list) => list.map((p) => p.id).sort(), () => pipelineIds);
-    if (page !== visit) return;
+    if (Array.isArray(list)) pipelineIds = list.map((p) => p.id).sort();
     await Promise.all([...openKeys].map(listKeys));
   } catch (e) { toast(e.message); return; }
   if (page !== visit) return;
   render();
+}
+
+async function refreshPipelines() {
+  const page = visit;
+  const list = await api("/api/library").catch(() => null);
+  if (page !== visit || !Array.isArray(list)) return;
+  pipelineIds = list.map((p) => p.id).sort();
+  if (activeTab === "launcher" && (adding || editing)) render();
 }
 
 async function listKeys(id) {
@@ -259,8 +275,8 @@ function addForm(kind, identity = null) {
     `<div class="field ${extra}"><div class="flabel"><label for="${id}">${label}</label>${hint ? info(hint) : ""}</div>${control}</div>`;
   const fixed = (label, text, hint) => `<div class="field"><div class="flabel"><span>${label}</span>${info(hint)}</div><span class="static">${text}</span></div>`;
   const check = (id, label, hint, on) => `<span class="check-tip"><label class="check"><input type="checkbox" id="${id}"${on ? " checked" : ""}> ${label}</label>${info(hint)}</span>`;
-  const chips = (into, tokens) => tokens.length
-    ? `<div class="chips">${tokens.map((t) => `<button type="button" class="chip-toggle" data-into="${into}" data-toggle-token="${esc(t)}">${esc(t)}</button>`).join("")}</div>`
+  const chips = (into, tokens, runnerGroups = []) => tokens.length
+    ? `<div class="chips">${tokens.map((t) => `<button type="button" class="chip-toggle" data-into="${into}" data-toggle-token="${esc(t)}"${runnerGroups.includes(t) ? ` data-runner-group="1"` : ""}>${esc(t)}</button>`).join("")}</div>`
     : "";
   const parts = edit
     ? [
@@ -280,7 +296,7 @@ function addForm(kind, identity = null) {
     parts.push(
       field("a-name", "Name in jobs", `<input id="a-name" class="mono" autocomplete="off"${edit ? val(identity.name) : ` placeholder="same as the client id"`}>`,
         `What a job writes in brick:<name>/<brick>. Lowercase letters, digits and “-”.${edit ? " Changing it cuts the node's connections: its host announces again under the new name." : ""}`),
-      field("a-groups", "Groups", `<input id="a-groups" class="mono" autocomplete="off"${val(identity?.groups.join(", "))}>${chips("a-groups", rights.groups)}`,
+      field("a-groups", "Groups", `<input id="a-groups" class="mono" autocomplete="off"${val(identity?.groups.join(", "))}>${chips("a-groups", rights.groups, rights.runnerGroups || [])}`,
         `Separated by commas. The flow matrix says what a group may send to another.${edit ? " A change cuts the node's connections." : ""}`, "wide"));
     checks.push(check("a-runner", "Runner", "Hosts no data. It serves every group and needs no row of the matrix. Its host starts with --runner.", edit && identity.runner));
   } else if (kind.id === "launcher") {
@@ -295,14 +311,14 @@ function addForm(kind, identity = null) {
   if (edit) checks.push(check("a-enabled", "Enabled", "A disabled identity is refused everywhere, and its replicas are cut at once.", identity.enabled));
   parts.push(field("a-description", "Description (optional)", `<input id="a-description"${val(identity?.description)}>`, "", "wide"));
   if (checks.length) parts.push(`<div class="field wide checks">${checks.join("")}</div>`);
-  return `<div class="add-identity"${edit ? ` data-editing="${esc(identity.clientId)}"` : ""}>
+  return `<form class="add-identity"${edit ? ` data-editing="${esc(identity.clientId)}"` : ""}>
       <input type="hidden" id="a-kind" value="${kind.id}">
       <h3>${edit ? `Edit ${kind.id} <code>${esc(identity.clientId)}</code>` : `New ${kind.id}`}</h3>
       <div class="form-grid">${parts.join("")}</div>
       <div class="row">${edit
-        ? `<button class="primary" data-save-edit>Save</button><button class="ghost" data-cancel-edit>Cancel</button>`
-        : `<button class="primary" data-create>Create</button><button class="ghost" data-add>Cancel</button>`}</div>
-    </div>`;
+        ? `<button type="submit" class="primary" data-save-edit>Save</button><button type="button" class="ghost" data-cancel-edit>Cancel</button>`
+        : `<button type="submit" class="primary" data-create>Create</button><button type="button" class="ghost" data-add>Cancel</button>`}</div>
+    </form>`;
 }
 
 // A chip adds its token to the comma-separated field it names, or takes it out.
@@ -379,6 +395,16 @@ function settle(sent) {
   for (const el of fieldsOf(host)) if (sent.has(slotOf(el))) put(el, baseline(el));
 }
 
+function hasUnsavedForm() {
+  const form = host?.querySelector(".add-identity");
+  if (!form) return false;
+  for (const el of fieldsOf(form)) {
+    const slot = slotOf(el);
+    if (slot && current(el) !== baseline(el)) return true;
+  }
+  return false;
+}
+
 // The fields of the form that apply to the kind and the verification chosen; the others are hidden, never sent.
 function shapeForm() {
   const kind = document.getElementById("a-kind")?.value;
@@ -386,6 +412,32 @@ function shapeForm() {
   const auth = document.getElementById("a-auth").value;
   for (const el of host.querySelectorAll(".add-identity [data-for]"))
     el.hidden = el.dataset.for !== kind && !(el.dataset.for === "person-idp" && kind === "person" && auth === "idp");
+  if (kind === "node") {
+    const isRunner = document.getElementById("a-runner")?.checked ?? false;
+    for (const chip of host.querySelectorAll('.add-identity [data-into="a-groups"]'))
+      chip.hidden = (chip.dataset.runnerGroup === "1") !== isRunner;
+  }
+}
+
+function onInput(e) {
+  if (e.target.id === "a-groups" || e.target.id === "a-pipelines") syncChips();
+}
+
+function onSubmit(e) {
+  const form = e.target.closest?.(".add-identity");
+  if (!form) return;
+  e.preventDefault();
+  const submit = form.querySelector("[data-create], [data-save-edit]");
+  if (submit && !submit.disabled) submit.click();
+}
+
+function onKeyDown(e) {
+  const { key: pressed } = e;
+  if (pressed !== "Escape" || !e.target.closest?.(".add-identity")) return;
+  if (hasUnsavedForm() && !confirm("Discard unsaved identity form changes?")) return;
+  editing = null;
+  adding = false;
+  render();
 }
 
 function onChange(e) {
@@ -395,12 +447,15 @@ function onChange(e) {
     const row = (matrixDraft[t.dataset.matrix] ||= new Set());
     t.checked ? row.add(t.dataset.to) : row.delete(t.dataset.to);
     render();
-  } else if (t.id === "a-auth") shapeForm();
+  } else if (t.id === "a-auth" || t.id === "a-runner") shapeForm();
   else if ((t.id === "a-id" || t.id === "a-name") && !document.querySelector(".add-identity[data-editing]")) {
     // A node is proposed a group of its own, named after it, until someone types another.
     const groups = document.getElementById("a-groups");
     const name = document.getElementById("a-name")?.value.trim() || document.getElementById("a-id").value.trim();
-    if (groups && (!groups.value || groups.dataset.proposed === groups.value) && name) groups.value = groups.dataset.proposed = freeGroup(name);
+    if (groups && (!groups.value || groups.dataset.proposed === groups.value) && name) {
+      groups.value = groups.dataset.proposed = freeGroup(name);
+      syncChips();
+    }
   }
 }
 
@@ -411,7 +466,6 @@ function usageOf(identity) {
   if (identity.kind === "node") return [
     "Put the key in the node's environment, never on its command line:",
     "  export DTPIPE_NODE_KEY=…   (paste the key after the =)",
-    ...(rights.idp ? [`  export DtPipeNode__Oidc__Authority=${origin}   (the key is this coordinator's, not the provider's)`] : []),
     "Then start the node:",
     `  dtpipe node --name ${identity.clientId} --coordinator ${origin} --client-secret '\${{DTPIPE_NODE_KEY}}'`,
     "Or keep it in the keyring: --client-secret keyring://<alias>.",
@@ -472,6 +526,7 @@ async function onClick(e) {
       toggleToken(b);
       return;
     } else if (b.dataset.kindTab !== undefined) {
+      if (b.dataset.kindTab !== activeTab && hasUnsavedForm() && !confirm("Unsaved identity form changes will be lost. Switch tab anyway?")) return;
       activeTab = b.dataset.kindTab;
       editing = null;
       render();
@@ -492,6 +547,7 @@ async function onClick(e) {
       render();
       return;
     } else if (b.dataset.editIdentity !== undefined) {
+      if ((editing !== row.dataset.identity || adding) && hasUnsavedForm() && !confirm("Unsaved identity form changes will be lost. Discard them?")) return;
       editing = row.dataset.identity;
       adding = false;
       render();
@@ -502,18 +558,23 @@ async function onClick(e) {
       render();
       return;
     } else if (b.dataset.create !== undefined) {
-      const v = (id) => document.getElementById(id).value.trim();
-      const identity = { clientId: v("a-id"), description: v("a-description"), kind: v("a-kind"), auth: v("a-auth") };
-      if (identity.kind === "node") Object.assign(identity, { name: v("a-name") || null, groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
-      if (identity.kind === "launcher") identity.pipelines = groupsOf(v("a-pipelines"));
-      if (identity.kind === "person") Object.assign(identity, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : null });
-      const usage = usageOf(identity);
-      await api("/api/rights/identities", identity);
-      if (page === visit) { activeTab = identity.kind; adding = false; }
-      if (identity.auth === "key") {
-        if (page === visit) openKeys.add(identity.clientId);
-        await makeKey(identity, usage);
-      } else toast(`${identity.clientId} created: the identity provider verifies it.`, "info");
+      b.disabled = true;
+      try {
+        const v = (id) => document.getElementById(id).value.trim();
+        const identity = { clientId: v("a-id"), description: v("a-description"), kind: v("a-kind"), auth: v("a-auth") };
+        if (identity.kind === "node") Object.assign(identity, { name: v("a-name") || null, groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
+        if (identity.kind === "launcher") identity.pipelines = groupsOf(v("a-pipelines"));
+        if (identity.kind === "person") Object.assign(identity, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : null });
+        const usage = usageOf(identity);
+        await api("/api/rights/identities", identity);
+        if (page === visit) { activeTab = identity.kind; adding = false; }
+        if (identity.auth === "key") {
+          if (page === visit) openKeys.add(identity.clientId);
+          await makeKey(identity, usage);
+        } else toast(`${identity.clientId} created: the identity provider verifies it.`, "info");
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
     } else if (b.dataset.keys !== undefined) {
       const id = row.dataset.identity;
       if (openKeys.delete(id)) { render(); return; }
@@ -536,15 +597,26 @@ async function onClick(e) {
     } else if (b.dataset.saveEdit !== undefined) {
       const id = editing;
       const identity = rights.identities.find((i) => i.clientId === id);
-      const v = (name) => document.getElementById(name).value.trim();
-      // A field the identity's kind does not take is left out, and one left out stays as the identity has it.
-      const body = { clientId: id, description: document.getElementById("a-description").value, enabled: document.getElementById("a-enabled").checked };
-      if (identity.kind === "node") Object.assign(body, { name: v("a-name") || null, groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
-      if (identity.kind === "launcher") body.pipelines = groupsOf(v("a-pipelines"));
-      if (identity.kind === "person") Object.assign(body, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : undefined });
-      await api(`/api/rights/identities/${encodeURIComponent(id)}`, body, "PUT");
-      if (page === visit) { editing = null; render(); }
-      toast(`${id} saved.`, "info");
+      if (!identity) {
+        editing = null;
+        render();
+        toast(`${id} no longer exists.`);
+        return;
+      }
+      b.disabled = true;
+      try {
+        const v = (name) => document.getElementById(name).value.trim();
+        // A field the identity's kind does not take is left out, and one left out stays as the identity has it.
+        const body = { clientId: id, description: document.getElementById("a-description").value, enabled: document.getElementById("a-enabled").checked };
+        if (identity.kind === "node") Object.assign(body, { name: v("a-name"), groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
+        if (identity.kind === "launcher") body.pipelines = groupsOf(v("a-pipelines"));
+        if (identity.kind === "person") Object.assign(body, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : undefined });
+        await api(`/api/rights/identities/${encodeURIComponent(id)}`, body, "PUT");
+        if (page === visit) { editing = null; render(); }
+        toast(`${id} saved.`, "info");
+      } finally {
+        if (b.isConnected) b.disabled = false;
+      }
     } else if (b.dataset.reconnect !== undefined) {
       const { disconnected } = await api(`/api/rights/identities/${encodeURIComponent(row.dataset.identity)}/reconnect`, {});
       toast(`${plural(disconnected, "control connection")} dropped: the host reconnects with a new token.`, "info");

@@ -88,6 +88,7 @@ public static class CoordinatorServer
         builder.Services.Replace(ServiceDescriptor.Singleton<IHubProgressMonitor, EventProgressMonitor>());
 
         builder.Services.AddSingleton<EventBus>();
+        builder.Services.TryAddSingleton(EventStreamOptions.Default);
         builder.Services.AddSingleton<NodeInventory>();
         builder.Services.AddSingleton<EnrollmentQueue>();
         builder.Services.AddSingleton<NodeRequests>();
@@ -199,7 +200,11 @@ public static class CoordinatorServer
             return next(context);
         });
         // The pages' event stream is a WebSocket.
-        app.UseWebSockets();
+        app.UseWebSockets(new WebSocketOptions
+        {
+            KeepAliveInterval = TimeSpan.FromSeconds(10),
+            KeepAliveTimeout = TimeSpan.FromSeconds(20),
+        });
         app.UseAuthentication();
         // A page is opened by a person signed in, with a role: an admin view an admin's. Where a person may sign in with a key, the sign-in
         // form offers both ways; otherwise the provider's sign-in begins at once.

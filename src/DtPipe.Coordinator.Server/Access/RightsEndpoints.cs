@@ -152,6 +152,10 @@ internal static class RightsEndpoints
         });
     }
 
+    /// <summary>The name a new identity gets: a node's, the client id when none is given; no other kind has one.</summary>
+    private static string NameOf(IdentityRequest request, string kind) =>
+        kind.Trim() != IdentityKinds.Node ? "" : string.IsNullOrWhiteSpace(request.Name) ? request.ClientId : request.Name;
+
     /// <summary>
     /// The edges, both ways, between each of <paramref name="groups"/> and each group of every runner the inventory knows, connected or
     /// not, as the rights hold it: what a node needs to exchange with whichever runner a launch chooses. A runner of the rights
@@ -159,10 +163,6 @@ internal static class RightsEndpoints
     /// the inventory knows by its announcement. Refused when no runner is known, so that a request for them adds nothing that exchanges
     /// with nobody.
     /// </summary>
-    /// <summary>The name a new identity gets: a node's, the client id when none is given; no other kind has one.</summary>
-    private static string NameOf(IdentityRequest request, string kind) =>
-        kind.Trim() != IdentityKinds.Node ? "" : string.IsNullOrWhiteSpace(request.Name) ? request.ClientId : request.Name;
-
     private static List<GroupEdge> RunnerEdges(IReadOnlyList<string> groups, NodeInventory inventory, RightsStore rights)
     {
         var (doc, _, open) = rights.View();
