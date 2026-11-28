@@ -191,7 +191,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   second connection and never a reconnection (`ConnectRetryCount=0` for SqlClient): a session opened again would hold no lock. A server's
   connection is probed every 5 seconds and PostgreSQL's asks the server for `tcp_keepalives_*`; lost, every call fails and the
   coordinator stops with exit code 1, since another may take the database. Nothing else can open SQLite's file while the process runs,
-  so a backup is taken stopped and takes the whole state directory (`deploy/README.md`). The schema's number is the
+  so a backup is taken stopped and takes the whole state directory (`docs/deploy/storage-and-ha.md`). The schema's number is the
   `schema_version` table's; a newer database is refused. What a provider writes differently is its `StoreDialect` (the schema, an
   upsert, the first rows of an ordered query, the connection), every other statement being one text, and keys compare as ordinal
   text on every provider (binary collations). A failure of the driver, its expiry and its cancellation included, is a

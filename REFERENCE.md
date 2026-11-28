@@ -1251,50 +1251,21 @@ dtpipe studio ./jobs --llm-provider ollama --llm-model qwen2.5-coder:7b  # with 
 | `--llm-timeout` | Seconds with no token before a model call fails. Default: 300 |
 | `--agent-trace` | Records the agent's session as JSON lines; a directory gets a timestamped file. Default: `$DTPIPE_AGENT_TRACE`, else none |
 
-The agent's connection is read from the command line first, then from what the studio remembers,
-then none: a studio started with no flag and nothing remembered has no agent, and the panel offers
-to connect one. A flag never writes what is remembered. The page connects a model (Ollama or an
-OpenAI-compatible server: address, key, model, `Test`, and under Advanced the delay, for Ollama the
-context size, and `Remember on this machine`), and disconnects it for the session (what is
-remembered stays, and the next start connects it again). The settings are `studio.json` under the
-user state folder (`DTPIPE_STATE_HOME` first; else macOS `~/Library/Application Support/dtpipe`,
-Windows `%LOCALAPPDATA%\dtpipe`, Linux `$XDG_STATE_HOME/dtpipe` or `~/.local/state/dtpipe`), written
-with the user's rights alone and holding no key. A key goes to the system keyring under the address
-it was given at; another address asks for it again. `dtpipe secret list` does not show it.
+CLI flags take precedence over remembered connections without writing to disk. When **Remember on
+this machine** is ticked, non-secret connection details are saved to `studio.json` in the user
+state folder (`DTPIPE_STATE_HOME`, else macOS `~/Library/Application Support/dtpipe`, Windows
+`%LOCALAPPDATA%\dtpipe`, Linux `$XDG_STATE_HOME/dtpipe` or `~/.local/state/dtpipe`), and keys go to
+the system keyring scoped by server address (`dtpipe secret list` does not show them).
 
-The file also keeps three lists of what the page used with success and was asked to remember
-(`Remember on this machine`, or among the recent folders): the models, the coordinators and the
-folders, with no limit, the most recent first, each identity once. A model is its provider and
-address, with the model, delay and context size it was last used with; a coordinator is its origin
-and how the person signs in, added once it answered; a folder is its full path. Never a key. With
-the box unticked nothing is written, neither an entry nor a key. A dialog lists its entries, the
-value in place left out, in a list that scrolls: a click fills the form and connects nothing, and
-the cross deletes an entry after a confirmation, and the key kept for its address with it (deleted
-by its alias, never read). That is how a remembered value is forgotten: disconnect it, and it joins
-the list. A key typed in the form wins over the one kept for the address; to connect without the
-kept key, delete the entry and type again. Deleting the remembered model or coordinator means the
-next start no longer connects it.
+| Remembered item | Stored | Forget / clear |
+|:---|:---|:---|
+| **Models** | Provider, URL, model, delay, context size (keyring key per URL) | **Disconnect**, then delete with `×` in **Recent models** |
+| **Coordinators** | Origin and sign-in mode (keyring key per origin) | **Disconnect**, then delete with `×` in **Recent coordinators** |
+| **Folders** | Full path of folders opened from the header | Delete with `×` in **Recent folders** (active folder excluded) |
 
-The coordinator is read the same way: `--coordinator` first, then what the studio remembers, then
-none, and a flag never writes what is remembered. The header always shows its state (connected,
-signing in, offline, signed out, or a remembered key to give again), and that zone is the button
-that opens a dialog (address, sign in through the browser or with a key, `Test`,
-`Remember on this machine`) which also changes the coordinator or disconnects it for the session
-(what is remembered stays). A remembered coordinator connects again at start;
-one that does not answer never stops the studio. A key goes to the system keyring under the
-address of its coordinator, so another address asks for it again.
-
-The folder is the one given on the command line, else the current directory. Its name in the header,
-whose full path shows on hover, opens a dialog to choose another: a full path typed (`~/` stands for
-your home) or a recent folder, `Test`, which counts its jobs, and
-`Remember among the recent folders`, ticked by default. The page then reads everything again from
-the new folder: its jobs, steps, variables and publication links. The agent starts a new
-conversation, and a job's relative paths resolve in the new folder. The change is refused, with the
-reason, while the open job holds unsaved changes (the dialog offers to save or discard them), while
-a run or a preview goes on, or while the agent's turn runs or waits for your answer. Only a folder
-opened from the page is remembered, in `studio.json`: starting on a folder writes nothing, and no
-folder is opened again at start. The recent folders leave out the folder in place, and a
-recent folder is deleted from the list with its cross, whether or not it is still on the disk.
+Changing the workspace folder reloads jobs, variables, and publication links, starts a new agent
+conversation, and resolves relative paths in the new folder. Folder switching is refused while a
+run, preview, or agent turn is active or the open job has unsaved changes.
 
 | Action | What it does |
 |:---|:---|
@@ -1373,80 +1344,75 @@ of the folder and its own files. Quitting from the page exits 0; Ctrl+C exits 13
 
 ## Distributed pipeline
 
-Overview: [docs/distributed.md](./docs/distributed.md). A walkthrough from nothing to a first run is
-[docs/guides/distributed-first-pipeline.md](./docs/guides/distributed-first-pipeline.md); running
-the two hosts for real is [deploy/README.md](./deploy/README.md).
+Overview: [docs/distributed.md](./docs/distributed.md). Walkthrough:
+[docs/guides/distributed-first-pipeline.md](./docs/guides/distributed-first-pipeline.md). Deployment
+guides: [docs/deploy/README.md](./docs/deploy/README.md).
 
-A **coordinator** cuts a pipeline into parts and runs each on a **node**, a host next to its
-data; a **runner** is a node with no data that runs the steps between the bricks. Each release
-publishes the coordinator and the runner as the images `ghcr.io/nicopon/dtpipe-coordinator` and
-`ghcr.io/nicopon/dtpipe-runner`. A data node is `dtpipe node`, or a .NET host that calls
-`AddDtPipeNode`.
-
-Every setting is read from the environment (`Coordinator__PublicUrl`), then from the command line
-(`--Coordinator:PublicUrl`). A secret goes in the environment, or in a file named by `@path` where
-a setting allows it.
+A **coordinator** splits a pipeline into fragments and places bricks on **nodes** (hosts next to
+their data) and processing steps on **runners** (stateless nodes). Settings load from environment
+variables (`Coordinator__PublicUrl`) and then CLI flags (`--Coordinator:PublicUrl`); secrets belong
+in environment variables or `@path` files.
 
 ### Coordinator settings (`Coordinator__*`)
 
 | Setting | Description |
 |---|---|
-| `Authority` | An OpenID Connect provider the coordinator trusts, on an origin of its own; `https` in production. Unset: every identity is verified by a key |
-| `Audience` | The audience a service's token must name. Default: `dtpipe-coordinator` |
-| `Ui__ClientId` / `Ui__ClientSecret` | The provider's confidential client the pages sign people in with (the secret is required with `Authority`, refused without). Default id: `coordinator-ui` |
-| `Studio__ClientId` | The public client `dtpipe studio` signs in with, and the client a person's key token names. Unset: no person's token reaches `/api` |
-| `Roles__Admin` / `__Designer` / `__Reader` | With `Authority`: lists of people, matched on the claim `Roles__Claim` (default `email`), beside the roles the rights give. Nobody unlisted and absent from the rights may do anything |
-| `PublicUrl` | The address people reach the coordinator at, behind a TLS proxy: scheme, host, port, no path. The issuer of the tokens a key is exchanged for; required without `Authority` |
-| `Auth__AllowHttpKeys` | `true` lets a key be exchanged while `PublicUrl` is `http` (the key then crosses the network in clear, which the log and every page say). Default: refused |
-| `Auth__PersonKeys` | `false` lets people sign in through the provider only. Default: `true`; refused without `Authority` |
-| `Auth__ServiceTokenLifetime` / `__PersonTokenLifetime` | How long a token exchanged for a service's or a person's key lasts, five minutes at least. Default: 10 minutes / 1 hour |
-| `Bootstrap__AdminKey` | The first administrator's key, `dtp_<id>_<secret>`, as `@path` to a file or a value of the environment. Required without `Authority`; added while the rights hold no administrator with a live key |
-| `Bootstrap__Identities__<n>__Id` / `__Key` / `__Kind` / `__Name` / `__Groups__<n>` / `__Pipelines__<n>` / `__Role` / `__Runner` | An identity the deployment gives with its key (`@path` or the environment), added at start when its id is absent, never changed after. Default kind: `node`. `Name` is a node's alone (the id by default); another kind has none and ignores a `Name`. `Runner=true` makes a node a runner: the flows to and from its groups need no row of the flow matrix, and its host must start as a runner (`dtpipe node --runner`) |
-| `Store` | `sqlite` (default; a file in the state directory), `postgresql` or `sqlserver`: one coordinator holds a database |
-| `Sqlite__Directory` | Where the SQLite file lives, if not the state directory |
-| `ConnectionString` | The database of `Store=postgresql` or `sqlserver` (a secret: the environment or `@path`); refused with `sqlite` |
-| `StoreLockWait` | How long a start waits for another coordinator to leave the database before it refuses. Default: 30 seconds |
-| `Standby` | `passive`: a start that finds the database held waits for it without bound, serving `/livez` 200 and `/healthz` 503 `passive`, then takes over. `postgresql` or `sqlserver` with `Library__Remote__Url` only; refused beside `StoreLockWait` |
-| `Initialize` | `true` lets a store that holds nothing begin: the first start, or after data was lost |
-| `StateDirectory` | Where the library, the rights and scratch files live. Default: `./state` |
-| `Library__Directory` | Where the library's git repository lives. Default: `library` under `StateDirectory` |
-| `Library__Remote__Url` / `__Token` / `__User` / `__Timeout` | A git remote every library save is pushed to before it is accepted (token: a secret) |
-| `RightsSeed` | A rights document a new store starts from. Default: no node, no edge |
-| `LibrarySeed` | A folder of `.yaml` pipelines (with optional `.bindings.json`) a new library starts with |
-| `Identity__LabelClaims` | Claims shown beside a host waiting for approval; a label only |
-| `Health__MaxAge` | The longest a health read is kept. Default: five minutes |
-| `DataPlane__RequiredProtection` | The lowest protection of the data plane a replica may announce: `none`, `encrypted` or `encrypted-psk`, in that order. A replica below it stays connected and listed, marked as below, and is chosen for no fragment. Default: `none`, which requires nothing |
+| `Authority` | OpenID Connect issuer trusted by the coordinator (`https` in production). Unset: key-based auth only |
+| `Audience` | Required audience in service tokens. Default: `dtpipe-coordinator` |
+| `Ui__ClientId` / `Ui__ClientSecret` | Confidential OIDC client for web UI sign-in (secret required with `Authority`, refused without). Default id: `coordinator-ui` |
+| `Studio__ClientId` | Public client used by `dtpipe studio` and person key tokens. Unset: person tokens cannot reach `/api` |
+| `Roles__Admin` / `__Designer` / `__Reader` | Lists of users matched on `Roles__Claim` (default `email`) when `Authority` is set |
+| `PublicUrl` | External URL (scheme, host, optional port, no path) behind a TLS proxy; also the key-token issuer. Required without `Authority` |
+| `Auth__AllowHttpKeys` | `true` allows key exchange over plain HTTP (insecure outside localhost). Default: `false` |
+| `Auth__PersonKeys` | `false` disables person key sign-in when `Authority` is set. Default: `true` |
+| `Auth__ServiceTokenLifetime` / `__PersonTokenLifetime` | Key-exchanged token lifetimes (minimum 5 min). Defaults: 10 min / 1 h |
+| `Bootstrap__AdminKey` | First admin key (`dtp_<id>_<secret>` via env or `@path`). Required without `Authority` |
+| `Bootstrap__Identities__<n>__Id` / `__Key` / `__Kind` / `__Name` | Pre-seeded identity (`node`, `monitor`, or `launcher`) added at startup if absent |
+| `Bootstrap__Identities__<n>__Groups__<n>` / `__Pipelines__<n>` / `__Role` / `__Runner` | Groups, launcher pipelines, person role, or `Runner=true` (open to all flows; must run with `--runner`) |
+| `Store` | `sqlite` (default), `postgresql`, or `sqlserver`; one coordinator per database |
+| `Sqlite__Directory` | Directory for `coordinator.db`. Default: `StateDirectory` |
+| `ConnectionString` | Database connection string (env or `@path`) for `postgresql` or `sqlserver`; refused with `sqlite` |
+| `StoreLockWait` | Seconds to wait for an existing database lock before failing. Default: `30` |
+| `Standby` | `passive`: wait indefinitely for the DB lock, answering `/livez` 200 and `/healthz` 503. Requires PostgreSQL/SQL Server and `Library__Remote__Url` |
+| `Initialize` | `true` allows initializing an empty store on first start |
+| `StateDirectory` | Local directory for library cache and scratch files. Default: `./state` |
+| `Library__Directory` | Git repository directory. Default: `library` under `StateDirectory` |
+| `Library__Remote__Url` / `__Token` / `__User` / `__Timeout` | Git remote synced before accepting any library save (`Token` is a secret) |
+| `RightsSeed` / `LibrarySeed` | Initial rights JSON file / folder of `.yaml` (and `.bindings.json`) seeds for a new store |
+| `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
+| `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
+| `DataPlane__RequiredProtection` | Minimum node data-plane level (`none`, `encrypted`, `encrypted-psk`). Replicas below it are marked and never scheduled |
 
-- With SQLite, the state directory is the whole state: back it up stopped
-  ([deploy/README.md](./deploy/README.md#backing-up-a-sqlite-coordinator)). With PostgreSQL or SQL
-  Server, the state is in the database, [one per
-  coordinator](./deploy/README.md#keeping-the-state-in-a-database).
-- `GET /healthz` answers 200, anonymously, once the server serves.
-- A key the coordinator makes is `dtp_<id>_<43 characters>`, shown once, then kept as a hash. A
-  node presents it as its client secret at `/connect/token`; a person types it into the sign-in
-  form or gives it to `dtpipe studio --key`. Two keys may be live at once, for a rotation, and
-  revoking one ends what it opened at its next request. The first keys come from `Bootstrap__*`.
+- Storage, backups, and standby setup:
+  [docs/deploy/storage-and-ha.md](./docs/deploy/storage-and-ha.md).
+- `GET /healthz` returns `200` when active (`503 passive` on standby); `GET /livez` returns `200`
+  while alive.
+- Issued keys (`dtp_<id>_<43 chars>`) are shown once and stored as SHA-256 hashes; rotate by adding
+  a second key before revoking the first.
 
 ### Node host settings (`DtPipeNode__*`)
 
 | Setting | Description |
 |---|---|
-| `Name` / `Description` | The name the host proposes. The coordinator names a node from its rights, not from this |
-| `CoordinatorUrl` | The coordinator's base address |
-| `Oidc__Authority` / `__ClientId` / `__ClientSecret` / `__ClientSecretFile` / `__Scope` | The client-credentials client the host authenticates as: `ClientId` is the identity a key names, else the node's `Name`, and `Authority` the first issuer the coordinator names (its own, without a provider), unless given; for a key, the issuer at the coordinator's own address (or the only one it names), so a key never goes to a provider listed beside it. A key a provider gives (`UseClientSecret`) is not read when the issuer is chosen: set `Authority`. `ClientSecret` is the key or the provider's secret, given as the value or as `@path` to read it from a file (for a node a key verifies, the key the coordinator's `Bootstrap` names or Access makes, which `--client-secret` carries on the command line); `ClientSecretFile` names that file without the `@`. A host built on the library may also give it from code (`UseClientSecret`), asked at each token. Set one of the three. The client id is the node's identity |
-| `EndToEndEncryption__Enabled` / `__PreSharedKey` / `__PreSharedKeyFile` | `Enabled=true` seals every batch from one node to the other, so the coordinator's hub and a proxy that ends TLS forward bytes they cannot read. Default: off. `PreSharedKey` is a key of 32 bytes in base64 (`openssl rand -base64 32`), or `@path` to read it from a file; `PreSharedKeyFile` names that file without the `@`. With a key, a hub that alters a transfer makes it fail. Every node a transfer joins needs the same settings, key included, or the transfer fails before its first row. The key comes from each node's own configuration, never from the coordinator |
-| `DtPipe` | The `dtpipe` every fragment runs as a child process: an executable, or the `DtPipe.dll` of the `dtpipe` tool package, which runs through the dotnet host. Default: the tool package placed beside the host by its build, else `dtpipe` on the path; the binary itself under `dtpipe node` |
-| `StateDirectory` | Where fragment jobs are written and run from. Default: a directory under the temp directory |
-| `Policy` | `Bricks` (default: a data node runs only its own bricks) or `AnyFragment` (a runner) |
-| `UnwiredRunTimeout` | How long a launched run may wait for its edges to be wired. Default: five minutes |
-| `FaultInjection` | `true` lets the host end a run's child when the coordinator asks, for a test bench. Default: off |
-| `MaxRuns` | The most runs the host holds at once; a launch beyond it is refused. Default: `0`, no bound |
-| `ArrowCompression` | Arrow IPC buffer compression codec (`none`, `lz4` or `zstd`; refused at start otherwise), passed to each fragment as `--bind-compression`. Default: `lz4` |
-| `ArrowCompressionLevel` | Optional compression level for the selected codec, passed as `--bind-compression-level` |
-| `BatchBytes` | TransportR batch size in bytes for the data plane client. Default: `262144` (256 KB). For high-throughput WAN, 256 KB–512 KB is recommended |
-| `MaxInFlightBatches` | Maximum in-flight TransportR batches before sender pause. Default: `16` (4 MB window). On high-latency WAN links, `32` (8 MB window) is recommended |
-| `ReadChunkBytes` | Buffer size in bytes for reading/writing child fragment stdio pipes. Default: `262144` (256 KB) |
-| `Variables__<NAME>` | A value every fragment reads as `${{NAME}}`; it never leaves the node |
+| `Name` / `Description` | Proposed node name and description (rights decide the actual node identity) |
+| `CoordinatorUrl` | Coordinator base URL |
+| `Oidc__Authority` | Token issuer URL. Defaults to coordinator's own issuer for keys, or the coordinator's first advertised issuer |
+| `Oidc__ClientId` | OAuth client id. Defaults to the key's identity, else `Name` |
+| `Oidc__ClientSecret` / `__ClientSecretFile` | Key or provider client secret (value, `@path`, or raw path in `ClientSecretFile`) |
+| `Oidc__Scope` | Optional scope requested on `client_credentials` token calls |
+| `EndToEndEncryption__Enabled` | `true` seals edge payloads end-to-end across the hub; see [Sealing the data plane](./docs/deploy/security.md#sealing-the-data-plane). Default: `false` |
+| `EndToEndEncryption__PreSharedKey` / `__PreSharedKeyFile` | 32-byte base64 key (`openssl rand -base64 32`) via value, `@path`, or `PreSharedKeyFile` (nodes only, never on coordinator) |
+| `DtPipe` | Path to `dtpipe` binary or `DtPipe.dll`. Default: bundled tool package or `dtpipe` on `PATH` |
+| `StateDirectory` | Working directory for fragment jobs. Default: temp subdirectory |
+| `Policy` | `Bricks` (default, data nodes) or `AnyFragment` (runners) |
+| `UnwiredRunTimeout` | Timeout waiting for edge wiring after launch. Default: 5 min |
+| `FaultInjection` | `true` enables coordinator-triggered fragment kills for testing. Default: `false` |
+| `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited) |
+| `ArrowCompression` / `ArrowCompressionLevel` | Arrow IPC codec (`none`, `lz4`, `zstd`; default `lz4`) and optional level |
+| `BatchBytes` | TransportR batch target size in bytes. Default: `262144` (256 KB; 256–512 KB recommended for WAN) |
+| `MaxInFlightBatches` | Max unacknowledged batches before backpressure. Default: `16` (32 recommended for high-latency WAN) |
+| `ReadChunkBytes` | Stdio pipe buffer size in bytes. Default: `262144` |
+| `Variables__<NAME>` | Node-local variable exposed as `${{NAME}}` to its fragments |
 
 A **brick** is a read or a write the node's owner declared on the node's own data. A pipeline names
 it by reference: `input: brick:<node>/<brick>` reads a source, `output: brick:<node>/<brick>` with

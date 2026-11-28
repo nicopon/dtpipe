@@ -29,7 +29,7 @@ there.
 | `src/DtPipe.Coordinator.Contracts` | Node channel messages, `BrickRules`: what coordinator and nodes share |
 | `src/DtPipe.PipelineNode.Hosting` | `AddDtPipeNode`: makes any .NET host a node (bricks, fragments, tokens), `AddArrowSource`: a source of the host's own. The family's one package |
 | `src/DtPipe.PipelineNode.Launcher` | The assembly of `dtpipe node` (a data node, or the runner with `--runner`): the CLI's only reach into the family, loaded when a node starts and by no other command |
-| `deploy` | The Dockerfile of the coordinator's and the runner's images, the runner's entry point (`runner-entrypoint.sh`: its network rules), and `deploy/README.md`: what a deployment provides |
+| `deploy` | The Dockerfile of the coordinator's and the runner's images, the runner's entry point (`runner-entrypoint.sh`: its network rules), `compose.yaml` (trial recipe), and `deploy/README.md` (linking to `docs/deploy/`) |
 
 The **distributed family** is every
 project named `DtPipe.Coordinator*` or `DtPipe.PipelineNode*`: it references TransportR as NuGet
@@ -164,12 +164,12 @@ the control plane, over each replica's node channel; TransportR carries the data
   is scanned like `src/`. **The server listens in plain HTTP and reads no forwarded header**: a TLS proxy in front is
   told to it by `Coordinator:PublicUrl`, the address people reach it at, so it does not turn into `http://` return addresses.
   `[CI: validate_distributed_boundary.sh — deploy/ names no lab]` `[CI: PublicUrlTests] [local: the lab's smoke.py bricks - versions; the lab's tools/linux_replay.sh uid, a named volume of another uid]`
-  `[CI: build.yml and release.yml — their test job runs run_unit_tests.sh; images needs the release's]` `[unchecked: the release's push to GHCR, until a tag runs it; a Linux Docker host, where tools/linux_replay.sh is the replay; a real TLS proxy; a bind mount of another uid; deploy/README.md is in no documentation check, so keep its lines to 100 columns]`
+  `[CI: build.yml and release.yml — their test job runs run_unit_tests.sh; images needs the release's]` `[unchecked: the release's push to GHCR, until a tag runs it; a Linux Docker host, where tools/linux_replay.sh is the replay; a real TLS proxy; a bind mount of another uid; deploy/README.md is outside docs/, so keep its lines to 100 columns]`
 - **The lab's stack is replayed on PostgreSQL, and on SQLite when SQLite's own ground changes.** A change to the server, the images
   or the stack ends with `lab.sh stack up`, `smoke` and `restart-check` on the stack's default store, PostgreSQL. A change to
   `src/DtPipe.Coordinator.Server/Stores/**`, to `DtPipe.Coordinator.Server.csproj` or to `deploy/Dockerfile` replays it on SQLite
   too (`LAB_STACK_STORE=sqlite` on a purged `.stack/`, with `restart-check restore`): only that replay holds the state directory
-  as `deploy/README.md` backs it up, the exclusive WAL file on a bind mount and the image's native SQLite library. Other documents
+  as `docs/deploy/storage-and-ha.md` backs it up, the exclusive WAL file on a bind mount and the image's native SQLite library. Other documents
   cite this rule and never restate it. `[local: lab.sh stack restart-check, on PostgreSQL always and on SQLite at the trigger]`
   `[unchecked: that the trigger names every file that can break SQLite]`
 - **The runner's image starts as root, its `dtpipe` never does.** `deploy/runner-entrypoint.sh` installs the rules of

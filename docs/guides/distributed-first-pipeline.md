@@ -1,24 +1,21 @@
 # Your first distributed pipeline
 
-What the pieces are and their limits: [Distributed pipelines](../distributed.md).
+What the pieces are: [Distributed pipelines](../distributed.md).
 
-You will start a coordinator and a runner, declare a small database as a **node**, allow the rows
-to flow, and run a pipeline that reads the database, counts on the runner, and writes the result
-back through the node. Then you will start the same run from a script.
+You will start a coordinator and a runner, declare a SQLite database as a **node**, allow the flow,
+and run a pipeline that reads on the node, aggregates on the runner, and writes back.
 
-You need the `dtpipe` binary and either the coordinator, or Docker with Compose and a checkout of
-this repository. The coordinator is the folder `coordinator/` of the release archive
-`dtpipe-coordinator-<platform>`, or `dist/release/coordinator/` after `./build.sh`; it needs `git`
-on the `PATH` ([deploy/README.md](../../deploy/README.md)).
+You need the `dtpipe` binary and either the standalone coordinator (`coordinator/` from
+`dtpipe-coordinator-<platform>` or `dist/release/coordinator/` after `./build.sh`, with `git` on
+`PATH`), or Docker Compose with a checkout.
 
-Everything here listens on your machine's loopback in plain HTTP, so keys cross it in clear: do not
-expose it. The commands are for a POSIX shell.
+Everything here runs on loopback over plain HTTP so keys cross in clear: do not expose it.
 
 ## 1. Start the coordinator and the runner
 
 ### With the programs
 
-Work in a folder of your own. Every identity is verified by a key, made with `dtpipe keygen`:
+Create a working directory and generate keys for `admin` and `runner-1`:
 
 ```bash
 mkdir dtpipe-lab && cd dtpipe-lab
@@ -26,8 +23,8 @@ dtpipe keygen admin --out admin.key
 dtpipe keygen runner-1 --out runner-1.key
 ```
 
-The coordinator takes its first library from a folder. Write the job this page runs: it
-reads the brick `orders` of a node `shop`, and writes its brick `report`.
+Write the seed pipeline (`orders` on `shop`, aggregated on the runner, written to `report` on
+`shop`):
 
 ```bash
 mkdir library
@@ -58,9 +55,7 @@ cat > library/shop-orders-by-country.bindings.json <<'EOF'
 EOF
 ```
 
-Start the coordinator in the background. Its settings are environment variables: an empty store,
-the address `http://127.0.0.1:8080`, keys accepted over HTTP, `dtpipe studio` allowed to sign in,
-and the two identities from the files above:
+Start the coordinator in the background, then start the runner:
 
 ```bash
 export COORDINATOR_URL=http://127.0.0.1:8080
@@ -79,51 +74,41 @@ Coordinator__Bootstrap__Identities__0__Key=@$PWD/runner-1.key \
 ASPNETCORE_URLS=$COORDINATOR_URL \
   path/to/coordinator/dtpipe-coordinator > coordinator.log 2>&1 &
 echo $! > coordinator.pid
-```
 
-Then the runner, which reads its key from the file:
-
-```bash
 dtpipe node --runner --name runner-1 --coordinator "$COORDINATOR_URL" \
   --client-secret "@$PWD/runner-1.key" > runner.log 2>&1 &
 echo $! > runner.pid
-cat admin.key        # the administrator's key, to sign in
+cat admin.key
 ```
 
-The runner runs any step of a pipeline, JavaScript included, with your rights. To confine it, run
-it in a container, as below.
+> [!NOTE]
+> The runner executes pipeline steps with your user permissions. In production, confine it in a
+> container:
+> [Security and network egress](../deploy/security.md#runner-isolation-and-network-egress).
 
 ### Or with Docker
 
-Port 8080 must be free. The addresses use `localtest.me`, a public name for `127.0.0.1`; without a
-network that resolves it, add `coordinator.localtest.me` to `/etc/hosts`.
-
-Compose pulls the images of the latest release. With a checkout newer than that release, build
-both images with the two `docker build` commands of
-[deploy/README.md](../../deploy/README.md#the-images), and point Compose at them with the first
-line below. Run every Compose command of this page from this terminal:
+Port `8080` must be free. The recipe uses `coordinator.localtest.me` (resolves to `127.0.0.1`; add
+it to `/etc/hosts` if offline). To use locally built images instead of the release images, see
+[`deploy/README.md`](../../deploy/README.md#building-from-source) and export the two image
+variables:
 
 ```bash
-# Only with images built from the checkout:
+# Optional, for locally built images:
 export DTPIPE_COORDINATOR_IMAGE=dtpipe-coordinator DTPIPE_RUNNER_IMAGE=dtpipe-runner
 export COORDINATOR_URL=http://coordinator.localtest.me:8080
 docker compose -f deploy/compose.yaml up -d --wait
 docker compose -f deploy/compose.yaml exec coordinator cat /secrets/admin.key
 ```
 
-The first `up` makes the keys of the administrator and of the runner, and seeds the library with
-this page's pipeline. The runner can only reach Docker's local networks:
-[The runner's network](../../deploy/README.md#the-runners-network).
-
 ### Sign in
 
-Open `COORDINATOR_URL` and paste the administrator's key. **Access** lists `admin` and `runner-1`,
-and the flow matrix is empty: no group may send rows to another yet. `runner-1` is a runner, open to
-every group. In every other terminal of this page, export `COORDINATOR_URL` again.
+Open `$COORDINATOR_URL` and paste the admin key. **Access** lists `admin` and `runner-1` (open to
+every group), with an empty flow matrix. Export `COORDINATOR_URL` in any new terminal you open.
 
 ## 2. Seed a database
 
-A thousand orders in SQLite, the same on every run thanks to the seed:
+Create 1,000 deterministic orders in SQLite:
 
 ```bash
 mkdir shop && cd shop
@@ -140,26 +125,22 @@ OrderId,Country,Product
 2,GT,Towels
 ```
 
-Stay in this folder for the rest of the page.
+Stay in `shop/` for the next steps.
 
 ## 3. Allow the node and the flows
 
-In **Access**, on the **Nodes** tab, press **Add an identity**: client id `shop`, group `data`, then
-**Create**. A window shows the node's key once. Read it into a variable in the terminal where the
-node will run (paste, then Enter):
+In **Access** → **Nodes**, click **Add an identity** (`shop`, group `data`) and **Create**. Read
+the one-time key into the node terminal (paste, then Enter):
 
 ```bash
 read -rs DTPIPE_NODE_KEY && export DTPIPE_NODE_KEY
 ```
 
-In the **flow matrix**, tick `data` → `data`, then **Apply**. Every group may use the runner already
-(its cells say `open`), and rows from `data` may now return to `data`. A change applies to the next
-run.
+In the **flow matrix**, tick `data` → `data` and click **Apply**.
 
 ## 4. Declare the node
 
-A node offers **bricks**: a branch that only reads is a source, one that only writes is a sink.
-Use absolute paths, since a brick runs in a folder of the node's own:
+Declare `orders` (source) and `report` (sink) using absolute paths, then start the node:
 
 ```bash
 cat > bricks.yaml <<EOF
@@ -176,12 +157,11 @@ dtpipe node --name shop --coordinator "$COORDINATOR_URL" \
   --client-secret '${{DTPIPE_NODE_KEY}}' --job bricks.yaml
 ```
 
-The node stays in the foreground. **Nodes** lists `orders` and `report` under `shop`, and
-**preview** on a brick reads a few rows through it.
+**Nodes** now lists `orders` and `report` under `shop`, where you can preview rows.
 
 ## 5. Open the studio (optional)
 
-In another terminal, in the same folder:
+In another terminal:
 
 ```bash
 read -rs DTPIPE_KEY && export DTPIPE_KEY
@@ -189,23 +169,14 @@ mkdir jobs
 dtpipe studio ./jobs --coordinator "$COORDINATOR_URL" --key '${{DTPIPE_KEY}}'
 ```
 
-Without the flags, press **no coordinator** in the header, paste the address and the key, and tick
-**Remember on this machine**: the next studio connects the same coordinator by itself. The same
-zone, now named after the coordinator, opens the dialog again; **Disconnect** there closes the link
-for this session and keeps what is remembered. **Recent coordinators** lists the other ones that
-answered while the box was ticked, with how you sign in to each; a click fills the address and the
-sign-in and connects nothing. The × deletes an entry after a confirmation, with the key kept for its
-address; **Disconnect** the coordinator in place first to delete its entry. A key typed in the
-dialog is used instead of the one kept.
-
-The studio offers the nodes' bricks. Open the **Library** panel on the left, pull
-`shop-orders-by-country` into `./jobs` to edit, and use **Publish** to save it back.
+You can also connect from the header (`no coordinator`) and tick **Remember on this machine**
+([Studio reference](../../REFERENCE.md#studio-dtpipe-studio)). Open the **Library** panel to pull
+`shop-orders-by-country`, edit it, and **Publish** changes back.
 
 ## 6. Arm it, run it
 
-In the library, open `shop-orders-by-country` and press **Deploy**: the coordinator checks the
-bricks and the flows, and arms that version. Press **Run**. **Runs** lists the run: open it to see
-each part, the host it ran on and the rows that crossed. Then:
+In **Library**, open `shop-orders-by-country`, click **Deploy**, then **Run**. Check **Runs** for
+placement and edge counts, then inspect the output:
 
 ```bash
 cat report.csv
@@ -220,7 +191,7 @@ KM,9
 PL,9
 ```
 
-The same query on one machine gives the same file:
+Verify against a local run:
 
 ```bash
 dtpipe -i sqlite:shop.db \
@@ -229,20 +200,13 @@ dtpipe -i sqlite:shop.db \
 diff witness.csv report.csv && echo identical
 ```
 
-## 7. Start the run from a script
+## 7. Start the run from a script (optional)
 
-A **launcher** may start the pipelines it lists, and nothing else. In **Access**, on the
-**Launchers** tab, add an identity: client id `launcher-1`, pipeline
-`shop-orders-by-country`. Read its key:
+In **Access** → **Launchers**, create `launcher-1` authorized for `shop-orders-by-country`, read
+its key into `LAUNCHER_KEY`, then trigger the armed pipeline (`curl` + `jq`):
 
 ```bash
 read -rs LAUNCHER_KEY
-```
-
-Exchange the key for a token, then post the run (needs `curl` and `jq`; the pipeline must be
-armed):
-
-```bash
 TOKEN=$(curl -s "$COORDINATOR_URL/connect/token" \
   -d grant_type=client_credentials -d client_id=launcher-1 \
   -d "client_secret=$LAUNCHER_KEY" | jq -r .access_token)
@@ -251,57 +215,31 @@ curl -s -X POST "$COORDINATOR_URL/service/runs" \
   -d '{"pipelineId": "shop-orders-by-country"}'
 ```
 
-The answer holds a `runId`. `GET /service/runs/<runId>`, with the same header, returns its `state`
-until it is `succeeded` or `failed`.
-
-## 8. Seal the data plane (optional)
-
-Until now the rows crossed the coordinator in clear. In another terminal, in the same folder, make
-a key and start the runner again with it. With Docker, the runner takes two settings instead:
-[deploy/README.md](../../deploy/README.md#what-a-deployment-provides).
-
-```bash
-(umask 077; openssl rand -base64 32 > e2e.key)
-kill $(cat ../runner.pid)
-dtpipe node --runner --name runner-1 --coordinator "$COORDINATOR_URL" \
-  --client-secret "@$PWD/../runner-1.key" --e2e --e2e-key "@$PWD/e2e.key" > ../runner.log 2>&1 &
-echo $! > ../runner.pid
-```
-
-Stop the node with Ctrl+C, start it again with `--e2e --e2e-key "@$PWD/e2e.key"` added, and press
-**Run**: **Nodes** shows `sealed, key` on both, and the run's edges say it at each end. Start only
-one of them this way and **Deploy** and **Run** are refused, naming the edge:
-`… sends in clear, … seals with key …` ([more](../distributed.md#sealing-the-data-plane)).
+Poll `GET /service/runs/<runId>` with the same bearer token until `state` is `succeeded` or
+`failed`.
 
 ## Good to know
 
-- **The step ran on the runner**, not on the node: a node only reads and writes its own data.
-- **A brick's version is the hash of its text.** Change `bricks.yaml` and restart the node, and the
-  armed pipeline is refused with `brick-changed` until you press **Deploy** once more.
-- **A key is shown once.** If you lose it, open the identity's **Keys** in **Access**, press
-  **Rotate: make a second key**, then **Revoke** the lost one: it stays valid until then.
-- **The rights survive a restart.** Delete `coordinator-state` (or `docker compose … down -v`) to
-  start again with new keys.
-- **Keep passwords out of `bricks.yaml`** with `${{NAME}}` or `keyring://`.
-- **An incremental load keeps its cursor on the coordinator:** see
-  [REFERENCE.md](../../REFERENCE.md#incremental-loading-in-a-distributed-pipeline).
+- **Brick versions:** A brick's version is the hash of its YAML text. Editing `bricks.yaml` requires
+  re-clicking **Deploy** for `strict` bindings.
+- **Key rotation:** Keys are shown once. Rotate via **Access** → **Keys** → **Rotate** before
+  revoking the old key.
+- **State persistence:** Rights survive restarts; delete `coordinator-state` (or run
+  `docker compose -f deploy/compose.yaml down -v`) to reset.
+- **Secrets in bricks:** Keep passwords in `${{NAME}}` or `keyring://` references.
 
 ## If something sticks
 
 | Symptom | What to do |
 |:---|:---|
-| A command has no address, or the page does not open | Export `COORDINATOR_URL` again in this terminal |
-| The coordinator stops with "is not a key of this coordinator" | Make the key file again with `dtpipe keygen <id> --out <file>` |
-| `docker compose` starts the wrong images in a new terminal | Export the two image variables again |
-| The node says its client secret names a variable that is not set | Run `read -rs DTPIPE_NODE_KEY && export DTPIPE_NODE_KEY` in the node's terminal |
-| The node does not connect | Its identity must exist in **Access**, with the `--name` as client id, and the key must be its own |
-| `--client-secret` is refused | Give a reference, never the value: `'${{NAME}}'`, `keyring://alias` or `@file` |
-| **Deploy** or **Run** is refused | Read the message: node offline, flow missing from the matrix, brick changed. The coordinator's log says more (`docker compose -f deploy/compose.yaml logs -f coordinator`, or `coordinator.log`) |
-| **Deploy** or **Run** is refused with `edge … -> …` and what each end does | A node was started without `--e2e`, or with another key: start every node with the same two flags and the same key file |
+| Missing address or page fails to load | Export `COORDINATOR_URL` in the current terminal |
+| Node stays offline | Ensure the identity exists in **Access** with `--name` as client id and the matching key |
+| `--client-secret` refused | Pass a reference (`'${{NAME}}'`, `keyring://alias`, or `@file`), never a raw value |
+| **Deploy** or **Run** refused | Read the message (offline node, missing matrix flow, changed brick) and check `coordinator.log` or `docker compose -f deploy/compose.yaml logs coordinator` |
 
 ## Stop it
 
-Ctrl+C in the node's terminal, then:
+Press `Ctrl+C` in the node terminal, then stop the coordinator and runner:
 
 ```bash
 kill $(cat coordinator.pid runner.pid)              # with the programs
@@ -312,8 +250,9 @@ docker compose -f deploy/compose.yaml down -v       # with Docker
 
 | | |
 |:---|:---|
-| Every setting of the coordinator and the nodes | [REFERENCE.md](../../REFERENCE.md#distributed-pipeline) |
-| Declare bricks on a real database | [`dtpipe node`](../../REFERENCE.md#a-node-from-the-cli-dtpipe-node) |
-| Make your own .NET service a node | [`AddDtPipeNode`, with a runnable sample](../dotnet.md#a-service-as-a-node) |
-| Four data nodes, joins across them, rights and faults | [The distributed lab](../../distributed-lab/README.md) |
-| Run it for real: volumes, databases, TLS, backup | [deploy/README.md](../../deploy/README.md) |
+| Seal edges end-to-end (`--e2e`) | [Security, network and encryption](../deploy/security.md#sealing-the-data-plane) |
+| Incremental cursors across nodes | [REFERENCE.md](../../REFERENCE.md#incremental-loading-in-a-distributed-pipeline) |
+| Embed a node in a .NET service | [dtpipe and .NET](../dotnet.md#a-service-as-a-node) |
+| Deploy for real (DBs, TLS, backups) | [Deploying the coordinator and runner](../deploy/README.md) |
+| Four-node demo with joins and faults | [The distributed lab](../../distributed-lab/README.md) |
+| Full distributed reference | [REFERENCE.md](../../REFERENCE.md#distributed-pipeline) |

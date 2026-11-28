@@ -180,7 +180,7 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   `down`, then `up`, puts it back. `[local: lab.sh stack failover-check]`
 - **The coordinator's restart is checked on the stack, named only.** `lab.sh stack restart-check [restore|restore-alone]` runs `smoke.py restart`:
   a rights edit, a library save, an armed pipeline, a run and a session cookie are recorded, the container is stopped and started (`restore`: on
-  a copy of its state directory put back, as `deploy/README.md` describes a backup; `restore-alone`: with the library's remote emptied too), and
+  a copy of its state directory put back, as `docs/deploy/storage-and-ha.md` describes a backup; `restore-alone`: with the library's remote emptied too), and
   each is read back with the cookie sent as it was, never signed in again. On PostgreSQL the database stays in its service, whose backup is the
   database's own, so `restore` puts back the state directory alone. The stack keeps `Coordinator:Initialize` true, so a store that lost
   its state would begin again in silence: the guard compares values and fails then. A run asked in the gap between a host announcing and its data

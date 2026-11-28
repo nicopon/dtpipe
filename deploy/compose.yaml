@@ -1,29 +1,15 @@
-# The distributed pipeline's trial recipe: a coordinator, which keeps its state in a SQLite file on its volume, and a runner,
-# every identity verified by a key the coordinator issues tokens for. On the first `up`, the one-off `keys` service writes a
-# random key for the first administrator and one for the runner; the coordinator adds both identities from them, and the
-# runner reads its own. Nothing else is in the rights: docs/guides/distributed-first-pipeline.md adds a node in Access.
-# NOT FOR PRODUCTION: nothing here is behind TLS, so a key crosses the network in clear at every token request
-# (Coordinator__Auth__AllowHttpKeys, which every page names). See deploy/README.md for what a real deployment provides.
+# Local trial recipe: coordinator (SQLite) + runner, key auth over plain HTTP on loopback.
+# NOT FOR PRODUCTION — keys cross HTTP in clear. See docs/deploy/README.md for real deployments.
 #
 #   docker compose -f deploy/compose.yaml up --wait
 #   docker compose -f deploy/compose.yaml exec coordinator cat /secrets/admin.key
 #
-# DTPIPE_VERSION picks the published images (default: latest); DTPIPE_COORDINATOR_IMAGE and DTPIPE_RUNNER_IMAGE
-# replace them whole, for images built from a checkout.
-#
-# One issuer: a token names the address of the coordinator that signed it, so browsers and services must reach it at that
-# same address. coordinator.localtest.me resolves to 127.0.0.1 on the host and, by the network alias, to the coordinator in
-# the containers; the coordinator listens on 8080 in the container and on the host, so the port is part of the address
-# everywhere.
+# Override images with DTPIPE_VERSION (default: latest) or DTPIPE_COORDINATOR_IMAGE / DTPIPE_RUNNER_IMAGE.
 
 name: dtpipe-trial
 
 services:
-  # Writes dtp_<id>_<43 characters of base64url> (32 random bytes) for each id of DTPIPE_KEYS that has no key yet, into the
-  # coordinator's volume, and copies each into the volume mounted at /keys/<id>, the one its node reads: a runner runs
-  # whatever branch a pipeline holds, so it never sees another identity's key. Root to give the coordinator's files to the
-  # images' user (1654), mode 0600, and to keep a node's copy root's, mode 0400: the runner's entry point reads it before it
-  # drops to 1654, so its steps cannot. It never replaces a key, so `up` again keeps them, and `down -v` makes new ones.
+  # Generates admin and runner-1 keys once; keeps runner-1's copy root-only (0400) so steps cannot read it.
   keys:
     image: ${DTPIPE_RUNNER_IMAGE:-ghcr.io/nicopon/dtpipe-runner:${DTPIPE_VERSION:-latest}}
     user: "0:0"
@@ -51,11 +37,10 @@ services:
     init: true
     ports: ["127.0.0.1:8080:8080"]
     environment:
-      # A trial keeps this on: the volumes are new on the first start and the recipe is meant to be rerun after
-      # `down -v`. A deployment sets it for its first start only (deploy/README.md).
+      # Kept on for repeatable trials after `down -v`; set only for first start in production.
       Coordinator__Initialize: "true"
       Coordinator__PublicUrl: http://coordinator.localtest.me:8080
-      # The recipe has no TLS: without this the coordinator refuses to exchange a key over HTTP, and nobody could sign in.
+      # Required when PublicUrl is plain HTTP (unsafe outside localhost).
       Coordinator__Auth__AllowHttpKeys: "true"
       Coordinator__Studio__ClientId: dtpipe-studio
       Coordinator__Bootstrap__AdminKey: "@/secrets/admin.key"
@@ -75,23 +60,18 @@ services:
     depends_on:
       keys: { condition: service_completed_successfully }
 
-  # The entry point starts as root to install the network rules, then runs dtpipe as 1654 with no capability. SETPCAP, which
-  # it needs too, is in Docker's default set; with cap_drop: [ALL], add it here.
+  # Installs egress rules as root, then drops to 1654 (add SETPCAP too when using cap_drop: [ALL]).
   runner:
     image: ${DTPIPE_RUNNER_IMAGE:-ghcr.io/nicopon/dtpipe-runner:${DTPIPE_VERSION:-latest}}
     init: true
     cap_add: [NET_ADMIN, SETUID, SETGID]
     environment:
-      # The only addresses the runner may open a connection to: Docker's local address pools, which hold this recipe's network,
-      # whatever subnet it is given, and its gateway, so every port the host publishes too. Nothing comes in. A host whose
-      # pools are elsewhere sets DTPIPE_EGRESS_ALLOW; a deployment lists its coordinator alone (deploy/README.md).
+      # Restricts runner egress to Docker's default bridge pools; see docs/deploy/security.md.
       DTPIPE_EGRESS_ALLOW: ${DTPIPE_EGRESS_ALLOW:-172.16.0.0/12,192.168.0.0/16}
       DtPipeNode__Name: runner-1
       DtPipeNode__Description: Runner
-      # No Oidc__Authority: the node finds the coordinator's key issuer in the coordinator's metadata.
       DtPipeNode__CoordinatorUrl: http://coordinator:8080
       DtPipeNode__Oidc__ClientSecret: "@/secrets/runner-1.key"
-      # The steps of every flow share this runner: past this many at once, a launch is refused by name.
       DtPipeNode__MaxRuns: ${DTPIPE_RUNNER_MAX_RUNS:-8}
     volumes:
       - runner-state:/state

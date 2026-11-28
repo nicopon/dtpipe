@@ -20,6 +20,7 @@ databases, files and object storage, and can anonymize, join, filter and reshape
 | Let an AI assistant design a pipeline | [The agent](guides/agent.md) |
 | Design and preview a job in a local page | [The studio](distributed.md#the-studio) |
 | Run one pipeline across several hosts | [Distributed pipelines](distributed.md) |
+| Deploy the coordinator and runner | [Deployment](deploy/README.md) |
 | Use dtpipe's libraries from .NET code | [dtpipe and .NET](dotnet.md) |
 | Understand an error | [Troubleshooting](troubleshooting.md) |
 
