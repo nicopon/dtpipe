@@ -207,8 +207,10 @@ public sealed class CursorRunTests : IDisposable
 
     private CursorLaunch? StartedFromOrNull(string runId) => _runs.Specs.SingleOrDefault(s => s.RunId == runId)?.Fragments.Single().Cursor;
 
-    [Fact]
-    public async Task A_Brick_That_Changed_Since_The_Value_Was_Kept_Refuses_The_Run_By_Name()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Brick_That_Changed_Since_The_Value_Was_Kept_Refuses_The_Run_By_Name_Until_A_Reset_Or_A_Value(bool setAValue)
     {
         await DeployAsync();
         await RunToEndAsync(RunOutcome.Succeeded, "42");
@@ -223,6 +225,15 @@ public sealed class CursorRunTests : IDisposable
         Assert.Contains("reset the cursor", refused.Refusal);
         Assert.DoesNotContain(_runs.Specs, s => s.RunId == run.RunId);
 
+        if (setAValue)
+        {
+            var set = _deployments.SetCursor("p", "snk", null, "50", "ann@x.test");
+            Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
+            var resumed = await RunToEndAsync(RunOutcome.Succeeded, "60");
+            Assert.Equal("50", StartedFrom(resumed.RunId)!.Value);
+            Assert.Equal("60", Assert.Single(_deployments.Cursors.Of("p")).Value);
+            return;
+        }
         Assert.True(_deployments.ResetCursor("p", "snk"));
         var restarted = await RunToEndAsync(RunOutcome.Succeeded, "7");
         Assert.Null(StartedFrom(restarted.RunId));

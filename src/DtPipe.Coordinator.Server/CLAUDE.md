@@ -714,7 +714,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   leaves the ledger, so the next run of the pipeline reads it; the run records what became of each cursor (`RunView.Cursors`: kept, or the
   reason it was not, a store that refuses included, which leaves the run succeeded). The record keeps the versions of the sink and source
   bricks (`CursorBasis`); `Launches` refuses the run by name when either changed, a sink or source is gone, two cursors read from one
-  fragment, or a sink has several sources. A person's `PUT` before any run keeps no basis: the first run adopts it. `RunQueue.Launch`
+  fragment, or a sink has several sources. A person's `PUT` keeps no basis and no run, before any run or after one: the first run
+  that follows adopts the bricks it meets, so a value set after a brick changed serves the run the change refused. `RunQueue.Launch`
   refuses a launch while a run of a pipeline that has a cursor is queued or in flight, and so do the reset and set routes (both under
   the ledger's lock); before the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
   `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and

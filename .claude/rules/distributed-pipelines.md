@@ -201,7 +201,8 @@ the control plane, over each replica's node channel; TransportR carries the data
   coordinator or a file a brick names: the node gives each sink branch that sets `cursor` a state file of its own, reads it once the
   child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the fragment holding the one source upstream of
   the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances nothing. A cursor is tied to the versions of its
-  sink brick (which holds the column) and its source brick: a change refuses the run by name. A launch beside a run of the same
+  sink brick (which holds the column) and its source brick: a change refuses the run by name until a person resets the cursor or
+  sets a value, which the next run adopts with the bricks it meets. A launch beside a run of the same
   pipeline is refused, never queued, once a cursor exists. A value is substituted into the source's SQL, so `CursorValues` is the one
   rule the node, the coordinator and the route apply. `BrickRules` admits `cursor` on a sink, never `state`, never `cursor` on a source
   (a fragment that reads advances a cursor before the sink has written), and refuses a `cursor://` token that names a

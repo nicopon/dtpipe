@@ -154,10 +154,10 @@ public sealed class CursorKeeper
     }
 
     /// <summary>
-    /// Sets a value. A cursor that exists keeps its column, its basis and its type: a value is substituted as text into a query written
-    /// for that type, so another type is refused until the cursor is reset. One that does not exist is created without a column or a
-    /// basis, and the first run that reports it adopts them. Throws <see cref="ConflictException"/> when the type or the value is out of
-    /// the rule.
+    /// Sets a value. A cursor that exists keeps its column and its type: a value is substituted as text into a query written for that
+    /// type, so another type is refused until the cursor is reset. Its basis and its run are dropped, as for one that does not exist,
+    /// which is created without a column: the first run that reports it adopts the bricks it meets, so a value set after a brick changed
+    /// serves the run that change refused. Throws <see cref="ConflictException"/> when the type or the value is out of the rule.
     /// </summary>
     public CursorRecord Set(string pipeline, string alias, string? type, string value, string by)
     {
@@ -169,7 +169,7 @@ public sealed class CursorKeeper
             if (existing is not null && kind != existing.Type)
                 throw new ConflictException($"The cursor of '{alias}' is kept as {existing.Type}, and a value of type {kind} would be written into a query made for it: reset the cursor first.");
             if (CursorValues.Refusal(kind, value) is { } bad) throw new ConflictException($"The value is refused: {bad}");
-            var record = new CursorRecord(pipeline, alias, existing?.Column ?? "", kind, value, existing?.Basis, existing?.RunId, DateTimeOffset.UtcNow, by);
+            var record = new CursorRecord(pipeline, alias, existing?.Column ?? "", kind, value, null, null, DateTimeOffset.UtcNow, by);
             _store.Save(pipeline, alias, JsonSerializer.Serialize(record, Json));
             _cursors[(pipeline, alias)] = record;
             return record;
