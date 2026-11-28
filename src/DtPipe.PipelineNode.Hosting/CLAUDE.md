@@ -69,8 +69,8 @@ none. One node per process, which is one replica of its node's identity; a secon
   `FragmentRun` and `DtPipeCommand` alike; `NodeAgent` resolves the path once for both. The child needs the ASP.NET Core shared
   framework on the machine. The `PackageDownload` line stays in the host's own project: a package's props are read only after the
   first restore, too late to add it. `[CI: Hosting.Tests DtPipeLocationTests, DtPipeVersionTests; PipelineNode.Tests DtPipeProgramTests]`
-  `[local: a consumer's image built from a publish folder, its node connected to the lab's stack]`
-  `[unchecked: Windows; the publish list, until a check publishes a consumer]`
+  `[local: validate_node_host_package.sh --publish — the publish list, for the machine's RID; a consumer's image built from a
+  publish folder, its node connected to the lab's stack]` `[unchecked: Windows; the publish list of another RID]`
 - **This library is the family's one package, and it carries the three projects under it.** The assemblies of `DtPipe.PipelineNode`,
   `DtPipe.Coordinator.Contracts` and `DtPipe.Jobs` ship in its `lib/` (`PrivateAssets="all"` on the references, `BundleProjectOutputs`
   in the project), so the packages those projects use are declared here too: a private reference carries none. The targets file ships
