@@ -35,7 +35,8 @@
           Condition="'$(DtPipePublishTool)' != 'false'">
     <PropertyGroup Condition="'@(_DtPipeEntry)' != ''">
       <_DtPipeToolDir>@(_DtPipeEntry->'%(RootDir)%(Directory)')</_DtPipeToolDir>
-      <_DtPipeRuntimesDir>$(_DtPipeToolDir)runtimes/</_DtPipeRuntimesDir>
+      <_DtPipeSep>$([System.IO.Path]::DirectorySeparatorChar)</_DtPipeSep>
+      <_DtPipeRuntimesDir>$(_DtPipeToolDir)runtimes</_DtPipeRuntimesDir>
     </PropertyGroup>
     <ItemGroup Condition="'@(_DtPipeEntry)' != ''">
       <_DtPipeToolFile Include="$(_DtPipeToolDir)**" />
@@ -44,11 +45,18 @@
          (linux, win, osx) and the portable folders (unix, any), which hold managed assemblies the tool loads at start. -->
     <PropertyGroup Condition="'@(_DtPipeEntry)' != '' And '$(RuntimeIdentifier)' != '' And Exists('$(_DtPipeRuntimesDir)')">
       <_DtPipeOs>$(RuntimeIdentifier.Split('-')[0])</_DtPipeOs>
+      <_DtPipeBaseOs Condition="$(RuntimeIdentifier.StartsWith('win'))">win</_DtPipeBaseOs>
+      <_DtPipeBaseOs Condition="$(RuntimeIdentifier.StartsWith('osx'))">osx</_DtPipeBaseOs>
+      <_DtPipeBaseOs Condition="$(RuntimeIdentifier.StartsWith('linux')) Or $(RuntimeIdentifier.StartsWith('ubuntu')) Or $(RuntimeIdentifier.StartsWith('debian')) Or $(RuntimeIdentifier.StartsWith('alpine')) Or $(RuntimeIdentifier.StartsWith('rhel')) Or $(RuntimeIdentifier.StartsWith('fedora')) Or $(RuntimeIdentifier.StartsWith('centos'))">linux</_DtPipeBaseOs>
+      <_DtPipeArchIdx>$(RuntimeIdentifier.LastIndexOf('-'))</_DtPipeArchIdx>
+      <_DtPipeArch Condition="$(_DtPipeArchIdx) &gt;= 0">$(RuntimeIdentifier.Substring($(_DtPipeArchIdx)))</_DtPipeArch>
     </PropertyGroup>
     <ItemGroup Condition="'$(_DtPipeOs)' != ''">
       <_DtPipeKeepRid Include="$(RuntimeIdentifier);$(_DtPipeOs);unix;any" />
+      <_DtPipeKeepRid Include="$(_DtPipeBaseOs)" Condition="'$(_DtPipeBaseOs)' != ''" />
+      <_DtPipeKeepRid Include="$(_DtPipeBaseOs)$(_DtPipeArch)" Condition="'$(_DtPipeBaseOs)' != '' And '$(_DtPipeArch)' != ''" />
       <_DtPipeRidDir Include="$([System.IO.Directory]::GetDirectories('$(_DtPipeRuntimesDir)'))" />
-      <_DtPipeDropRid Include="@(_DtPipeRidDir)" Exclude="@(_DtPipeKeepRid->'$(_DtPipeRuntimesDir)%(Identity)')" />
+      <_DtPipeDropRid Include="@(_DtPipeRidDir)" Exclude="@(_DtPipeKeepRid->'$(_DtPipeRuntimesDir)$(_DtPipeSep)%(Identity)')" />
       <_DtPipeToolFile Remove="@(_DtPipeDropRid->'%(FullPath)/**')" />
     </ItemGroup>
     <ItemGroup Condition="'@(_DtPipeEntry)' != ''">

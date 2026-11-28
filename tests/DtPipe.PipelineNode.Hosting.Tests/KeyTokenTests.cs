@@ -103,6 +103,19 @@ public sealed class KeyTokenTests
     }
 
     [Fact]
+    public async Task A_Key_Beside_A_Provider_Matches_The_Coordinators_Issuer_Across_Case_And_Default_Port()
+    {
+        await WithKeyedCoordinatorAsync(async (url, key) =>
+        {
+            var upperHost = url.Replace("http://", "HTTP://", StringComparison.Ordinal);
+            using var tokens = new OidcTokenClient(new NodeOidcOptions { ClientSecret = key }, "not-the-identity", upperHost);
+
+            var token = await tokens.GetAsync();
+            Assert.Equal(url, new Microsoft.IdentityModel.JsonWebTokens.JsonWebToken(token).Issuer);
+        });
+    }
+
+    [Fact]
     public async Task A_Key_Is_Never_Sent_To_An_Issuer_Chosen_Among_Several_That_Is_Not_The_Coordinators()
     {
         await WithKeyedCoordinatorAsync(async (url, key) =>

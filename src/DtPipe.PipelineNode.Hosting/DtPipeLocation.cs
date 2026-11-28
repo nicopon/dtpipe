@@ -2,8 +2,8 @@ namespace DtPipe.PipelineNode.Hosting;
 
 /// <summary>
 /// Which dtpipe a node runs. A host that names one (<see cref="DtPipeNodeOptions.DtPipe"/>) gets exactly that. A host that
-/// leaves the default gets the <c>dtpipe</c> tool package its build placed beside it, when there is one, and else
-/// <c>dtpipe</c> on the PATH.
+/// leaves the default gets a <c>dtpipe/</c> folder beside the host first (what <c>dotnet publish</c> places), else the
+/// <c>dtpipe</c> tool package its build recorded in <c>DtPipe.ToolDirectory</c>, and else <c>dtpipe</c> on the PATH.
 /// </summary>
 internal static class DtPipeLocation
 {
@@ -21,7 +21,8 @@ internal static class DtPipeLocation
     internal static string Resolve(string configured, string? toolDirectory, string baseDirectory)
     {
         if (!string.Equals(configured, Default, StringComparison.Ordinal)) return configured;
-        foreach (var directory in new[] { toolDirectory, Path.Combine(baseDirectory, "dtpipe") })
+        // Prefer the dtpipe/ folder beside the host over DtPipe.ToolDirectory so a published host exercises its bundled package even on the build machine.
+        foreach (var directory in new[] { Path.Combine(baseDirectory, "dtpipe"), toolDirectory })
         {
             if (string.IsNullOrEmpty(directory)) continue;
             var entry = Path.Combine(directory, EntryPoint);

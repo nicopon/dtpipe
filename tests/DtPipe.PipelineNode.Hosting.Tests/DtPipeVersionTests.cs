@@ -40,6 +40,16 @@ public sealed class DtPipeVersionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Failing_Binary_That_Writes_Both_Stdout_And_Stderr_Reports_Stderr()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var binary = Binary("echo 'dtpipe 1.9.0'; echo 'missing runtime' >&2; exit 1");
+        Assert.Null(await binary.VersionAsync(TestContext.Current.CancellationToken));
+        Assert.Contains("missing runtime", binary.VersionFailure);
+        Assert.DoesNotContain("1.9.0", binary.VersionFailure);
+    }
+
+    [Fact]
     public async Task A_Binary_That_Does_Not_Start_Gives_No_Version_And_Its_Name()
     {
         var path = Path.Combine(_dir, "missing");

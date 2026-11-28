@@ -43,6 +43,15 @@ public class DtPipeLocationTests : IDisposable
     }
 
     [Fact]
+    public void The_dtpipe_folder_beside_the_host_wins_over_the_build_tool_directory()
+    {
+        var tool = Tool("cache", "tools", "net10.0", "any");
+        var beside = Tool("app", "dtpipe");
+        Assert.Equal(Path.Combine(beside, "DtPipe.dll"),
+            DtPipeLocation.Resolve("dtpipe", tool, Path.Combine(_root, "app")));
+    }
+
+    [Fact]
     public void The_default_stays_the_path_lookup_when_there_is_no_tool_package()
     {
         Assert.Equal("dtpipe", DtPipeLocation.Resolve("dtpipe", null, Path.Combine(_root, "app")));

@@ -170,7 +170,7 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
     // it at). Several, none of them its own address: which one holds the key is the operator's word.
     private string? KeyIssuerOf(string[] servers)
     {
-        var own = servers.FirstOrDefault(s => s.TrimEnd('/') == coordinatorUrl.TrimEnd('/'));
+        var own = servers.FirstOrDefault(s => SameAddress(s, coordinatorUrl));
         if (own is not null) return own;
         return servers.Length switch
         {
@@ -179,6 +179,16 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
             _ => throw new InvalidOperationException(
                 $"{coordinatorUrl} names several issuers, none at its own address, and the node's secret is a coordinator's key: set Oidc:Authority (--authority) to the one that holds it."),
         };
+    }
+
+    internal static bool SameAddress(string a, string b)
+    {
+        if (Uri.TryCreate(a, UriKind.Absolute, out var ua) && Uri.TryCreate(b, UriKind.Absolute, out var ub))
+            return string.Equals(ua.Scheme, ub.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(ua.Host, ub.Host, StringComparison.OrdinalIgnoreCase)
+                && ua.Port == ub.Port
+                && string.Equals(ua.AbsolutePath.TrimEnd('/'), ub.AbsolutePath.TrimEnd('/'), StringComparison.Ordinal);
+        return string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
     }
 
     public void Dispose() => _http.Dispose();

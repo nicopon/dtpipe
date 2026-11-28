@@ -55,12 +55,13 @@ none. One node per process, which is one replica of its node's identity; a secon
   (`DtPipeCommand.VersionAsync`), or none when the binary does not answer: a version is shown beside
   a studio's, never a reason to stop the host. `[CI: Hosting.Tests DtPipeVersionTests] [local: the lab's
   smoke.py bricks — versions]`
-- **A host runs the dtpipe it names, else the tool package its build placed, else the PATH's.** A path in `DtPipeNodeOptions.DtPipe`
-  wins. Left at `dtpipe`, `DtPipeLocation` takes the `DtPipe.dll` of the `dtpipe` package that `build/DtPipe.PipelineNode.Hosting.targets`
-  found for the host's `PackageDownload` (a tool package cannot be a `PackageReference`), written to the host's runtimeconfig as
-  `DtPipe.ToolDirectory`, else a `dtpipe/` folder beside the host. That setting is a path of the build machine's NuGet cache, which a
-  publish folder deployed elsewhere (an image) does not carry, so the targets also add the package's whole tool folder to the
-  publish list as `dtpipe/` (`DtPipePublishTool=false` for a host that brings its own dtpipe). A host published for a
+- **A host runs the dtpipe it names, else the tool package beside it, else the build's, else the PATH's.** A path in `DtPipeNodeOptions.DtPipe`
+  wins. Left at `dtpipe`, `DtPipeLocation` takes a `dtpipe/` folder beside the host first (what `dotnet publish` places), else the
+  `DtPipe.dll` of the `dtpipe` package that `build/DtPipe.PipelineNode.Hosting.targets` found for the host's `PackageDownload` (a tool
+  package cannot be a `PackageReference`), written to the host's runtimeconfig as `DtPipe.ToolDirectory`. That setting is a path of the
+  build machine's NuGet cache, which a publish folder deployed elsewhere (an image) does not carry, so checking `dtpipe/` beside the host
+  first also ensures a published host exercises its bundled package when tested on the build machine, and the targets add the package's
+  whole tool folder to the publish list as `dtpipe/` (`DtPipePublishTool=false` for a host that brings its own dtpipe). A host published for a
   `RuntimeIdentifier` gets the natives of that RID, its OS family and the portable `unix` and `any` folders, whose managed assemblies
   the tool loads at start; without one, the natives of every platform, which is large. A program that cannot start is named by `DtPipeProgram.Start`, since the runtime blames the working
   directory for a missing program, and `DtPipeCommand.VersionFailure` carries the cause into the start's warning. A `.dll` has no executable, so `DtPipeProgram.Apply`

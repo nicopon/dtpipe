@@ -46,7 +46,8 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
             var line = result.Stdout.Split('\n', 2)[0].Trim();
             if (result.Succeeded && line.StartsWith("dtpipe ", StringComparison.Ordinal) && line.Length > "dtpipe ".Length)
                 return line["dtpipe ".Length..].Trim();
-            VersionFailure = $"it exited with {result.ExitCode} and said '{(line.Length > 0 ? line : result.Diagnostic)}'";
+            var said = !result.Succeeded && result.Diagnostic.Length > 0 ? result.Diagnostic : (line.Length > 0 ? line : result.Diagnostic);
+            VersionFailure = $"it exited with {result.ExitCode} and said '{said}'";
             return null;
         }
         catch (Exception e) when (!ct.IsCancellationRequested)

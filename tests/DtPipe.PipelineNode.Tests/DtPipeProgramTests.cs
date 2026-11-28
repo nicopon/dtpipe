@@ -48,6 +48,8 @@ public class DtPipeProgramTests : IDisposable
     {
         var start = new ProcessStartInfo { FileName = "dtpipe", WorkingDirectory = Path.Combine(_root, "absent") };
         Assert.Contains($"its working directory '{start.WorkingDirectory}' does not exist", DtPipeProgram.NotStarted(start));
+        var thrown = Assert.Throws<InvalidOperationException>(() => DtPipeProgram.Start(new Process { StartInfo = start }));
+        Assert.Contains($"its working directory '{start.WorkingDirectory}' does not exist", thrown.Message);
     }
 
     [Fact]

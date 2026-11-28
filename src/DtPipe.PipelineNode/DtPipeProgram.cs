@@ -40,13 +40,15 @@ public static class DtPipeProgram
         {
             process.Start();
         }
-        catch (Win32Exception e) when (e.NativeErrorCode == FileNotFound)
+        catch (Win32Exception e) when (e.NativeErrorCode is FileNotFound or PathNotFound or InvalidDirectory)
         {
             throw new InvalidOperationException(NotStarted(process.StartInfo), e);
         }
     }
 
     private const int FileNotFound = 2;
+    private const int PathNotFound = 3;
+    private const int InvalidDirectory = 267;
 
     internal static string NotStarted(ProcessStartInfo start)
     {
