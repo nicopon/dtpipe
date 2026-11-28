@@ -405,6 +405,16 @@ function hasUnsavedForm() {
   return false;
 }
 
+// One question for every way out of the identity form that would lose what was typed and not sent.
+const discardUnsaved = () => !hasUnsavedForm() || confirm("Unsaved identity changes will be lost. Continue?");
+
+// Opening the panel takes the eye and the keyboard to it: the first field the person can change.
+function focusForm() {
+  const form = host.querySelector(".add-identity");
+  form?.scrollIntoView({ block: "nearest" });
+  form?.querySelector("input:not([type=hidden]):not(:disabled), select:not(:disabled)")?.focus({ preventScroll: true });
+}
+
 // The fields of the form that apply to the kind and the verification chosen; the others are hidden, never sent.
 function shapeForm() {
   const kind = document.getElementById("a-kind")?.value;
@@ -434,7 +444,7 @@ function onSubmit(e) {
 function onKeyDown(e) {
   const { key: pressed } = e;
   if (pressed !== "Escape" || !e.target.closest?.(".add-identity")) return;
-  if (hasUnsavedForm() && !confirm("Discard unsaved identity form changes?")) return;
+  if (!discardUnsaved()) return;
   editing = null;
   adding = false;
   render();
@@ -526,7 +536,7 @@ async function onClick(e) {
       toggleToken(b);
       return;
     } else if (b.dataset.kindTab !== undefined) {
-      if (b.dataset.kindTab !== activeTab && hasUnsavedForm() && !confirm("Unsaved identity form changes will be lost. Switch tab anyway?")) return;
+      if (b.dataset.kindTab !== activeTab && !discardUnsaved()) return;
       activeTab = b.dataset.kindTab;
       editing = null;
       render();
@@ -543,15 +553,19 @@ async function onClick(e) {
       await api(`/api/rights/pending/${encodeURIComponent(waiting.dataset.pending)}/ignore`, {});
       toast(`${waiting.dataset.pending} set aside for 24 hours.`, "info");
     } else if (b.dataset.add !== undefined) {
-      adding = !adding;
+      if (!discardUnsaved()) return;
+      // Add while an identity is being edited opens the empty form in its place.
+      adding = editing !== null || !adding;
+      editing = null;
       render();
+      if (adding) focusForm();
       return;
     } else if (b.dataset.editIdentity !== undefined) {
-      if ((editing !== row.dataset.identity || adding) && hasUnsavedForm() && !confirm("Unsaved identity form changes will be lost. Discard them?")) return;
+      if ((editing !== row.dataset.identity || adding) && !discardUnsaved()) return;
       editing = row.dataset.identity;
       adding = false;
       render();
-      document.querySelector(".add-identity")?.scrollIntoView({ block: "nearest" });
+      focusForm();
       return;
     } else if (b.dataset.cancelEdit !== undefined) {
       editing = null;
