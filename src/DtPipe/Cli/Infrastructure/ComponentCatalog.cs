@@ -1,4 +1,8 @@
+using System.Reflection;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
+using DtPipe.Core.Options;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Cli.Infrastructure;
 
@@ -12,6 +16,8 @@ public sealed class ComponentCatalog
 {
     public sealed record CatalogEntry(string ComponentName, Type ImplementationType);
 
+    private readonly Dictionary<Type, object>? _instances;
+
     public IReadOnlyList<CatalogEntry> Readers { get; }
     public IReadOnlyList<CatalogEntry> Writers { get; }
     public IReadOnlyList<CatalogEntry> StreamTransformers { get; }
@@ -21,13 +27,18 @@ public sealed class ComponentCatalog
         List<CatalogEntry> readers,
         List<CatalogEntry> writers,
         List<CatalogEntry> streamTransformers,
-        List<CatalogEntry> transformers)
+        List<CatalogEntry> transformers,
+        Dictionary<Type, object>? instances = null)
     {
         Readers = readers;
         Writers = writers;
         StreamTransformers = streamTransformers;
         Transformers = transformers;
+        _instances = instances;
     }
+
+    internal object? GetDiscoveredInstance(Type implementationType)
+        => _instances is not null && _instances.TryGetValue(implementationType, out var instance) ? instance : null;
 
     /// <summary>
     /// Concrete types that exist in an assembly but are intentionally NOT registered
@@ -35,17 +46,22 @@ public sealed class ComponentCatalog
     /// </summary>
     public static readonly IReadOnlySet<string> ExcludedTypes = new HashSet<string>(StringComparer.Ordinal)
     {
-        "DtPipe.Adapters.DuckDB.DuckDataSourceReaderDescriptor",
-        "DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory",
+        typeof(DtPipe.Adapters.DuckDB.DuckDataSourceReaderDescriptor).FullName!,
+        typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).FullName!,
     };
 
-    public static ComponentCatalog Discover(params System.Reflection.Assembly[] assemblies)
+    public static ComponentCatalog Discover(params Assembly[] assemblies)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var readers = new List<CatalogEntry>();
         var writers = new List<CatalogEntry>();
         var stream = new List<CatalogEntry>();
         var transformers = new List<CatalogEntry>();
+        var instances = new Dictionary<Type, object>();
+
+        var previewRegistry = new OptionsRegistry();
+        using var previewJsProvider = new JsEngineProvider();
+        var infraNamespace = typeof(ComponentCatalog).Namespace;
 
         foreach (var asm in assemblies)
         {
@@ -57,17 +73,28 @@ public sealed class ComponentCatalog
 
                 // Host-side DI wrappers (CliProviderFactory & co.) require service
                 // arguments and are registered explicitly instead — never discovered.
-                if (type.Namespace?.StartsWith("DtPipe.Cli.Infrastructure") == true && type.Name.StartsWith("Cli")) continue;
+                if (infraNamespace is not null
+                    && type.Namespace?.StartsWith(infraNamespace, StringComparison.Ordinal) == true
+                    && type.Name.StartsWith("Cli", StringComparison.Ordinal))
+                    continue;
 
                 if (typeof(IProviderDescriptor<IStreamReader>).IsAssignableFrom(type) && !typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
-                    readers.Add(new CatalogEntry(((IProviderDescriptor<IStreamReader>)NewInstance(type)).ComponentName, type));
+                {
+                    var descriptor = (IProviderDescriptor<IStreamReader>)NewInstance(type);
+                    instances[type] = descriptor;
+                    readers.Add(new CatalogEntry(descriptor.ComponentName, type));
+                }
                 else if (typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
-                    writers.Add(new CatalogEntry(((IProviderDescriptor<IDataWriter>)NewInstance(type)).ComponentName, type));
+                {
+                    var descriptor = (IProviderDescriptor<IDataWriter>)NewInstance(type);
+                    instances[type] = descriptor;
+                    writers.Add(new CatalogEntry(descriptor.ComponentName, type));
+                }
                 else if (typeof(IStreamTransformerFactory).IsAssignableFrom(type))
                     stream.Add(new CatalogEntry(((IStreamTransformerFactory)NewInstance(type)).ComponentName, type));
                 else if (typeof(IDataTransformerFactory).IsAssignableFrom(type))
                 {
-                    var componentName = TryGetComponentName(type);
+                    var componentName = TryGetComponentName(type, previewRegistry, previewJsProvider);
                     if (componentName != null)
                         transformers.Add(new CatalogEntry(componentName, type));
                 }
@@ -75,7 +102,7 @@ public sealed class ComponentCatalog
         }
 
         return new ComponentCatalog(
-            Order(readers), Order(writers), Order(stream), Order(transformers));
+            Order(readers), Order(writers), Order(stream), Order(transformers), instances);
 
         static List<CatalogEntry> Order(List<CatalogEntry> list)
             => list.OrderBy(e => e.ComponentName, StringComparer.OrdinalIgnoreCase).ToList();
@@ -86,30 +113,45 @@ public sealed class ComponentCatalog
            ?? throw new InvalidOperationException($"Cannot instantiate component '{type.Name}' (parameterless constructor required).");
 
     /// <summary>
-    /// Best-effort instantiation purely to READ ComponentName for transformer factories,
-    /// whose constructors take DI dependencies that are not available during discovery.
-    /// Real construction still happens through ActivatorUtilities at registration time.
+    /// Instantiates a transformer factory purely to read <see cref="IDataTransformerFactory.ComponentName"/>,
+    /// through the widest public constructor whose parameters it can supply by type. A factory no
+    /// constructor fits is left out (null); a constructor that throws stops discovery, never a
+    /// transformer silently missing from the catalogue. Real construction happens through
+    /// <c>ActivatorUtilities</c> at DI resolution time.
     /// </summary>
-    private static string? TryGetComponentName(Type type)
+    private static string? TryGetComponentName(Type type, OptionsRegistry registry, JsEngineProvider jsProvider)
     {
-        var registry = new DtPipe.Core.Options.OptionsRegistry();
-        object?[]?[] shapes =
-        [
-            [],
-            [registry],
-            [registry, new DtPipe.Transformers.Services.JsEngineProvider()],
-            [registry, new DtPipe.Transformers.Services.JsEngineProvider(), null],
-            [new DtPipe.Transformers.Services.JsEngineProvider()],
-        ];
-        foreach (var shape in shapes)
+        var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
+            .OrderByDescending(c => c.GetParameters().Length);
+
+        foreach (var ctor in ctors)
         {
-            try
+            var parameters = ctor.GetParameters();
+            var args = new object?[parameters.Length];
+            var matched = true;
+
+            for (int i = 0; i < parameters.Length; i++)
             {
-                if (Activator.CreateInstance(type, shape) is IDataTransformerFactory f)
-                    return f.ComponentName;
+                var p = parameters[i];
+                if (p.ParameterType == typeof(OptionsRegistry))
+                    args[i] = registry;
+                else if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
+                    args[i] = jsProvider;
+                else if (p.ParameterType == typeof(IStringContentResolver))
+                    args[i] = null;
+                else if (p.HasDefaultValue)
+                    args[i] = p.DefaultValue;
+                else
+                {
+                    matched = false;
+                    break;
+                }
             }
-            catch { /* try next shape */ }
+
+            if (matched && ctor.Invoke(args) is IDataTransformerFactory factory)
+                return factory.ComponentName;
         }
+
         return null;
     }
 

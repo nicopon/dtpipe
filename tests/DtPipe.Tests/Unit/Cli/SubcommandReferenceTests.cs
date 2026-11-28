@@ -21,7 +21,7 @@ public sealed class SubcommandReferenceTests
         try
         {
             File.WriteAllText(file, "--help\n");
-            var parsed = Program.ParseSubcommand(jobService.BuildSubcommands(), [subcommand, option, "@" + file]);
+            var parsed = Program.ParseSubcommand(jobService.BuildSubcommand(subcommand), [subcommand, option, "@" + file]);
             Assert.Equal("@" + file, parsed.GetValue<string?>(option));
         }
         finally

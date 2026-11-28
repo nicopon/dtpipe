@@ -6,13 +6,17 @@ namespace DtPipe.Cli.Commands;
 
 public class SecretCommand : Command
 {
-    private readonly IAnsiConsole _console;
-    private readonly ISecretsManager _secretsManager;
+    internal const string CommandName = "secret";
+    internal const string CommandDescription = "Manage secure connection strings in OS Keyring";
 
-    public SecretCommand(IAnsiConsole console, ISecretsManager secretsManager) : base("secret", "Manage secure connection strings in OS Keyring")
+    private readonly IAnsiConsole _console;
+    private readonly Lazy<ISecretsManager> _secretsManager;
+
+    public SecretCommand(IAnsiConsole console, Func<ISecretsManager> secretsManagerFactory)
+        : base(CommandName, CommandDescription)
     {
         _console = console;
-        _secretsManager = secretsManager;
+        _secretsManager = new Lazy<ISecretsManager>(secretsManagerFactory);
         Subcommands.Add(CreateSetCommand());
         Subcommands.Add(CreateGetCommand());
         Subcommands.Add(CreateListCommand());
@@ -42,7 +46,7 @@ public class SecretCommand : Command
 
             try
             {
-                _secretsManager.SetSecret(alias, value);
+                _secretsManager.Value.SetSecret(alias, value);
                 _console.MarkupLine($"[green]Secret '{alias}' stored successfully.[/]");
             }
             catch (Exception ex)
@@ -72,7 +76,7 @@ public class SecretCommand : Command
 
             try
             {
-                var secret = _secretsManager.GetSecret(alias);
+                var secret = _secretsManager.Value.GetSecret(alias);
                 if (secret == null)
                     _console.MarkupLine($"[red]Secret '{alias}' not found.[/]");
                 else
@@ -94,7 +98,7 @@ public class SecretCommand : Command
         {
             try
             {
-                var secrets = ReservedAliases.Visible(_secretsManager.ListSecrets()).ToList();
+                var secrets = ReservedAliases.Visible(_secretsManager.Value.ListSecrets()).ToList();
                 if (secrets.Count == 0)
                 {
                     _console.MarkupLine("[yellow]No secrets found in keyring.[/]");
@@ -139,7 +143,7 @@ public class SecretCommand : Command
 
             try
             {
-                _secretsManager.DeleteSecret(alias);
+                _secretsManager.Value.DeleteSecret(alias);
                 _console.MarkupLine($"[green]Secret '{alias}' deleted (if it existed).[/]");
             }
             catch (Exception ex)
@@ -158,7 +162,7 @@ public class SecretCommand : Command
             if (!_console.Confirm("Are you sure you want to delete ALL secrets?", false)) return;
             try
             {
-                _secretsManager.Nuke();
+                _secretsManager.Value.Nuke();
                 _console.MarkupLine("[green]All secrets nuked.[/]");
             }
             catch (Exception ex)

@@ -9,7 +9,10 @@ namespace DtPipe.Cli.Commands;
 
 public class McpCommand : Command
 {
-    public McpCommand(IServiceProvider serviceProvider) : base("mcp", "Start the MCP STDIO server for AI assistants")
+    internal const string CommandName = "mcp";
+    internal const string CommandDescription = "Start the MCP STDIO server for AI assistants";
+
+    public McpCommand(IServiceProvider serviceProvider) : base(CommandName, CommandDescription)
     {
         this.SetAction((parseResult, ct) => RunAsync(serviceProvider, ct));
     }

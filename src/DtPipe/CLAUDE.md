@@ -5,7 +5,10 @@ and the agent are in `.claude/rules/mcp-and-agent.md`.
 
 ## From args to a DAG
 
-1. `JobService.BuildSubcommands()` registers the named subcommands into `System.CommandLine`.
+1. `JobService.IsSubcommandName(args[0])` tells a subcommand from a pipeline, and
+   `JobService.BuildSubcommand(name)` builds that subcommand alone into `System.CommandLine`. The
+   subcommands' names and descriptions live once, in `JobService`'s registry, which help reads
+   without constructing a command. `[CI: StartupFastPathTests]`
 2. `FlagRegistryFactory.Build(serviceProvider)` assembles a `FlagRegistry` from `[ComponentOption]`
    providers plus stream-processor trigger flags. `PipelineLexer.Parse(args)` → `ParsedPipeline`
    (`BranchSpec[]` with `ReaderArgs` / `PipelineArgs` / `WriterArgs`).

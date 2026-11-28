@@ -83,6 +83,7 @@ dotnet publish src/DtPipe/DtPipe.csproj -c Release \
     -r "$RID" \
     --self-contained true \
     -p:PublishSingleFile=true \
+    -p:PublishReadyToRun=true \
     -p:DebugType=none \
     -p:DebugSymbols=false \
     -o "$RELEASE_DIR"

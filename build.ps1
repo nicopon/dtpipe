@@ -85,7 +85,7 @@ dotnet publish "src\DtPipe\DtPipe.csproj" -c Release `
     --self-contained true `
     -p:PublishSingleFile=true `
     -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:EnableCompressionInSingleFile=true `
+    -p:PublishReadyToRun=true `
     -p:DebugType=none `
     -p:DebugSymbols=false `
     -o $ReleaseDir

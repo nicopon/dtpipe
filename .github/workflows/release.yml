@@ -62,7 +62,7 @@ jobs:
         run: |
           dotnet publish src/DtPipe/DtPipe.csproj -c Release \
             -r linux-x64 --self-contained true \
-            -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false \
+            -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false \
             -o dist/release
           mv dist/release/DtPipe dist/release/dtpipe
           chmod +x dist/release/dtpipe
@@ -129,7 +129,7 @@ jobs:
             --self-contained true \
             -p:PublishSingleFile=true \
             -p:IncludeNativeLibrariesForSelfExtract=true \
-            -p:EnableCompressionInSingleFile=true \
+            -p:PublishReadyToRun=true \
             -p:DebugType=none \
             -p:DebugSymbols=false \
             -o ./dist/release

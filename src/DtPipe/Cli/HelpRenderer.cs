@@ -32,10 +32,10 @@ public static class HelpRenderer
 
         // Subcommands (derived from the command registry — single source of truth)
         console.WriteLine("SUBCOMMANDS:");
-        foreach (var cmd in sp.GetRequiredService<JobService>().Subcommands)
+        foreach (var (name, description) in JobService.SubcommandSummaries)
         {
-            var padded = cmd.Name?.PadRight(16) ?? "";
-            console.WriteLine($"  {padded}{cmd.Description ?? ""}");
+            var padded = name.PadRight(16);
+            console.WriteLine($"  {padded}{description}");
         }
         console.WriteLine();
 

@@ -27,7 +27,7 @@ public sealed class NodeCommandTests
             Program.ConfigureServices(services);
             var jobService = services.BuildServiceProvider().GetRequiredService<JobService>();
             Assert.Contains("node", jobService.Subcommands.Select(c => c.Name));
-            Assert.Equal(0, await jobService.BuildSubcommands().Parse(["node", "--help"]).InvokeAsync());
+            Assert.Equal(0, await jobService.BuildSubcommand("node").Parse(["node", "--help"]).InvokeAsync());
         }
         finally
         {
@@ -50,7 +50,7 @@ public sealed class NodeCommandTests
         Console.SetOut(sw);
         try
         {
-            var code = await jobService.BuildSubcommands().Parse(["node", "--help"]).InvokeAsync();
+            var code = await jobService.BuildSubcommand("node").Parse(["node", "--help"]).InvokeAsync();
             Assert.Equal(0, code);
             var help = sw.ToString();
             Assert.Contains("--job", help);

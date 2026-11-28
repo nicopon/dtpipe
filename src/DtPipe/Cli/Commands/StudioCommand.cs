@@ -22,6 +22,9 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public sealed class StudioCommand : Command
 {
+    internal const string CommandName = "studio";
+    internal const string CommandDescription = "Open a local page to sample the YAML jobs of a folder through the real engine";
+
     private readonly Argument<string?> _folderArgument = new("folder")
     {
         Description = "The folder of jobs (default: the current directory)",
@@ -74,7 +77,7 @@ public sealed class StudioCommand : Command
     };
 
     public StudioCommand(IServiceProvider serviceProvider)
-        : base("studio", "Open a local page to sample the YAML jobs of a folder through the real engine")
+        : base(CommandName, CommandDescription)
     {
         Arguments.Add(_folderArgument);
         Options.Add(_portOption);

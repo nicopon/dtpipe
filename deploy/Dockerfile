@@ -44,7 +44,7 @@ ARG SOURCE_REVISION=""
 RUN --mount=type=cache,id=dtpipe-nuget,target=/root/.nuget/packages,sharing=locked \
     rid="linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64)" \
     && dotnet publish src/DtPipe/DtPipe.csproj -c Release -r "$rid" --self-contained true \
-        -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -p:SourceRevisionId="$SOURCE_REVISION" -o /out \
+        -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:DebugType=none -p:DebugSymbols=false -p:SourceRevisionId="$SOURCE_REVISION" -o /out \
     && mv /out/DtPipe /out/dtpipe \
     && { [ -z "$SOURCE_REVISION" ] || /out/dtpipe --version | grep -qF "+$SOURCE_REVISION"; } \
     || { echo "dtpipe does not report the revision $SOURCE_REVISION." >&2; exit 1; }

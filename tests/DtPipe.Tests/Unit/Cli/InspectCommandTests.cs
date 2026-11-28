@@ -29,7 +29,7 @@ public class InspectCommandTests
         services.AddSingleton<IAnsiConsole>(console);   // last registration wins
 
         var jobService = services.BuildServiceProvider().GetRequiredService<JobService>();
-        var exit = await jobService.BuildSubcommands()
+        var exit = await jobService.BuildSubcommand("inspect")
             .Parse(["inspect", "-i", "duck:Data Source=:memory:;Password=not-a-real-secret", "-q", "select 1 as a"])
             .InvokeAsync();
 

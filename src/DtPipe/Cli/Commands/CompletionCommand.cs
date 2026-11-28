@@ -9,11 +9,14 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public class CompletionCommand : Command
 {
+    internal const string CommandName = "completion";
+    internal const string CommandDescription = "Generate or manage shell completion";
+
     // Markers used by --install / --uninstall to locate the block in shell profiles
     internal const string BlockBeginMarker = "# >>> dtpipe completion >>>";
     internal const string BlockEndMarker = "# <<< dtpipe completion <<<";
 
-    public CompletionCommand() : base("completion", "Generate or manage shell completion")
+    public CompletionCommand() : base(CommandName, CommandDescription)
     {
         // Hidden = true; // No longer hidden, user wants to use it explicitly
         // Shell argument is OPTIONAL — auto-detected if omitted

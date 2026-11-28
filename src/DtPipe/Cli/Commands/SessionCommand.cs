@@ -15,9 +15,12 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public class SessionCommand : Command
 {
+    internal const string CommandName = "session";
+    internal const string CommandDescription = "Inspect and purge the local session stores";
+
     private readonly IAnsiConsole _console;
 
-    public SessionCommand(IAnsiConsole console) : base("session", "Inspect and purge the local session stores")
+    public SessionCommand(IAnsiConsole console) : base(CommandName, CommandDescription)
     {
         _console = console;
         Subcommands.Add(CreateListCommand());

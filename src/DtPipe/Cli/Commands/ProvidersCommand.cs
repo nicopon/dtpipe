@@ -12,10 +12,13 @@ namespace DtPipe.Cli.Commands;
 
 public class ProvidersCommand : Command
 {
+    internal const string CommandName = "providers";
+    internal const string CommandDescription = "List all available data providers";
+
     private readonly IAnsiConsole _console;
 
     public ProvidersCommand(IServiceProvider serviceProvider)
-        : base("providers", "List all available data providers")
+        : base(CommandName, CommandDescription)
     {
         _console = serviceProvider.GetRequiredService<IAnsiConsole>();
 

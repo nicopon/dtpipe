@@ -43,30 +43,47 @@ public class JobService : IRunHost
         _executor = executor;
     }
 
-    public RootCommand BuildSubcommands()
+    /// <summary>
+    /// The root a subcommand's line is parsed against, holding that subcommand alone: building every
+    /// subcommand would construct what the others need at each start.
+    /// </summary>
+    internal RootCommand BuildSubcommand(string name)
     {
         var rootCommand = new RootCommand("A simple, self-contained CLI for performance-focused data streaming & anonymization");
-        foreach (var sub in CreateSubcommands())
-            rootCommand.Subcommands.Add(sub);
+        var entry = SubcommandRegistry.FirstOrDefault(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+        if (entry is not null)
+            rootCommand.Subcommands.Add(entry.Create(this));
         return rootCommand;
     }
 
     public IReadOnlyList<Command> Subcommands => CreateSubcommands();
 
+    private sealed record SubcommandEntry(string Name, string Description, Func<JobService, Command> Create);
+
+    private static readonly IReadOnlyList<SubcommandEntry> SubcommandRegistry =
+    [
+        new(InspectCommand.CommandName, InspectCommand.CommandDescription, j => new InspectCommand(j._serviceProvider)),
+        new(ProvidersCommand.CommandName, ProvidersCommand.CommandDescription, j => new ProvidersCommand(j._serviceProvider)),
+        new(CompletionCommand.CommandName, CompletionCommand.CommandDescription, _ => new CompletionCommand()),
+        new(SecretCommand.CommandName, SecretCommand.CommandDescription, j => new SecretCommand(j._console, () => j._serviceProvider.GetRequiredService<DtPipe.Cli.Security.ISecretsManager>())),
+        new(SessionCommand.CommandName, SessionCommand.CommandDescription, j => new SessionCommand(j._console)),
+        new(ContractCommand.CommandName, ContractCommand.CommandDescription, j => new ContractCommand(j._serviceProvider, j._console)),
+        new(McpCommand.CommandName, McpCommand.CommandDescription, j => new McpCommand(j._serviceProvider)),
+        new(StudioCommand.CommandName, StudioCommand.CommandDescription, j => new StudioCommand(j._serviceProvider)),
+        new(NodeCommand.CommandName, NodeCommand.CommandDescription, j => new NodeCommand(j._serviceProvider)),
+        new(KeygenCommand.CommandName, KeygenCommand.CommandDescription, _ => new KeygenCommand()),
+    ];
+
+    internal static IEnumerable<(string Name, string Description)> SubcommandSummaries
+        => SubcommandRegistry.Select(e => (e.Name, e.Description));
+
+    private static readonly HashSet<string> SubcommandNameSet =
+        SubcommandRegistry.Select(e => e.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    internal static bool IsSubcommandName(string arg) => SubcommandNameSet.Contains(arg);
+
     private IReadOnlyList<Command> CreateSubcommands()
-        => new Command[]
-        {
-            new InspectCommand(_serviceProvider),
-            new ProvidersCommand(_serviceProvider),
-            new CompletionCommand(),
-            new SecretCommand(_console, _serviceProvider.GetRequiredService<DtPipe.Cli.Security.ISecretsManager>()),
-            new SessionCommand(_console),
-            new ContractCommand(_serviceProvider, _console),
-            new McpCommand(_serviceProvider),
-            new StudioCommand(_serviceProvider),
-            new NodeCommand(_serviceProvider),
-            new KeygenCommand(),
-        };
+        => SubcommandRegistry.Select(e => e.Create(this)).ToArray();
 
     /// <param name="branchFailures">Filled with the reason each failing branch stopped, for a caller
     /// that has silenced the console — an MCP tool reads a result, not a terminal.</param>

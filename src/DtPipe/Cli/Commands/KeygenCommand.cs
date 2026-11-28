@@ -11,7 +11,10 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public sealed class KeygenCommand : Command
 {
-    public KeygenCommand() : base("keygen", "Make the key of an identity of a coordinator: a new random key on standard output")
+    internal const string CommandName = "keygen";
+    internal const string CommandDescription = "Make the key of an identity of a coordinator: a new random key on standard output";
+
+    public KeygenCommand() : base(CommandName, CommandDescription)
     {
         var id = new Argument<string>("id") { Description = "The client id of the identity the key opens: lowercase letters, digits and '-'" };
         var output = new Option<string?>("--out")

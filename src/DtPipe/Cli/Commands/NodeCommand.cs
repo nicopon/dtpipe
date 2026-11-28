@@ -17,17 +17,20 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public sealed class NodeCommand : Command
 {
+    internal const string CommandName = "node";
+    internal const string CommandDescription = """
+        Run as a node of a distributed pipeline.
+
+        Modes:
+          --runner                    Host no data; run any coordinator fragment
+          --job <file.yaml>           Host bricks (sources/sinks) from a job file
+          -i/-o <target> --alias <id> Host an ad-hoc brick from the command line
+        """;
+
     private const string EnvironmentPrefix = "DtPipeNode";
 
     public NodeCommand(IServiceProvider serviceProvider)
-        : base("node", """
-            Run as a node of a distributed pipeline.
-
-            Modes:
-              --runner                    Host no data; run any coordinator fragment
-              --job <file.yaml>           Host bricks (sources/sinks) from a job file
-              -i/-o <target> --alias <id> Host an ad-hoc brick from the command line
-            """)
+        : base(CommandName, CommandDescription)
     {
         var runner = new Option<bool>("--runner") { Description = "Host no data and run any fragment the coordinator sends; takes no brick" };
         var job = new Option<string?>("--job")

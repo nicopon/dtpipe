@@ -39,61 +39,52 @@ class Program
         System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
         Console.OutputEncoding = System.Text.Encoding.UTF8;
 
-        var isDebug = Environment.GetEnvironmentVariable("DEBUG") == "1";
-        var minLevel = isDebug ? Serilog.Events.LogEventLevel.Debug : Serilog.Events.LogEventLevel.Warning;
-
-        // {Exception} renders type, message AND stack trace. It is attached only under
-        // DEBUG=1 because the top-level handler in LinearPipelineService already decides
-        // how a fault is presented: the full causal chain for everyone, the stack behind
-        // DEBUG=1. An unconditional {Exception} here defeats that decision rather than
-        // complementing it: it fires first, so a fault would print its whole stack at
-        // ordinary verbosity.
-        var outputTemplate = isDebug
-            ? "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}"
-            : "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}";
-
-        Log.Logger = new LoggerConfiguration()
-                .MinimumLevel.Is(minLevel)
-                .WriteTo.Console(
-                outputTemplate: outputTemplate,
-                standardErrorFromLevel: Serilog.Events.LogEventLevel.Verbose)
-                .CreateLogger();
-
-        var services = new ServiceCollection();
-        ConfigureServices(services);
-        var serviceProvider = services.BuildServiceProvider();
-
-        var jobService = serviceProvider.GetRequiredService<JobService>();
+        // 0. Version check — fast path before DI, catalog discovery, or logging setup
+        if (args.Length > 0 && args[0] == "--version")
+        {
+            var assembly = Assembly.GetExecutingAssembly();
+            var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+                ?? assembly.GetName().Version?.ToString()
+                ?? "unknown";
+            Console.WriteLine($"dtpipe {version}");
+            return 0;
+        }
 
         // Ensure cursor is restored on Ctrl+C
         Console.CancelKeyPress += (_, _) => Console.CursorVisible = true;
 
+        var isSuggest = args.Length > 0 && args[0] == "[suggest]";
+        var isSubcommand = args.Length > 0 && JobService.IsSubcommandName(args[0]);
+        var isHelp = !isSuggest && !isSubcommand && (args.Length == 0 || args.Any(a => a == "--help" || a == "-h" || a == "-?"));
+        var isMcp = isSubcommand && args[0].Equals("mcp", StringComparison.OrdinalIgnoreCase);
+
+        bool serilogInitialized = false;
+        if (!isSuggest && !isHelp)
+        {
+            ConfigureSerilog();
+            serilogInitialized = true;
+        }
+
+        var services = new ServiceCollection();
+        ConfigureServices(services, includeMcpServer: isMcp);
+        var serviceProvider = services.BuildServiceProvider();
+
         try
         {
-            // 0. Version check
-            if (args.Length > 0 && args[0] == "--version")
-            {
-                var assembly = Assembly.GetExecutingAssembly();
-                var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                    ?? assembly.GetName().Version?.ToString()
-                    ?? "unknown";
-                Console.WriteLine($"dtpipe {version}");
-                return 0;
-            }
-
             // 1. Shell completion — intercept [suggest] before any other dispatch
-            if (args.Length > 0 && args[0] == "[suggest]")
+            if (isSuggest)
                 return HandleSuggest(args, serviceProvider);
 
             // 2. Detect Subcommand vs Pipeline
-            if (args.Length > 0 && IsSubcommand(jobService, args[0]))
+            if (isSubcommand)
             {
-                var rootCommand = jobService.BuildSubcommands();
+                var jobService = serviceProvider.GetRequiredService<JobService>();
+                var rootCommand = jobService.BuildSubcommand(args[0]);
                 return await ParseSubcommand(rootCommand, args).InvokeAsync();
             }
 
             // 3. Help Interception
-            if (args.Length == 0 || args.Any(a => a == "--help" || a == "-h" || a == "-?"))
+            if (isHelp)
             {
                 HelpRenderer.Print(serviceProvider);
                 return 0;
@@ -133,7 +124,8 @@ class Program
                 return 0;
             }
 
-            return await jobService.ExecutePipelineAsync(jobs, dag, contexts, parsedPipeline.Globals, CancellationToken.None);
+            return await serviceProvider.GetRequiredService<JobService>()
+                .ExecutePipelineAsync(jobs, dag, contexts, parsedPipeline.Globals, CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -144,9 +136,37 @@ class Program
         finally
         {
             try { Console.CursorVisible = true; } catch { }
-            await Log.CloseAndFlushAsync();
+            if (serilogInitialized)
+                await CloseSerilogAsync();
         }
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ConfigureSerilog()
+    {
+        var isDebug = Environment.GetEnvironmentVariable("DEBUG") == "1";
+        var minLevel = isDebug ? Serilog.Events.LogEventLevel.Debug : Serilog.Events.LogEventLevel.Warning;
+
+        // {Exception} renders type, message AND stack trace. It is attached only under
+        // DEBUG=1 because the top-level handler in LinearPipelineService already decides
+        // how a fault is presented: the full causal chain for everyone, the stack behind
+        // DEBUG=1. An unconditional {Exception} here defeats that decision rather than
+        // complementing it: it fires first, so a fault would print its whole stack at
+        // ordinary verbosity.
+        var outputTemplate = isDebug
+            ? "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}{Exception}"
+            : "[{Timestamp:HH:mm:ss} {Level:u3}] {Message:lj}{NewLine}";
+
+        Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Is(minLevel)
+                .WriteTo.Console(
+                outputTemplate: outputTemplate,
+                standardErrorFromLevel: Serilog.Events.LogEventLevel.Verbose)
+                .CreateLogger();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ValueTask CloseSerilogAsync() => Log.CloseAndFlushAsync();
 
     /// <summary>
     /// Parses a subcommand's line. <c>@file</c> is dtpipe's own reference to a value (a secret, a query), read by the component
@@ -155,12 +175,6 @@ class Program
     /// </summary>
     internal static System.CommandLine.ParseResult ParseSubcommand(System.CommandLine.RootCommand rootCommand, string[] args)
         => rootCommand.Parse(args, new System.CommandLine.ParserConfiguration { ResponseFileTokenReplacer = null });
-
-    private static bool IsSubcommand(JobService jobService, string arg)
-    {
-        var names = jobService.Subcommands.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return names.Contains(arg);
-    }
 
     /// <summary>
     /// Stage-aware shell completion handler.
@@ -302,7 +316,7 @@ class Program
         return 0;
     }
 
-    internal static void ConfigureServices(IServiceCollection services)
+    internal static void ConfigureServices(IServiceCollection services, bool includeMcpServer = true)
     {
         var isDebug = Environment.GetEnvironmentVariable("DEBUG") == "1";
         services.AddLogging(logging =>
@@ -353,9 +367,10 @@ class Program
 
         foreach (var entry in catalog.Readers.Where(e => !InternalChannelTransports.Carries(e.ImplementationType)))
         {
-            var type = entry.ImplementationType;
+            var descriptor = (IProviderDescriptor<IStreamReader>)(catalog.GetDiscoveredInstance(entry.ImplementationType)
+                ?? Activator.CreateInstance(entry.ImplementationType)!);
             services.AddSingleton<IStreamReaderFactory>(sp => new CliStreamReaderFactory(
-                (IProviderDescriptor<IStreamReader>)Activator.CreateInstance(type)!,
+                descriptor,
                 sp.GetRequiredService<OptionsRegistry>(), sp));
             services.AddSingleton<ICliContributor>(sp =>
                 (ICliContributor)sp.GetServices<IStreamReaderFactory>().First(f => f.ComponentName == entry.ComponentName));
@@ -363,9 +378,10 @@ class Program
 
         foreach (var entry in catalog.Writers.Where(e => !InternalChannelTransports.Carries(e.ImplementationType)))
         {
-            var type = entry.ImplementationType;
+            var descriptor = (IProviderDescriptor<IDataWriter>)(catalog.GetDiscoveredInstance(entry.ImplementationType)
+                ?? Activator.CreateInstance(entry.ImplementationType)!);
             services.AddSingleton<IDataWriterFactory>(sp => new CliDataWriterFactory(
-                (IProviderDescriptor<IDataWriter>)Activator.CreateInstance(type)!,
+                descriptor,
                 sp.GetRequiredService<OptionsRegistry>(), sp));
             services.AddSingleton<ICliContributor>(sp =>
                 (ICliContributor)sp.GetServices<IDataWriterFactory>().First(f => f.ComponentName == entry.ComponentName));
@@ -376,12 +392,14 @@ class Program
         services.AddSingleton(sp => new InternalChannelTransports(
             catalog.Readers.Where(e => InternalChannelTransports.Carries(e.ImplementationType))
                 .Select(e => (IStreamReaderFactory)new CliStreamReaderFactory(
-                    (IProviderDescriptor<IStreamReader>)Activator.CreateInstance(e.ImplementationType)!,
+                    (IProviderDescriptor<IStreamReader>)(catalog.GetDiscoveredInstance(e.ImplementationType)
+                        ?? Activator.CreateInstance(e.ImplementationType)!),
                     sp.GetRequiredService<OptionsRegistry>(), sp))
                 .ToList(),
             catalog.Writers.Where(e => InternalChannelTransports.Carries(e.ImplementationType))
                 .Select(e => (IDataWriterFactory)new CliDataWriterFactory(
-                    (IProviderDescriptor<IDataWriter>)Activator.CreateInstance(e.ImplementationType)!,
+                    (IProviderDescriptor<IDataWriter>)(catalog.GetDiscoveredInstance(e.ImplementationType)
+                        ?? Activator.CreateInstance(e.ImplementationType)!),
                     sp.GetRequiredService<OptionsRegistry>(), sp))
                 .ToList()));
 
@@ -432,6 +450,15 @@ class Program
                 gate.Override = _ => true;
             return (DtPipe.Cli.Security.IApprovalGate)gate;
         });
+        if (includeMcpServer)
+            RegisterMcpServer(services);
+    }
+
+    // Isolated behind NoInlining so non-MCP invocations never load ModelContextProtocol.Core
+    // or run MCP tool reflection.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RegisterMcpServer(IServiceCollection services)
+    {
         // Hosts hand these to the model as a system message. Without them a plain MCP client
         // got the tool list and no relationship between the tools — the agent command's role
         // prompt reaches its own loop only.

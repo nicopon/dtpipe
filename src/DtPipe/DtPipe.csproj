@@ -18,9 +18,12 @@
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <!-- Suppress XML documentation files from publish output (only needed for NuGet, not the CLI binary) -->
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
 
     <!-- Release optimizations -->
     <TieredCompilation>true</TieredCompilation>
+    <!-- Per-assembly R2R avoids a monolithic composite image that slows single-file launch and bloats cold drivers. -->
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
   </PropertyGroup>
   
   <ItemGroup>
@@ -48,6 +51,52 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
+
+  <!-- Precompile only this solution's assemblies: this project and every project it references,
+       transitively (runtime pack assemblies are already R2R). Third-party package assemblies stay
+       compact IL without a manual exclude list. A transitive project reference carries a
+       NuGetPackageId at publish, so that metadata cannot tell a package from a project. -->
+  <Target Name="SelectReadyToRunAssemblies"
+          AfterTargets="_ComputeAssembliesToPostprocessOnPublish"
+          BeforeTargets="_PrepareForReadyToRunCompilation"
+          Condition="'$(PublishReadyToRun)' == 'true'">
+    <ItemGroup>
+      <_ReadyToRunSolutionAssembly Include="@(IntermediateAssembly->'%(Filename)%(Extension)')" />
+      <_ReadyToRunSolutionAssembly Include="@(ReferencePath->'%(Filename)%(Extension)')"
+                                   Condition="'%(ReferencePath.ReferenceSourceTarget)' == 'ProjectReference'" />
+      <_ReadyToRunForeignAssembly Include="@(ResolvedFileToPublish->'%(Filename)%(Extension)')"
+                                  Condition="'%(ResolvedFileToPublish.PostprocessAssembly)' == 'true'" />
+      <_ReadyToRunForeignAssembly Remove="@(_ReadyToRunSolutionAssembly)" />
+      <PublishReadyToRunExclude Include="@(_ReadyToRunForeignAssembly)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Thin macOS universal native libraries to the target slice during publish without touching NuGet cache. -->
+  <Target Name="ThinUniversalNativeLibraries"
+          AfterTargets="ComputeResolvedFilesToPublishList"
+          BeforeTargets="GeneratePublishDependencyFile;_ComputeFilesToBundle;GenerateSingleFileBundle"
+          Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == 'osx-arm64' Or '$(RuntimeIdentifier)' == 'osx-x64')">
+    <PropertyGroup>
+      <_TargetArch Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">arm64</_TargetArch>
+      <_TargetArch Condition="'$(RuntimeIdentifier)' == 'osx-x64'">x86_64</_TargetArch>
+      <_ThinNativeDir>$(IntermediateOutputPath)thin-native/</_ThinNativeDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_DylibPublishItem Include="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.dylib'" />
+    </ItemGroup>
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(_ThinNativeDir)%(_DylibPublishItem.RelativePath)'))"
+             Condition="'@(_DylibPublishItem)' != ''" />
+    <Exec Command="out=&quot;$(_ThinNativeDir)%(_DylibPublishItem.RelativePath)&quot;; if lipo -info &quot;%(_DylibPublishItem.FullPath)&quot; | grep -q &quot;Non-fat&quot;; then cp &quot;%(_DylibPublishItem.FullPath)&quot; &quot;$out&quot;; else lipo -thin $(_TargetArch) &quot;%(_DylibPublishItem.FullPath)&quot; -output &quot;$out&quot;; fi"
+          Condition="'@(_DylibPublishItem)' != ''" />
+    <ItemGroup Condition="'@(_DylibPublishItem)' != ''">
+      <ResolvedFileToPublish Remove="@(_DylibPublishItem)" />
+      <ResolvedFileToPublish Include="$(_ThinNativeDir)%(_DylibPublishItem.RelativePath)">
+        <RelativePath>%(_DylibPublishItem.RelativePath)</RelativePath>
+        <CopyToPublishDirectory>%(_DylibPublishItem.CopyToPublishDirectory)</CopyToPublishDirectory>
+        <AssetType>%(_DylibPublishItem.AssetType)</AssetType>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <EmbeddedResource Include="Cli/Studio/wwwroot/**" LogicalName="studio/%(Filename)%(Extension)" />

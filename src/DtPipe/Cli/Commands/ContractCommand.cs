@@ -22,11 +22,14 @@ namespace DtPipe.Cli.Commands;
 /// </summary>
 public class ContractCommand : Command
 {
+    internal const string CommandName = "contract";
+    internal const string CommandDescription = "Check a consumer against a producer's contract";
+
     private readonly IServiceProvider _serviceProvider;
     private readonly IAnsiConsole _console;
 
     public ContractCommand(IServiceProvider serviceProvider, IAnsiConsole console)
-        : base("contract", "Check a consumer against a producer's contract")
+        : base(CommandName, CommandDescription)
     {
         _serviceProvider = serviceProvider;
         _console = console;

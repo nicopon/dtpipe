@@ -18,9 +18,12 @@ namespace DtPipe.Cli.Commands;
 
 public class InspectCommand : Command
 {
+    internal const string CommandName = "inspect";
+    internal const string CommandDescription = "Inspect the schema of a data source";
+
     private readonly IAnsiConsole _console;
 
-    public InspectCommand(IServiceProvider serviceProvider) : base("inspect", "Inspect the schema of a data source")
+    public InspectCommand(IServiceProvider serviceProvider) : base(CommandName, CommandDescription)
     {
         _console = serviceProvider.GetRequiredService<IAnsiConsole>();
 
