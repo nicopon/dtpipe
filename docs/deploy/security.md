@@ -17,6 +17,8 @@ OAuth metadata, sign-in redirects, and `Secure` cookies.
 Proxy requirements:
 
 - **Control plane (`/node-channel`):** Allow WebSocket upgrades and long-lived connections.
+- **Pages' live stream (`/api/events`):** A WebSocket too, with no fallback. Without it the pages
+  load but never update, and their status pill says *no live updates*.
 - **Data plane (TransportR):** Allow SSE and unbuffered HTTP streams. On nginx, set
   `proxy_request_buffering off`, `proxy_http_version 1.1`, and `client_max_body_size 0`.
 

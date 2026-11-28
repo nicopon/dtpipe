@@ -39,6 +39,9 @@ services:
     environment:
       # Kept on for repeatable trials after `down -v`; set only for first start in production.
       Coordinator__Initialize: "true"
+      # One issuer: a token names the address that signed it, so the browser and the runner reach
+      # the coordinator at that same address. coordinator.localtest.me is 127.0.0.1 on the host and,
+      # by the network alias below, the coordinator in the containers; the port is 8080 on both.
       Coordinator__PublicUrl: http://coordinator.localtest.me:8080
       # Required when PublicUrl is plain HTTP (unsafe outside localhost).
       Coordinator__Auth__AllowHttpKeys: "true"

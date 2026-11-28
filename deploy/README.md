@@ -15,8 +15,11 @@ docker compose -f deploy/compose.yaml up --wait
 docker compose -f deploy/compose.yaml exec coordinator cat /secrets/admin.key
 ```
 
-Open `http://coordinator.localtest.me:8080` and sign in with the printed admin key. Set
-`DTPIPE_VERSION` to pick a published tag (default `latest`), or `DTPIPE_COORDINATOR_IMAGE` and
+Open `http://coordinator.localtest.me:8080` and sign in with the printed admin key. The name
+resolves to `127.0.0.1` through public DNS: offline, or behind a resolver that drops such answers,
+add `127.0.0.1 coordinator.localtest.me` to `/etc/hosts`.
+
+Set `DTPIPE_VERSION` to pick a published tag (default `latest`), or `DTPIPE_COORDINATOR_IMAGE` and
 `DTPIPE_RUNNER_IMAGE` to use locally built images.
 
 ## Building from source

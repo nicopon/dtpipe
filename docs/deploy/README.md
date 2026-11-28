@@ -5,7 +5,7 @@
 The coordinator and runner ship as container images on GHCR (`ghcr.io/nicopon/dtpipe-coordinator`
 and `ghcr.io/nicopon/dtpipe-runner`, `linux/amd64` and `linux/arm64`, tagged `<version>`,
 `<major>.<minor>`, and `latest`). Each release also attaches a standalone coordinator archive
-(`dtpipe-coordinator-<platform>`), which needs `git` on `PATH`.
+(`dtpipe-coordinator-<platform>`), which needs `git` on `PATH` and, on Linux, ICU (`libicu`).
 
 | Scenario | Storage & library | Guide |
 |:---|:---|:---|
@@ -25,7 +25,7 @@ by `1654:1654`:
 ```bash
 mkdir -p secrets
 dtpipe keygen admin --out secrets/admin.key
-chmod 600 secrets/admin.key && chown 1654:1654 secrets/admin.key
+chmod 600 secrets/admin.key && sudo chown 1654:1654 secrets/admin.key
 
 docker run -d --init --name coordinator -p 8080:8080 \
   -v coordinator-state:/state -v "$PWD/secrets":/secrets:ro \
@@ -35,9 +35,13 @@ docker run -d --init --name coordinator -p 8080:8080 \
   ghcr.io/nicopon/dtpipe-coordinator:latest
 ```
 
-Sign in as `admin` at `Coordinator__PublicUrl`, then create node, runner, monitor, and launcher
-keys in **Access**. Remove `Coordinator__Initialize=true` after the first start so a missing volume
-halts startup instead of re-initializing empty rights.
+The coordinator serves plain HTTP on port 8080: put a TLS proxy in front of it at
+`Coordinator__PublicUrl` ([HTTPS and reverse proxy](security.md#https-and-reverse-proxy)). Its
+cookies are `Secure`, so people sign in through the proxy, never on port 8080.
+
+Sign in at `Coordinator__PublicUrl` with the key in `secrets/admin.key`, then create node, runner,
+monitor, and launcher keys in **Access**. Remove `Coordinator__Initialize=true` after the first
+start so a missing volume halts startup instead of re-initializing empty rights.
 
 ## Managed container platform or PaaS
 
