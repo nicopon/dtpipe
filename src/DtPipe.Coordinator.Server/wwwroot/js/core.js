@@ -14,6 +14,7 @@ export const store = {
   logs: [],
   health: { status: "ok", pipelines: [] }, // whether each armed pipeline can be launched: /api/health, read again when its inputs move
   connected: false,
+  streamBlocked: false,
   httpKeys: false, // this coordinator exchanges identity keys over plain HTTP
   me: null,       // { name, email, roles }: who is signed in, and what the server lets them do
 };
@@ -510,24 +511,13 @@ export async function start() {
   }
 
   bindStreamLifecycle();
+  // A socket slow to open does not hold the first draw: the state is read then through `resync`, so the read its opening starts
+  // supersedes this one and an answer older than an event never undoes it.
   let fallbackTimer = null;
   const firstReady = new Promise((resolve) => {
     settleInitial = () => { clearTimeout(fallbackTimer); resolve(); };
   });
-  fallbackTimer = setTimeout(async () => {
-    if (!settleInitial) return;
-    const done = settleInitial;
-    settleInitial = null;
-    try {
-      Object.assign(store, await readState());
-      emit("all");
-      refreshHealth();
-    } catch (e) {
-      toast(`State may be stale: ${e.message}`);
-    } finally {
-      done();
-    }
-  }, 1500);
+  fallbackTimer = setTimeout(() => { if (settleInitial && !store.connected) resync(); }, 1500);
   openStream();
   await firstReady;
 }
@@ -573,6 +563,7 @@ function openStream() {
     hadOpen = true;
     failedConnects = 0;
     store.connected = true;
+    store.streamBlocked = false;
     emit("connection");
     opened++;
     resetWatchdog();
@@ -586,8 +577,15 @@ function openStream() {
     emit("connection");
     if (!hadOpen) {
       failedConnects++;
-      // A WebSocket upgrade hides 401/403 behind code 1006; probe /api/me so an expired session reloads to sign in again.
-      if (failedConnects >= 2) api("/api/me").catch(() => {});
+      // A WebSocket upgrade hides 401/403 behind code 1006; probe /api/me so an expired session reloads to sign in again. A session
+      // that holds while the upgrade keeps failing points at what stands between: a proxy that passes no WebSocket.
+      if (failedConnects >= 2) {
+        api("/api/me").then(() => {
+          if (store.connected) return;
+          store.streamBlocked = true;
+          emit("connection");
+        }).catch(() => {});
+      }
     }
     const base = Math.min(RECONNECT_MAX, RECONNECT_BASE * (2 ** Math.min(failedConnects, 4)));
     const delay = Math.round(base * (0.75 + Math.random() * 0.5));

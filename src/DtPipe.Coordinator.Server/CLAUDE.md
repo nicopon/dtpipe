@@ -602,9 +602,11 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   undoes it; a stream that opens again while a read is pending hands the held events to the newer read, and only that one's answers are
   applied. `onopen` suffices because the route subscribes to the bus before the upgrade (`Subscribe` precedes every write,
   and no middleware upgrades earlier): an event published after the subscription arrives on the stream and one published
-  before it is in the answers. On initial `start()`, opening the stream performs the first `resync()` directly (with a short fallback read
-  if the socket takes longer to open); on reconnects it uses exponential backoff with jitter, a 45 s silence watchdog, `visibilitychange` /
-  `online` recovery, and a `/api/me` probe after repeated handshake failures so an expired session reloads to sign in again. The page
+  before it is in the answers. On initial `start()`, opening the stream performs the first `resync()` directly, and a socket slower
+  to open than 1.5 s gets a first read through `resync()` too, never beside it, so the read the opening starts supersedes it; on reconnects it
+  uses exponential backoff with jitter, a 45 s silence watchdog, `visibilitychange` / `online` recovery, and a `/api/me` probe after repeated
+  handshake failures: an expired session reloads to sign in again, and one that holds sets `store.streamBlocked`, which the status pill
+  says as *no live updates* (`docs/deploy/security.md` names the proxy's part) until the stream opens. The page
   then tells the views `nodes`, `bricks`, `deployments`, `runs`, `journal`, `library` and `rights`, those that load their own data
   included. A read that fails or does not answer in 15 seconds is said in a toast, and the page keeps what the events made: it stays
   stale until the stream opens again. The "run over" line the Events view writes for a `run` event is written for an event the page

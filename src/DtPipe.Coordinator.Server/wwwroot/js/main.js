@@ -47,8 +47,11 @@ function renderBadge() {
 }
 
 function renderPills() {
-  $("conn").textContent = store.connected ? "live" : "reconnecting…";
+  $("conn").textContent = store.connected ? "live" : store.streamBlocked ? "no live updates" : "reconnecting…";
   $("conn").className = `pill ${store.connected ? "on" : "off"}`;
+  $("conn").title = store.streamBlocked
+    ? "Signed in, but the live stream (/api/events) does not open: a proxy in front may pass no WebSocket. The page keeps trying."
+    : "";
   const online = store.nodes.filter((n) => n.online).length;
   $("nodes-pill").textContent = `${online}/${store.nodes.length} nodes`;
   $("nodes-pill").className = `pill ${online === store.nodes.length && online > 0 ? "on" : "off"}`;
