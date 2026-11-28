@@ -19,7 +19,7 @@ Proxy requirements:
 - **Control plane (`/node-channel`):** Allow WebSocket upgrades and long-lived connections.
 - **Pages' live stream (`/api/events`):** A WebSocket too, with no fallback. Without it the pages
   load but never update, and their status pill says *no live updates*.
-- **Data plane (TransportR):** Allow SSE and unbuffered HTTP streams. On nginx, set
+- **Data plane (`/transportr`):** Allow SSE and unbuffered HTTP streams. On nginx, set
   `proxy_request_buffering off`, `proxy_http_version 1.1`, and `client_max_body_size 0`.
 
 ## Secrets and keys
@@ -27,7 +27,8 @@ Proxy requirements:
 - Pass `Coordinator__ConnectionString`, `Coordinator__Library__Remote__Token`,
   `Coordinator__Ui__ClientSecret`, `Coordinator__Bootstrap__*`, and `DtPipeNode__Oidc__ClientSecret`
   as environment variables or `@path` files, never CLI arguments.
-- Keys (`dtp_<id>_...`) are hashed with SHA-256 on receipt and never stored or logged in clear.
+- A key (`dtp_<id>_...`) is shown once when it is made; the coordinator keeps only its hash and
+  never logs it.
 - Restrict access to container inspection (`docker inspect`, pod specs) wherever secrets are passed
   as environment variables.
 
@@ -67,7 +68,7 @@ Pitfalls:
 
 ## Sealing the data plane
 
-Rows traverse the coordinator's TransportR hub in clear unless nodes seal them. Generate one
+Rows traverse the coordinator's hub in clear unless nodes seal them. Generate one
 32-byte key for all nodes and pass it to every node (`dtpipe node` and runner containers):
 
 ```bash
@@ -79,16 +80,18 @@ dtpipe node --name shop --coordinator "$COORDINATOR_URL" \
 
 # Runner container
 docker run -d --init --cap-add NET_ADMIN -e DTPIPE_EGRESS_ALLOW=10.20.0.0/24 \
+  -v "$PWD/runner.key:/run/secrets/runner.key:ro" \
   -v "$PWD/e2e.key:/run/secrets/e2e.key:ro" \
+  -e DtPipeNode__CoordinatorUrl=http://coordinator:8080 \
+  -e DtPipeNode__Oidc__ClientSecret=@/run/secrets/runner.key \
   -e DtPipeNode__EndToEndEncryption__Enabled=true \
   -e DtPipeNode__EndToEndEncryption__PreSharedKey=@/run/secrets/e2e.key \
-  -e DtPipeNode__CoordinatorUrl=http://coordinator:8080 \
   ghcr.io/nicopon/dtpipe-runner:latest
 ```
 
 | Level | Configuration | Nodes page | Protects against |
 |:---|:---|:---|:---|
-| `none` | default | `in clear` | Nothing at the TransportR layer |
+| `none` | default | `in clear` | Nothing: the hub and a TLS-terminating proxy read the rows |
 | `encrypted` | `--e2e` / `Enabled=true` | `sealed` | Hub and TLS-terminating proxies reading row payloads (tampering undetected) |
 | `encrypted-psk` | `--e2e` + `--e2e-key` / `PreSharedKey` | `sealed, key` | Payload reading and stream alteration by the hub |
 

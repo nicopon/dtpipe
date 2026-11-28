@@ -6,34 +6,104 @@ A distributed pipeline runs one pipeline across several hosts, streaming rows be
 
 | Piece | What it does |
 |:---|:---|
-| **Coordinator** | Holds the pipeline library, plans placement, enforces access rights, and runs jobs |
-| **Node** | Hosts data locally and exposes **bricks** (named sources and sinks) without sharing connection strings |
-| **Runner** | A stateless node that runs processing steps (`--sql`, joins, anonymization) between bricks |
+| **Coordinator** | Keeps the library of pipelines and the rights, decides which host runs each part, starts each run and gives it one verdict |
+| **Node** | A host next to its own data. It offers **bricks**: reads and writes its owner declared on that data, so the coordinator never holds a connection string |
+| **Runner** | A node with no data. It runs the steps between the bricks: a join, a SQL query, an anonymization |
 
 A node is `dtpipe node`, or a .NET host calling `AddDtPipeNode`
-([a service as a node](dotnet.md#a-service-as-a-node)). The coordinator and runner ship as
+([a service as a node](dotnet.md#a-service-as-a-node)). The coordinator and the runner ship as
 container images.
 
 - Try it step by step: [Your first distributed pipeline](guides/distributed-first-pipeline.md)
 - Deploy for real: [Deploying the coordinator and runner](deploy/README.md)
 - Four-node demo with injected faults: [The distributed lab](../distributed-lab/README.md)
 
+## How a run happens
+
+The pipeline of [the walkthrough](guides/distributed-first-pipeline.md), shortened, reads a brick
+of the node `shop`, counts on a runner, and writes back through another brick of `shop`:
+
+```yaml
+orders:
+  input: brick:shop/orders          # a brick of shop: runs on shop
+by-country:
+  from: orders                      # a step: runs on a runner
+  provider-options:
+    sql:
+      query: SELECT Country, COUNT(*) AS Orders FROM orders GROUP BY Country
+write:
+  from: by-country
+  output: brick:shop/report         # a brick of shop: runs on shop
+```
+
+```text
+ shop                            coordinator                     runner-1
+ orders  ─────── rows ──────────▶    hub    ─────── rows ───────▶ by-country
+ write   ◀────── rows ───────────    hub    ◀────── rows ──────── by-country
+   └─▶ report
+```
+
+1. **Deploy** cuts the pipeline into one **fragment** per node, named `<pipeline>@<node>`: each
+   brick goes to its node, every other step to a runner. Here, the fragment on `shop` holds
+   `orders` and `write`, and the one on `runner-1` holds `by-country`.
+2. Before anything runs, Deploy checks that each node is connected and still offers its bricks,
+   that the flow matrix allows each edge, and that both ends of each edge seal alike. It then
+   **arms** that version of the pipeline. A refusal names what failed.
+3. **Run** on the library page, or a launcher's request, starts the armed version. A node may run
+   on several hosts, its replicas: the coordinator picks one connected replica for each fragment,
+   starts the fragments and opens the edges between them.
+4. Rows cross the coordinator's hub from one fragment to the next: hosts never reach each other.
+5. The run gives one verdict. The **Runs** page shows where each fragment ran and the rows of each
+   edge. A host lost mid-run ends the run: no fragment resumes elsewhere.
+
+A version published to the library runs only once it is deployed.
+
+## Who may send rows where
+
+- **Hosts.** Every node and runner signs in under an identity of **Access**, with a key or through
+  an identity provider. A host the rights do not know waits there until an administrator accepts
+  it.
+- **Kinds.** A node identity is a data node, or a runner when it is marked **Runner**. A
+  **launcher** starts the pipelines it lists, and a **monitor** reads their health.
+- **Groups and the flow matrix.** Each node identity holds groups. The **flow matrix** says which
+  group may send rows to which, and an edge opens only if every group of its sender may send to
+  every group of its receiver.
+- **Through a runner.** A runner is open to every group, but rows keep the groups they were read
+  on. Rows read on `data` and written back to `data` through a runner need `data` → `data`.
+- **People.** A person is an admin, a designer or a reader, and signs in with a key of **Access** or
+  through the identity provider. The matrix judges transfers, not people: a designer previews the
+  rows of any brick from the **Nodes** page.
+
+The rules in full: [REFERENCE.md](../REFERENCE.md#rights-and-identities).
+
+## Bricks and their versions
+
+A brick's version is the hash of its declaration on the node. A check pins the version of each
+brick a pipeline uses: publishing from the studio runs one, and so does a first Deploy. The mode of
+each reference, chosen on the pipeline's library page, says what a later change does:
+
+| Mode | When the brick changed since its pin |
+|:---|:---|
+| `strict` (default) | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy |
+| `contract` | The run goes ahead if the node finds the brick's schema unchanged |
+| `compatible` | The run goes ahead if the node finds the change compatible: a widened column passes, a changed type does not |
+| `tolerant` | The run goes ahead and no node is asked |
+
+For a sink, `contract` and `compatible` are one check: the run goes ahead if the brick still
+accepts what the pipeline sends.
+
 ## The studio
 
 `dtpipe studio ./jobs` opens a local visual editor over YAML jobs, with live engine previews that
-never write to targets. Connect a coordinator (`--coordinator`, or from the page) to browse node
-bricks and publish pipelines to the library. Add `--llm-provider` to use
+never write to targets. It needs no coordinator. Connect one (`--coordinator`, or from the page) to
+browse node bricks and publish pipelines to the library. Add `--llm-provider` to use
 [The agent](guides/agent.md). Details: [REFERENCE.md](../REFERENCE.md#studio-dtpipe-studio).
 
 ## Sealing the data plane
 
-By default, rows cross the coordinator's hub in clear. To protect payloads from the hub and proxies,
-enable end-to-end encryption (`--e2e` and `--e2e-key`) on every node and runner. The coordinator
-checks compatibility per edge before deploying or running and can enforce a minimum level via
-`Coordinator__DataPlane__RequiredProtection`.
-
-Setup, protection levels, and checks:
-[Sealing the data plane](deploy/security.md#sealing-the-data-plane).
+Rows cross the coordinator's hub in clear unless every node and runner seals them with `--e2e` and
+the same `--e2e-key`. Deploy and Run refuse an edge whose two ends are set differently, and name it.
+Setup, levels and checks: [Sealing the data plane](deploy/security.md#sealing-the-data-plane).
 
 ## Limits
 

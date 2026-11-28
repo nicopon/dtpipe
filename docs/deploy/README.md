@@ -19,8 +19,7 @@ There is no image for the `dtpipe` CLI or a generic data node: declare data node
 
 ## Single-host Docker (SQLite)
 
-Generate the first administrator key (32 random bytes in base64url prefixed by `dtp_admin_`), owned
-by `1654:1654`:
+Generate the first administrator key, owned by `1654:1654`, the coordinator's user:
 
 ```bash
 mkdir -p secrets

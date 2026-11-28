@@ -88,8 +88,10 @@ cat admin.key
 
 ### Or with Docker
 
-Port `8080` must be free. The recipe uses `coordinator.localtest.me` (resolves to `127.0.0.1`; add
-it to `/etc/hosts` if offline). To use locally built images instead of the release images, see
+Port `8080` must be free. The recipe uses `coordinator.localtest.me`, which public DNS resolves to
+`127.0.0.1`. Offline, or behind a resolver that drops such answers, add
+`127.0.0.1 coordinator.localtest.me` to `/etc/hosts`. To use locally built images instead of the
+release images, see
 [`deploy/README.md`](../../deploy/README.md#building-from-source) and export the two image
 variables:
 
@@ -103,8 +105,9 @@ docker compose -f deploy/compose.yaml exec coordinator cat /secrets/admin.key
 
 ### Sign in
 
-Open `$COORDINATOR_URL` and paste the admin key. **Access** lists `admin` and `runner-1` (open to
-every group), with an empty flow matrix. Export `COORDINATOR_URL` in any new terminal you open.
+Open `$COORDINATOR_URL` and paste the admin key. **Access** lists `admin` and `runner-1`. The flow
+matrix is empty: no group may send rows to another yet. `runner-1` is a runner, so its cells
+already say `open` for every group. Export `COORDINATOR_URL` in any new terminal you open.
 
 ## 2. Seed a database
 
@@ -136,11 +139,14 @@ the one-time key into the node terminal (paste, then Enter):
 read -rs DTPIPE_NODE_KEY && export DTPIPE_NODE_KEY
 ```
 
-In the **flow matrix**, tick `data` → `data` and click **Apply**.
+In the **flow matrix**, tick `data` → `data` and click **Apply**. Rows read on `shop` keep its group
+through the runner, so writing them back to `shop` needs this row
+([who may send rows where](../distributed.md#who-may-send-rows-where)).
 
 ## 4. Declare the node
 
-Declare `orders` (source) and `report` (sink) using absolute paths, then start the node:
+Declare `orders` (source) and `report` (sink), then start the node. Paths are absolute because a
+brick runs in a folder of the node's own:
 
 ```bash
 cat > bricks.yaml <<EOF
@@ -175,8 +181,9 @@ You can also connect from the header (`no coordinator`) and tick **Remember on t
 
 ## 6. Arm it, run it
 
-In **Library**, open `shop-orders-by-country`, click **Deploy**, then **Run**. Check **Runs** for
-placement and edge counts, then inspect the output:
+In **Library**, open `shop-orders-by-country` and click **Deploy**: the coordinator checks the
+bricks and the flows, and arms that version. Click **Run**. **Runs** lists the run: open it to see
+each fragment, the host it ran on and the rows that crossed. Then inspect the output:
 
 ```bash
 cat report.csv
@@ -200,6 +207,9 @@ dtpipe -i sqlite:shop.db \
 diff witness.csv report.csv && echo identical
 ```
 
+The count ran on `runner-1`, not on `shop`: a node only reads and writes its own data
+([how a run happens](../distributed.md#how-a-run-happens)).
+
 ## 7. Start the run from a script (optional)
 
 In **Access** → **Launchers**, create `launcher-1` authorized for `shop-orders-by-country`, read
@@ -220,10 +230,11 @@ Poll `GET /service/runs/<runId>` with the same bearer token until `state` is `su
 
 ## Good to know
 
-- **Brick versions:** A brick's version is the hash of its YAML text. Editing `bricks.yaml` requires
-  re-clicking **Deploy** for `strict` bindings.
-- **Key rotation:** Keys are shown once. Rotate via **Access** → **Keys** → **Rotate** before
-  revoking the old key.
+- **Brick versions:** Change `bricks.yaml` and restart the node, and the run is refused with
+  `brick-changed`. Publish the pipeline again from the studio, then click **Deploy**
+  ([bricks and their versions](../distributed.md#bricks-and-their-versions)).
+- **Key rotation:** Keys are shown once. Open the identity's **Keys** in **Access**, click
+  **Rotate: make a second key**, then **Revoke** the old one: it works until then.
 - **State persistence:** Rights survive restarts; delete `coordinator-state` (or run
   `docker compose -f deploy/compose.yaml down -v`) to reset.
 - **Secrets in bricks:** Keep passwords in `${{NAME}}` or `keyring://` references.
@@ -233,6 +244,7 @@ Poll `GET /service/runs/<runId>` with the same bearer token until `state` is `su
 | Symptom | What to do |
 |:---|:---|
 | Missing address or page fails to load | Export `COORDINATOR_URL` in the current terminal |
+| The node says its client secret names a variable that is not set | Run `read -rs DTPIPE_NODE_KEY && export DTPIPE_NODE_KEY` in the node's terminal |
 | Node stays offline | Ensure the identity exists in **Access** with `--name` as client id and the matching key |
 | `--client-secret` refused | Pass a reference (`'${{NAME}}'`, `keyring://alias`, or `@file`), never a raw value |
 | **Deploy** or **Run** refused | Read the message (offline node, missing matrix flow, changed brick) and check `coordinator.log` or `docker compose -f deploy/compose.yaml logs coordinator` |
