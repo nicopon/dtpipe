@@ -39,9 +39,10 @@ The coordinator serves plain HTTP on port 8080: put a TLS proxy in front of it a
 `Coordinator__PublicUrl` ([HTTPS and reverse proxy](security.md#https-and-reverse-proxy)). Its
 cookies are `Secure`, so people sign in through the proxy, never on port 8080.
 
-Sign in at `Coordinator__PublicUrl` with the key in `secrets/admin.key`, then create node, runner,
-monitor, and launcher keys in **Access**. Remove `Coordinator__Initialize=true` after the first
-start so a missing volume halts startup instead of re-initializing empty rights.
+Sign in at `Coordinator__PublicUrl` with the key `sudo cat secrets/admin.key` prints (the file is
+the coordinator's user's now), then create node, runner, monitor, and launcher keys in **Access**.
+Remove `Coordinator__Initialize=true` after the first start so a missing volume halts startup
+instead of re-initializing empty rights.
 
 ## Managed container platform or PaaS
 
