@@ -625,6 +625,10 @@ async function onClick(e) {
         if (identity.kind === "node") Object.assign(body, { name: v("a-name"), groups: groupsOf(v("a-groups")), runner: document.getElementById("a-runner").checked });
         if (identity.kind === "launcher") body.pipelines = groupsOf(v("a-pipelines"));
         if (identity.kind === "person") Object.assign(body, { role: v("a-role"), account: identity.auth === "idp" ? v("a-account") : undefined });
+        // Only disabling ends a connected node's runs: a new name, groups or runner flag cut its hosts too, but they announce
+        // again under the same identity and take their runs back, as after Reconnect.
+        if (identity.kind === "node" && identity.connected && identity.enabled && !body.enabled
+          && !confirm(`Disable ${id}? Its hosts are cut at once and refused when they connect again, and the runs placed on them end.`)) return;
         await api(`/api/rights/identities/${encodeURIComponent(id)}`, body, "PUT");
         if (page === visit) { editing = null; render(); }
         toast(`${id} saved.`, "info");
