@@ -64,11 +64,8 @@ public sealed record RightsBootstrap(BootstrapIdentity? Admin, IReadOnlyList<Boo
             var key = KeyOf(SecretReference.Read(configuration, $"{setting}:Key")
                 ?? throw new InvalidOperationException($"{setting}:Key is required: an identity the bootstrap adds is verified by the key the deployment gives it."), $"{setting}:Key");
             if (key.ClientId != id) throw new InvalidOperationException($"{setting}:Key opens another identity than '{id}': a key names the identity it opens.");
-            var kind = entry["Kind"]?.Trim() is { Length: > 0 } kindText ? kindText : IdentityKinds.Node;
-            var name = kind == IdentityKinds.Node
-                ? (entry["Name"]?.Trim() is { Length: > 0 } configured ? configured : id)
-                : "";
-            identities.Add(new(id, kind, name,
+            // A name a kind other than node carries is dropped by the store, as any write's is.
+            identities.Add(new(id, entry["Kind"]?.Trim() is { Length: > 0 } kind ? kind : IdentityKinds.Node, entry["Name"]?.Trim() is { Length: > 0 } name ? name : id,
                 entry.GetSection("Groups").Get<string[]>() ?? [], entry.GetSection("Pipelines").Get<string[]>() ?? [], entry["Role"], key.Hash, key.Hint,
                 entry.GetValue<bool?>("Runner") ?? false));
         }

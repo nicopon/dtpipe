@@ -93,7 +93,7 @@ internal static partial class RunEndpoints
             if (!OriginIsOurs(context.Request))
                 return Results.Problem("A page of another origin cannot open this stream.", statusCode: StatusCodes.Status403Forbidden);
             var json = context.RequestServices.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions>>().Value.SerializerOptions;
-            var streamOptions = context.RequestServices.GetService<EventStreamOptions>() ?? EventStreamOptions.Default;
+            var streamOptions = context.RequestServices.GetRequiredService<EventStreamOptions>();
 
             // An event of the bus carries its `seq` and the bus's `boot`, and `at`, when it happened, so a page opened later dates the
             // backlog it replays as it was, never as it loaded. A line sent from the backlog says `replay`; a live one carries no flag.
@@ -105,8 +105,8 @@ internal static partial class RunEndpoints
             var (backlog, live, unsubscribe) = bus.Subscribe();
             try
             {
-                // Ping frames every few seconds keep a proxy's idle timeout from cutting a quiet socket.
-                using var socket = await context.WebSockets.AcceptWebSocketAsync(new WebSocketAcceptContext { KeepAliveInterval = TimeSpan.FromSeconds(10) });
+                // The socket's ping frames are the ones `UseWebSockets` sets, for every socket of the server.
+                using var socket = await context.WebSockets.AcceptWebSocketAsync();
                 using var ended = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
                 // Nothing a page says is read, but only a read sees its close or its loss.
                 var listening = Task.Run(async () =>

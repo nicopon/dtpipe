@@ -66,7 +66,8 @@ internal static class RightsEndpoints
             var kind = request.Kind ?? IdentityKinds.Node;
             if (request.ExchangeWithRunners == true && kind.Trim() != IdentityKinds.Node)
                 throw new ConflictException($"'{request.ClientId}' is a {kind}: only a node belongs to groups that exchange with the runners.");
-            rights.AddIdentity(new Identity(request.ClientId, NameOf(request, kind), request.Description ?? "",
+            // A name a kind other than node carries is dropped by the store, as any write's is.
+            rights.AddIdentity(new Identity(request.ClientId, string.IsNullOrWhiteSpace(request.Name) ? request.ClientId : request.Name, request.Description ?? "",
                 request.Groups ?? [], request.Enabled ?? true, kind, request.Pipelines)
             {
                 Auth = new IdentityAuth(auth, []),
@@ -151,10 +152,6 @@ internal static class RightsEndpoints
             return Results.Ok();
         });
     }
-
-    /// <summary>The name a new identity gets: a node's, the client id when none is given; no other kind has one.</summary>
-    private static string NameOf(IdentityRequest request, string kind) =>
-        kind.Trim() != IdentityKinds.Node ? "" : string.IsNullOrWhiteSpace(request.Name) ? request.ClientId : request.Name;
 
     /// <summary>
     /// The edges, both ways, between each of <paramref name="groups"/> and each group of every runner the inventory knows, connected or

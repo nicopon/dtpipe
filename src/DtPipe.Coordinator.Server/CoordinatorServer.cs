@@ -199,7 +199,8 @@ public static class CoordinatorServer
                 });
             return next(context);
         });
-        // The pages' event stream is a WebSocket.
+        // The pages' event stream is a WebSocket. Ping frames every few seconds keep a proxy's idle timeout from cutting a quiet socket,
+        // and a pong that does not come back ends a socket whose peer is gone.
         app.UseWebSockets(new WebSocketOptions
         {
             KeepAliveInterval = TimeSpan.FromSeconds(10),
