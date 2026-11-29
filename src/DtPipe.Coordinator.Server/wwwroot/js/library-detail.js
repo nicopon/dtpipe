@@ -4,7 +4,7 @@
 // job's, shown and never chosen here; the runner is never named. Each brick's mode is chosen in its own box of the diagram; Deploy
 // saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here. This
 // page is the one place that deploys.
-import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
+import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, deploymentOf, duration, esc, fmt, healthOf, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
 import { drawLanes, fragmentJobs, legendFor, planProblems } from "./placement.js";
@@ -22,6 +22,10 @@ let draft = {};           // alias -> the node and mode drafted on the page, sav
 let busy = false;
 let journaled = null;     // the latest runs of this pipeline that are over, as the server journals them, once read
 let journalError = "";    // what the read of them said when it failed
+let cursors = null;       // the cursors the server keeps for this pipeline (one per sink branch, whatever the plan holds), once read
+let cursorError = "";     // what the read of them said when it failed
+let cursorReads = 0;      // the newest read of them: an older answer is dropped
+let cursorDraft = {};     // alias -> the value typed in its row and not sent yet
 let asking = 0;           // the newest read of those runs: an older answer is dropped
 let versionsOpen = false; // the Versions section is unfolded; its commits are read when it opens, never at a drawing
 let commits = null;       // the pipeline's commits, newest first, once read
@@ -48,16 +52,19 @@ export function mount(el, params) {
   doc = null; plan = null; edgeProtections = [];
   draft = {}; taken = sorted(draft);
   journaled = null; journalError = "";
+  cursors = null; cursorError = ""; cursorDraft = {};
   versionsOpen = false; commits = null; versionsError = ""; shown = null;
   host.addEventListener("click", onClick);
   host.addEventListener("change", onChange);
+  host.addEventListener("input", onInput);
   load();
   loadRecent();
+  loadCursors();
 }
 
 // An answer in flight when the page is left is dropped by its ticket, and `render` leaves a page with no host alone.
 export function leave() {
-  reads++; asking++; reading++; showing++; visit++;
+  reads++; asking++; reading++; showing++; cursorReads++; visit++;
   clearTimeout(planTimer);
   host = null;
 }
@@ -67,7 +74,9 @@ export function update(kind) {
   // A change of the rights can change the plan (its groups, what the matrix allows between them), never the bindings drafted here.
   else if (kind === "rights" && doc) loadPlan(id, reads).then((kept) => kept && render(), (e) => toast(e.message));
   // A run that is over is in the journal: the runs listed are read again then, and drawn from the queue meanwhile.
-  else if (kind === "journal") loadRecent();
+  else if (kind === "journal") { loadRecent(); loadCursors(); }
+  // A run kept a cursor, or a person set or reset one: the server says which pipeline, and the read is cheap.
+  else if (kind === "cursors") loadCursors();
   // A node announcing, leaving or dropping changes which replicas are connected, and the plan judges each edge, the runner and
   // whether Deploy can arm from them: the page is drawn from the store at once and the plan is read again, the drafted bindings left be.
   else if (kind === "nodes") { render(); if (doc) readPlanSoon(); }
@@ -214,6 +223,8 @@ function render() {
   const firstLine = (doc.yaml || "").split(/\r?\n/, 1)[0];
   const title = firstLine.startsWith("#") ? firstLine.replace(/^#+\s*/, "").trim() : "";
   const crumbHtml = title ? `${esc(title)} <span class="mono muted">${esc(id)}</span>` : `<span class="mono">${esc(id)}</span>`;
+  // A value being typed in a cursor's row survives the drawing: its text is the draft, its focus is given back below.
+  const typing = host.contains(document.activeElement) ? document.activeElement.dataset.cursorValue : undefined;
   host.innerHTML = `
     <div class="view-head">
       ${crumbs([{ html: "Library", href: "#/library" }, { html: crumbHtml }])}
@@ -239,11 +250,14 @@ function render() {
       ${run?.result && !runMatches ? `<p class="hint">Row counts hidden: the last run used other edges.</p>` : ""}
     </section>
     ${recentRunsCard()}
+    ${cursorsCard()}
     <section class="card"><h2>Fragment jobs</h2>${fragmentJobs(plan)}</section>
     <section class="card"><div class="card-head"><h2>Job</h2><span class="hint">Read only: write it with <code>dtpipe studio</code> and publish it.</span></div>
     <pre id="x-job">${esc(doc.yaml)}</pre></section>
     ${versionsCard()}`;
   drawLanes($("x-lanes"), plan, brickOfUnit, { run, running, current: runMatches, extra: modeControl, edgeProtections });
+  const input = typing === undefined ? null : [...host.querySelectorAll("input[data-cursor-value]")].find((i) => i.dataset.cursorValue === typing);
+  if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
 }
 // The edges between groups the plan needs and the flow matrix does not allow, read from the plan's refused edges: each group of
 // the sender to each group of the receiver. An administrator allows them here, beside what the matrix allows already; anyone
@@ -310,6 +324,89 @@ function recentRunsCard() {
       <tr><th>run</th><th>outcome</th><th>started</th><th>duration</th><th title="${esc(ROWS_CROSSED_HINT)}">rows moved</th><th>cause</th></tr>
       ${rows.map(recentRow).join("")}</table>` : `<p class="hint">${waiting ? "Reading the runs…" : "No run yet."}</p>`}
     ${journalError ? `<p class="mismatch">${esc(journalError)}</p>` : ""}</section>`;
+}
+
+// The cursors the server keeps for this pipeline, as it lists them: a cursor whose branch has left the plan is the one that blocks a
+// run, so the list is the server's and never the plan's. A pipeline that keeps none shows no card, and none is made here: only a run
+// that reports a cursor creates one. The problem on a row is the health's `cursor` cause for its alias, shown as the server wrote it.
+async function loadCursors() {
+  const pipeline = id;
+  const mine = ++cursorReads;
+  try {
+    const list = await api(`/api/library/${encodeURIComponent(pipeline)}/cursors`);
+    if (mine !== cursorReads) return;
+    cursors = list;
+    cursorError = "";
+  } catch (err) {
+    if (mine !== cursorReads) return;
+    cursorError = err.message;
+  }
+  render();
+}
+
+function cursorOrigin(c) {
+  if (c.runId) return `<a href="${esc(runHref(c.runId))}"><code>${esc(c.runId)}</code></a>`;
+  return `set by ${esc(c.setBy || "hand")}`;
+}
+
+function cursorRow(c, why) {
+  const problems = (healthOf(id)?.causes ?? []).filter((p) => p.code === "cursor" && p.alias === c.alias);
+  const alias = esc(c.alias);
+  const off = why || busy ? "disabled" : "";
+  return `<tr><td><span class="mono">${alias}</span></td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
+    <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
+    <td title="${esc(c.updatedAt)}">${esc(new Date(c.updatedAt).toLocaleString())}</td>
+    <td class="wrap">${problems.map((p) => `<span class="mismatch">${esc(p.message)}</span>`).join(" ")}</td>
+    <td><span class="actions"><input class="mono narrow" data-cursor-value="${alias}" value="${esc(cursorDraft[c.alias] ?? "")}" placeholder="new ${esc(c.type)} value" autocomplete="off" aria-label="New value of the cursor ${alias}">
+      <button class="small" data-needs="designer" data-cursor-set="${alias}" ${off} title="${esc(why || `Sets the cursor, keeping its type (${c.type}); the next run starts from this value.`)}">Set value</button>
+      <button class="small ghost danger" data-needs="designer" data-cursor-reset="${alias}" ${off} title="${esc(why || "Forgets the cursor: the next run starts from the default of the source's token.")}">Reset</button></span></td></tr>`;
+}
+
+function cursorsCard() {
+  if (!cursors?.length && !cursorError) return "";
+  const why = store.queue.some((r) => r.pipelineId === id && isActive(r)) ? "A run of this pipeline is queued or running" : "";
+  return `<section class="card"><div class="card-head"><h2>Cursors</h2></div>
+    ${cursors?.length ? `<table class="journal">
+      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+      ${cursors.map((c) => cursorRow(c, why)).join("")}</table>
+    <p class="hint">Where the next run of each branch starts. Set value keeps the cursor's type; Reset forgets the cursor.</p>` : ""}
+    ${cursorError ? `<p class="mismatch">${esc(cursorError)}</p>` : ""}</section>`;
+}
+
+function onInput(e) {
+  const alias = e.target.dataset?.cursorValue;
+  if (alias !== undefined) cursorDraft[alias] = e.target.value;
+}
+
+// A cursor is set or reset on the pipeline and the page the click began on. The server refuses a run in flight, another type and a
+// value its rule refuses, and its sentence is shown as it is.
+async function onCursor(b) {
+  const alias = b.dataset.cursorSet ?? b.dataset.cursorReset;
+  const row = cursors?.find((c) => c.alias === alias);
+  if (!row) return;
+  const setting = b.dataset.cursorSet !== undefined;
+  const value = (cursorDraft[alias] ?? "").trim();
+  if (setting && !value) { toast(`Type the value ${alias} starts from.`, "info"); return; }
+  if (!setting && !confirm(`Reset the cursor of ${alias}? The next run starts from the default of the source's token, not from ${row.value}.`)) return;
+  const pipeline = id, page = visit;
+  busy = true;
+  render();
+  try {
+    const route = `/api/library/${encodeURIComponent(pipeline)}/cursors/${encodeURIComponent(alias)}`;
+    if (setting) {
+      await api(route, { type: row.type, value }, "PUT");
+      delete cursorDraft[alias];
+    } else {
+      await api(route, undefined, "DELETE");
+    }
+    if (page === visit) await loadCursors();
+    toast(setting ? `${alias}: cursor set to ${value}.` : `${alias}: cursor reset.`, "info");
+  } catch (err) {
+    toast(err.message);
+  }
+  if (page !== visit) return;
+  busy = false;
+  render();
 }
 
 function diffHtml(diff) {
@@ -388,6 +485,7 @@ async function onClick(e) {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
   if (b.id === "x-versions" || b.dataset.show) return onVersions(b);
+  if (b.dataset.cursorSet !== undefined || b.dataset.cursorReset !== undefined) return onCursor(b);
   if (b.id === "x-modes-reset") {
     draft = draftOf(doc.bindings);
     taken = sorted(draft);

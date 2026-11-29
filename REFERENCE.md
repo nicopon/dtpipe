@@ -1515,6 +1515,7 @@ only the new orders on each run.
 | `PUT /api/library/{id}/cursors/{alias}` | the right to launch (designer) | Sets a value, `{"value": "…", "type": "integer"}`; the type may be left out for a cursor that exists and must be its own: another type is refused until a reset. The next run adopts the value with the bricks it meets, so a value set after a brick changed lets the pipeline run again. Refused while a run of the pipeline is in flight |
 | `DELETE /api/library/{id}/cursors/{alias}` | the right to launch (designer) | Resets: the next run starts from the token's default |
 
+The coordinator's page of a pipeline lists its cursors and sets or resets them through these routes.
 `/service` has no cursor route. `--cursor-from` does not apply to a distributed run.
 
 ### Rights and identities

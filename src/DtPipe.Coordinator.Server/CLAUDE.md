@@ -725,7 +725,11 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   holds `cursor` causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author and the value they replaced. Before
   the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
   `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and
-  `/service` has none. `[CI: CursorRunTests, CursorRoutesTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
+  `/service` has none. The pipeline's page (`library-detail.js`) lists what `GET` returns, not what the plan holds, so a cursor whose
+  branch left the plan shows; each row carries the `cursor` cause of its `Alias` as the server wrote it, and Set value (type locked to the
+  cursor's own) and Reset call the routes above and show a refusal whole. `onEvent` takes `cursors` (`emit`, `refreshHealth`); the card reads
+  again on it, on `journal` and at mount, so `RESYNC_KINDS` needs no entry of its own. `[unchecked: the page]` `[local: ui_check.py]`
+  `[CI: CursorRunTests, CursorRoutesTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
 - **A data node only reads and writes, and runs only its bricks, which it composes by id.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own

@@ -8,6 +8,8 @@ Writes one screenshot per step.
   2. Coordinator: each view rendered (nodes, library, a pipeline's page with its job read only, its recent runs and its
      versions, runs, the page of the latest run when there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
+  2c. Cursors: a value set through the API on a sink branch of a pipeline that keeps none and does not run is listed by
+      the pipeline's Cursors card, with its value and its Set value and Reset buttons; the cursor is reset afterwards.
   3. No designer: no Designer entry in the navigation, no Design button, and no New or Import on the library.
   4. Waiting for approval: a host the rights do not know proposes a name and a description made of HTML;
      the card shows them as text and runs none of it.
@@ -147,6 +149,43 @@ def library_page(browser):
            f"rows={len(entries)} opened={opened} no distribution entry={gone}" + (f"  wrong: {wrong}" if wrong else "") + (f"  errors: {errors}" if errors else ""), "")
 
 
+def cursors_card(browser):
+    # A cursor is set by the API, as a person's PUT does, on the sink branch of a pipeline that keeps none and has no run in flight;
+    # the page lists what the server keeps, and the cursor is reset in any case, since one left would serialise that pipeline's launches.
+    queue = {r["pipelineId"] for r in SESSION.call("/api/runs/queue")}
+    probe = None
+    for entry in SESSION.call("/api/library"):
+        if entry["id"] in queue or SESSION.call(f"/api/library/{entry['id']}/cursors"):
+            continue
+        sinks = [u["branch"]["alias"] for u in SESSION.call(f"/api/library/{entry['id']}/plan")["plan"]["units"] if u["branch"].get("output")]
+        if sinks:
+            probe = (entry["id"], sinks[0])
+            break
+    if probe is None:
+        report(False, "cursors card", "no pipeline without a cursor or a run has a sink branch", "")
+        return
+    pid, alias = probe
+    route = f"/api/library/{pid}/cursors/{alias}"
+    try:
+        SESSION.call(route, {"type": "integer", "value": "4242"}, "PUT")
+        browser.console.clear()
+        browser.js(f"location.hash = {json.dumps('#/library/' + pid)}")
+        card = ("(() => { const h = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Cursors'); const row = h && h.closest('.card')"
+                f".querySelector('tr:has([data-cursor-set={json.dumps(alias)}])'); return !!row && row.textContent.includes('4242')"
+                f" && !!row.querySelector('[data-cursor-set={json.dumps(alias)}]:not([disabled])')"
+                f" && !!row.querySelector('[data-cursor-reset={json.dumps(alias)}]:not([disabled])'); }})()")
+        listed = browser.wait_for(card, 20)
+        errors = page_errors(browser)
+        shot = browser.shot(os.path.join(OUT, "app-library-cursors.png"))
+        report(listed and not errors, "cursors card", f"{pid}/{alias} listed with its value, Set value and Reset" if listed else
+               f"{pid}/{alias} not listed" + (f"  errors: {errors}" if errors else ""), shot)
+    finally:
+        try:
+            SESSION.call(route, None, "DELETE")
+        except Exception as e:
+            report(False, "cursors clean-up", f"{pid}/{alias} cursor left behind: {e}", "")
+
+
 def no_designer(browser):
     # The coordinator writes no job: the person writes it with dtpipe studio and publishes it.
     entries = SESSION.call("/api/library")
@@ -218,6 +257,7 @@ try:
     lab_view(browser)
     coordinator_views(browser)
     library_page(browser)
+    cursors_card(browser)
     no_designer(browser)
     waiting_card(browser)
 finally:
