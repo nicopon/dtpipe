@@ -446,6 +446,7 @@ public sealed partial class ArmedDeploymentTests
     [InlineData("library")]
     [InlineData("deploy")]
     [InlineData("deployments")]
+    [InlineData("cursors")]
     public async Task What_The_Server_Publishes_About_The_State_Ends_The_Kept_Read(string subject)
     {
         await ArmedHealthyAsync();
@@ -456,6 +457,26 @@ public sealed partial class ArmedDeploymentTests
         await _health.ReadAsync(CancellationToken.None);
 
         Assert.Equal(before + 1, _health.Computed);
+    }
+
+    [Fact]
+    public async Task A_Cursor_The_Plan_Cannot_Serve_Makes_The_Pipeline_Critical_Until_A_Reset_Which_Ends_The_Kept_Read()
+    {
+        await ArmedHealthyAsync();
+        _deployments.SetCursor("p", "ghost", "integer", "7", "ann@x.test");
+
+        var view = await ViewAsync();
+
+        Assert.Equal(HealthStatus.Critical, view.Status);
+        var cause = Cause(view, HealthCauses.Cursor);
+        Assert.Equal((HealthSeverity.Critical, "ghost"), (cause.Severity, cause.Alias));
+        Assert.Contains("reset the cursor", cause.Message);
+
+        // Read at once, with an age the kept read survives: only the event of the reset can end it.
+        Assert.True(_deployments.ResetCursor("p", "ghost", "ann@x.test"));
+        var reset = await ViewAsync();
+        Assert.Equal(HealthStatus.Ok, reset.Status);
+        Assert.DoesNotContain(reset.Causes, c => c.Code == HealthCauses.Cursor);
     }
 
     [Fact]

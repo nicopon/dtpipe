@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
@@ -75,6 +76,7 @@ public sealed class CursorRunTests : IDisposable
     private readonly NodeInventory _inventory;
     private readonly ScriptedRuns _runs = new();
     private readonly RunJournal _journal;
+    private readonly EventBus _bus = new();
     private readonly DeploymentManager _deployments;
     private int _connections;
 
@@ -93,7 +95,7 @@ public sealed class CursorRunTests : IDisposable
         _inventory = new NodeInventory(_registry);
         _journal = new RunJournal(MemoryRunStore.At(options.StateDir), NullLogger<RunJournal>.Instance);
         _deployments = TestDeployments.Create(
-            _inventory, new Link(), _runs, new ReplicaAdmission(_registry, _state), new RightsFlowControl(_rights), _rights, new EventBus(),
+            _inventory, new Link(), _runs, new ReplicaAdmission(_registry, _state), new RightsFlowControl(_rights), _rights, _bus,
             _journal, options, new FakeJobs(), cursors: cursors);
     }
 
@@ -151,6 +153,15 @@ public sealed class CursorRunTests : IDisposable
         return _journal.List().Single(r => r.RunId == run.RunId);
     }
 
+    /// <summary>The <c>cursors</c> events published so far, as <c>pipeline/alias</c>.</summary>
+    private List<string> CursorEvents()
+    {
+        var (backlog, _, unsubscribe) = _bus.Subscribe();
+        unsubscribe();
+        return backlog.Where(e => e.Type == "cursors").Select(e => JsonSerializer.SerializeToElement(e.Data, JsonSerializerOptions.Web))
+            .Select(d => $"{d.GetProperty("pipeline").GetString()}/{d.GetProperty("alias").GetString()}").ToList();
+    }
+
     private CursorLaunch? StartedFrom(string runId) => _runs.Specs.Single(s => s.RunId == runId).Fragments.Single().Cursor;
 
     [Fact]
@@ -200,7 +211,7 @@ public sealed class CursorRunTests : IDisposable
         Assert.Contains(waiting.RunId, refused.Message);
         Assert.Contains("advances its cursor", refused.Message);
         Assert.Equal("42", StartedFromOrNull(waiting.RunId)!.Value);
-        Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk"));
+        Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", "ann@x.test"));
         _runs.End(waiting.RunId, RunOutcome.Succeeded, "50");
         await UntilAsync(() => _journal.List().Any(r => r.RunId == waiting.RunId), "the end");
     }
@@ -229,12 +240,16 @@ public sealed class CursorRunTests : IDisposable
         {
             var set = _deployments.SetCursor("p", "snk", null, "50", "ann@x.test");
             Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
+            Assert.Equal(["p/snk", "p/snk"], CursorEvents());
             var resumed = await RunToEndAsync(RunOutcome.Succeeded, "60");
             Assert.Equal("50", StartedFrom(resumed.RunId)!.Value);
             Assert.Equal("60", Assert.Single(_deployments.Cursors.Of("p")).Value);
+            Assert.Equal(["p/snk", "p/snk", "p/snk"], CursorEvents());
             return;
         }
-        Assert.True(_deployments.ResetCursor("p", "snk"));
+        Assert.Equal(["p/snk"], CursorEvents());
+        Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        Assert.Equal(["p/snk", "p/snk"], CursorEvents());
         var restarted = await RunToEndAsync(RunOutcome.Succeeded, "7");
         Assert.Null(StartedFrom(restarted.RunId));
     }

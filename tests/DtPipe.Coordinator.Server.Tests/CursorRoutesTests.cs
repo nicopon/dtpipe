@@ -4,7 +4,9 @@ using System.Text.Json;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Jobs.Coordinator;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace DtPipe.Coordinator.Server.Tests;
@@ -19,17 +21,27 @@ public sealed class CursorRoutesTests : IDisposable
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly CoordinatorHost _host = new();
+    private readonly CapturedLog _log = new();
+    private readonly WebApplicationFactory<Program> _logged;
 
-    public void Dispose() => _host.Dispose();
+    public CursorRoutesTests() =>
+        _logged = _host.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(_log).AddFilter<CapturedLog>(null, LogLevel.Trace)));
+
+    public void Dispose()
+    {
+        _logged.Dispose();
+        _host.Dispose();
+    }
 
     private HttpClient As(string email)
     {
-        var client = _host.Bearer(CoordinatorHost.Person(email));
+        var client = _logged.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Authorization = new("Bearer", CoordinatorHost.Person(email));
         client.DefaultRequestHeaders.Add(CoordinatorApi.CsrfHeader, "1");
         return client;
     }
 
-    private void Keep() => _host.Services.GetRequiredService<CursorKeeper>().Set("sales", "snk", "integer", "42", "seed@x.test");
+    private void Keep() => _logged.Services.GetRequiredService<CursorKeeper>().Set("sales", "snk", "integer", "42", "seed@x.test");
 
     [Fact]
     public async Task A_Reader_Reads_The_Values_And_Changes_Nothing()
@@ -46,7 +58,7 @@ public sealed class CursorRoutesTests : IDisposable
         Assert.Equal(("snk", "42"), (cursor.GetProperty("alias").GetString(), cursor.GetProperty("value").GetString()));
         Assert.Equal(HttpStatusCode.Forbidden, reset.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, set.StatusCode);
-        Assert.Equal("42", Assert.Single(_host.Services.GetRequiredService<CursorKeeper>().Of("sales")).Value);
+        Assert.Equal("42", Assert.Single(_logged.Services.GetRequiredService<CursorKeeper>().Of("sales")).Value);
     }
 
     [Fact]
@@ -66,7 +78,10 @@ public sealed class CursorRoutesTests : IDisposable
         Assert.Equal((CoordinatorHost.Designer, "57"), (kept.GetProperty("setBy").GetString(), kept.GetProperty("value").GetString()));
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
-        Assert.Empty(_host.Services.GetRequiredService<CursorKeeper>().Of("sales"));
+        Assert.Empty(_logged.Services.GetRequiredService<CursorKeeper>().Of("sales"));
+        // The log names who changed the cursor and what it held.
+        Assert.Contains(_log.Entries, e => e.Contains($"sales/snk was set by {CoordinatorHost.Designer}: 42 -> 57"));
+        Assert.Contains(_log.Entries, e => e.Contains($"sales/snk was reset by {CoordinatorHost.Designer}: 57 -> reset"));
     }
 
     [Fact]
@@ -79,7 +94,7 @@ public sealed class CursorRoutesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, retyped.StatusCode);
         Assert.Contains("reset the cursor first", await retyped.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(("integer", "42"), (Assert.Single(_host.Services.GetRequiredService<CursorKeeper>().Of("sales")).Type, "42"));
+        Assert.Equal(("integer", "42"), (Assert.Single(_logged.Services.GetRequiredService<CursorKeeper>().Of("sales")).Type, "42"));
         using var reset = await designer.DeleteAsync(CoordinatorApi.Cursor("sales", "snk"), Ct);
         using var again = await designer.PutAsJsonAsync(CoordinatorApi.Cursor("sales", "snk"), new CursorSet("abc", "string"), Web, Ct);
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
@@ -90,9 +105,10 @@ public sealed class CursorRoutesTests : IDisposable
     public async Task A_Service_Reaches_No_Cursor()
     {
         Keep();
-        var rights = _host.Services.GetRequiredService<RightsStore>();
+        var rights = _logged.Services.GetRequiredService<RightsStore>();
         rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
-        using var launcher = _host.Bearer(CoordinatorHost.Service("cron"));
+        using var launcher = _logged.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        launcher.DefaultRequestHeaders.Authorization = new("Bearer", CoordinatorHost.Service("cron"));
 
         using var api = await launcher.GetAsync(CoordinatorApi.Cursors("sales"), Ct);
         using var service = await launcher.GetAsync("/service/cursors", Ct);

@@ -46,6 +46,7 @@ public static class HealthCauses
     public const string LibraryNewer = "library-newer";
     public const string LibraryRemoved = "library-removed";
     public const string LastRun = "last-run";
+    public const string Cursor = "cursor";
 }
 
 /// <summary>One finding: <paramref name="Code"/> is a <see cref="BindingCauses"/>, <see cref="LaunchCauses"/> or <see cref="HealthCauses"/> value, <paramref name="Severity"/> a <see cref="HealthSeverity"/>.</summary>
@@ -77,7 +78,8 @@ public interface ILibraryHeads
 /// <summary>
 /// Whether each armed pipeline can be launched, read and never acted on: the coordinator stays passive, and a supervisor asks. A pipeline
 /// can be launched when the job at its armed commit has bindings that hold, no mode found its brick changed beyond the binding, and a
-/// plan is made with a runner and a replica that could run each fragment. That is not that the run will succeed: the replicas' check and
+/// plan is made with a runner and a replica that could run each fragment, and no kept cursor refuses it (<c>CursorKeeper.Judge</c>). That is
+/// not that the run will succeed: the replicas' check and
 /// the sinks' check stay at arming and launching.
 /// <para>
 /// A computation asks no node: a verdict of a mode that needs one is read from <see cref="BindingVerifier"/> if it is known, and when it is
@@ -91,7 +93,7 @@ public interface ILibraryHeads
 public sealed class PipelineHealth
 {
     /// <summary>The events that say the state a health read depends on moved.</summary>
-    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deploy", "deployments"];
+    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deploy", "deployments", "cursors"];
 
     private static readonly TimeSpan KnownBound = TimeSpan.FromSeconds(5);
 
@@ -255,6 +257,12 @@ public sealed class PipelineHealth
             if (cause.Code is LaunchCauses.NoEligibleReplica or LaunchCauses.NoAdmissibleRunner && cause.Node is { } node && offline.Contains(node)) continue;
             causes.Add(new(cause.Code, cause.Message, HealthSeverity.Critical, Node: cause.Node, Fragment: cause.Fragment));
         }
+
+        // Only a deployable plan is judged, as a launch does: a plan refused may have lost the fragment of a sink, which the judge
+        // would read as a cursor to reset, and the causes above already make the pipeline critical.
+        if (launch.Ok)
+            foreach (var judgment in _deployments.Cursors.Judge(id, launch.Plan).Where(j => j.Refusal is not null))
+                causes.Add(new(HealthCauses.Cursor, judgment.Refusal!, HealthSeverity.Critical, judgment.Alias));
 
         var eligibility = await _deployments.EligibilityOfAsync(launch.Plan);
         var nodes = _inventory.Snapshot().ToDictionary(n => n.Name, StringComparer.Ordinal);

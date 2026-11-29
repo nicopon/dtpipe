@@ -100,25 +100,37 @@ internal sealed class RunQueue
     /// <summary>The run of <paramref name="pipelineId"/> queued or in flight, if any. Under the ledger's lock.</summary>
     private RunView? InFlightOf(string pipelineId) => _ledger.Active().Select(t => t.View).FirstOrDefault(v => v.PipelineId == pipelineId);
 
-    /// <summary>Forgets a kept cursor, refused while a run of its pipeline is queued or in flight: its end would keep a value over the reset.</summary>
-    public bool ResetCursor(string pipelineId, string alias)
+    /// <summary>
+    /// Forgets a kept cursor, refused while a run of its pipeline is queued or in flight: its end would keep a value over the reset.
+    /// Publishes <c>cursors</c> when one was forgotten.
+    /// </summary>
+    public bool ResetCursor(string pipelineId, string alias, string by)
     {
+        bool forgotten;
         lock (_ledger.Lock)
         {
             RefuseWhileRunning(pipelineId);
-            return _cursors.Reset(pipelineId, alias);
+            forgotten = _cursors.Reset(pipelineId, alias, by);
         }
+        if (forgotten) PublishCursor(pipelineId, alias);
+        return forgotten;
     }
 
-    /// <summary>Sets a cursor's value, refused while a run of its pipeline is queued or in flight.</summary>
+    /// <summary>Sets a cursor's value, refused while a run of its pipeline is queued or in flight. Publishes <c>cursors</c>.</summary>
     public CursorRecord SetCursor(string pipelineId, string alias, string? type, string value, string by)
     {
+        CursorRecord record;
         lock (_ledger.Lock)
         {
             RefuseWhileRunning(pipelineId);
-            return _cursors.Set(pipelineId, alias, type, value, by);
+            record = _cursors.Set(pipelineId, alias, type, value, by);
         }
+        PublishCursor(pipelineId, alias);
+        return record;
     }
+
+    /// <summary>Says a pipeline's cursor moved: a page lists it and the health of the pipeline judges it, so both read again.</summary>
+    private void PublishCursor(string pipelineId, string alias) => _bus.Publish("cursors", new { pipeline = pipelineId, alias });
 
     private void RefuseWhileRunning(string pipelineId)
     {
@@ -285,7 +297,10 @@ internal sealed class RunQueue
             final = view with { State = StateOf(result.Outcome), Result = result, Description = result.Describe() };
             // Kept at the verdict of the whole run, before the run leaves the ledger: the next run of the pipeline reads it.
             if (result.Outcome == RunOutcome.Succeeded && _cursors.Commit(spec.RunId, pipelineId, plan, result) is { Count: > 0 } kept)
+            {
                 final = final with { Cursors = kept };
+                foreach (var outcome in kept.Where(o => o.Kept)) PublishCursor(pipelineId, outcome.Alias);
+            }
         }
         catch (Exception ex) when (ex is NoEligibleReplicaException or UnboundFragmentException)
         {

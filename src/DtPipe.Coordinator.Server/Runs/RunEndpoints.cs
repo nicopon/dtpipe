@@ -38,10 +38,10 @@ internal static partial class RunEndpoints
             CoordinatorApi.IsPipelineId(id)
                 ? Results.Ok(deployments.Cursors.Of(id).Select(ViewOf).ToList())
                 : Results.BadRequest(new { error = $"'{id}' is no pipeline id." }));
-        designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, DeploymentManager deployments) =>
+        designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, DeploymentManager deployments, HttpContext http) =>
             !CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias)
                 ? Results.BadRequest(new { error = "Name a pipeline and a branch." })
-                : deployments.ResetCursor(id, alias) ? Results.NoContent() : Results.NotFound(new { error = $"'{id}' keeps no cursor for '{alias}'." }));
+                : deployments.ResetCursor(id, alias, TrustedIdp.CallerOf(http) ?? "") ? Results.NoContent() : Results.NotFound(new { error = $"'{id}' keeps no cursor for '{alias}'." }));
         designer.MapPut(CoordinatorApi.CursorRoute, (string id, string alias, CursorSet? request, DeploymentManager deployments, HttpContext http) =>
         {
             if (!CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias) || string.IsNullOrEmpty(request?.Value))

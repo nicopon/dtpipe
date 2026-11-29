@@ -174,14 +174,18 @@ public sealed class CursorKeeper
         static CursorOutcome Not(string alias, string reason) => new(alias, false, null, $"the cursor of '{alias}' was not kept: {reason}");
     }
 
-    /// <summary>Forgets a cursor: the next run starts from the default of its source's token. False when there was none.</summary>
-    public bool Reset(string pipeline, string alias)
+    /// <summary>
+    /// Forgets a cursor: the next run starts from the default of its source's token. False when there was none. The reset is logged with
+    /// <paramref name="by"/> and the value it forgot.
+    /// </summary>
+    public bool Reset(string pipeline, string alias, string by)
     {
         lock (_lock)
         {
-            if (!_cursors.ContainsKey((pipeline, alias))) return false;
+            if (!_cursors.TryGetValue((pipeline, alias), out var existing)) return false;
             _store.Delete(pipeline, alias);
             _cursors.Remove((pipeline, alias));
+            _logger.LogInformation("The cursor of {Pipeline}/{Alias} was reset by {By}: {Old} -> reset", pipeline, alias, by, existing.Value);
             return true;
         }
     }
@@ -190,7 +194,8 @@ public sealed class CursorKeeper
     /// Sets a value. A cursor that exists keeps its column and its type: a value is substituted as text into a query written for that
     /// type, so another type is refused until the cursor is reset. Its basis and its run are dropped, as for one that does not exist,
     /// which is created without a column: the first run that reports it adopts the bricks it meets, so a value set after a brick changed
-    /// serves the run that change refused. Throws <see cref="ConflictException"/> when the type or the value is out of the rule.
+    /// serves the run that change refused. Throws <see cref="ConflictException"/> when the type or the value is out of the rule. The change
+    /// is logged with <paramref name="by"/>, the value it replaced and the new one.
     /// </summary>
     public CursorRecord Set(string pipeline, string alias, string? type, string value, string by)
     {
@@ -205,6 +210,7 @@ public sealed class CursorKeeper
             var record = new CursorRecord(pipeline, alias, existing?.Column ?? "", kind, value, null, null, DateTimeOffset.UtcNow, by);
             _store.Save(pipeline, alias, JsonSerializer.Serialize(record, Json));
             _cursors[(pipeline, alias)] = record;
+            _logger.LogInformation("The cursor of {Pipeline}/{Alias} was set by {By}: {Old} -> {New}", pipeline, alias, by, existing?.Value ?? "(none)", value);
             return record;
         }
     }

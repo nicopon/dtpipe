@@ -59,8 +59,8 @@ public sealed class DeploymentManager
     /// <summary>The plan fixed by hand and deployed last: what a run naming no pipeline runs.</summary>
     public DistributionPlan? ActivePlan => _deployments.ActivePlan;
 
-    /// <summary>Forgets a kept cursor; false when there was none. Refused while a run of the pipeline is queued or in flight.</summary>
-    public bool ResetCursor(string pipelineId, string alias) => _runs.ResetCursor(pipelineId, alias);
+    /// <summary>Forgets a kept cursor on behalf of <paramref name="by"/>; false when there was none. Refused while a run of the pipeline is queued or in flight.</summary>
+    public bool ResetCursor(string pipelineId, string alias, string by) => _runs.ResetCursor(pipelineId, alias, by);
 
     /// <summary>Sets a cursor's value. Refused while a run of the pipeline is queued or in flight.</summary>
     public CursorRecord SetCursor(string pipelineId, string alias, string? type, string value, string by) => _runs.SetCursor(pipelineId, alias, type, value, by);

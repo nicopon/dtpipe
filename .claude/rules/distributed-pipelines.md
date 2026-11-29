@@ -202,11 +202,13 @@ the control plane, over each replica's node channel; TransportR carries the data
   child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the fragment holding the one source upstream of
   the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances nothing. A cursor is tied to the versions of its
   sink brick (which holds the column) and its source brick: a change refuses the run by name until a person resets the cursor or
-  sets a value, which the next run adopts with the bricks it meets. A launch beside a run of the same
+  sets a value, which the next run adopts with the bricks it meets. `CursorKeeper.Judge` is the one judge: a launch raises its first
+  refusal, the health of a pipeline reads its refusals as a critical `cursor` cause (only on a deployable plan), and a page judges
+  nothing. A set, a reset and a kept value publish `cursors`. A launch beside a run of the same
   pipeline is refused, never queued, once a cursor exists. A value is substituted into the source's SQL, so `CursorValues` is the one
   rule the node, the coordinator and the route apply. `BrickRules` admits `cursor` on a sink, never `state`, never `cursor` on a source
   (a fragment that reads advances a cursor before the sink has written), and refuses a `cursor://` token that names a
-  file. `[CI: Server.Tests CursorRunTests, CursorRoutesTests, CursorRulesTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
+  file. `[CI: Server.Tests CursorRunTests, CursorRoutesTests, CursorRulesTests, ArmedDeploymentTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
   `[unchecked: an older node, which ignores the value it is handed]` Detail: `src/DtPipe.Coordinator.Server/CLAUDE.md`.
 - **The coordinator issues the tokens of the identities a key verifies, and trusts them by their issuer like any other.**
   Its issuer is `Coordinator:PublicUrl`, beside an external provider (another issuer) or alone. One grant, client credentials, the key as the client secret: every refusal of

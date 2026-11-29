@@ -350,12 +350,12 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   on no request's token, and the pipeline is a `warning` until it ends (its end drops the kept read); a verdict the node could
   not give is remembered here for `Coordinator:Health:MaxAge`, since the verifier keeps none, so a silent node is asked once per
   age and not once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed beyond its
-  mode, a verdict that breaks or is unread, no runner, a rejected edge, a fragment with no eligible replica, an unreadable job,
+  mode, a verdict that breaks or is unread, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
   a failed arming, a read that failed, a pipeline not armed), `warning` (a node with a connected replica that cannot run the fragment while another
   can, `ReplicasDisagree`, a verdict in flight, an arming under way) or `info`, which changes no status (a tolerant brick that
   changed, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
   nothing records how many are expected. One computation runs at a time, and its result is read again until the count of `nodes`,
-  `rights`, `library`, `deploy` and `deployments` events moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
+  `rights`, `library`, `deploy`, `deployments` and `cursors` events moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
   with no event), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
   eligible, since that state ends with a registration and nothing publishes it. `GET /health/pipelines[/{id}]` (a monitor) and `GET /api/health` (the pages) answer 200 whenever the caller is
   admitted, with the status in the body; an id that is not armed is `critical`, so that a disarming alerts. "Launchable" is a
@@ -709,17 +709,23 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `[CI: ArmedDeploymentTests, RunJournalTests]`
 - **A cursor is kept per sink branch, and only at the verdict of the run.** `CursorKeeper` holds a `CursorRecord` per (pipeline, sink
   alias) in memory (the truth, read once at start) and in `ICursorStore` (the `cursors` table; the
-  store is written first). `RunQueue.RunOneAsync` asks `Launches` after the plan, which puts the kept value in the `RunFragment` of the
+  store is written first). `CursorKeeper.Judge` is the one judge of a plan's cursors and never throws: for each, where it starts or the
+  sentence that refuses it. `RunQueue.RunOneAsync` asks `Launches` after the plan, its projection (it raises the first refusal), which
+  puts the kept value in the `RunFragment` of the
   one source brick upstream of the sink (through `plan.Units` dependencies), and `Commit` after `RunOutcome.Succeeded`, before the run
   leaves the ledger, so the next run of the pipeline reads it; the run records what became of each cursor (`RunView.Cursors`: kept, or the
   reason it was not, a store that refuses included, which leaves the run succeeded). The record keeps the versions of the sink and source
-  bricks (`CursorBasis`); `Launches` refuses the run by name when either changed, a sink or source is gone, two cursors read from one
-  fragment, or a sink has several sources. A person's `PUT` keeps no basis and no run, before any run or after one: the first run
+  bricks (`CursorBasis`); the judge refuses the run by name when either changed, a sink or source is gone, two cursors read from one
+  fragment, or a sink has several sources. `PipelineHealth` reads the same judge on `launch.Plan`, and only when `launch.Ok`, as a launch
+  does: a plan refused may have lost the fragment of a sink, which the judge would read as a cursor to reset. Each refusal is a critical
+  `cursor` cause carrying its `Alias`; no page judges a cursor. A person's `PUT` keeps no basis and no run, before any run or after one: the first run
   that follows adopts the bricks it meets, so a value set after a brick changed serves the run the change refused. `RunQueue.Launch`
   refuses a launch while a run of a pipeline that has a cursor is queued or in flight, and so do the reset and set routes (both under
-  the ledger's lock); before the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
+  the ledger's lock) and publish `cursors` `{pipeline, alias}`, as `Commit` does for each cursor it kept, which ends the health read that
+  holds `cursor` causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author and the value they replaced. Before
+  the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
   `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and
-  `/service` has none. `[CI: CursorRunTests, CursorRoutesTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
+  `/service` has none. `[CI: CursorRunTests, CursorRoutesTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
 - **A data node only reads and writes, and runs only its bricks, which it composes by id.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own
