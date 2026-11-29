@@ -18,6 +18,15 @@ public sealed record CursorRecord(
     string Pipeline, string Alias, string Column, string Type, string Value, IReadOnlyList<CursorBasis>? Basis, string? RunId,
     DateTimeOffset UpdatedAt, string? SetBy);
 
+/// <summary>
+/// What a plan makes of one kept cursor: it starts <see cref="Fragment"/> from <see cref="Launch"/>, or <see cref="Refusal"/> says why it
+/// cannot be served. Exactly one of the two is set.
+/// </summary>
+public sealed record CursorJudgment(string Alias, string? Fragment, CursorLaunch? Launch, string? Refusal)
+{
+    internal static CursorJudgment Refused(string alias, string refusal) => new(alias, null, null, refusal);
+}
+
 /// <summary>What became of one cursor a run reported: kept as <see cref="Value"/>, or not, and why.</summary>
 public sealed record CursorOutcome(string Alias, bool Kept, string? Value, string? Reason);
 
@@ -72,27 +81,51 @@ public sealed class CursorKeeper
 
     /// <summary>
     /// What each fragment of <paramref name="plan"/> starts from: the kept value of every cursor of the pipeline, to the fragment that
-    /// holds its source, keyed by fragment name. Throws <see cref="ConflictException"/> naming the cursor when it cannot be served: a
-    /// brick changed since it was kept, its sink or its source is no longer what it was, or two cursors read from one fragment.
+    /// holds its source, keyed by fragment name. Throws <see cref="ConflictException"/> with the first refusal of <see cref="Judge"/>.
     /// </summary>
     public IReadOnlyDictionary<string, CursorLaunch> Launches(string pipeline, DistributionPlan plan)
     {
-        var launches = new Dictionary<string, CursorLaunch>(StringComparer.Ordinal);
+        var judgments = Judge(pipeline, plan);
+        if (judgments.FirstOrDefault(j => j.Refusal is not null) is { } refused) throw new ConflictException(refused.Refusal!);
+        return judgments.ToDictionary(j => j.Fragment!, j => j.Launch!, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// What <paramref name="plan"/> makes of each kept cursor of the pipeline, in the order of their aliases, and never throws: where it
+    /// starts from, or the sentence that says why it cannot be served (a brick changed since it was kept, its sink or its source is no
+    /// longer what it was, its value is out of the rule, or another cursor already starts from the same fragment). The one judgment a
+    /// launch and the health of a pipeline both read; <see cref="Launches"/> is its projection. It judges the plan it is given: a plan
+    /// that is not deployable may have lost the fragment of a sink, which this would read as a cursor without a branch.
+    /// </summary>
+    public IReadOnlyList<CursorJudgment> Judge(string pipeline, DistributionPlan plan)
+    {
+        var judgments = new List<CursorJudgment>();
         var owners = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var record in Of(pipeline))
         {
-            var shape = Shape.Of(plan, record.Alias) ?? throw new ConflictException(
-                $"The cursor of '{record.Alias}' was kept for a branch that writes, and the plan of '{pipeline}' has none of that name: reset the cursor.");
-            if (shape.Refusal is { } unserved) throw new ConflictException($"The cursor of '{record.Alias}' cannot be served: {unserved}");
-            if (record.Basis is { } basis && Changed(record, basis, BasisOf(shape)) is { } changed) throw new ConflictException(changed);
-            if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
-                throw new ConflictException($"The kept value of the cursor of '{record.Alias}' is refused: {bad} Reset the cursor or set a value.");
-            if (owners.TryGetValue(shape.SourceFragment!, out var other))
-                throw new ConflictException($"The cursors of '{other}' and '{record.Alias}' both start from {shape.SourceFragment}, which takes one: reset one of them.");
-            owners[shape.SourceFragment!] = record.Alias;
-            launches[shape.SourceFragment!] = new CursorLaunch(record.Column, CursorValues.TypeOf(record.Type)!, record.Value);
+            var shape = Shape.Of(plan, record.Alias);
+            if (shape is null)
+            {
+                judgments.Add(CursorJudgment.Refused(record.Alias,
+                    $"The cursor of '{record.Alias}' was kept for a branch that writes, and the plan of '{pipeline}' has none of that name: reset the cursor."));
+                continue;
+            }
+            if (shape.Refusal is { } unserved)
+                judgments.Add(CursorJudgment.Refused(record.Alias, $"The cursor of '{record.Alias}' cannot be served: {unserved}"));
+            else if (record.Basis is { } basis && Changed(record, basis, BasisOf(shape)) is { } changed)
+                judgments.Add(CursorJudgment.Refused(record.Alias, changed));
+            else if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
+                judgments.Add(CursorJudgment.Refused(record.Alias, $"The kept value of the cursor of '{record.Alias}' is refused: {bad} Reset the cursor or set a value."));
+            else if (owners.TryGetValue(shape.SourceFragment!, out var other))
+                judgments.Add(CursorJudgment.Refused(record.Alias,
+                    $"The cursors of '{other}' and '{record.Alias}' both start from {shape.SourceFragment}, which takes one: reset one of them."));
+            else
+            {
+                owners[shape.SourceFragment!] = record.Alias;
+                judgments.Add(new CursorJudgment(record.Alias, shape.SourceFragment, new CursorLaunch(record.Column, CursorValues.TypeOf(record.Type)!, record.Value), null));
+            }
         }
-        return launches;
+        return judgments;
     }
 
     /// <summary>
