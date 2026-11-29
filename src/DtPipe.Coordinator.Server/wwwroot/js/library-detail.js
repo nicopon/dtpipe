@@ -2,8 +2,7 @@
 // brick on its node, every other step on a runner it picks at the launch), drawn in lanes with its actions beside it, its refusals,
 // its fragments' jobs, the job's text read only, its latest runs and its versions. The node of each source and sink branch is the
 // job's, shown and never chosen here; the runner is never named. Each brick's mode is chosen in its own box of the diagram; Deploy
-// saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here. This
-// page is the one place that deploys.
+// saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here.
 import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
