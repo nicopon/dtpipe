@@ -201,10 +201,13 @@ def no_designer(browser):
                          " editable: !!document.querySelector('#x-job').closest('textarea')})")
     browser.js("location.hash = '#/designer'")
     time.sleep(0.5)
-    fallback = browser.js("document.querySelector('#nav a.active')?.dataset.view")
+    # An address that names no view is unknown to the page: its title says so and no navigation entry is active.
+    unknown = browser.js("({title: document.querySelector('#view .view-body h2')?.textContent,"
+                         " active: document.querySelectorAll('#nav a.active').length})")
     errors = page_errors(browser)
-    gone = not any(on_list.values()) and not any(on_page.values()) and fallback == "library"
-    report(gone and not errors, "no designer", f"list={on_list} page={on_page} #/designer -> {fallback}" + (f"  errors: {errors}" if errors else ""), "")
+    gone = (not any(on_list.values()) and not any(on_page.values())
+            and unknown["title"] == "No such page" and unknown["active"] == 0)
+    report(gone and not errors, "no designer", f"list={on_list} page={on_page} #/designer -> {unknown}" + (f"  errors: {errors}" if errors else ""), "")
 
 
 def waiting_card(browser):
