@@ -254,11 +254,15 @@ jobs:
         run: dotnet pack DtPipe.sln -c Release
 
       - name: Push to NuGet
-        # Push only DtPipe.* or dtpipe.* packages, skipping duplicate versions.
+        # Push only DtPipe.* or dtpipe.* packages, skipping duplicate versions. Every package gets its attempt, then
+        # the step fails if any push did: find -exec would end on 0 whatever its command returned, and a rerun of the
+        # job pushes only what is missing.
         run: |
-          find . -name "*.nupkg" \
-            -iname "dtpipe*" \
-            -exec dotnet nuget push {} --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate \;
+          status=0
+          while IFS= read -r package; do
+            dotnet nuget push "$package" --api-key ${{ secrets.NUGET_API_KEY }} --source https://api.nuget.org/v3/index.json --skip-duplicate || status=1
+          done < <(find . -name "*.nupkg" -iname "dtpipe*")
+          exit "$status"
 
       - name: Pack and push the node host
         # DtPipe.PipelineNode.Hosting is outside DtPipe.sln, so the pack above never reaches it. It reads <Version>
