@@ -7,6 +7,7 @@ using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Jobs.Coordinator;
 
@@ -23,6 +24,13 @@ internal static partial class RunEndpoints
 
     private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy);
 
+    /// <summary>
+    /// A kept cursor with its pipeline, for the page that lists them all. <see cref="Orphan"/>: no library pipeline and no deployment
+    /// holds the pipeline, so no run can read the cursor. A pipeline deleted from the library but still deployed is not one.
+    /// </summary>
+    private sealed record CursorListing(
+        string Pipeline, string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy, bool InLibrary, bool Orphan);
+
     public static void MapRuns(this RouteGroupBuilder api, RouteGroupBuilder designer)
     {
         // The snapshot of a plan fixed by hand: the plan deployed last and its own run, whatever else is in flight.
@@ -38,6 +46,17 @@ internal static partial class RunEndpoints
             CoordinatorApi.IsPipelineId(id)
                 ? Results.Ok(deployments.Cursors.Of(id).Select(ViewOf).ToList())
                 : Results.BadRequest(new { error = $"'{id}' is no pipeline id." }));
+        // Every pipeline's cursors, with where each pipeline stands: the server says what is in the library and what is deployed, the page infers nothing.
+        api.MapGet("/cursors", async (DeploymentManager deployments, ILibraryHeads library, CancellationToken ct) =>
+        {
+            var kept = deployments.Cursors.All();
+            var inLibrary = new Dictionary<string, bool>(StringComparer.Ordinal);
+            foreach (var pipeline in kept.Select(c => c.Pipeline).Distinct(StringComparer.Ordinal))
+                inLibrary[pipeline] = CoordinatorApi.IsPipelineId(pipeline) && await library.HeadAsync(pipeline, ct) is not null;
+            return kept.Select(c => new CursorListing(
+                c.Pipeline, c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy,
+                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null)).ToList();
+        });
         designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, DeploymentManager deployments, HttpContext http) =>
             !CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias)
                 ? Results.BadRequest(new { error = "Name a pipeline and a branch." })

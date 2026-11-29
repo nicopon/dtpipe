@@ -79,6 +79,13 @@ public sealed class CursorKeeper
         lock (_lock) return _cursors.Where(c => c.Key.Pipeline == pipeline).Select(c => c.Value).OrderBy(c => c.Alias, StringComparer.Ordinal).ToList();
     }
 
+    /// <summary>Every kept cursor, by pipeline and then alias.</summary>
+    public IReadOnlyList<CursorRecord> All()
+    {
+        lock (_lock)
+            return _cursors.Values.OrderBy(c => c.Pipeline, StringComparer.Ordinal).ThenBy(c => c.Alias, StringComparer.Ordinal).ToList();
+    }
+
     /// <summary>
     /// What each fragment of <paramref name="plan"/> starts from: the kept value of every cursor of the pipeline, to the fragment that
     /// holds its source, keyed by fragment name. Throws <see cref="ConflictException"/> with the first refusal of <see cref="Judge"/>.

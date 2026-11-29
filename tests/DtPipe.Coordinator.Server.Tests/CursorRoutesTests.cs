@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
+using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Coordinator.Server.Library;
 using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
@@ -24,8 +26,13 @@ public sealed class CursorRoutesTests : IDisposable
     private readonly CapturedLog _log = new();
     private readonly WebApplicationFactory<Program> _logged;
 
-    public CursorRoutesTests() =>
+    public CursorRoutesTests()
+    {
+        // The host reads its armed deployments when it is built: `billing` is deployed and has no pipeline in the library.
+        var armed = new ArmedDeployment("billing", "0123456789abcdef", "job", null, new Dictionary<string, Binding>(), DateTimeOffset.UtcNow, "ann@x.test");
+        MemoryDeploymentStore.At(_host.StateDirectory).Save("billing", JsonSerializer.Serialize(armed, Web));
         _logged = _host.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(_log).AddFilter<CapturedLog>(null, LogLevel.Trace)));
+    }
 
     public void Dispose()
     {
@@ -99,6 +106,26 @@ public sealed class CursorRoutesTests : IDisposable
         using var again = await designer.PutAsJsonAsync(CoordinatorApi.Cursor("sales", "snk"), new CursorSet("abc", "string"), Web, Ct);
         Assert.Equal(HttpStatusCode.NoContent, reset.StatusCode);
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+    }
+
+    /// <summary>
+    /// The listing says, for each pipeline, whether the library holds it and whether it is an orphan: in no library and in no deployment,
+    /// so nothing reads its cursor. A pipeline deleted from the library but still deployed is not one.
+    /// </summary>
+    [Fact]
+    public async Task The_Listing_Names_The_Cursors_Of_Every_Pipeline_And_Calls_Orphan_Only_What_Nothing_Reads()
+    {
+        await _logged.Services.GetRequiredService<PipelineLibrary>().SaveAsync("orders", "a:\n  input: sqlite:x\n", "create", Ct);
+        var keeper = _logged.Services.GetRequiredService<CursorKeeper>();
+        foreach (var pipeline in new[] { "orders", "billing", "gone" }) keeper.Set(pipeline, "snk", "integer", "1", "seed@x.test");
+        using var reader = As(CoordinatorHost.Reader);
+
+        var listed = await reader.GetFromJsonAsync<JsonElement>("/api/cursors", Web, Ct);
+
+        Assert.Equal(
+            [("billing", false, false), ("gone", false, true), ("orders", true, false)],
+            listed.EnumerateArray().Select(c => (c.GetProperty("pipeline").GetString(), c.GetProperty("inLibrary").GetBoolean(), c.GetProperty("orphan").GetBoolean())));
+        Assert.Equal("snk", listed[0].GetProperty("alias").GetString());
     }
 
     [Fact]
