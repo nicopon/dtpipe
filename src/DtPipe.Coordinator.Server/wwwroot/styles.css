@@ -199,7 +199,7 @@ svg.edge-lock { width: 12px; height: 14px; vertical-align: middle; margin-right:
 table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 th { color: var(--muted); font-weight: 600; }
-td.num { text-align: right; font-variant-numeric: tabular-nums; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .mismatch { color: var(--bad); font-weight: 600; }
 .table-wrap { overflow: auto; max-height: 360px; margin-top: 8px; }
 .history-item { font-size: 12.5px; display: flex; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--border); }

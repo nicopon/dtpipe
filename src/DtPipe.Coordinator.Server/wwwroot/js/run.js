@@ -113,8 +113,8 @@ function report(r) {
     ${isActive(r) ? `<p class="hint">${esc(runStateLabel(r.state))}: the report appears when it ends.</p>` : ""}
     ${endNotes(r)}
     ${res?.consequences?.length ? `<p><b>Consequences:</b> ${res.consequences.map((c) => esc(shortNode(c))).join(", ")}</p>` : ""}
-    ${edges ? `<table><tr><th>from</th><th>to</th><th>sent</th><th>received</th><th title="${esc(PROTECTION_HINT)}">from end</th><th title="${esc(PROTECTION_HINT)}">to end</th></tr>${edges}</table>` : ""}
-    ${exits ? `<h3>Exit reports</h3><table><tr><th>fragment</th><th>exit</th><th>origin</th><th>first fault</th></tr>${exits}</table>` : ""}
+    ${edges ? `<table><tr><th>from</th><th>to</th><th class="num">sent</th><th class="num">received</th><th title="${esc(PROTECTION_HINT)}">from end</th><th title="${esc(PROTECTION_HINT)}">to end</th></tr>${edges}</table>` : ""}
+    ${exits ? `<h3>Exit reports</h3><table><tr><th>fragment</th><th class="num">exit</th><th>origin</th><th>first fault</th></tr>${exits}</table>` : ""}
     ${cursorsOf(r)}
     ${ranPlan(r.plan)}
     ${res?.replicas && Object.keys(res.replicas).length ? `<p class="hint">Ran on: ${Object.entries(res.replicas).map(([fragment, replica]) => `${esc(shortNode(fragment))} on <code title="${esc(replica.origin ?? "")}">${esc(replica.id)}</code>`).join(", ")}</p>` : ""}

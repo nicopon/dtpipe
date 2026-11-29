@@ -131,7 +131,7 @@ function renderOutside() {
   el.innerHTML = outside.length ? `<section class="card"><h2>Deployments outside the library</h2>
     <p class="hint">Hand-fixed plans: not in the library, run and removed here.</p>
     <table>
-    <tr><th>pipeline</th><th>from</th><th>state</th><th>fragments</th><th>edges</th><th>queued</th><th></th></tr>
+    <tr><th>pipeline</th><th>from</th><th>state</th><th>fragments</th><th class="num">edges</th><th class="num">queued</th><th></th></tr>
     ${outside.map((d) => `<tr>
       <td>${esc(d.pipelineId)}</td>
       <td>${esc(d.origin)}</td>
@@ -167,7 +167,7 @@ function renderJournal() {
   const { runs, total } = journal;
   $("r-count").textContent = loaded ? countLabel(runs.length, total) : "";
   el.innerHTML = runs.length ? `<table class="journal">
-    <tr><th>run</th><th>pipeline</th><th>outcome</th><th>by</th><th>started</th><th>duration</th><th title="${esc(ROWS_CROSSED_HINT)}">rows moved</th><th>cause</th></tr>
+    <tr><th>run</th><th>pipeline</th><th>outcome</th><th>by</th><th>started</th><th class="num">duration</th><th class="num" title="${esc(ROWS_CROSSED_HINT)}">rows moved</th><th>cause</th></tr>
     ${runs.map((r) => {
       const rows = rowsCrossed(r);
       const href = esc(runHref(r.runId));
