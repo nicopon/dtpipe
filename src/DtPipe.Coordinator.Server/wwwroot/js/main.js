@@ -3,10 +3,11 @@ import { $, addLog, esc, gate, parseAddress, start, store, subscribe, tagOf, toa
 import * as nodes from "./nodes.js";
 import * as library from "./library.js";
 import * as runs from "./runs.js";
+import * as cursors from "./cursors.js";
 import * as events from "./events.js";
 import * as access from "./access.js";
 
-const views = { nodes, library, runs, events, access };
+const views = { nodes, library, runs, cursors, events, access };
 
 let current = null;
 

@@ -299,6 +299,15 @@ export function parseAddress(hash) {
 /** The address of a run's page. A run id on a line is the node's word: it is encoded here and escaped where it enters a document. */
 export const runHref = (runId) => `#/runs/${encodeURIComponent(runId)}`;
 
+/** Where a kept cursor came from: the run that kept it, linked, or the person who set it. */
+export function cursorOrigin(c) {
+  if (c.runId) return `<a href="${esc(runHref(c.runId))}"><code>${esc(c.runId)}</code></a>`;
+  return `set by ${esc(c.setBy || "hand")}`;
+}
+
+/** The health's `cursor` causes of a pipeline's branch, as the server wrote them. */
+export const cursorProblems = (pipelineId, alias) => (healthOf(pipelineId)?.causes ?? []).filter((p) => p.code === "cursor" && p.alias === alias);
+
 let toastTimer = null;
 export function toast(message, kind = "error") {
   const el = $("toast");

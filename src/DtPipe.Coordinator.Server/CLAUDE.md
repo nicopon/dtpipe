@@ -725,10 +725,14 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   holds `cursor` causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author and the value they replaced. Before
   the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
   `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and
-  `/service` has none. The pipeline's page (`library-detail.js`) lists what `GET` returns, not what the plan holds, so a cursor whose
-  branch left the plan shows; each row carries the `cursor` cause of its `Alias` as the server wrote it, and Set value (type locked to the
+  `/service` has none. `GET /api/cursors` (the Cursors view) lists every kept cursor and says, per pipeline, `inLibrary` and `orphan`: an
+  orphan is in no library pipeline and in no deployment (`DeployedPlanId`, a plan fixed by hand included), so no launch can read it, which
+  holds because `RunQueue.Launch` refuses a pipeline that is not deployed; the server says it and the view infers nothing. A pipeline
+  deleted from the library but still deployed is no orphan, and its row, like an orphan's, carries a Reset that calls the pipeline's own
+  route, since no page of it exists; a pipeline of the library links to its page, where Set value and Reset are. The pipeline's page (`library-detail.js`) lists what `GET` returns, not what the plan holds, so a cursor whose
+  branch left the plan shows; each row carries the `cursor` cause of its `Alias` as the server wrote it (`cursorProblems` in `core.js`, which the view shares), and Set value (type locked to the
   cursor's own) and Reset call the routes above and show a refusal whole. `onEvent` takes `cursors` (`emit`, `refreshHealth`); the card reads
-  again on it, on `journal` and at mount, so `RESYNC_KINDS` needs no entry of its own. `[unchecked: the page]` `[local: ui_check.py]`
+  again on it, on `journal` and at mount, so `RESYNC_KINDS` needs no entry of its own; the view reads again on `cursors`, `library` and `deployments`, which the stream's opening tells. `[unchecked: the page]` `[local: ui_check.py]`
   `[CI: CursorRunTests, CursorRoutesTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
 - **A data node only reads and writes, and runs only its bricks, which it composes by id.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with

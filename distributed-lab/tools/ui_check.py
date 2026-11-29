@@ -9,7 +9,8 @@ Writes one screenshot per step.
      versions, runs, the page of the latest run when there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
   2c. Cursors: a value set through the API on a sink branch of a pipeline that keeps none and does not run is listed by
-      the pipeline's Cursors card, with its value and its Set value and Reset buttons; the cursor is reset afterwards.
+      the pipeline's Cursors card, with its value and its Set value and Reset buttons, and by the Cursors view, with the pipeline's
+      link and no Reset; the cursor is reset afterwards.
   3. No designer: no Designer entry in the navigation, no Design button, and no New or Import on the library.
   4. Waiting for approval: a host the rights do not know proposes a name and a description made of HTML;
      the card shows them as text and runs none of it.
@@ -179,6 +180,16 @@ def cursors_card(browser):
         shot = browser.shot(os.path.join(OUT, "app-library-cursors.png"))
         report(listed and not errors, "cursors card", f"{pid}/{alias} listed with its value, Set value and Reset" if listed else
                f"{pid}/{alias} not listed" + (f"  errors: {errors}" if errors else ""), shot)
+        # The Cursors view lists the same cursor, links the pipeline's page, and carries no Reset on a pipeline of the library.
+        browser.console.clear()
+        browser.js("location.hash = '#/cursors'")
+        row = (f"[...document.querySelectorAll('#cu-body tr')].find(r => r.querySelector('a[href=\"#/library/{pid}\"]')"
+               f" && r.textContent.includes({json.dumps(alias)}) && r.textContent.includes('4242'))")
+        seen = browser.wait_for(f"(() => {{ const r = {row}; return !!r && !r.querySelector('[data-cursor-reset]'); }})()", 20)
+        errors = page_errors(browser)
+        shot = browser.shot(os.path.join(OUT, "app-cursors.png"))
+        report(seen and not errors, "cursors view", f"{pid}/{alias} listed, linked, no Reset" if seen else
+               f"{pid}/{alias} not listed as expected" + (f"  errors: {errors}" if errors else ""), shot)
     finally:
         try:
             SESSION.call(route, None, "DELETE")

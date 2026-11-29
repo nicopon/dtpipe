@@ -4,7 +4,7 @@
 // job's, shown and never chosen here; the runner is never named. Each brick's mode is chosen in its own box of the diagram; Deploy
 // saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here. This
 // page is the one place that deploys.
-import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, deploymentOf, duration, esc, fmt, healthOf, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
+import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
 import { drawLanes, fragmentJobs, legendFor, planProblems } from "./placement.js";
@@ -344,13 +344,8 @@ async function loadCursors() {
   render();
 }
 
-function cursorOrigin(c) {
-  if (c.runId) return `<a href="${esc(runHref(c.runId))}"><code>${esc(c.runId)}</code></a>`;
-  return `set by ${esc(c.setBy || "hand")}`;
-}
-
 function cursorRow(c, why) {
-  const problems = (healthOf(id)?.causes ?? []).filter((p) => p.code === "cursor" && p.alias === c.alias);
+  const problems = cursorProblems(id, c.alias);
   const alias = esc(c.alias);
   const off = why || busy ? "disabled" : "";
   return `<tr><td><span class="mono">${alias}</span></td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
