@@ -72,6 +72,8 @@ DTPIPE_EGRESS_RULES=off
 - **Volume permissions:** Keep `/state` on the container's own disk (owned by `1654`) rather than a
   mounted platform volume that blocks `1654` writes.
 - **Managed PostgreSQL:** Add `SSL Mode=Require` to `Coordinator__ConnectionString`.
+- **Git remote:** The token's account must be able to push to `main`, a protected one
+  included: see [The library's Git remote](storage-and-ha.md#the-librarys-git-remote).
 - **Two addresses:** Sidecar runners connect to `http://127.0.0.1:8080` while fetching key tokens
   from `Coordinator__PublicUrl`.
 - **Runner ingress:** The runner opens outbound connections only and listens on no port.

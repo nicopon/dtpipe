@@ -33,6 +33,25 @@ docker start coordinator
 - If `Coordinator__Library__Remote__Url` is configured, startup aligns `/state/library` to the
   remote, preserving saves pushed after the backup.
 
+## The library's Git remote
+
+```bash
+Coordinator__Library__Remote__Url=https://git.example/team/library.git
+Coordinator__Library__Remote__Token=@/secrets/git.token
+```
+
+Each library save fetches `main`, commits on it and pushes it without force. The token's account
+needs **write access to `main`**, including through its branch protection.
+
+- **Protected `main`:** Add the account to the branch's push list; protection often restricts
+  pushes to maintainers by default.
+- **Token scope:** Grant write access to the repository, not read-only.
+- **Push rules:** Commits are authored as `dtpipe-coordinator <coordinator@localhost>`.
+- **A clone proves nothing:** it works with read access. Test with
+  `git push origin HEAD:refs/heads/probe`, then delete the branch.
+- **A refused save:** `…refused the save` means the remote rejected `main` (protection, push
+  rule); `…refused the credentials` means a bad URL, token or user. The log has git's reason.
+
 ## PostgreSQL and SQL Server
 
 ```bash

@@ -1377,7 +1377,7 @@ in environment variables or `@path` files.
 | `Initialize` | `true` allows initializing an empty store on first start |
 | `StateDirectory` | Local directory for library cache and scratch files. Default: `./state` |
 | `Library__Directory` | Git repository directory. Default: `library` under `StateDirectory` |
-| `Library__Remote__Url` / `__Token` / `__User` / `__Timeout` | Git remote synced before accepting any library save (`Token` is a secret) |
+| `Library__Remote__Url` / `__Token` / `__User` / `__Timeout` | Git remote the library is pushed to (`main`, no force): the account needs write access to `main`. `Token` is a secret |
 | `RightsSeed` / `LibrarySeed` | Initial rights JSON file / folder of `.yaml` (and `.bindings.json`) seeds for a new store |
 | `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
