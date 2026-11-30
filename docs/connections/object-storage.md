@@ -6,6 +6,9 @@
 dtpipe -i s3://bucket/events/2026-08-*.parquet --s3-region eu-west-1 -o events.csv
 dtpipe -i sales.csv -o azure://reports/sales.parquet \
        --azure-connection-string "${{keyring://azure-conn}}"
+dtpipe -i sales.parquet \
+       -o az://my-workspace/MyLakehouse.Lakehouse/Files/LandingZone/sales/part-0.parquet \
+       --azure-endpoint https://onelake.blob.fabric.microsoft.com
 ```
 
 | Provider | Schemes | Options |
@@ -15,15 +18,17 @@ dtpipe -i sales.csv -o azure://reports/sales.parquet \
 
 - **Reads stream**, with no temporary download, and **glob** across folders:
   `s3://bucket/dt=*/part-*.parquet`.
-- **Writes replace the object**, uploaded when the pipeline completes: a failed run leaves the
-  existing object as it was. `--strategy` is refused.
+- **Writes replace the object**, committed once when the pipeline completes: a failed or cancelled
+  run leaves the existing object as it was. `--strategy` is refused.
 - **The format comes from the extension**: `.parquet`, `.csv`, `.tsv`, `.json`, `.jsonl`,
   `.ndjson`. Anything else is refused.
 
 ## Credentials
 
-Leave the keys unset to use the environment, the shared config or the instance profile. Otherwise
-take them from the credential store or the environment:
+Leave the credential options unset to use managed identity or `AZURE_*` / AWS environment
+variables, shared config, or instance profile. On Azure writes, `--azure-endpoint` applies in all
+non-connection-string modes, including OneLake with managed identity. Otherwise take secrets from
+the credential store:
 
 ```bash
 dtpipe -i s3://bucket/in.parquet \

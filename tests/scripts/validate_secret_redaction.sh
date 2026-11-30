@@ -155,5 +155,72 @@ if grep -qE '\\b\(password' "$PROJECT_ROOT/src/DtPipe.Core/Security/ConnectionSt
 fi
 pass "sensitive keys are matched without a word boundary"
 
+# ----------------------------------------------------------------------------
+# 5. A failing Azure write with a SAS token must never leak the signature.
+# ----------------------------------------------------------------------------
+DTPIPE="$PROJECT_ROOT/dist/release/dtpipe"
+if [ -x "$DTPIPE" ]; then
+    SAS_SENTINEL="SENTINEL_SAS_987654321"
+    AZURE_STUB_DIR=$(mktemp -d)
+    AZURE_STUB_PORT_FILE="$AZURE_STUB_DIR/port"
+    python3 - "$AZURE_STUB_PORT_FILE" <<'PY' &
+import http.server, sys, pathlib
+
+port_file = pathlib.Path(sys.argv[1])
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_PUT(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        body = b'<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerNotFound</Code><Message>The specified container does not exist.</Message></Error>'
+        self.send_response(404)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, format, *args):
+        pass
+
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+port_file.write_text(str(server.server_port))
+server.handle_request()
+server.server_close()
+PY
+    AZURE_STUB_PID=$!
+    cleanup_azure_stub() {
+        kill "$AZURE_STUB_PID" 2>/dev/null || true
+        rm -rf "$AZURE_STUB_DIR"
+    }
+    trap cleanup_azure_stub EXIT
+
+    for _ in $(seq 1 50); do
+        [ -s "$AZURE_STUB_PORT_FILE" ] && break
+        sleep 0.05
+    done
+    [ -s "$AZURE_STUB_PORT_FILE" ] || fail "failed to start local Azure 404 stub"
+    AZURE_STUB_PORT=$(cat "$AZURE_STUB_PORT_FILE")
+
+    set +e
+    AZURE_ERR=$("$DTPIPE" -i "generate:1" -o "az://missing-container/out.parquet" \
+        --azure-endpoint "http://127.0.0.1:${AZURE_STUB_PORT}/devstoreaccount1" \
+        --azure-sas "sv=2022-11-02&ss=b&srt=co&sp=rw&sig=${SAS_SENTINEL}" \
+        --no-stats 2>&1)
+    AZURE_STATUS=$?
+    set -e
+
+    cleanup_azure_stub
+    trap - EXIT
+
+    [ "$AZURE_STATUS" -ne 0 ] || fail "Azure write against 404 stub unexpectedly succeeded"
+    if echo "$AZURE_ERR" | grep -qF "$SAS_SENTINEL"; then
+        echo "$AZURE_ERR"
+        fail "Azure SAS signature leaked in failing write output"
+    fi
+    pass "failing Azure SAS write redacts signature"
+else
+    echo "  SKIP: dist/release/dtpipe not built; skipping live Azure SAS failure check"
+fi
+
 echo ""
 echo -e "${GREEN}Secret redaction validation passed${NC}"

@@ -12,12 +12,12 @@ using Microsoft.Extensions.Logging;
 namespace DtPipe.Adapters.ObjectStorage;
 
 /// <summary>
-/// Writes an object-storage location by staging rows in an in-memory DuckDB table and issuing a
+/// Writes an S3 object-storage location by staging rows in an in-memory DuckDB table and issuing a
 /// single COPY ... TO '&lt;uri&gt;' at completion. DuckDB owns the upload, so multipart and
 /// partitioned output come for free and nothing is buffered on local disk.
 ///
-/// An object write is an overwrite of one key — there is no append, truncate or upsert against a
-/// blob — so no write strategy is exposed. The COPY is deliberately deferred to CompleteAsync:
+/// An object write is an overwrite of one key — there is no append, truncate or upsert against an
+/// object — so no write strategy is exposed. The COPY is deliberately deferred to CompleteAsync:
 /// a pipeline that faults mid-stream leaves the destination key untouched rather than replacing
 /// it with a partial object.
 /// </summary>

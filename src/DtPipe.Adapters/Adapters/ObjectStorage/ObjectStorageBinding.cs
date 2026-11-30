@@ -8,10 +8,8 @@ namespace DtPipe.Adapters.ObjectStorage;
 /// Everything needed to reach one object-storage location through the in-process DuckDB engine:
 /// where the bytes are, how to read/write that format, and the credential setup to run first.
 ///
-/// Object storage is treated as a transport, so no format logic is duplicated here — DuckDB's
-/// httpfs/azure extensions stream the bytes and the same Arrow path as any other DuckDB source
-/// carries them into the pipeline. That also keeps globbing, range requests and multipart
-/// uploads working, none of which a download-then-parse design would provide.
+/// Used by S3 reads/writes and Azure reads; Azure writes encode directly through dtpipe's file
+/// writers onto <see cref="Azure.AzureBlobWriterOutput"/>.
 /// </summary>
 public sealed class ObjectStorageBinding
 {

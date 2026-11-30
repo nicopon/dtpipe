@@ -57,6 +57,14 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
+## Azure Blob writes commit once at completion
+
+`BlockBlobWriteStream` buffers bytes and stages blocks via `StageBlock`/`StageBlockAsync`, calling
+`CommitBlockListAsync` once at the end of `CompleteAsync` (never on `Flush` or `Dispose`). Never use
+`BlockBlobClient.OpenWrite`/`OpenWriteAsync`, which commits on every `Flush` (including
+Parquet.Net's per-row-group flush) and on `Dispose` — publishing a partial blob on a failed or
+cancelled run.
+
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 
 `get-adapter-help` is the only view a model gets of an adapter, so these attributes are a contract.

@@ -5,13 +5,13 @@ using DtPipe.Core.Options;
 namespace DtPipe.Adapters.Azure;
 
 /// <summary>
-/// Credential settings shared by the Azure Blob reader and writer. Exactly one of the
-/// connection string, the SAS token, or the account name/key pair is needed; with none of them
-/// set, DuckDB's Azure credential chain is used.
+/// Credential settings shared by the Azure Blob reader and writer. Precedence: connection string,
+/// then SAS token, then account name and key; when none is set, writes use
+/// <c>DefaultAzureCredential</c> and reads use DuckDB's Azure credential chain.
 /// </summary>
 public abstract class AzureConnectionOptions
 {
-    [ComponentOption("--azure-connection-string", Description = "Full storage connection string. Use ${{keyring://alias}} rather than a literal.")]
+    [ComponentOption("--azure-connection-string", Description = "Full storage connection string. Carries its own endpoints and overrides --azure-endpoint. Use ${{keyring://alias}} rather than a literal.")]
     public string? ConnectionString { get; set; }
 
     [ComponentOption("--azure-account-name", Description = "Storage account name.")]
@@ -23,7 +23,7 @@ public abstract class AzureConnectionOptions
     [ComponentOption("--azure-sas", Description = "Shared access signature token, with or without the leading '?'.")]
     public string? SasToken { get; set; }
 
-    [ComponentOption("--azure-endpoint", Description = "Blob endpoint override, e.g. 'http://127.0.0.1:10000/devstoreaccount1' for Azurite.")]
+    [ComponentOption("--azure-endpoint", Description = "Blob service URI (e.g. 'http://127.0.0.1:10000/devstoreaccount1' for Azurite, a sovereign cloud, or 'https://onelake.blob.fabric.microsoft.com'). Applies in all credential modes on write; on read, applies only with --azure-sas or --azure-account-key.")]
     public string? Endpoint { get; set; }
 }
 
@@ -41,7 +41,7 @@ public class AzureReaderOptions : AzureConnectionOptions, IProviderOptions
 
 [Description("Writes a file to Azure Blob Storage (azure://, az://).")]
 [ComponentHelp(
-    usageNotes: "Connection string is an object URI such as 'azure://container/prefix/data.parquet'. Writing replaces the target blob: object storage has no append or upsert, so --strategy does not apply.",
+    usageNotes: "Connection string is an object URI such as 'azure://container/prefix/data.parquet' or 'az://container/prefix/data.parquet'. The format is resolved from the extension (.parquet, .csv, .tsv, .json, .jsonl, .ndjson) and encoded natively by dtpipe (format-specific options are not exposed here); type refusals follow the native format writers. Credentials resolve in order: connection string, SAS token, account name + key, or DefaultAzureCredential (configured via AZURE_* environment variables). Writing replaces the target blob atomically at completion (no --strategy): failed or cancelled runs leave the existing blob intact.",
     examples: new[] {
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  output: \"azure://reports/daily/2026-08-26.parquet\"\n  provider-options:\n    azure:\n      connection-string: \"${{keyring://azure-conn}}\""
     })]

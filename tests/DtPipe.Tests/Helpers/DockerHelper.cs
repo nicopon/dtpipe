@@ -48,6 +48,23 @@ public static class DockerHelper
     public const string LocalSqlServerConnectionString = "Server=localhost,1434;Database=master;User Id=sa;Password=Password123!;Encrypt=False;TrustServerCertificate=True;";
     public const string LocalOracleConnectionString = "Data Source=localhost:1522/FREEPDB1;User Id=testuser;Password=password";
     public const string LocalOracleAdminConnectionString = "Data Source=localhost:1522/FREEPDB1;User Id=SYSTEM;Password=password";
+    public const string LocalAzuriteConnectionString =
+        "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;";
+
+    public static async Task<bool> IsAzuriteReachableAsync()
+    {
+        try
+        {
+            using var client = new System.Net.Sockets.TcpClient();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await client.ConnectAsync("127.0.0.1", 10000, cts.Token);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static async Task<string> GetPostgreSqlConnectionString(Func<Task<string>> containerStartFunc)
     {

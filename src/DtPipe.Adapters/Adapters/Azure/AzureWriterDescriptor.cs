@@ -1,10 +1,12 @@
 using System;
-using DtPipe.Adapters.DuckDB;
+using Azure.Storage.Blobs.Specialized;
+using DtPipe.Adapters.Common;
+using DtPipe.Adapters.Csv;
+using DtPipe.Adapters.JsonL;
 using DtPipe.Adapters.ObjectStorage;
+using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Expressions;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Azure;
 
@@ -20,11 +22,22 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
         var opt = (AzureWriterOptions)options;
-        var binding = ObjectStorageFactory.ForAzure(connectionString, opt);
-        return new ObjectStorageDataWriter(
-            binding,
-            serviceProvider.GetRequiredService<ILogger<DuckDbDataWriter>>(),
-            new DuckDbTypeConverter(),
-            serviceProvider.GetService<IStringContentResolver>());
+        var uri = ObjectUri.Parse(connectionString, ObjectStorageMetadata.AzureSchemes);
+        ObjectFormatMap.Resolve(uri);
+
+        var resolved = AzureBlobClientFactory.Resolve(opt);
+        var blobClient = resolved.ServiceClient
+            .GetBlobContainerClient(uri.Container)
+            .GetBlockBlobClient(uri.Key);
+        var output = new AzureBlobWriterOutput(blobClient, uri.DuckDbUri, resolved.Redact);
+
+        return uri.Extension.ToLowerInvariant() switch
+        {
+            ".parquet" => new ParquetDataWriter(output),
+            ".csv" => new CsvDataWriter(output, new CsvWriterOptions()),
+            ".tsv" => new CsvDataWriter(output, new CsvWriterOptions { Separator = "\t" }),
+            ".json" or ".jsonl" or ".ndjson" => new JsonLDataWriter(output, new JsonLWriterOptions()),
+            _ => throw new InvalidOperationException($"Unsupported object-storage extension '{uri.Extension}'.")
+        };
     }
 }

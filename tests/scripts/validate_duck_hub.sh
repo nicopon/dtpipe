@@ -184,7 +184,7 @@ if nc -z 127.0.0.1 10000 2>/dev/null || nc -w 2 127.0.0.1 10000 2>/dev/null; the
     AZURE_TARGET="azure://dtpipe-azure-bucket/users.parquet"
     AZ_CONN="DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;"
 
-    # Primary route: the azure:// provider streams through DuckDB's azure extension.
+    # Write uses the native Azure Blob transport; read streams through DuckDB's azure extension.
     echo "Testing write to Azure Blob Storage (Azurite) via the azure:// provider: ..."
     "$DTPIPE" -i "$SRC_CSV" -o "$AZURE_TARGET" --azure-connection-string "$AZ_CONN" --no-stats
 
