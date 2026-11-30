@@ -29,13 +29,16 @@ public static class ObjectFormatMap
         !string.IsNullOrEmpty(extension) && ByExtension.ContainsKey(extension);
 
     public static FormatSpec Resolve(ObjectUri uri)
+        => Resolve(uri.Extension, uri.DuckDbUri);
+
+    public static FormatSpec Resolve(string extension, string displayUri)
     {
-        if (ByExtension.TryGetValue(uri.Extension, out var spec)) return spec;
+        if (ByExtension.TryGetValue(extension, out var spec)) return spec;
 
         var known = string.Join(", ", ByExtension.Keys.OrderBy(k => k, StringComparer.Ordinal));
-        var seen = string.IsNullOrEmpty(uri.Extension) ? "none" : uri.Extension;
+        var seen = string.IsNullOrEmpty(extension) ? "none" : extension;
         throw new InvalidOperationException(
-            $"Cannot determine the format of '{uri.DuckDbUri}' (extension: {seen}). " +
+            $"Cannot determine the format of '{displayUri}' (extension: {seen}). " +
             $"Object-storage locations are resolved by extension; supported: {known}.");
     }
 }

@@ -22,13 +22,10 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
         var opt = (AzureWriterOptions)options;
-        var uri = ObjectUri.Parse(connectionString, ObjectStorageMetadata.AzureWriterSchemes);
-        ObjectFormatMap.Resolve(uri);
+        var uri = AzureBlobUri.Parse(connectionString);
+        ObjectFormatMap.Resolve(uri.Extension, uri.DisplayUri);
 
-        Uri? uriEndpoint = uri.Host is not null
-            ? AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri(uri.Host)
-            : null;
-        var resolved = AzureBlobClientFactory.Resolve(opt, uriEndpoint);
+        var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
         var blobClient = resolved.ServiceClient
             .GetBlobContainerClient(uri.Container)
             .GetBlockBlobClient(uri.Key);

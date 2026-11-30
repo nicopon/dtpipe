@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -13,67 +14,41 @@ namespace DtPipe.Adapters.Parquet;
 
 public class ParquetStreamReader : IColumnarStreamReader
 {
-    private readonly string _filePath;
+    private readonly ReaderInput _input;
     private readonly ILogger _logger;
     private ParquetReader? _reader;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
-    private FileStream? _fileStream;
+    private Stream? _stream;
     private bool _isReading;
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
 
     public ParquetStreamReader(string filePath, ILogger? logger = null)
+        : this(ReaderInput.ForLocalFile(
+            filePath,
+            validateAccess: true,
+            missingErrorPrefix: "Parquet file",
+            emptyErrorMessage: $"Parquet file is empty: {filePath}"), logger)
     {
-        _filePath = filePath;
-        _logger = logger ?? NullLogger.Instance;
     }
 
-    private static async Task ValidateFileAccessAsync(string filePath, CancellationToken ct)
+    internal ParquetStreamReader(ReaderInput input, ILogger? logger = null)
     {
-        if (!File.Exists(filePath))
-            throw new FileNotFoundException($"Parquet file not found: {filePath}", filePath);
-
-        var fileInfo = new FileInfo(filePath);
-        if (fileInfo.Length == 0)
-            throw new InvalidOperationException($"Parquet file is empty: {filePath}");
-
-        // Retry loop to handle transient locks or filesystem lag (especially on Mac/Unix)
-        int retries = 5;
-        while (retries > 0)
-        {
-            try
-            {
-                // Test read access with minimal I/O
-                await using var testStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.None);
-                var buffer = new byte[1];
-                _ = await testStream.ReadAsync(buffer.AsMemory(0, 1), ct);
-                return;
-            }
-            catch (Exception ex) when (retries > 1 && (ex is IOException || ex.GetType().Name == "AccessViolationException"))
-            {
-                retries--;
-                await Task.Delay(100, ct);
-            }
-            catch
-            {
-                if (retries <= 1) throw;
-                retries--;
-                await Task.Delay(100, ct);
-            }
-        }
+        _input = input;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        // Validate file access before opening
-        await ValidateFileAccessAsync(_filePath, ct);
-
         if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Opening Parquet file: {FilePath}", _filePath);
+            _logger.LogDebug("Opening Parquet source: {Source}", _input.DisplayName);
 
-        _fileStream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
-        _reader = await ParquetReader.CreateAsync(_fileStream, new ParquetOptions { UseDateOnlyTypeForDates = true }, leaveStreamOpen: true, cancellationToken: ct);
+        _stream = await _input.OpenReadAsync(ct);
+        if (_stream.CanSeek && _stream.Length == 0)
+            throw new InvalidOperationException($"Parquet file is empty: {_input.DisplayName}");
+
+        _reader = await ParquetReader.CreateAsync(_stream, new ParquetOptions { UseDateOnlyTypeForDates = true }, leaveStreamOpen: true, cancellationToken: ct);
 
         var schema = _reader.Schema;
         var columns = new List<PipeColumnInfo>();
@@ -591,10 +566,10 @@ public class ParquetStreamReader : IColumnarStreamReader
                 await _reader.DisposeAsync();
                 _reader = null;
             }
-            if (_fileStream != null)
+            if (_stream != null)
             {
-                await _fileStream.DisposeAsync();
-                _fileStream = null;
+                await _stream.DisposeAsync();
+                _stream = null;
             }
         }
         finally

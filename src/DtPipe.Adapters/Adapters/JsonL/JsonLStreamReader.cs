@@ -20,22 +20,32 @@ namespace DtPipe.Adapters.JsonL;
 
 public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTypeInferenceCapable
 {
-    private readonly string _filePath;
+    private readonly ReaderInput _input;
     private readonly JsonLReaderOptions _options;
     private readonly ILogger _logger;
 
-    private FileStream? _fileStream;
+    private Stream? _stream;
     private StreamReader? _streamReader;
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
 
     public JsonLStreamReader(string filePath, JsonLReaderOptions options, ILogger? logger = null)
+        : this(ReaderInput.ForLocalFile(
+            filePath,
+            bufferSize: 4096,
+            fileOptions: FileOptions.Asynchronous),
+            options,
+            logger)
     {
-        _filePath = filePath;
+    }
+
+    internal JsonLStreamReader(ReaderInput input, JsonLReaderOptions options, ILogger? logger = null)
+    {
+        _input = input;
         _options = options;
         _logger = logger ?? NullLogger.Instance;
-        _isResetSupported = !string.IsNullOrEmpty(_filePath) && _filePath != "-";
+        _isResetSupported = _input.CanReopen;
     }
 
     private bool _isResetSupported;
@@ -163,13 +173,13 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             if (_streamReader == null)
             {
                 var encoding = Encoding.GetEncoding(_options.Encoding);
-                _streamReader = new StreamReader(Console.OpenStandardInput(), encoding);
+                _streamReader = new StreamReader(await _input.OpenReadAsync(), encoding);
             }
             return;
         }
 
-        // File-based: If we already have a reader but haven't buffered anything yet,
-        // OR if we specifically want to discard everything and start over from disk,
+        // File/remote-based: If we already have a reader but haven't buffered anything yet,
+        // OR if we specifically want to discard everything and start over from the source,
         // we close and re-open.
         if (_inferenceBuffer.Count == 0)
         {
@@ -179,15 +189,15 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
                 _streamReader = null;
             }
 
-            if (_fileStream != null)
+            if (_stream != null)
             {
-                await _fileStream.DisposeAsync();
-                _fileStream = null;
+                await _stream.DisposeAsync();
+                _stream = null;
             }
 
             var encoding2 = Encoding.GetEncoding(_options.Encoding);
-            _fileStream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous);
-            _streamReader = new StreamReader(_fileStream, encoding2, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            _stream = await _input.OpenReadAsync();
+            _streamReader = new StreamReader(_stream, encoding2, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         }
     }
 
@@ -302,8 +312,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         if (string.IsNullOrEmpty(_options.Path))
         {
             // Classic JSONL: read N lines from a fresh stream
-            await using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                bufferSize: 65536, FileOptions.Asynchronous);
+            await using var fs = await _input.OpenReadAsync(ct);
             using var sr = new StreamReader(fs, encoding);
 
             while (count < sampleRows && !ct.IsCancellationRequested)
@@ -322,8 +331,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         {
             // Hierarchical JSON: stream elements via JsonStreamingPathReader
             var pathParts = _options.Path.Split('.', StringSplitOptions.RemoveEmptyEntries);
-            await using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                bufferSize: 65536, FileOptions.Asynchronous);
+            await using var fs = await _input.OpenReadAsync(ct);
 
             await foreach (var element in JsonStreamingPathReader.StreamArrayAsync(fs, pathParts, ct))
             {
@@ -394,7 +402,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             // inference pass) leaves it positioned for the next one (the real pass) to continue from.
             var pathParts = _options.Path.Split('.', StringSplitOptions.RemoveEmptyEntries);
             _pathElementEnumerator ??= _isResetSupported
-                ? JsonStreamingPathReader.StreamArrayAsync(_fileStream!, pathParts, _pathElementsCts.Token).GetAsyncEnumerator()
+                ? JsonStreamingPathReader.StreamArrayAsync(_stream!, pathParts, _pathElementsCts.Token).GetAsyncEnumerator()
                 : EnumeratePathElementsFromStdinAsync(pathParts, _pathElementsCts.Token).GetAsyncEnumerator();
 
             while (!ct.IsCancellationRequested && await _pathElementEnumerator.MoveNextAsync())
@@ -756,10 +764,10 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             _streamReader = null;
         }
 
-        if (_fileStream != null)
+        if (_stream != null)
         {
-            await _fileStream.DisposeAsync();
-            _fileStream = null;
+            await _stream.DisposeAsync();
+            _stream = null;
         }
     }
 }

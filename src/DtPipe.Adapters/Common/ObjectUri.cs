@@ -16,11 +16,8 @@ public sealed class ObjectUri
     /// <summary>Scheme exactly as the user typed it ("s3", "s3a", "azure", "az").</summary>
     public required string Scheme { get; init; }
 
-    /// <summary>Bucket (S3) or container / filesystem (Azure) — the first path segment or authority user.</summary>
+    /// <summary>Bucket (S3) or container (Azure) — the first path segment after the scheme.</summary>
     public required string Container { get; init; }
-
-    /// <summary>Authority host for schemes that carry one (<c>abfss://filesystem@host/key</c>); null otherwise.</summary>
-    public string? Host { get; init; }
 
     /// <summary>Everything after the container, without a leading slash. May contain glob wildcards.</summary>
     public required string Key { get; init; }
@@ -34,9 +31,6 @@ public sealed class ObjectUri
     /// extensions only register the canonical scheme.
     /// </summary>
     public string DuckDbUri => $"{CanonicalScheme}://{Container}/{Key}";
-
-    /// <summary>Human-readable target URI preserving the host for <c>abfss://</c> locations.</summary>
-    public string DisplayUri => Host is null ? DuckDbUri : $"{Scheme}://{Container}@{Host}/{Key}";
 
     /// <summary>Canonical scheme for the underlying DuckDB extension ("s3" or "azure").</summary>
     public string CanonicalScheme => Scheme.ToLowerInvariant() switch
@@ -63,22 +57,7 @@ public sealed class ObjectUri
         // A container on its own is not a location: there are no bytes to read or write.
         if (slash <= 0 || slash == remainder.Length - 1) return false;
 
-        string container;
-        string? host = null;
-        if (scheme.Equals("abfss", StringComparison.OrdinalIgnoreCase))
-        {
-            var authority = remainder.Substring(0, slash);
-            var at = authority.IndexOf('@');
-            if (at <= 0 || at == authority.Length - 1 || authority.IndexOf('@', at + 1) >= 0) return false;
-            container = authority.Substring(0, at);
-            host = authority.Substring(at + 1);
-            if (container.Any(char.IsWhiteSpace) || host.Any(char.IsWhiteSpace)) return false;
-        }
-        else
-        {
-            container = remainder.Substring(0, slash);
-        }
-
+        var container = remainder.Substring(0, slash);
         var key = remainder.Substring(slash + 1);
 
         var lastSegment = key.Substring(key.LastIndexOf('/') + 1);
@@ -89,7 +68,6 @@ public sealed class ObjectUri
         {
             Scheme = scheme,
             Container = container,
-            Host = host,
             Key = key,
             Extension = extension,
         };

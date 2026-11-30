@@ -15,11 +15,11 @@ namespace DtPipe.Adapters.Csv;
 
 public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
 {
-    private readonly string _filePath;
+    private readonly ReaderInput _input;
     private readonly CsvReaderOptions _options;
     private readonly ILogger _logger;
 
-    private FileStream? _fileStream;
+    private Stream? _stream;
     private StreamReader? _streamReader;
     private CsvReader? _csvReader;
     private string[]? _headers;
@@ -30,73 +30,49 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
 
     public CsvStreamReader(string filePath, CsvReaderOptions options, ILogger? logger = null)
+        : this(ReaderInput.ForLocalFile(
+            filePath,
+            validateAccess: true,
+            missingErrorPrefix: "CSV file",
+            emptyErrorMessage: $"CSV file has no header line, so it declares no columns: {filePath}. "
+                + "A file holding only a header row is read normally, as zero rows.",
+            bufferSize: 65536,
+            fileOptions: FileOptions.Asynchronous | FileOptions.SequentialScan,
+            requireRedirectedStdio: true,
+            stdioErrorMessage: "Structure input (STDIN) is not redirected. To read from STDIN, pipe data into dtpipe (e.g. 'cat file.csv | dtpipe ...')."),
+            options,
+            logger)
     {
-        _filePath = filePath;
-        _options = options;
-        _logger = logger ?? NullLogger.Instance;
     }
 
-    private static async Task ValidateFileAccessAsync(string filePath, CancellationToken ct)
+    internal CsvStreamReader(ReaderInput input, CsvReaderOptions options, ILogger? logger = null)
     {
-        if (!File.Exists(filePath))
-            throw new FileNotFoundException($"CSV file not found: {filePath}", filePath);
-
-        // A file of zero bytes carries no header line, so there are no column names to read and no
-        // schema to hand downstream. A header with no data rows below it is a different thing — an
-        // empty dataset — and streams normally as zero rows.
-        var fileInfo = new FileInfo(filePath);
-        if (fileInfo.Length == 0)
-            throw new InvalidOperationException(
-                $"CSV file has no header line, so it declares no columns: {filePath}. "
-                + "A file holding only a header row is read normally, as zero rows.");
-
-        // Retry loop to handle transient locks or filesystem lag (especially on Mac/Unix)
-        int retries = 5;
-        while (retries > 0)
-        {
-            try
-            {
-                await using var testStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.None);
-                var buffer = new byte[1];
-                _ = await testStream.ReadAsync(buffer.AsMemory(0, 1), ct);
-                return;
-            }
-            catch (Exception ex) when (retries > 1 && (ex is IOException || ex.GetType().Name == "AccessViolationException"))
-            {
-                retries--;
-                await Task.Delay(100, ct);
-            }
-            catch
-            {
-                if (retries <= 1) throw;
-                retries--;
-                await Task.Delay(100, ct);
-            }
-        }
+        _input = input;
+        _options = options;
+        _logger = logger ?? NullLogger.Instance;
     }
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
         var encoding = Encoding.GetEncoding(_options.Encoding);
 
-        if (string.IsNullOrEmpty(_filePath) || _filePath == "-")
+        if (_input.IsStdio)
         {
-            if (!Console.IsInputRedirected)
-            {
-                throw new InvalidOperationException("Structure input (STDIN) is not redirected. To read from STDIN, pipe data into dtpipe (e.g. 'cat file.csv | dtpipe ...').");
-            }
-
-            _streamReader = new StreamReader(Console.OpenStandardInput(), encoding);
+            _streamReader = new StreamReader(await _input.OpenReadAsync(ct), encoding);
         }
         else
         {
-            await ValidateFileAccessAsync(_filePath, ct);
-
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.LogDebug("Opening CSV file: {FilePath}", _filePath);
+                _logger.LogDebug("Opening CSV source: {Source}", _input.DisplayName);
 
-            _fileStream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
-            _streamReader = new StreamReader(_fileStream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
+            _stream = await _input.OpenReadAsync(ct);
+            if (_stream.CanSeek && _stream.Length == 0)
+            {
+                throw new InvalidOperationException(
+                    $"CSV file has no header line, so it declares no columns: {_input.DisplayName}. "
+                    + "A file holding only a header row is read normally, as zero rows.");
+            }
+            _streamReader = new StreamReader(_stream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
         }
 
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -133,7 +109,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
 
         // Auto-infer types when --auto-column-types is set, no explicit --column-types given, and MaxSample > 0
         if (_options.AutoColumnTypes && string.IsNullOrWhiteSpace(_options.ColumnTypes)
-            && !string.IsNullOrEmpty(_filePath) && _filePath != "-"
+            && _input.CanReopen
             && _options.MaxSample > 0)
         {
             try
@@ -213,7 +189,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
     /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, string>> InferColumnTypesAsync(int sampleRows, CancellationToken ct = default)
     {
-        if (sampleRows <= 0 || string.IsNullOrEmpty(_filePath) || _filePath == "-")
+        if (sampleRows <= 0 || !_input.CanReopen)
             return new Dictionary<string, string>();
 
         var encoding = Encoding.GetEncoding(_options.Encoding);
@@ -225,8 +201,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
             BadDataFound = null
         };
 
-        // Use a separate file handle so we don't interfere with the main reader
-        await using var fs = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // Use a separate stream handle so we don't interfere with the main reader
+        await using var fs = await _input.OpenReadAsync(ct);
         using var sr = new StreamReader(fs, encoding);
         using var csv = new CsvReader(sr, config);
 
@@ -285,10 +261,10 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
             _streamReader = null;
         }
 
-        if (_fileStream != null)
+        if (_stream != null)
         {
-            await _fileStream.DisposeAsync();
-            _fileStream = null;
+            await _stream.DisposeAsync();
+            _stream = null;
         }
     }
 

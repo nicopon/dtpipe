@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Common;
 
 namespace DtPipe.Adapters.ObjectStorage;
@@ -33,7 +34,10 @@ public static class ObjectStorageMetadata
 
     public static bool CanHandleAzureReader(string connectionString) => CanHandle(connectionString, AzureReaderSchemes);
 
-    public static bool CanHandleAzureWriter(string connectionString) => CanHandle(connectionString, AzureWriterSchemes);
+    public static bool CanHandleAzureWriter(string connectionString)
+        => AzureBlobUri.TryParse(connectionString, out var uri)
+           && uri is not null
+           && ObjectFormatMap.IsSupported(uri.Extension);
 
     private static bool CanHandle(string connectionString, IReadOnlySet<string> schemes)
         => ObjectUri.TryParse(connectionString, schemes, out var uri)
