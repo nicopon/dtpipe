@@ -1,5 +1,7 @@
+using System.IO;
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
@@ -9,7 +11,6 @@ using Parquet;
 using Parquet.Data;
 using Parquet.Schema;
 using ParquetField = Parquet.Schema.Field;
-using System.IO;
 
 namespace DtPipe.Adapters.Parquet;
 
@@ -17,40 +18,62 @@ namespace DtPipe.Adapters.Parquet;
 /// Writes data to Parquet format with row group streaming.
 /// Supports safe dry-run inspection.
 /// </summary>
-public sealed class ParquetDataWriter(string outputPath) : IColumnarDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
-    private string _outputPath = outputPath;
+    private readonly WriterOutput _output;
     private Stream? _outputStream;
 
     private ParquetSchema? _schema;
     private ParquetWriter? _writer;
     private IReadOnlyList<PipeColumnInfo>? _columns;
     private ParquetField[]? _dataFields;
-    private bool _createdFile;
     private bool _firstBatchChecked;
+
+    public ParquetDataWriter(string outputPath)
+        : this(WriterOutput.ForLocalFile(
+            outputPath,
+            createDirectory: true,
+            requireRedirectedStdio: true,
+            redirectedStdioError: "Refusing to write binary Parquet data to the console. Redirect output with > or use a file path.",
+            defaultFileName: "export.parquet",
+            defaultExtension: ".parquet"))
+    {
+    }
+
+    internal ParquetDataWriter(WriterOutput output)
+    {
+        _output = output;
+    }
 
     public bool RequiresTargetInspection => false;
 
     public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
-        if (_outputPath == "-")
+        if (!_output.IsLocal)
+        {
+            return null;
+        }
+
+        var outputPath = _output.LocalPath;
+
+        if (outputPath == "-")
         {
             return new TargetSchemaInfo([], false, null, null, null);
         }
 
-        if (string.IsNullOrEmpty(_outputPath))
+        if (string.IsNullOrEmpty(outputPath))
         {
             throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
         }
 
-        if (!File.Exists(_outputPath))
+        if (!File.Exists(outputPath))
         {
             return new TargetSchemaInfo([], false, null, null, null);
         }
 
         try
         {
-            using var fileStream = new FileStream(_outputPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var fileStream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             await using var reader = await ParquetReader.CreateAsync(fileStream, cancellationToken: ct);
 
             var schema = reader.Schema;
@@ -91,34 +114,7 @@ public sealed class ParquetDataWriter(string outputPath) : IColumnarDataWriter, 
 
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        if (_outputPath == "-")
-        {
-            if (!Console.IsOutputRedirected)
-            {
-                throw new InvalidOperationException("Refusing to write binary Parquet data to the console. Redirect output with > or use a file path.");
-            }
-            _outputStream = Console.OpenStandardOutput();
-        }
-        else
-        {
-            // T64/T66: If it's a directory, append export.parquet
-            if (Directory.Exists(_outputPath) || _outputPath.EndsWith("/") || _outputPath.EndsWith("\\"))
-            {
-                _outputPath = Path.Combine(_outputPath, "export.parquet");
-            }
-            else if (!Path.HasExtension(_outputPath))
-            {
-                // File without extension
-                _outputPath += ".parquet";
-            }
-
-            var directory = Path.GetDirectoryName(_outputPath);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory); // no-op if already exists
-
-            _outputStream = new FileStream(_outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
-            _createdFile = true;
-        }
+        _outputStream = _output.Open();
 
         _columns = columns;
         _dataFields = BuildDataFields(columns);
@@ -190,7 +186,7 @@ public sealed class ParquetDataWriter(string outputPath) : IColumnarDataWriter, 
     {
         if (_writer != null) { await _writer.DisposeAsync(); _writer = null; }
         if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
-        if (_createdFile && File.Exists(_outputPath)) File.Delete(_outputPath);
+        _output.Discard();
     }
 
     private static ParquetField[] BuildDataFields(IReadOnlyList<PipeColumnInfo> columns)
@@ -272,10 +268,22 @@ public sealed class ParquetDataWriter(string outputPath) : IColumnarDataWriter, 
         };
     }
 
-    public ValueTask CompleteAsync(CancellationToken ct = default)
+    public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        // Parquet.Net handles flushing on dispose
-        return ValueTask.CompletedTask;
+        // Parquet.Net writes the footer on dispose, so close it before committing and disposing the stream.
+        if (_writer != null)
+        {
+            await _writer.DisposeAsync();
+            _writer = null;
+        }
+
+        await _output.CommitAsync(ct);
+
+        if (_outputStream != null)
+        {
+            await _outputStream.DisposeAsync();
+            _outputStream = null;
+        }
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -288,11 +296,13 @@ public sealed class ParquetDataWriter(string outputPath) : IColumnarDataWriter, 
         if (_writer != null)
         {
             await _writer.DisposeAsync();
+            _writer = null;
         }
 
         if (_outputStream != null)
         {
             await _outputStream.DisposeAsync();
+            _outputStream = null;
         }
     }
 }

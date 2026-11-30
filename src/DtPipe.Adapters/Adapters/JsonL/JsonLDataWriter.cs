@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Collections;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -15,7 +16,7 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
 
     private static readonly RecyclableMemoryStreamManager MemoryStreamManager = new();
 
-    private readonly string _outputPath;
+    private readonly WriterOutput _output;
     private readonly JsonLWriterOptions _options;
 
     private Stream? _outputStream;
@@ -30,8 +31,13 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
     }
 
     public JsonLDataWriter(string outputPath, JsonLWriterOptions options)
+        : this(WriterOutput.ForLocalFile(outputPath, createDirectory: false, bufferSize: 4096, fileOptions: FileOptions.Asynchronous), options)
     {
-        _outputPath = outputPath;
+    }
+
+    internal JsonLDataWriter(WriterOutput output, JsonLWriterOptions options)
+    {
+        _output = output;
         _options = options;
     }
 
@@ -39,24 +45,31 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
 
     public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
-        if (_outputPath == "-")
+        if (!_output.IsLocal)
+        {
+            return Task.FromResult<TargetSchemaInfo?>(null);
+        }
+
+        var outputPath = _output.LocalPath;
+
+        if (outputPath == "-")
         {
             return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
         }
 
-        if (string.IsNullOrEmpty(_outputPath))
+        if (string.IsNullOrEmpty(outputPath))
         {
             throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
         }
 
-        if (!File.Exists(_outputPath))
+        if (!File.Exists(outputPath))
         {
             return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
         }
 
         try
         {
-            using var fs = File.OpenRead(_outputPath);
+            using var fs = File.OpenRead(outputPath);
             using var reader = new StreamReader(fs);
             var firstLine = reader.ReadLine();
 
@@ -96,20 +109,13 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
         }
         catch
         {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(_outputPath).Length, null));
+            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null));
         }
     }
 
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        if (_outputPath == "-")
-        {
-            _outputStream = Console.OpenStandardOutput();
-        }
-        else
-        {
-            _outputStream = new FileStream(_outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 4096, FileOptions.Asynchronous);
-        }
+        _outputStream = _output.Open();
 
         _memoryStream = (RecyclableMemoryStream)MemoryStreamManager.GetStream("JsonLDataWriter");
         _columns = columns;
@@ -249,6 +255,20 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
         {
             await _outputStream.FlushAsync(ct);
         }
+
+        if (_memoryStream != null)
+        {
+            await _memoryStream.DisposeAsync();
+            _memoryStream = null;
+        }
+
+        await _output.CommitAsync(ct);
+
+        if (_outputStream != null)
+        {
+            await _outputStream.DisposeAsync();
+            _outputStream = null;
+        }
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -258,8 +278,7 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
 
     public async ValueTask DisposeAsync()
     {
-        await CompleteAsync();
-        if (_memoryStream != null) await _memoryStream.DisposeAsync();
-        if (_outputStream != null) await _outputStream.DisposeAsync();
+        if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
     }
 }

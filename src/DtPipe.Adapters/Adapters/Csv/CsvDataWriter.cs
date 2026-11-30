@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CsvHelper;
 using CsvHelper.Configuration;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -26,7 +27,7 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
             GenerateCallStacks = false
         });
 
-    private readonly string _outputPath;
+    private readonly WriterOutput _output;
     private readonly CsvWriterOptions _options;
 
     // Initialized in InitializeAsync
@@ -44,8 +45,13 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
     }
 
     public CsvDataWriter(string outputPath, CsvWriterOptions options)
+        : this(WriterOutput.ForLocalFile(outputPath, createDirectory: true), options)
     {
-        _outputPath = outputPath;
+    }
+
+    internal CsvDataWriter(WriterOutput output, CsvWriterOptions options)
+    {
+        _output = output;
         _options = options;
     }
 
@@ -53,18 +59,25 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
 
     public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
-        if (_outputPath == "-")
+        if (!_output.IsLocal)
+        {
+            return null;
+        }
+
+        var outputPath = _output.LocalPath;
+
+        if (outputPath == "-")
         {
             // For stdout, we assume new/overwrite.
             return new TargetSchemaInfo([], false, null, null, null);
         }
 
-        if (string.IsNullOrEmpty(_outputPath))
+        if (string.IsNullOrEmpty(outputPath))
         {
             throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
         }
 
-        if (!File.Exists(_outputPath))
+        if (!File.Exists(outputPath))
         {
             return new TargetSchemaInfo([], false, null, null, null);
         }
@@ -72,11 +85,11 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
         try
         {
             // Simple CSV inspection: Read header
-            using var reader = new StreamReader(_outputPath);
+            using var reader = new StreamReader(outputPath);
             var headerLine = await reader.ReadLineAsync(ct);
             if (string.IsNullOrEmpty(headerLine))
             {
-                return new TargetSchemaInfo([], true, 0, new FileInfo(_outputPath).Length, null);
+                return new TargetSchemaInfo([], true, 0, new FileInfo(outputPath).Length, null);
             }
 
             // Parse header using same separator options if possible, or naive split
@@ -104,11 +117,11 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
                         null, null, null
                     )).ToList();
 
-                    return new TargetSchemaInfo(columns, true, null, new FileInfo(_outputPath).Length, null);
+                    return new TargetSchemaInfo(columns, true, null, new FileInfo(outputPath).Length, null);
                 }
             }
 
-            return new TargetSchemaInfo([], true, null, new FileInfo(_outputPath).Length, null);
+            return new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null);
         }
         catch (Exception)
         {
@@ -120,17 +133,7 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
     {
         foreach (var col in columns) EnsureRenderable(col);
 
-        if (_outputPath == "-")
-        {
-            _outputStream = Console.OpenStandardOutput();
-        }
-        else
-        {
-            var directory = Path.GetDirectoryName(_outputPath);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory); // no-op if already exists
-            _outputStream = new FileStream(_outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        }
+        _outputStream = _output.Open();
 
         // Use RecyclableMemoryStream as intermediate buffer
         _memoryStream = (RecyclableMemoryStream)MemoryStreamManager.GetStream("CsvDataWriter");
@@ -146,7 +149,7 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
             Quote = _options.Quote,
             ShouldQuote = args => ShouldQuoteField(args.Field, _options)
         };
-        _csvWriter = new CsvWriter(_streamWriter, config);
+        _csvWriter = new CsvWriter(_streamWriter, config, leaveOpen: true);
 
         _columns = columns;
 
@@ -316,6 +319,18 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
 
         if (_outputStream != null)
             await _outputStream.FlushAsync(ct);
+
+        if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
+        if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
+        if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+
+        await _output.CommitAsync(ct);
+
+        if (_outputStream != null)
+        {
+            await _outputStream.DisposeAsync();
+            _outputStream = null;
+        }
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -325,9 +340,9 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
 
     public async ValueTask DisposeAsync()
     {
-        if (_csvWriter != null) await _csvWriter.DisposeAsync();
-        if (_streamWriter != null) await _streamWriter.DisposeAsync();
-        if (_memoryStream != null) await _memoryStream.DisposeAsync();
-        if (_outputStream != null) await _outputStream.DisposeAsync();
+        if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
+        if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
+        if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
     }
 }
