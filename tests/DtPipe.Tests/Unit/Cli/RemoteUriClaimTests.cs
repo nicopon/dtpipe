@@ -142,7 +142,7 @@ public class RemoteUriClaimTests
     [Theory]
     [InlineData("abfss://fs@acct.dfs.core.windows.net/data.parquet")]
     [InlineData("abfss://ws@onelake.dfs.fabric.microsoft.com/item/Files/data.parquet")]
-    public void Abfss_Uri_Is_Claimed_Only_By_Azure_Writer_Never_Reader_Or_Local_Providers(string uri)
+    public void Abfss_Uri_Is_Claimed_Only_By_Azure_Reader_And_Writer_Never_Local_Providers(string uri)
     {
         var factories = AllFactories();
 
@@ -156,6 +156,6 @@ public class RemoteUriClaimTests
             .ToList();
 
         Assert.Equal(new[] { "azure" }, writerClaimants);
-        Assert.Empty(readerClaimants);
+        Assert.Equal(new[] { "azure" }, readerClaimants);
     }
 }

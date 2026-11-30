@@ -14,7 +14,7 @@ using Microsoft.Extensions.Logging;
 namespace DtPipe.Adapters.ObjectStorage;
 
 /// <summary>
-/// Reads an object-storage location by delegating to the DuckDB reader: the location becomes a
+/// Reads an S3 object-storage location by delegating to the DuckDB reader: the location becomes a
 /// read_parquet/read_csv/read_json call on an in-memory database, so batches arrive through the
 /// same Arrow path as every other DuckDB source.
 ///

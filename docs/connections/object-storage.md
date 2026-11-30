@@ -16,24 +16,24 @@ dtpipe -i sales.parquet \
 | Provider | Schemes | Options |
 |:---|:---|:---|
 | S3-compatible (AWS, MinIO, R2…) | `s3://`, `s3a://` | `--s3-endpoint`, `--s3-region`, `--s3-access-key`, `--s3-secret-key`, `--s3-session-token`, `--s3-url-style` |
-| Azure Blob | `azure://`, `az://`, `abfss://` (write-only) | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
+| Azure Blob | `azure://`, `az://`, `abfss://` | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
 
 - **Reads stream**, with no temporary download, and **glob** across folders:
-  `s3://bucket/dt=*/part-*.parquet`.
+  `s3://bucket/dt=*/part-*.parquet`, `az://container/dt=*/part-*.parquet`.
 - **Writes replace the object**, committed once when the pipeline completes: a failed or cancelled
   run leaves the existing object as it was. `--strategy` is refused.
-- **`abfss://` writes** accept an ABFS path as shown in Fabric properties
-  (`abfss://<filesystem>@<host>/<path>`) and translate the `dfs` host label to `blob`
-  automatically. Do not pass `--azure-endpoint` with `abfss://`.
+- **`abfss://` locations** accept an ABFS path as shown in Fabric properties
+  (`abfss://<filesystem>@<host>/<path>`) on both read and write and translate the `dfs` host label
+  to `blob` automatically. Do not pass `--azure-endpoint` with `abfss://`.
 - **The format comes from the extension**: `.parquet`, `.csv`, `.tsv`, `.json`, `.jsonl`,
   `.ndjson`. Anything else is refused.
 
 ## Credentials
 
 Leave the credential options unset to use managed identity or `AZURE_*` / AWS environment
-variables, shared config, or instance profile. On Azure writes, `--azure-endpoint` applies in all
-non-connection-string modes, including OneLake with managed identity. Otherwise take secrets from
-the credential store:
+variables, shared config, or instance profile. On Azure, `--azure-endpoint` applies in all
+non-connection-string modes on both read and write, including OneLake with managed identity.
+Otherwise take secrets from the credential store:
 
 ```bash
 dtpipe -i s3://bucket/in.parquet \

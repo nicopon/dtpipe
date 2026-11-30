@@ -156,7 +156,7 @@ fi
 pass "sensitive keys are matched without a word boundary"
 
 # ----------------------------------------------------------------------------
-# 5. A failing Azure write with a SAS token must never leak the signature.
+# 5. A failing Azure write or read with a SAS token must never leak the signature.
 # ----------------------------------------------------------------------------
 DTPIPE="$PROJECT_ROOT/dist/release/dtpipe"
 if [ -x "$DTPIPE" ]; then
@@ -169,23 +169,29 @@ import http.server, sys, pathlib
 port_file = pathlib.Path(sys.argv[1])
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    def do_PUT(self):
-        length = int(self.headers.get("Content-Length", "0"))
-        if length:
-            self.rfile.read(length)
+    def _send_404(self):
         body = b'<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerNotFound</Code><Message>The specified container does not exist.</Message></Error>'
         self.send_response(404)
         self.send_header("Content-Type", "application/xml")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+    def do_PUT(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        self._send_404()
+    def do_GET(self):
+        self._send_404()
+    def do_HEAD(self):
+        self._send_404()
     def log_message(self, format, *args):
         pass
 
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 port_file.write_text(str(server.server_port))
-server.handle_request()
-server.server_close()
+server.serve_forever()
 PY
     AZURE_STUB_PID=$!
     cleanup_azure_stub() {
@@ -202,22 +208,34 @@ PY
     AZURE_STUB_PORT=$(cat "$AZURE_STUB_PORT_FILE")
 
     set +e
-    AZURE_ERR=$("$DTPIPE" -i "generate:1" -o "az://missing-container/out.parquet" \
+    AZURE_WRITE_ERR=$("$DTPIPE" -i "generate:1" -o "az://missing-container/out.parquet" \
         --azure-endpoint "http://127.0.0.1:${AZURE_STUB_PORT}/devstoreaccount1" \
         --azure-sas "sv=2022-11-02&ss=b&srt=co&sp=rw&sig=${SAS_SENTINEL}" \
         --no-stats 2>&1)
-    AZURE_STATUS=$?
+    AZURE_WRITE_STATUS=$?
+    AZURE_READ_ERR=$("$DTPIPE" -i "az://missing-container/in.parquet" -o "null:" \
+        --azure-endpoint "http://127.0.0.1:${AZURE_STUB_PORT}/devstoreaccount1" \
+        --azure-sas "sv=2022-11-02&ss=b&srt=co&sp=r&sig=${SAS_SENTINEL}" \
+        --no-stats 2>&1)
+    AZURE_READ_STATUS=$?
     set -e
 
     cleanup_azure_stub
     trap - EXIT
 
-    [ "$AZURE_STATUS" -ne 0 ] || fail "Azure write against 404 stub unexpectedly succeeded"
-    if echo "$AZURE_ERR" | grep -qF "$SAS_SENTINEL"; then
-        echo "$AZURE_ERR"
+    [ "$AZURE_WRITE_STATUS" -ne 0 ] || fail "Azure write against 404 stub unexpectedly succeeded"
+    if echo "$AZURE_WRITE_ERR" | grep -qF "$SAS_SENTINEL"; then
+        echo "$AZURE_WRITE_ERR"
         fail "Azure SAS signature leaked in failing write output"
     fi
     pass "failing Azure SAS write redacts signature"
+
+    [ "$AZURE_READ_STATUS" -ne 0 ] || fail "Azure read against 404 stub unexpectedly succeeded"
+    if echo "$AZURE_READ_ERR" | grep -qF "$SAS_SENTINEL"; then
+        echo "$AZURE_READ_ERR"
+        fail "Azure SAS signature leaked in failing read output"
+    fi
+    pass "failing Azure SAS read redacts signature"
 else
     echo "  SKIP: dist/release/dtpipe not built; skipping live Azure SAS failure check"
 fi

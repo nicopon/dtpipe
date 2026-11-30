@@ -57,13 +57,19 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
-## Azure Blob writes commit once at completion
+## Azure Blob transport stays native and commits once
 
-`BlockBlobWriteStream` buffers bytes and stages blocks via `StageBlock`/`StageBlockAsync`, calling
-`CommitBlockListAsync` once at the end of `CompleteAsync` (never on `Flush` or `Dispose`). Never use
-`BlockBlobClient.OpenWrite`/`OpenWriteAsync`, which commits on every `Flush` (including
-Parquet.Net's per-row-group flush) and on `Dispose` — publishing a partial blob on a failed or
-cancelled run.
+Azure Blob reads and writes (`azure://`, `az://`, `abfss://`) run directly over
+`Azure.Storage.Blobs` and `Azure.Identity` without DuckDB:
+- Writes: `BlockBlobWriteStream` buffers bytes and stages blocks via `StageBlock`/`StageBlockAsync`,
+  calling `CommitBlockListAsync` once at the end of `CompleteAsync` (never on `Flush` or
+  `Dispose`). Never use `BlockBlobClient.OpenWrite`/`OpenWriteAsync`, which commits on every `Flush`
+  (including Parquet.Net's per-row-group flush) and on `Dispose` — publishing a partial blob on a
+  failed or cancelled run.
+- Reads: `AzureBlobReaderInput` opens a seekable range-request stream via
+  `BlobClient.OpenReadAsync`, and globs expand via `GetBlobsAsync` in ordinal key order. Both read
+  and write paths wrap Azure SDK exceptions with credential redaction without attaching the raw
+  `InnerException`.
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

@@ -178,7 +178,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Apache Arrow** | ✅ | ✅ | `arrow:` / `.arrow` | — | ✅ |
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
-| **Azure Blob** | ✅ | ✅ | `azure://` / `az://` (`abfss://` write-only) | — | — | See [Object storage](#object-storage-s3-azure) |
+| **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -595,10 +595,11 @@ dtpipe -i "exports/part-?.jsonl" -o "pg:Host=…" --table events
 
 ### Object storage (`s3://`, `azure://`)
 
-Object-storage locations are first-class inputs and outputs. S3 reads and writes and Azure reads
-stream through the in-process DuckDB engine, so globs and range requests work without downloading
-to a temporary file first. Azure writes are encoded directly by dtpipe's Parquet, CSV and JSONL
-writers, uploaded in blocks and committed once when the pipeline completes.
+Object-storage locations are first-class inputs and outputs. S3 reads and writes stream through the
+in-process DuckDB engine, so globs and range requests work without downloading to a temporary file
+first. Azure Blob reads and writes are decoded and encoded directly by dtpipe's Parquet, CSV and
+JSONL adapters over Azure Blob Storage, reading via HTTP range requests and writing via staged
+block uploads committed once when the pipeline completes.
 
 ```bash
 dtpipe -i s3://bucket/events/2026-08-*.parquet --s3-region eu-west-1 -o events.csv
@@ -610,42 +611,40 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | Provider | Schemes | Options |
 |:---|:---|:---|
 | `s3` | `s3://`, `s3a://` | `--s3-endpoint`, `--s3-region`, `--s3-access-key`, `--s3-secret-key`, `--s3-session-token`, `--s3-url-style` |
-| `azure` | `azure://`, `az://`, `abfss://` (write-only) | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
+| `azure` | `azure://`, `az://`, `abfss://` | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
 
-- **`abfss://` (write-only)**: accepts `abfss://<filesystem>@<host>/<path>` and replaces the
-  `dfs` host label with `blob` to target the Blob service endpoint (for example
+- **`abfss://`**: accepts `abfss://<filesystem>@<host>/<path>` on both read and write and
+  replaces the `dfs` host label with `blob` to target the Blob service endpoint (for example
   `<account>.dfs.core.windows.net` → `<account>.blob.core.windows.net`). Hosts without a `dfs`
   label and combining `abfss://` with `--azure-endpoint` are refused.
-
 - **Format** comes from the extension, through a closed map: `.parquet`, `.csv`, `.tsv`, `.json`,
   `.jsonl`, `.ndjson`. Anything else is an error naming the supported set — no content sniffing.
   For a format outside that map, use `--duck-init` + `--query` with the matching DuckDB function.
-  Azure writes accept no format-specific flags (`--csv-*`, `--parquet-*`, `--jsonl-*`); `.tsv`
-  writes tab-separated values, and type refusals follow dtpipe's native format writers (for example,
-  native Parquet refuses all-null columns, structs and maps).
+  Azure currently accepts no format-specific flags (`--csv-*`, `--parquet-*`, `--jsonl-*`); `.tsv`
+  uses tab-separated values, and type rules follow dtpipe's native format readers and writers (for
+  example, native Parquet refuses all-null columns, structs and maps).
 - **Credentials** accept the usual value forms (`${{keyring://alias}}`, `${{ENV_VAR}}`, `@file`).
   For Azure, credentials resolve in order: `--azure-connection-string`, `--azure-sas`,
-  `--azure-account-name` + `--azure-account-key`, then ambient credentials (`DefaultAzureCredential`
-  on write using standard `AZURE_*` environment variables such as `AZURE_CLIENT_ID`,
-  `AZURE_TENANT_ID`, `AZURE_CLIENT_SECRET`, or managed identity; DuckDB's Azure credential chain on
-  read). `--azure-connection-string` carries its own endpoints and overrides `--azure-endpoint`. On
-  write, `--azure-endpoint` applies in all other credential modes (Azurite, sovereign clouds,
-  OneLake); on read, `--azure-endpoint` applies only with `--azure-sas` or `--azure-account-key`.
-  Secrets are scoped per stage, so a read and a write in the same pipeline can use different
-  credentials.
+  `--azure-account-name` + `--azure-account-key`, then `DefaultAzureCredential` (using standard
+  `AZURE_*` environment variables such as `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+  `AZURE_CLIENT_SECRET`, or managed identity). `--azure-connection-string` carries its own endpoints
+  and overrides `--azure-endpoint`. `--azure-endpoint` applies in all other credential modes
+  (Azurite, sovereign clouds, OneLake) on both read and write. Secrets are scoped per stage, so a
+  read and a write in the same pipeline can use different credentials.
 - **Writes replace the target key.** Object storage has no append or upsert, so `--strategy` is
   refused rather than ignored. Upload commit runs once when the pipeline completes: a failed or
   cancelled run leaves the existing object untouched rather than replacing it with a partial one.
-- **Reads glob natively**: `s3://bucket/dt=*/part-*.parquet` reads every match. A local path globs
-  too, over one directory — see [File globs](#file-globs).
+- **Reads glob natively**: `s3://bucket/dt=*/part-*.parquet` and
+  `az://container/dt=*/part-*.parquet` read every match in order. Matching nothing on Azure fails
+  with a missing-blob error. A local path globs too, over one directory — see
+  [File globs](#file-globs).
 - `https://`, `gs://` and other schemes are **not** claimed by any provider. Reach them through
   the DuckDB engine (`--duck-init "INSTALL httpfs; …"` + `read_parquet(…)` / `COPY … TO …`).
 - Object-storage connection strings count as network access for the SQL safety policy: a job using
   one needs the `allowNetwork` argument of `execute-yaml-job` (see
   [MCP Guardrails](#mcp-guardrails-isqlsafetypolicy--iapprovalgate)).
-- For S3 reads/writes and Azure reads, the `httpfs` / `azure` extensions are installed from
-  DuckDB's extension repository on first use, so the host needs access to it once (or an extension
-  directory already holding them).
+- For S3, the `httpfs` extension is installed from DuckDB's extension repository on first use, so
+  the host needs access to it once (or an extension directory already holding it).
 
 ---
 

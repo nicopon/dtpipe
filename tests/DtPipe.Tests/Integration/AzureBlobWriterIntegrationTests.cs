@@ -198,4 +198,177 @@ public class AzureBlobWriterIntegrationTests
             await blobClient.DeleteIfExistsAsync();
         }
     }
+
+    [Theory]
+    [InlineData(".csv", false)]
+    [InlineData(".tsv", false)]
+    [InlineData(".jsonl", true)]
+    public async Task Write_And_Read_Text_Formats_Via_Az_Preserve_Rows_And_Tsv_Delimiter(string extension, bool columnar)
+    {
+        await EnsureAzuriteAsync();
+
+        var blobKey = $"integ/roundtrip-{Guid.NewGuid():N}{extension}";
+        var uri = $"az://{ContainerName}/{blobKey}";
+        var sp = BuildServiceProvider();
+
+        var columns = new List<PipeColumnInfo>
+        {
+            new("Id", typeof(string), false),
+            new("Name", typeof(string), false)
+        };
+        var rows = new List<object?[]>
+        {
+            new object?[] { "1", "alpha" },
+            new object?[] { "2", "beta" }
+        };
+
+        var writerOptions = new AzureWriterOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var readerOptions = new AzureReaderOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var container = new BlobServiceClient(DockerHelper.LocalAzuriteConnectionString)
+            .GetBlobContainerClient(ContainerName);
+
+        try
+        {
+            var writer = new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            await using (writer)
+            {
+                if (writer is IColumnarDataWriter colWriter)
+                {
+                    await colWriter.InitializeAsync(columns);
+                    var idBuilder = new StringArray.Builder();
+                    var nameBuilder = new StringArray.Builder();
+                    foreach (var r in rows)
+                    {
+                        idBuilder.Append((string)r[0]!);
+                        nameBuilder.Append((string)r[1]!);
+                    }
+                    using var batch = new RecordBatch(ArrowSchemaFactory.Create(columns), [idBuilder.Build(), nameBuilder.Build()], rows.Count);
+                    await colWriter.WriteRecordBatchAsync(batch);
+                    await colWriter.CompleteAsync();
+                }
+                else
+                {
+                    var rowWriter = (IRowDataWriter)writer;
+                    await rowWriter.InitializeAsync(columns);
+                    await rowWriter.WriteBatchAsync(rows);
+                    await rowWriter.CompleteAsync();
+                }
+            }
+
+            if (extension == ".tsv")
+            {
+                var raw = (await container.GetBlobClient(blobKey).DownloadContentAsync()).Value.Content.ToString();
+                Assert.Contains("Id\tName", raw);
+                Assert.Contains("1\talpha", raw);
+            }
+
+            var reader = new AzureReaderDescriptor().Create(uri, readerOptions, sp);
+            await using (reader)
+            {
+                await reader.OpenAsync();
+                var readRows = new List<(string Id, string Name)>();
+                if (columnar)
+                {
+                    var colReader = (IColumnarStreamReader)reader;
+                    await foreach (var batch in colReader.ReadRecordBatchesAsync())
+                    {
+                        using (batch)
+                        {
+                            for (int i = 0; i < batch.Length; i++)
+                            {
+                                readRows.Add((((StringArray)batch.Column(0)).GetString(i)!, ((StringArray)batch.Column(1)).GetString(i)!));
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    await foreach (var batch in reader.ReadBatchesAsync(100))
+                    {
+                        for (int i = 0; i < batch.Length; i++)
+                        {
+                            var r = batch.Span[i];
+                            readRows.Add((r[0]!.ToString()!, r[1]!.ToString()!));
+                        }
+                    }
+                }
+
+                Assert.Equal([("1", "alpha"), ("2", "beta")], readRows);
+            }
+        }
+        finally
+        {
+            await container.DeleteBlobIfExistsAsync(blobKey);
+        }
+    }
+
+    [Fact]
+    public async Task Read_Glob_Via_Az_Concatenates_Blobs_In_Order_And_Rejects_Empty_Match()
+    {
+        await EnsureAzuriteAsync();
+
+        var folder = $"integ/glob-{Guid.NewGuid():N}";
+        var key1 = $"{folder}/part-01.parquet";
+        var key2 = $"{folder}/part-02.parquet";
+        var globUri = $"az://{ContainerName}/{folder}/part-*.parquet";
+        var sp = BuildServiceProvider();
+
+        var columns = new List<PipeColumnInfo>
+        {
+            new("Id", typeof(int), false),
+            new("Name", typeof(string), false)
+        };
+
+        var writerOptions = new AzureWriterOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var readerOptions = new AzureReaderOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var container = new BlobServiceClient(DockerHelper.LocalAzuriteConnectionString)
+            .GetBlobContainerClient(ContainerName);
+
+        try
+        {
+            foreach (var (key, startId) in new[] { (key2, 3), (key1, 1) })
+            {
+                var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create($"az://{ContainerName}/{key}", writerOptions, sp);
+                await using (writer)
+                {
+                    await writer.InitializeAsync(columns);
+                    await writer.WriteRecordBatchAsync(BuildSampleBatch(startId, 2));
+                    await writer.CompleteAsync();
+                }
+            }
+
+            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(globUri, readerOptions, sp);
+            await using (reader)
+            {
+                await reader.OpenAsync();
+                var readRows = new List<(int Id, string Name)>();
+                await foreach (var batch in reader.ReadRecordBatchesAsync())
+                {
+                    using (batch)
+                    {
+                        var ids = (Int32Array)batch.Column(0);
+                        var names = (StringArray)batch.Column(1);
+                        for (int i = 0; i < batch.Length; i++)
+                        {
+                            readRows.Add((ids.GetValue(i)!.Value, names.GetString(i)!));
+                        }
+                    }
+                }
+
+                // Ordinal key order: part-01 then part-02.
+                Assert.Equal([(1, "row-1"), (2, "row-2"), (3, "row-3"), (4, "row-4")], readRows);
+            }
+
+            var emptyReader = new AzureReaderDescriptor().Create($"az://{ContainerName}/{folder}/missing-*.parquet", readerOptions, sp);
+            await using (emptyReader)
+            {
+                await Assert.ThrowsAsync<FileNotFoundException>(() => emptyReader.OpenAsync());
+            }
+        }
+        finally
+        {
+            await container.DeleteBlobIfExistsAsync(key1);
+            await container.DeleteBlobIfExistsAsync(key2);
+        }
+    }
 }

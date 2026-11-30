@@ -23,10 +23,10 @@ internal sealed record AzureBlobClientResolution(
     Func<string?, string> Redact);
 
 /// <summary>
-/// Resolves a <see cref="BlobServiceClient"/> and a credential-redacting formatter for Azure Blob writes.
-/// Credential order matches <see cref="Common.DuckSecretBuilder.BuildAzure"/>, with
-/// <see cref="DefaultAzureCredential"/> replacing DuckDB's ambient chain and <c>--azure-endpoint</c>
-/// applied across all non-connection-string modes.
+/// Resolves a <see cref="BlobServiceClient"/> and a credential-redacting formatter for Azure Blob
+/// reads and writes. Precedence: connection string, SAS token, account name and key, then
+/// <see cref="DefaultAzureCredential"/>, with <c>--azure-endpoint</c> applied across all
+/// non-connection-string modes.
 /// </summary>
 internal static class AzureBlobClientFactory
 {
@@ -109,7 +109,7 @@ internal static class AzureBlobClientFactory
         }
 
         throw new InvalidOperationException(
-            "Azure Blob write requires '--azure-connection-string', '--azure-endpoint', or '--azure-account-name'.");
+            "Azure Blob access requires '--azure-connection-string', '--azure-endpoint', or '--azure-account-name'.");
     }
 
     private static Func<string?, string> CreateRedactor(AzureConnectionOptions options)

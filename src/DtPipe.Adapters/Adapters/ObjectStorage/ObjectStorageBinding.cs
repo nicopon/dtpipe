@@ -5,11 +5,8 @@ using DtPipe.Adapters.Common;
 namespace DtPipe.Adapters.ObjectStorage;
 
 /// <summary>
-/// Everything needed to reach one object-storage location through the in-process DuckDB engine:
+/// Everything needed to reach one S3 object-storage location through the in-process DuckDB engine:
 /// where the bytes are, how to read/write that format, and the credential setup to run first.
-///
-/// Used by S3 reads/writes and Azure reads; Azure writes encode directly through dtpipe's file
-/// writers onto <see cref="Azure.AzureBlobWriterOutput"/>.
 /// </summary>
 public sealed class ObjectStorageBinding
 {
@@ -17,7 +14,7 @@ public sealed class ObjectStorageBinding
     public required ObjectFormatMap.FormatSpec Format { get; init; }
     public required SecretSql Secret { get; init; }
 
-    /// <summary>DuckDB extension backing this scheme ("httpfs" for S3, "azure" for Azure Blob).</summary>
+    /// <summary>DuckDB extension backing this scheme (<c>httpfs</c> for S3).</summary>
     public required string SchemeExtension { get; init; }
 
     private static string TempDirectory =>

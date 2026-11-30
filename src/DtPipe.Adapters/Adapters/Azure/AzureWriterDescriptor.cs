@@ -15,7 +15,7 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public string ComponentName => ObjectStorageMetadata.AzureComponentName;
     public string Category => "Writer Options";
     public Type OptionsType => typeof(AzureWriterOptions);
-    public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleAzureWriter(connectionString);
+    public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleAzure(connectionString);
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
 

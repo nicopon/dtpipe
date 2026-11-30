@@ -22,19 +22,11 @@ public static class ObjectStorageMetadata
     public static readonly IReadOnlySet<string> S3Schemes =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3", "s3a" };
 
-    public static readonly IReadOnlySet<string> AzureReaderSchemes =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure", "az" };
-
-    public static readonly IReadOnlySet<string> AzureWriterSchemes =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure", "az", "abfss" };
-
-    public static IReadOnlySet<string> AzureSchemes => AzureReaderSchemes;
+    public static readonly IReadOnlySet<string> AzureSchemes = AzureBlobUri.SupportedSchemes;
 
     public static bool CanHandleS3(string connectionString) => CanHandle(connectionString, S3Schemes);
 
-    public static bool CanHandleAzureReader(string connectionString) => CanHandle(connectionString, AzureReaderSchemes);
-
-    public static bool CanHandleAzureWriter(string connectionString)
+    public static bool CanHandleAzure(string connectionString)
         => AzureBlobUri.TryParse(connectionString, out var uri)
            && uri is not null
            && ObjectFormatMap.IsSupported(uri.Extension);

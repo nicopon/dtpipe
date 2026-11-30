@@ -8,10 +8,8 @@ namespace DtPipe.Tests.Unit.Adapters.ObjectStorage;
 public class DuckSecretBuilderTests
 {
     private static readonly IReadOnlySet<string> S3 = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3" };
-    private static readonly IReadOnlySet<string> Azure = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure" };
 
     private static ObjectUri S3Uri(string uri = "s3://bucket/key.parquet") => ObjectUri.Parse(uri, S3);
-    private static ObjectUri AzureUri(string uri = "azure://container/blob.parquet") => ObjectUri.Parse(uri, Azure);
 
     [Fact]
     public void S3_With_Explicit_Keys_Emits_Them()
@@ -118,35 +116,6 @@ public class DuckSecretBuilderTests
         Assert.DoesNotContain("TOPSECRET", masked);
         Assert.DoesNotContain("TOKEN123", masked);
         Assert.Contains("***", masked);
-    }
-
-    [Fact]
-    public void Azure_Connection_String_Is_Passed_Through_And_Redacted()
-    {
-        var conn = "DefaultEndpointsProtocol=http;AccountName=dev;AccountKey=SECRETKEY==;";
-        var secret = DuckSecretBuilder.BuildAzure(AzureUri(), conn, null, null, null, null);
-
-        Assert.Contains("TYPE AZURE", secret.Sql);
-        Assert.Contains("SCOPE 'azure://container'", secret.Sql);
-        Assert.DoesNotContain("SECRETKEY", secret.Redact(secret.Sql));
-    }
-
-    [Fact]
-    public void Azure_Account_Key_Builds_A_Connection_String()
-    {
-        var secret = DuckSecretBuilder.BuildAzure(AzureUri(), null, "acct", "KEY==", null, "http://127.0.0.1:10000/acct");
-
-        Assert.Contains("AccountName=acct", secret.Sql);
-        Assert.Contains("BlobEndpoint=http://127.0.0.1:10000/acct", secret.Sql);
-        Assert.Contains("DefaultEndpointsProtocol=http", secret.Sql);
-    }
-
-    [Fact]
-    public void Azure_Without_Credentials_Falls_Back_To_The_Credential_Chain()
-    {
-        var secret = DuckSecretBuilder.BuildAzure(AzureUri(), null, "acct", null, null, null);
-
-        Assert.Contains("PROVIDER credential_chain", secret.Sql);
     }
 
     private static string SecretName(string sql)

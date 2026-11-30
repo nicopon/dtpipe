@@ -1,10 +1,9 @@
 using DtPipe.Adapters.Common;
-using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.S3;
 
 namespace DtPipe.Adapters.ObjectStorage;
 
-/// <summary>Builds the DuckDB-backed binding for a claimed object-storage location.</summary>
+/// <summary>Builds the DuckDB-backed binding for a claimed S3 object-storage location.</summary>
 internal static class ObjectStorageFactory
 {
     public static ObjectStorageBinding ForS3(string connectionString, S3ConnectionOptions options)
@@ -23,24 +22,6 @@ internal static class ObjectStorageFactory
                 options.SecretKey,
                 options.SessionToken,
                 options.UrlStyle),
-        };
-    }
-
-    public static ObjectStorageBinding ForAzure(string connectionString, AzureConnectionOptions options)
-    {
-        var uri = ObjectUri.Parse(connectionString, ObjectStorageMetadata.AzureSchemes);
-        return new ObjectStorageBinding
-        {
-            Uri = uri,
-            Format = ObjectFormatMap.Resolve(uri),
-            SchemeExtension = "azure",
-            Secret = DuckSecretBuilder.BuildAzure(
-                uri,
-                options.ConnectionString,
-                options.AccountName,
-                options.AccountKey,
-                options.SasToken,
-                options.Endpoint),
         };
     }
 }
