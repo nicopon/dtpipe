@@ -26,7 +26,9 @@ dtpipe -i sales.parquet \
   (`abfss://<filesystem>@<host>/<path>`) on both read and write and translate the `dfs` host label
   to `blob` automatically. Do not pass `--azure-endpoint` with `abfss://`.
 - **The format comes from the extension**: `.parquet`, `.csv`, `.tsv`, `.json`, `.jsonl`,
-  `.ndjson`. Anything else is refused.
+  `.ndjson`. Anything else is refused. Azure locations also accept the CLI flags and YAML
+  `provider-options` of the resolved format (such as `--csv-separator`, `--column-types`, or
+  `--path`).
 
 ## Credentials
 

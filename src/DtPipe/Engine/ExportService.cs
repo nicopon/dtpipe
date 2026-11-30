@@ -78,35 +78,48 @@ public class ExportService
     /// </summary>
     internal static void InjectSchema(IStreamReaderFactory readerFactory, OptionsRegistry registry, string schemaJson)
     {
-        var optType = readerFactory.GetSupportedOptionTypes().FirstOrDefault();
-        if (optType == null) return;
-        var opts = registry.Get(optType);
-
-        if (opts is IHasSchemaOverride schemaOverride && string.IsNullOrEmpty(schemaOverride.Schema))
+        string? inputConn = null;
+        if (registry.TryGetByType(typeof(DtPipe.Cli.Infrastructure.ConnectionRoute), out var routeObj)
+            && routeObj is DtPipe.Cli.Infrastructure.ConnectionRoute route)
         {
-            schemaOverride.Schema = schemaJson;
-            registry.RegisterByType(optType, opts);
-            return;
+            inputConn = route.Input;
         }
 
-        // Flat, row-based readers (CSV): the scalar columns of the schema, as hints.
-        if (opts is IHasColumnTypeHints typed && string.IsNullOrEmpty(typed.ColumnTypes))
+        IEnumerable<Type> candidateTypes = readerFactory is IComposedOptionsProvider
+            ? IComposedOptionsProvider.GetAllOptionTypes(readerFactory, inputConn)
+            : readerFactory.GetSupportedOptionTypes();
+
+        foreach (var optType in candidateTypes)
         {
-            try
+            var opts = registry.Get(optType);
+
+            if (opts is IHasSchemaOverride schemaOverride && string.IsNullOrEmpty(schemaOverride.Schema))
             {
-                var schema = ArrowSchemaSerializer.Deserialize(schemaJson);
-                var hints = schema.FieldsList
-                    .Select(f => (f.Name, Hint: DtPipe.Core.Helpers.TypeHelper.HintFor(f)))
-                    .Where(x => !string.IsNullOrEmpty(x.Hint))
-                    .Select(x => $"{x.Name}:{x.Hint}");
-                var columnTypes = string.Join(",", hints);
-                if (!string.IsNullOrEmpty(columnTypes))
-                {
-                    typed.ColumnTypes = columnTypes;
-                    registry.RegisterByType(optType, opts);
-                }
+                schemaOverride.Schema = schemaJson;
+                registry.RegisterByType(optType, opts);
+                return;
             }
-            catch { /* best-effort */ }
+
+            // Flat, row-based readers (CSV): the scalar columns of the schema, as hints.
+            if (opts is IHasColumnTypeHints typed && string.IsNullOrEmpty(typed.ColumnTypes))
+            {
+                try
+                {
+                    var schema = ArrowSchemaSerializer.Deserialize(schemaJson);
+                    var hints = schema.FieldsList
+                        .Select(f => (f.Name, Hint: DtPipe.Core.Helpers.TypeHelper.HintFor(f)))
+                        .Where(x => !string.IsNullOrEmpty(x.Hint))
+                        .Select(x => $"{x.Name}:{x.Hint}");
+                    var columnTypes = string.Join(",", hints);
+                    if (!string.IsNullOrEmpty(columnTypes))
+                    {
+                        typed.ColumnTypes = columnTypes;
+                        registry.RegisterByType(optType, opts);
+                        return;
+                    }
+                }
+                catch { /* best-effort */ }
+            }
         }
     }
 

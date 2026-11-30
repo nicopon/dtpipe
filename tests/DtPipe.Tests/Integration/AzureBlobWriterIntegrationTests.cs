@@ -8,9 +8,11 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using Azure.Storage.Blobs;
 using DtPipe.Adapters.Azure;
+using DtPipe.Adapters.Csv;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Core.Options;
 using DtPipe.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -369,6 +371,72 @@ public class AzureBlobWriterIntegrationTests
         {
             await container.DeleteBlobIfExistsAsync(key1);
             await container.DeleteBlobIfExistsAsync(key2);
+        }
+    }
+
+    [Fact]
+    public async Task Write_And_Read_Csv_Via_Az_With_Composed_Separator_Option()
+    {
+        await EnsureAzuriteAsync();
+
+        var blobKey = $"integ/composed-{Guid.NewGuid():N}.csv";
+        var uri = $"az://{ContainerName}/{blobKey}";
+        var sp = BuildServiceProvider();
+
+        var columns = new List<PipeColumnInfo>
+        {
+            new("Id", typeof(string), false),
+            new("Name", typeof(string), false)
+        };
+        var rows = new List<object?[]>
+        {
+            new object?[] { "1", "alpha" },
+            new object?[] { "2", "beta" }
+        };
+
+        var writerOptions = new AzureWriterOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var readerOptions = new AzureReaderOptions { ConnectionString = DockerHelper.LocalAzuriteConnectionString };
+        var registry = new OptionsRegistry();
+        registry.Register(new CsvWriterOptions { Separator = ";" });
+        registry.Register(new CsvReaderOptions { Separator = ";" });
+
+        var container = new BlobServiceClient(DockerHelper.LocalAzuriteConnectionString)
+            .GetBlobContainerClient(ContainerName);
+
+        try
+        {
+            var writer = (IRowDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, registry, sp);
+            await using (writer)
+            {
+                await writer.InitializeAsync(columns);
+                await writer.WriteBatchAsync(rows);
+                await writer.CompleteAsync();
+            }
+
+            var raw = (await container.GetBlobClient(blobKey).DownloadContentAsync()).Value.Content.ToString();
+            Assert.Contains("Id;Name", raw);
+            Assert.Contains("1;alpha", raw);
+
+            var reader = new AzureReaderDescriptor().Create(uri, readerOptions, registry, sp);
+            await using (reader)
+            {
+                await reader.OpenAsync();
+                var readRows = new List<(string Id, string Name)>();
+                await foreach (var batch in reader.ReadBatchesAsync(100))
+                {
+                    for (int i = 0; i < batch.Length; i++)
+                    {
+                        var r = batch.Span[i];
+                        readRows.Add((r[0]!.ToString()!, r[1]!.ToString()!));
+                    }
+                }
+
+                Assert.Equal([("1", "alpha"), ("2", "beta")], readRows);
+            }
+        }
+        finally
+        {
+            await container.DeleteBlobIfExistsAsync(blobKey);
         }
     }
 }

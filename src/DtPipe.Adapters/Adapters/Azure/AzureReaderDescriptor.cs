@@ -1,16 +1,18 @@
 using System;
+using System.Collections.Generic;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.JsonL;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Azure;
 
-public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
+public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>, IComposedOptionsProvider
 {
     public string ComponentName => ObjectStorageMetadata.AzureComponentName;
     public string Category => "Reader Options";
@@ -20,7 +22,31 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
     public bool RequiresQuery => false;
     public bool YieldsColumnarOutput => true;
 
+    public IReadOnlyList<Type> PossibleAdditionalOptionTypes =>
+    [
+        typeof(CsvReaderOptions),
+        typeof(JsonLReaderOptions),
+        typeof(ParquetReaderOptions)
+    ];
+
+    public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
+    {
+        if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
+            return [];
+
+        return uri.Extension.ToLowerInvariant() switch
+        {
+            ".csv" or ".tsv" => [typeof(CsvReaderOptions)],
+            ".json" or ".jsonl" or ".ndjson" => [typeof(JsonLReaderOptions)],
+            ".parquet" => [typeof(ParquetReaderOptions)],
+            _ => []
+        };
+    }
+
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new OptionsRegistry(), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
     {
         var opt = (AzureReaderOptions)options;
         var uri = AzureBlobUri.Parse(connectionString);
@@ -28,6 +54,23 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
 
         var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
         var containerClient = resolved.ServiceClient.GetBlobContainerClient(uri.Container);
+
+        var csvOpts = registry.Get<CsvReaderOptions>();
+        if (uri.Extension.Equals(".tsv", StringComparison.OrdinalIgnoreCase) && csvOpts.Separator == ",")
+        {
+            csvOpts = new CsvReaderOptions
+            {
+                Separator = "\t",
+                HasHeader = csvOpts.HasHeader,
+                Encoding = csvOpts.Encoding,
+                ColumnTypes = csvOpts.ColumnTypes,
+                AutoColumnTypes = csvOpts.AutoColumnTypes,
+                MaxSample = csvOpts.MaxSample,
+                SchemaSave = csvOpts.SchemaSave,
+                SchemaLoad = csvOpts.SchemaLoad,
+            };
+        }
+        var jsonlOpts = registry.Get<JsonLReaderOptions>();
 
         IStreamReader OpenSingle(string blobKey)
         {
@@ -39,9 +82,8 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
             return uri.Extension.ToLowerInvariant() switch
             {
                 ".parquet" => new ParquetStreamReader(input, serviceProvider.GetService<ILogger<ParquetStreamReader>>()),
-                ".csv" => new CsvStreamReader(input, new CsvReaderOptions(), serviceProvider.GetService<ILogger<CsvStreamReader>>()),
-                ".tsv" => new CsvStreamReader(input, new CsvReaderOptions { Separator = "\t" }, serviceProvider.GetService<ILogger<CsvStreamReader>>()),
-                ".json" or ".jsonl" or ".ndjson" => new JsonLStreamReader(input, new JsonLReaderOptions(), serviceProvider.GetService<ILogger<JsonLStreamReader>>()),
+                ".csv" or ".tsv" => new CsvStreamReader(input, csvOpts, serviceProvider.GetService<ILogger<CsvStreamReader>>()),
+                ".json" or ".jsonl" or ".ndjson" => new JsonLStreamReader(input, jsonlOpts, serviceProvider.GetService<ILogger<JsonLStreamReader>>()),
                 _ => throw new InvalidOperationException($"Unsupported object-storage extension '{uri.Extension}'.")
             };
         }

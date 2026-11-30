@@ -297,17 +297,30 @@ public static class PipelineToJobConverter
             readerKey += "-reader";
 
         var writerFactory2 = ResolveFactory(outputForLookup, writerFactories);
-        var readerEntry = readerFactory != null && readerArgs is { Length: > 0 }
-            ? BindToOptionDictionary(readerFactory.OptionsType, readerArgs, readerFactory.ComponentName, lineFlags)
-            : null;
-        if (readerFactory != null && readerEntry is { Count: > 0 } && readerKey != null)
-            result[readerKey] = readerEntry.ToDictionary(kvp => kvp.Key, kvp => (object?)kvp.Value);
+        if (readerFactory != null && readerArgs is { Length: > 0 } && readerKey != null)
+        {
+            var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(readerFactory, inputForLookup))
+            {
+                var entry = BindToOptionDictionary(optType, readerArgs, readerFactory.ComponentName, lineFlags);
+                if (entry == null) continue;
+                foreach (var kvp in entry) merged[kvp.Key] = kvp.Value;
+            }
+            if (merged.Count > 0)
+                result[readerKey] = merged;
+        }
 
         if (writerFactory2 != null && writerArgs is { Length: > 0 })
         {
-            var entry = BindToOptionDictionary(writerFactory2.OptionsType, writerArgs, writerFactory2.ComponentName, lineFlags);
-            if (entry is { Count: > 0 })
-                result[writerFactory2.ComponentName + "-writer"] = entry.ToDictionary(kvp => kvp.Key, kvp => (object?)kvp.Value);
+            var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(writerFactory2, outputForLookup))
+            {
+                var entry = BindToOptionDictionary(optType, writerArgs, writerFactory2.ComponentName, lineFlags);
+                if (entry == null) continue;
+                foreach (var kvp in entry) merged[kvp.Key] = kvp.Value;
+            }
+            if (merged.Count > 0)
+                result[writerFactory2.ComponentName + "-writer"] = merged;
         }
 
         if (processor != null && branchRawArgs != null)
@@ -357,8 +370,16 @@ public static class PipelineToJobConverter
 
         var componentFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
+        {
             foreach (var name in FlagNamesOf(f.OptionsType))
                 componentFlags.Add(name);
+            if (f is IComposedOptionsProvider composed)
+            {
+                foreach (var extraType in composed.PossibleAdditionalOptionTypes)
+                    foreach (var name in FlagNamesOf(extraType))
+                        componentFlags.Add(name);
+            }
+        }
 
         // Arity has to come from the full catalogue, structural and engine flags included: without
         // it, the value of a flag this check does not judge would be read as a flag of its own.
@@ -367,20 +388,30 @@ public static class PipelineToJobConverter
         foreach (var def in new PipelineOptionsCliContributor().GetFlagDefs())
             arity.Register(def);
         foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
+        {
             foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(f.OptionsType))
                 arity.Register(def);
+            if (f is IComposedOptionsProvider composed)
+            {
+                foreach (var extraType in composed.PossibleAdditionalOptionTypes)
+                    foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(extraType))
+                        arity.Register(def);
+            }
+        }
 
-        if (reader != null) RejectStage(reader, readerArgs, "reader", writer, "writer", componentFlags, arity);
-        if (writer != null) RejectStage(writer, writerArgs, "writer", reader, "reader", componentFlags, arity);
+        if (reader != null) RejectStage(reader, inputForLookup, readerArgs, "reader", writer, outputForLookup, "writer", componentFlags, arity);
+        if (writer != null) RejectStage(writer, outputForLookup, writerArgs, "writer", reader, inputForLookup, "reader", componentFlags, arity);
     }
 
     private static void RejectStage(
-        IDataFactory target, string[] stageArgs, string role,
-        IDataFactory? counterpart, string counterpartRole,
+        IDataFactory target, string? targetConnection, string[] stageArgs, string role,
+        IDataFactory? counterpart, string? counterpartConnection, string counterpartRole,
         HashSet<string> componentFlags, FlagRegistry arity)
     {
-        var owned = FlagNamesOf(target.OptionsType);
-        var counterpartOwned = counterpart != null ? FlagNamesOf(counterpart.OptionsType) : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var owned = FlagNamesOf(IComposedOptionsProvider.GetAllOptionTypes(target, targetConnection));
+        var counterpartOwned = counterpart != null
+            ? FlagNamesOf(IComposedOptionsProvider.GetAllOptionTypes(counterpart, counterpartConnection))
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < stageArgs.Length; i++)
         {
@@ -407,12 +438,18 @@ public static class PipelineToJobConverter
 
     /// <summary>Every flag spelling an options type binds, canonical names and aliases alike.</summary>
     private static HashSet<string> FlagNamesOf(Type optionsType)
+        => FlagNamesOf([optionsType]);
+
+    private static HashSet<string> FlagNamesOf(IEnumerable<Type> optionsTypes)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionsType))
+        foreach (var optionsType in optionsTypes)
         {
-            names.Add(def.Name);
-            foreach (var alias in def.Aliases) names.Add(alias);
+            foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionsType))
+            {
+                names.Add(def.Name);
+                foreach (var alias in def.Aliases) names.Add(alias);
+            }
         }
         return names;
     }

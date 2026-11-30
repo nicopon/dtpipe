@@ -50,11 +50,14 @@ public class ProviderConfigurationService
                 // mean "no configuration pass reached this flow" rather than "this one was idle".
                 var instance = _registry.Get(optionsType);
                 bool isWriter = factory is IDataWriterFactory;
+                var activeConnection = isWriter ? job.Output : job.Input;
+                var otherConnection = isWriter ? job.Input : job.Output;
+                var activeOptionTypes = IComposedOptionsProvider.GetAllOptionTypes(factory, activeConnection);
 
                 // 1. Bind from ProviderOptions (YAML path) — only for the contributor that
                 //    handles the active connection. Binding every homonymous contributor
                 //    sprayed reader-only keys onto writers (and vice versa) and warned.
-                if (job.ProviderOptions != null && HandlesActiveConnection(factory, isWriter ? job.Output : job.Input))
+                if (job.ProviderOptions != null && HandlesActiveConnection(factory, activeConnection))
                 {
                     bool strict = globals?.StrictBindings == true;
 
@@ -70,11 +73,19 @@ public class ProviderConfigurationService
                         && s.ComponentName.Equals(factory.ComponentName, StringComparison.OrdinalIgnoreCase));
 
                     if (job.ProviderOptions.TryGetValue(factory.ComponentName, out var opts))
-                        Pipeline.OptionBinder.BindYaml(instance, KeysNotOwnedBy(sibling, optionsType, opts), strict);
+                    {
+                        var siblingOptionTypes = sibling is null
+                            ? Array.Empty<Type>()
+                            : IComposedOptionsProvider.GetAllOptionTypes(sibling, otherConnection);
+                        var filtered = KeysNotOwnedBy(siblingOptionTypes, activeOptionTypes, opts);
+                        BindComposedYaml(instance, activeOptionTypes, filtered, strict);
+                    }
 
                     var suffix = isWriter ? "-writer" : "-reader";
                     if (job.ProviderOptions.TryGetValue(factory.ComponentName + suffix, out var specificOpts))
-                        Pipeline.OptionBinder.BindYaml(instance, specificOpts, strict);
+                    {
+                        BindComposedYaml(instance, activeOptionTypes, specificOpts, strict);
+                    }
                 }
 
                 // 2. Bind from stage-scoped args (CLI path).
@@ -83,7 +94,6 @@ public class ProviderConfigurationService
                 // to avoid spurious warnings when a flag value is valid for one provider's enum
                 // but not another's (e.g. OracleInsertMode.Append vs PostgreSqlInsertMode).
                 var stageArgs = isWriter ? context?.WriterArguments : context?.ReaderArguments;
-                var activeConnection = isWriter ? job.Output : job.Input;
 
                 if (stageArgs != null && stageArgs.Length > 0
                     && (string.IsNullOrEmpty(activeConnection) || factory.CanHandle(activeConnection)))
@@ -92,6 +102,16 @@ public class ProviderConfigurationService
                     foreach (var f in contributor.GetFlagDefs()) tempRegistry.Register(f);
                     Pipeline.OptionBinder.BindCli(instance, stageArgs, tempRegistry, factory.ComponentName,
                         strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
+
+                    foreach (var extraType in activeOptionTypes.Skip(1))
+                    {
+                        var extraInstance = _registry.Get(extraType);
+                        var extraFlags = new Pipeline.FlagRegistry();
+                        foreach (var f in CliOptionBuilder.GenerateFlagDefsForType(extraType)) extraFlags.Register(f);
+                        Pipeline.OptionBinder.BindCli(extraInstance, stageArgs, extraFlags, factory.ComponentName,
+                            strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
+                        _registry.RegisterByType(extraType, extraInstance);
+                    }
                 }
 
                 _registry.RegisterByType(optionsType, instance);
@@ -107,19 +127,72 @@ public class ProviderConfigurationService
         PropagateKey(globalKey);
     }
 
+    private void BindComposedYaml(
+        object primaryInstance,
+        IReadOnlyList<Type> activeOptionTypes,
+        IReadOnlyDictionary<string, object?> config,
+        bool strict)
+    {
+        if (config.Count == 0) return;
+
+        if (activeOptionTypes.Count == 1)
+        {
+            Pipeline.OptionBinder.BindYaml(primaryInstance, config, strict);
+            return;
+        }
+
+        var unmapped = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var buckets = activeOptionTypes.ToDictionary(
+            t => t,
+            _ => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase));
+
+        foreach (var kv in config)
+        {
+            var owner = activeOptionTypes.FirstOrDefault(t => Pipeline.OptionBinder.Accepts(t, kv.Key));
+            if (owner is not null)
+                buckets[owner][kv.Key] = kv.Value;
+            else
+                unmapped[kv.Key] = kv.Value;
+        }
+
+        foreach (var optType in activeOptionTypes)
+        {
+            var bucket = buckets[optType];
+            if (bucket.Count == 0) continue;
+
+            if (optType == primaryInstance.GetType())
+            {
+                Pipeline.OptionBinder.BindYaml(primaryInstance, bucket, strict);
+            }
+            else
+            {
+                var extraInstance = _registry.Get(optType);
+                Pipeline.OptionBinder.BindYaml(extraInstance, bucket, strict);
+                _registry.RegisterByType(optType, extraInstance);
+            }
+        }
+
+        if (unmapped.Count > 0)
+        {
+            Pipeline.OptionBinder.BindYaml(primaryInstance, unmapped, strict);
+        }
+    }
+
     /// <summary>
     /// The keys of a shared plain block minus those that belong to the other role alone: what
-    /// this options type accepts, plus what nobody declares — the second being the whole point,
-    /// since an unknown key must still reach the binder's unknown-key path.
+    /// this component's option types accept, plus what nobody declares — the second being the whole
+    /// point, since an unknown key must still reach the binder's unknown-key path.
     /// </summary>
     private static IReadOnlyDictionary<string, object?> KeysNotOwnedBy(
-        IDataFactory? sibling, Type optionsType, Dictionary<string, object?> opts)
+        IReadOnlyList<Type> siblingOptionTypes,
+        IReadOnlyList<Type> ownOptionTypes,
+        Dictionary<string, object?> opts)
     {
-        if (sibling is null) return opts;
+        if (siblingOptionTypes.Count == 0) return opts;
 
         return opts
-            .Where(kv => Pipeline.OptionBinder.Accepts(optionsType, kv.Key)
-                         || !Pipeline.OptionBinder.Accepts(sibling.OptionsType, kv.Key))
+            .Where(kv => ownOptionTypes.Any(t => Pipeline.OptionBinder.Accepts(t, kv.Key))
+                         || !siblingOptionTypes.Any(t => Pipeline.OptionBinder.Accepts(t, kv.Key)))
             .ToDictionary(kv => kv.Key, kv => kv.Value);
     }
 

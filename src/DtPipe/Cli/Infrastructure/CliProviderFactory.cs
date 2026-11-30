@@ -13,7 +13,7 @@ namespace DtPipe.Cli.Infrastructure;
 /// Generic adapter that bridges a pure <see cref="IProviderDescriptor{TService}"/> to the CLI infrastructure.
 /// Acts as both a CLI Contributor (exposing options) and a Data Factory (creating services).
 /// </summary>
-public class CliProviderFactory<TService> : ICliContributor, IDataFactory
+public class CliProviderFactory<TService> : ICliContributor, IDataFactory, IComposedOptionsProvider
 {
     protected readonly IProviderDescriptor<TService> _descriptor;
     protected readonly OptionsRegistry _registry;
@@ -37,6 +37,12 @@ public class CliProviderFactory<TService> : ICliContributor, IDataFactory
         if (ComponentSelector.Matches(connectionString, _descriptor.ComponentName)) return true;
         return _descriptor.CanHandle(connectionString);
     }
+
+    public IReadOnlyList<Type> PossibleAdditionalOptionTypes
+        => (_descriptor as IComposedOptionsProvider)?.PossibleAdditionalOptionTypes ?? Array.Empty<Type>();
+
+    public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
+        => (_descriptor as IComposedOptionsProvider)?.GetAdditionalOptionTypes(connectionString) ?? Array.Empty<Type>();
 
     /// <summary>
     /// Hands the selector's "+{variant}" qualifier to options that declare they need it, so the
@@ -96,7 +102,7 @@ public class CliDataWriterFactory : CliProviderFactory<IDataWriter>, IDataWriter
 
         ApplyVariant(specificOptions, route?.OutputVariant);
 
-        return _descriptor.Create(route?.Output ?? "", specificOptions, _serviceProvider);
+        return _descriptor.Create(route?.Output ?? "", specificOptions, registry, _serviceProvider);
     }
 
     public IEnumerable<Type> GetSupportedOptionTypes()
@@ -141,7 +147,7 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
 
         IStreamReader Build(string connection)
         {
-            var built = _descriptor.Create(connection, specificOptions!, _serviceProvider);
+            var built = _descriptor.Create(connection, specificOptions!, registry, _serviceProvider);
             if (built is IBatchSizeConfigurable configurable)
             {
                 configurable.BatchSize = pipelineOptions.BatchSize;

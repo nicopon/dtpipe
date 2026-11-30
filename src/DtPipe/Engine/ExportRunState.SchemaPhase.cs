@@ -18,7 +18,7 @@ internal sealed partial class ExportRunState
 {
     internal async Task LoadPersistedSchemaAsync(CancellationToken ct)
     {
-        var readerSchemaPersist = Registry.Get(ReaderFactory.OptionsType) as ISchemaPersistenceAware;
+        var readerSchemaPersist = FindReaderOption<ISchemaPersistenceAware>();
         var schemaLoadName = readerSchemaPersist?.SchemaLoad;
         if (string.IsNullOrEmpty(schemaLoadName)) return;
 
@@ -30,7 +30,7 @@ internal sealed partial class ExportRunState
 
     internal void SavePersistedSchema()
     {
-        var readerSchemaPersist = Registry.Get(ReaderFactory.OptionsType) as ISchemaPersistenceAware;
+        var readerSchemaPersist = FindReaderOption<ISchemaPersistenceAware>();
         var schemaSaveName = readerSchemaPersist?.SchemaSave;
         if (string.IsNullOrEmpty(schemaSaveName) || ReaderFactory is IStreamProcessorSource)
             return;
@@ -50,6 +50,23 @@ internal sealed partial class ExportRunState
             SchemaStore.Save(schemaSaveName, ProviderName, rowSchema);
             Logger.LogInformation("Schema saved: {Name}.dtschema ({Count} fields)", schemaSaveName, fields.Count);
         }
+    }
+
+    private T? FindReaderOption<T>() where T : class
+    {
+        string? inputConn = null;
+        if (Registry.TryGetByType(typeof(DtPipe.Cli.Infrastructure.ConnectionRoute), out var routeObj)
+            && routeObj is DtPipe.Cli.Infrastructure.ConnectionRoute route)
+        {
+            inputConn = route.Input;
+        }
+
+        foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(ReaderFactory, inputConn))
+        {
+            if (Registry.Get(optType) is T typed)
+                return typed;
+        }
+        return null;
     }
 
     internal async Task InitializeTransformersAsync(CancellationToken ct)

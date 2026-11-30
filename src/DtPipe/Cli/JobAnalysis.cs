@@ -314,7 +314,8 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
                 if (targets.Count == 0) continue;
 
                 var known = targets
-                    .SelectMany(t => t.OptionsType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                    .SelectMany(t => OptionTypesForValidation(t, job))
+                    .SelectMany(optType => optType.GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
                     .Where(p => p.CanWrite)
                     .Select(p => p.Name.Replace("-", string.Empty).Replace("_", string.Empty).ToLowerInvariant())
                     .ToHashSet(StringComparer.Ordinal);
@@ -331,6 +332,18 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
         }
 
         return errors;
+    }
+
+    private static IEnumerable<Type> OptionTypesForValidation(DtPipe.Core.Abstractions.IDataFactory factory, JobDefinition job)
+    {
+        if (factory is not DtPipe.Core.Abstractions.IComposedOptionsProvider composed)
+            return [factory.OptionsType];
+
+        var conn = factory is DtPipe.Core.Abstractions.IDataWriterFactory ? job.Output : job.Input;
+        if (string.IsNullOrWhiteSpace(conn) || conn.Contains("${{", StringComparison.Ordinal))
+            return new[] { factory.OptionsType }.Concat(composed.PossibleAdditionalOptionTypes).Distinct();
+
+        return DtPipe.Core.Abstractions.IComposedOptionsProvider.GetAllOptionTypes(factory, conn);
     }
 
     /// <summary>A provider-options block name split into its component and the side it pins, if any.</summary>

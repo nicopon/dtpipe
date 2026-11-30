@@ -620,9 +620,12 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 - **Format** comes from the extension, through a closed map: `.parquet`, `.csv`, `.tsv`, `.json`,
   `.jsonl`, `.ndjson`. Anything else is an error naming the supported set — no content sniffing.
   For a format outside that map, use `--duck-init` + `--query` with the matching DuckDB function.
-  Azure currently accepts no format-specific flags (`--csv-*`, `--parquet-*`, `--jsonl-*`); `.tsv`
-  uses tab-separated values, and type rules follow dtpipe's native format readers and writers (for
-  example, native Parquet refuses all-null columns, structs and maps).
+  Azure locations accept the reader or writer options of their resolved format (for example
+  `--csv-separator` or `--column-types` on `.csv`/`.tsv`, `--path` or `--max-sample` on
+  `.jsonl`/`.json`, both on the CLI and under `provider-options` → `azure` / `azure-reader` /
+  `azure-writer`). `.tsv` defaults to tab-separated values, and type rules follow dtpipe's native
+  format readers and writers (for example, native Parquet refuses all-null columns, structs and
+  maps).
 - **Credentials** accept the usual value forms (`${{keyring://alias}}`, `${{ENV_VAR}}`, `@file`).
   For Azure, credentials resolve in order: `--azure-connection-string`, `--azure-sas`,
   `--azure-account-name` + `--azure-account-key`, then `DefaultAzureCredential` (using standard

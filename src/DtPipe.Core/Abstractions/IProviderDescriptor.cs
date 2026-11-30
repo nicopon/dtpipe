@@ -24,6 +24,13 @@ public interface IProviderDescriptor<out TService> : IDataFactory
     TService Create(string connectionString, object options, IServiceProvider serviceProvider);
 
     /// <summary>
+    /// Creates the service instance with access to the run's <see cref="OptionsRegistry"/> for
+    /// providers that compose secondary option sets via <see cref="IComposedOptionsProvider"/>.
+    /// </summary>
+    TService Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
+        => Create(connectionString, options, serviceProvider);
+
+    /// <summary>
     /// Must return true if the TService created is an IColumnarStreamReader.
     /// Used by CliStreamReaderFactory to forward YieldsColumnarOutput.
     /// Default is false.

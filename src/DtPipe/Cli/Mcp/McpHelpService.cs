@@ -259,8 +259,8 @@ public class McpHelpService : IMcpHelpService
         sw.WriteLine("YAML Provider Options Configuration:");
         sw.WriteLine($"  Place these under 'provider-options' -> '{normalized}' (or specific role suffix '{normalized}-reader' / '{normalized}-writer'):");
 
-        WriteRole(sw, "  Role: Reader (Data Source)", readers.Select(r => r.OptionsType));
-        WriteRole(sw, "  Role: Writer (Data Destination)", writers.Select(w => w.OptionsType));
+        WriteRole(sw, "  Role: Reader (Data Source)", readers);
+        WriteRole(sw, "  Role: Writer (Data Destination)", writers);
 
         WriteIncrementalReads(sw, readers.Select(r => r.OptionsType));
 
@@ -306,12 +306,25 @@ public class McpHelpService : IMcpHelpService
     /// <summary>A role's option list, written only when it has one. An adapter whose sole property
     /// is undocumented — checksum's output-path, which the writer overwrites with the connection
     /// string — would otherwise print a header over nothing.</summary>
-    private static void WriteRole(TextWriter writer, string header, IEnumerable<Type> optionsTypes)
+    private static void WriteRole(TextWriter writer, string header, IEnumerable<IDataFactory> factories)
     {
         using var section = new StringWriter();
         var wrote = false;
-        foreach (var type in optionsTypes)
-            wrote |= FormatOptionProperties(section, type, "    ");
+        foreach (var factory in factories)
+        {
+            wrote |= FormatOptionProperties(section, factory.OptionsType, "    ");
+            if (factory is IComposedOptionsProvider { PossibleAdditionalOptionTypes.Count: > 0 } composed)
+            {
+                foreach (var extraType in composed.PossibleAdditionalOptionTypes.Distinct())
+                {
+                    using var sub = new StringWriter();
+                    if (!FormatOptionProperties(sub, extraType, "    ")) continue;
+                    section.WriteLine($"    # Format-specific options ({extraType.Name}, selected by file extension):");
+                    section.Write(sub.ToString());
+                    wrote = true;
+                }
+            }
+        }
 
         if (!wrote) return;
 
