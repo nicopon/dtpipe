@@ -1,5 +1,6 @@
 using System;
 using DtPipe.Adapters.Azure;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Adapters.ObjectStorage;
@@ -101,5 +102,38 @@ public class AzureBlobClientFactoryTests
         Assert.Contains("--azure-connection-string", ex.Message);
         Assert.Contains("--azure-endpoint", ex.Message);
         Assert.Contains("--azure-account-name", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("myaccount.dfs.core.windows.net", "https://myaccount.blob.core.windows.net/")]
+    [InlineData("onelake.dfs.fabric.microsoft.com", "https://onelake.blob.fabric.microsoft.com/")]
+    public void TranslateDfsHostToBlobServiceUri_Replaces_Dfs_Label_With_Blob(string host, string expected)
+    {
+        var uri = AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri(host);
+
+        Assert.Equal(expected, uri.ToString());
+    }
+
+    [Fact]
+    public void TranslateDfsHostToBlobServiceUri_Refuses_Host_Without_Dfs_Label()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri("myaccount.blob.core.windows.net"));
+
+        Assert.Contains("dfs", ex.Message);
+    }
+
+    [Fact]
+    public void Abfss_Uri_Combined_With_Endpoint_Option_Is_Refused()
+    {
+        var descriptor = new AzureWriterDescriptor();
+        var options = new AzureWriterOptions { Endpoint = "https://other.blob.core.windows.net" };
+        var sp = new ServiceCollection().BuildServiceProvider();
+
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => descriptor.Create("abfss://fs@myaccount.dfs.core.windows.net/path/out.parquet", options, sp));
+
+        Assert.Contains("--azure-endpoint", ex.Message);
+        Assert.Contains("abfss://", ex.Message);
     }
 }

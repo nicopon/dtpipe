@@ -81,7 +81,7 @@ public sealed class DefaultSqlSafetyPolicy : ISqlSafetyPolicy
     /// false positive.
     /// </summary>
     private static readonly Regex ObjectStorageUriRegex = new(
-        @"(?i)(^|[\s'""=:,\[(])(s3a?|azure|az)://",
+        @"(?i)(^|[\s'""=:,\[(])(s3a?|azure|az|abfss)://",
         RegexOptions.Compiled);
 
     public SqlSafetyResult Analyze(string sql, SqlSafetyOptions options)

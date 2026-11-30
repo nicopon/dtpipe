@@ -88,6 +88,7 @@ public class DefaultSqlSafetyPolicyTests
     [InlineData("s3a://bucket/data.csv")]
     [InlineData("azure://container/blob.parquet")]
     [InlineData("az://container/blob.parquet")]
+    [InlineData("abfss://container@acct.dfs.core.windows.net/blob.parquet")]
     public void ObjectStorage_ConnectionString_Is_Blocked_Without_AllowNetwork(string connectionString)
     {
         var result = _policy.Analyze(connectionString, new SqlSafetyOptions());

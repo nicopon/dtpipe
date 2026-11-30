@@ -178,7 +178,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Apache Arrow** | ✅ | ✅ | `arrow:` / `.arrow` | — | ✅ |
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
-| **Azure Blob** | ✅ | ✅ | `azure://` / `az://` | — | — | See [Object storage](#object-storage-s3-azure) |
+| **Azure Blob** | ✅ | ✅ | `azure://` / `az://` (`abfss://` write-only) | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -610,7 +610,12 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | Provider | Schemes | Options |
 |:---|:---|:---|
 | `s3` | `s3://`, `s3a://` | `--s3-endpoint`, `--s3-region`, `--s3-access-key`, `--s3-secret-key`, `--s3-session-token`, `--s3-url-style` |
-| `azure` | `azure://`, `az://` | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
+| `azure` | `azure://`, `az://`, `abfss://` (write-only) | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
+
+- **`abfss://` (write-only)**: accepts `abfss://<filesystem>@<host>/<path>` and replaces the
+  `dfs` host label with `blob` to target the Blob service endpoint (for example
+  `<account>.dfs.core.windows.net` → `<account>.blob.core.windows.net`). Hosts without a `dfs`
+  label and combining `abfss://` with `--azure-endpoint` are refused.
 
 - **Format** comes from the extension, through a closed map: `.parquet`, `.csv`, `.tsv`, `.json`,
   `.jsonl`, `.ndjson`. Anything else is an error naming the supported set — no content sniffing.

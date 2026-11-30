@@ -9,17 +9,22 @@ dtpipe -i sales.csv -o azure://reports/sales.parquet \
 dtpipe -i sales.parquet \
        -o az://my-workspace/MyLakehouse.Lakehouse/Files/LandingZone/sales/part-0.parquet \
        --azure-endpoint https://onelake.blob.fabric.microsoft.com
+dtpipe -i sales.parquet \
+       -o abfss://my-workspace@onelake.dfs.fabric.microsoft.com/MyLakehouse.Lakehouse/Files/LandingZone/sales/part-0.parquet
 ```
 
 | Provider | Schemes | Options |
 |:---|:---|:---|
 | S3-compatible (AWS, MinIO, R2…) | `s3://`, `s3a://` | `--s3-endpoint`, `--s3-region`, `--s3-access-key`, `--s3-secret-key`, `--s3-session-token`, `--s3-url-style` |
-| Azure Blob | `azure://`, `az://` | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
+| Azure Blob | `azure://`, `az://`, `abfss://` (write-only) | `--azure-connection-string`, `--azure-account-name`, `--azure-account-key`, `--azure-sas`, `--azure-endpoint` |
 
 - **Reads stream**, with no temporary download, and **glob** across folders:
   `s3://bucket/dt=*/part-*.parquet`.
 - **Writes replace the object**, committed once when the pipeline completes: a failed or cancelled
   run leaves the existing object as it was. `--strategy` is refused.
+- **`abfss://` writes** accept an ABFS path as shown in Fabric properties
+  (`abfss://<filesystem>@<host>/<path>`) and translate the `dfs` host label to `blob`
+  automatically. Do not pass `--azure-endpoint` with `abfss://`.
 - **The format comes from the extension**: `.parquet`, `.csv`, `.tsv`, `.json`, `.jsonl`,
   `.ndjson`. Anything else is refused.
 

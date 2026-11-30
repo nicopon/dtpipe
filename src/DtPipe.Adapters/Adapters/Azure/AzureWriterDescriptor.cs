@@ -15,21 +15,24 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public string ComponentName => ObjectStorageMetadata.AzureComponentName;
     public string Category => "Writer Options";
     public Type OptionsType => typeof(AzureWriterOptions);
-    public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleAzure(connectionString);
+    public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleAzureWriter(connectionString);
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
         var opt = (AzureWriterOptions)options;
-        var uri = ObjectUri.Parse(connectionString, ObjectStorageMetadata.AzureSchemes);
+        var uri = ObjectUri.Parse(connectionString, ObjectStorageMetadata.AzureWriterSchemes);
         ObjectFormatMap.Resolve(uri);
 
-        var resolved = AzureBlobClientFactory.Resolve(opt);
+        Uri? uriEndpoint = uri.Host is not null
+            ? AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri(uri.Host)
+            : null;
+        var resolved = AzureBlobClientFactory.Resolve(opt, uriEndpoint);
         var blobClient = resolved.ServiceClient
             .GetBlobContainerClient(uri.Container)
             .GetBlockBlobClient(uri.Key);
-        var output = new AzureBlobWriterOutput(blobClient, uri.DuckDbUri, resolved.Redact);
+        var output = new AzureBlobWriterOutput(blobClient, uri.DisplayUri, resolved.Redact);
 
         return uri.Extension.ToLowerInvariant() switch
         {

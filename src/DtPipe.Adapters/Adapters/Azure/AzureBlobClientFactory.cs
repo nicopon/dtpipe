@@ -30,6 +30,25 @@ internal sealed record AzureBlobClientResolution(
 /// </summary>
 internal static class AzureBlobClientFactory
 {
+    public static Uri TranslateDfsHostToBlobServiceUri(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            throw new InvalidOperationException("Cannot translate an empty abfss:// host to a Blob endpoint.");
+        }
+
+        var labels = host.Trim().Split('.');
+        var dfsIndex = Array.FindIndex(labels, l => l.Equals("dfs", StringComparison.OrdinalIgnoreCase));
+        if (dfsIndex < 0)
+        {
+            throw new InvalidOperationException(
+                $"Cannot translate abfss:// host '{host}' to a Blob endpoint: the host must contain a 'dfs' label (for example '<account>.dfs.core.windows.net').");
+        }
+
+        labels[dfsIndex] = "blob";
+        return new Uri($"https://{string.Join('.', labels)}");
+    }
+
     public static AzureBlobClientResolution Resolve(
         AzureConnectionOptions options,
         Uri? uriDerivedServiceEndpoint = null)

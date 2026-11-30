@@ -39,9 +39,9 @@ public class AzureReaderOptions : AzureConnectionOptions, IProviderOptions
     public static string DisplayName => "Azure Blob Reader";
 }
 
-[Description("Writes a file to Azure Blob Storage (azure://, az://).")]
+[Description("Writes a file to Azure Blob Storage (azure://, az://, abfss://).")]
 [ComponentHelp(
-    usageNotes: "Connection string is an object URI such as 'azure://container/prefix/data.parquet' or 'az://container/prefix/data.parquet'. The format is resolved from the extension (.parquet, .csv, .tsv, .json, .jsonl, .ndjson) and encoded natively by dtpipe (format-specific options are not exposed here); type refusals follow the native format writers. Credentials resolve in order: connection string, SAS token, account name + key, or DefaultAzureCredential (configured via AZURE_* environment variables). Writing replaces the target blob atomically at completion (no --strategy): failed or cancelled runs leave the existing blob intact.",
+    usageNotes: "Connection string is an object URI such as 'azure://container/prefix/data.parquet', 'az://container/prefix/data.parquet', or 'abfss://filesystem@account.dfs.core.windows.net/prefix/data.parquet' (write-only; translates the 'dfs' host label to 'blob' and cannot be combined with --azure-endpoint). The format is resolved from the extension (.parquet, .csv, .tsv, .json, .jsonl, .ndjson) and encoded natively by dtpipe (format-specific options are not exposed here); type refusals follow the native format writers. Credentials resolve in order: connection string, SAS token, account name + key, or DefaultAzureCredential (configured via AZURE_* environment variables). Writing replaces the target blob atomically at completion (no --strategy): failed or cancelled runs leave the existing blob intact.",
     examples: new[] {
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  output: \"azure://reports/daily/2026-08-26.parquet\"\n  provider-options:\n    azure:\n      connection-string: \"${{keyring://azure-conn}}\""
     })]

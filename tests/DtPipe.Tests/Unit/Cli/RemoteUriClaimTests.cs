@@ -107,6 +107,7 @@ public class RemoteUriClaimTests
     [InlineData("s3a://bucket/data.csv")]
     [InlineData("azure://container/blob.jsonl")]
     [InlineData("az://container/blob.ndjson")]
+    [InlineData("abfss://fs@acct.dfs.core.windows.net/data.parquet")]
     [InlineData("gs://bucket/data.parquet")]
     [InlineData("https://example.com/feed.jsonl")]
     public void No_Component_Selector_Strips_A_Remote_Uri(string uri)
@@ -127,6 +128,7 @@ public class RemoteUriClaimTests
     [Theory]
     [InlineData("s3://bucket/data.parquet")]
     [InlineData("azure://c/b.parquet")]
+    [InlineData("abfss://fs@acct.dfs.core.windows.net/b.parquet")]
     [InlineData("C:\\data\\export.parquet")]
     [InlineData("csv:data.parquet")]
     public void Parquet_Writer_Claims_Local_Paths_Not_Remote_Uris(string connectionString)
@@ -135,5 +137,25 @@ public class RemoteUriClaimTests
         var expected = !connectionString.Contains("://", StringComparison.Ordinal);
         var claimed = new DtPipe.Adapters.Parquet.ParquetWriterDescriptor().CanHandle(connectionString);
         Assert.Equal(expected, claimed);
+    }
+
+    [Theory]
+    [InlineData("abfss://fs@acct.dfs.core.windows.net/data.parquet")]
+    [InlineData("abfss://ws@onelake.dfs.fabric.microsoft.com/item/Files/data.parquet")]
+    public void Abfss_Uri_Is_Claimed_Only_By_Azure_Writer_Never_Reader_Or_Local_Providers(string uri)
+    {
+        var factories = AllFactories();
+
+        var writerClaimants = factories
+            .Where(pair => pair.Factory is IProviderDescriptor<IDataWriter> && pair.Factory.CanHandle(uri))
+            .Select(pair => pair.Entry.ComponentName)
+            .ToList();
+        var readerClaimants = factories
+            .Where(pair => pair.Factory is IProviderDescriptor<IStreamReader> && pair.Factory.CanHandle(uri))
+            .Select(pair => pair.Entry.ComponentName)
+            .ToList();
+
+        Assert.Equal(new[] { "azure" }, writerClaimants);
+        Assert.Empty(readerClaimants);
     }
 }
