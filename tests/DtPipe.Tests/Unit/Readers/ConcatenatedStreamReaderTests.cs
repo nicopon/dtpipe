@@ -1,9 +1,11 @@
 using Apache.Arrow;
+using Apache.Arrow.Types;
 using AwesomeAssertions;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.JsonL;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Readers;
+using DtPipe.Core.Models;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Readers;
@@ -156,5 +158,103 @@ public class ConcatenatedStreamReaderTests : IDisposable
         await using var reader = new ConcatenatedStreamReader(new List<string>(), OpenCsv);
 
         await reader.Invoking(r => r.OpenAsync()).Should().ThrowAsync<FileNotFoundException>();
+    }
+
+    [Fact]
+    public async Task A_file_with_the_same_columns_of_other_types_stops_the_run_and_names_the_column()
+    {
+        var paths = new[]
+        {
+            Write("part-1.jsonl", "{\"id\":1}\n"),
+            Write("part-2.jsonl", "{\"id\":\"x\"}\n"),
+        };
+
+        await using var reader = new ConcatenatedStreamReader(paths, OpenJsonL);
+        await reader.OpenAsync();
+
+        var act = async () =>
+        {
+            await foreach (var _ in reader.ReadBatchesAsync(100)) { }
+        };
+
+        var message = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
+        message.Should().Contain("part-2.jsonl").And.Contain("'id'").And.Contain("String")
+            .And.Contain("Int64").And.Contain("part-1.jsonl").And.Contain("--column-types");
+        message.Should().NotContain("\"x\"");
+    }
+
+    private sealed class FakeColumnarReader(Schema schema) : IColumnarStreamReader
+    {
+        public Schema? Schema => schema;
+
+        public IReadOnlyList<PipeColumnInfo>? Columns { get; } =
+            schema.FieldsList.Select(f => new PipeColumnInfo(f.Name, typeof(object), f.IsNullable)).ToList();
+
+        public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
+            int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private static async Task ReadAllAsync(IReadOnlyDictionary<string, Schema> schemas)
+    {
+        await using var reader = new ConcatenatedColumnarStreamReader(
+            schemas.Keys.ToList(), name => new FakeColumnarReader(schemas[name]));
+        await reader.OpenAsync();
+        await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
+    }
+
+    private static Schema SchemaOf(IArrowType type, bool nullable = true)
+        => new Schema.Builder().Field(new Field("v", type, nullable)).Build();
+
+    [Fact]
+    public async Task Columnar_files_of_integers_of_different_widths_are_refused()
+    {
+        var act = () => ReadAllAsync(new Dictionary<string, Schema>
+        {
+            ["part-1"] = SchemaOf(Int32Type.Default),
+            ["part-2"] = SchemaOf(Int64Type.Default),
+        });
+
+        var message = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
+        message.Should().Contain("part-2").And.Contain("'v'").And.Contain("int64").And.Contain("int32")
+            .And.Contain("part-1");
+    }
+
+    [Fact]
+    public async Task Columnar_files_of_timestamps_of_different_zones_are_refused()
+    {
+        var act = () => ReadAllAsync(new Dictionary<string, Schema>
+        {
+            ["part-1"] = SchemaOf(new TimestampType(TimeUnit.Microsecond, "UTC")),
+            ["part-2"] = SchemaOf(new TimestampType(TimeUnit.Microsecond, (string?)null)),
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*timestamp*");
+    }
+
+    [Fact]
+    public async Task Columnar_files_differing_only_in_nullability_are_read_together()
+    {
+        var act = () => ReadAllAsync(new Dictionary<string, Schema>
+        {
+            ["part-1"] = SchemaOf(Int64Type.Default, nullable: true),
+            ["part-2"] = SchemaOf(Int64Type.Default, nullable: false),
+        });
+
+        await act.Should().NotThrowAsync();
     }
 }

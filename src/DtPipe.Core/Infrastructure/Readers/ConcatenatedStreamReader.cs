@@ -98,15 +98,45 @@ public class ConcatenatedStreamReader : IStreamReader
         var actual = Current.Columns;
         if (expected is null || actual is null) return;
 
+        var location = _locations[_index];
+        var first = _locations[0];
+
         var mismatch = actual.Count != expected.Count;
         for (var i = 0; !mismatch && i < expected.Count; i++)
             mismatch = !string.Equals(expected[i].Name, actual[i].Name, StringComparison.OrdinalIgnoreCase);
 
         if (mismatch)
             throw new InvalidOperationException(
-                $"'{_locations[_index]}' has columns [{Describe(actual)}] but '{_locations[0]}' has [{Describe(expected)}]. " +
-                "Every location a glob matches must carry the same columns in the same order.");
+                $"'{location}' has columns [{Describe(actual)}] but '{first}' has [{Describe(expected)}]. " +
+                "Every location a glob matches must carry the same columns, of the same types, in the same order.");
+
+        for (var i = 0; i < expected.Count; i++)
+        {
+            var (expectedType, actualType) = ColumnTypes(expected, actual, i);
+            if (expectedType != actualType)
+                throw new InvalidOperationException(
+                    $"'{location}' reads column '{actual[i].Name}' as {actualType} but '{first}' reads it as {expectedType}. " +
+                    "Every location a glob matches must carry the same columns, of the same types, in the same order; " +
+                    "for a text format, --column-types fixes the types of every location.");
+        }
     }
+
+    /// <summary>
+    /// How the first location and the current one type column <paramref name="index"/>, as text that
+    /// differs exactly when the types do. Nullability is not part of a type here.
+    /// </summary>
+    private (string Expected, string Actual) ColumnTypes(
+        IReadOnlyList<PipeColumnInfo> expected, IReadOnlyList<PipeColumnInfo> actual, int index)
+    {
+        var expectedClr = expected[index].ClrType;
+        var actualClr = actual[index].ClrType;
+        if (expectedClr != actualClr) return (expectedClr.Name, actualClr.Name);
+
+        return ArrowColumnTypes(Current, index) ?? (expectedClr.Name, actualClr.Name);
+    }
+
+    /// <summary>The Arrow types of a column on both sides, for a columnar reader whose fields differ; null otherwise.</summary>
+    protected virtual (string Expected, string Actual)? ArrowColumnTypes(IStreamReader current, int index) => null;
 
     private static string Describe(IReadOnlyList<PipeColumnInfo> columns)
         => string.Join(", ", columns.Select(c => c.Name));
@@ -141,6 +171,17 @@ public sealed class ConcatenatedColumnarStreamReader : ConcatenatedStreamReader,
 
     protected override void OnFirstOpened(IStreamReader first)
         => Schema = ((IColumnarStreamReader)first).Schema;
+
+    protected override (string Expected, string Actual)? ArrowColumnTypes(IStreamReader current, int index)
+    {
+        var actualSchema = (current as IColumnarStreamReader)?.Schema;
+        if (Schema is null || actualSchema is null) return null;
+        if (index >= Schema.FieldsList.Count || index >= actualSchema.FieldsList.Count) return null;
+
+        var expected = ArrowTypeSignature.Of(Schema.FieldsList[index]);
+        var actual = ArrowTypeSignature.Of(actualSchema.FieldsList[index]);
+        return expected == actual ? null : (expected, actual);
+    }
 
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)

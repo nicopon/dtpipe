@@ -585,11 +585,12 @@ dtpipe -i "daily/*.csv" -o events.parquet
 dtpipe -i "exports/part-?.jsonl" -o "pg:Host=…" --table events
 ```
 
-- **The schema is the first file's.** A later file with different columns stops the run and names
-  it, rather than dropping or misaligning them.
+- **The schema is the first file's, types included.** A later file with different columns, or the
+  same columns read as other types, stops the run and names it, rather than dropping, misaligning
+  or reinterpreting them. For a text format, `--column-types` fixes the types of every file.
 - **Matching nothing is an error**, not an empty read.
 - **The wildcard stays in the file name.** A pattern spanning directories is not supported; object
-  storage, which globs through DuckDB, does support one (`s3://bucket/dt=*/part-*.parquet`).
+  storage supports one (`s3://bucket/dt=*/part-*.parquet`, `az://container/dt=*/part-*.parquet`).
 - Every file adapter gets this — CSV, JSONL, Parquet, XML — and the reader keeps its own options
   and its columnar path where it has one.
 
