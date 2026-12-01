@@ -28,6 +28,11 @@ public class ExportServiceTests
         _mockProgress = new Mock<IExportProgress>();
         _mockLogger = new Mock<ILogger<ExportService>>();
 
+        // A loose mock answers null for a default interface member: give it the interface's own answer,
+        // read when called so each test's OptionsType setup applies. A test's own setup replaces it.
+        _mockReaderFactory.Setup(f => f.OptionTypesFor(It.IsAny<string?>()))
+                          .Returns(() => new[] { _mockReaderFactory.Object.OptionsType });
+
         var readerFactoryList = new List<IStreamReaderFactory> { _mockReaderFactory.Object };
         var writerFactoryList = new List<IDataWriterFactory> { _mockWriterFactory.Object };
 
