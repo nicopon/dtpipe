@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.JsonL;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -93,9 +96,12 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>, ICompos
             return OpenSingle(uri.Key);
         }
 
+        Task<IReadOnlyList<string>> List(CancellationToken ct)
+            => AzureBlobKeys.ListAsync(containerClient, uri, resolved.Redact, ct);
+
         return uri.Extension.Equals(".csv", StringComparison.OrdinalIgnoreCase)
             || uri.Extension.Equals(".tsv", StringComparison.OrdinalIgnoreCase)
-            ? new AzureBlobGlobStreamReader(containerClient, uri, OpenSingle, resolved.Redact)
-            : new AzureBlobGlobColumnarStreamReader(containerClient, uri, OpenSingle, resolved.Redact);
+            ? new ConcatenatedStreamReader(List, OpenSingle)
+            : new ConcatenatedColumnarStreamReader(List, OpenSingle);
     }
 }

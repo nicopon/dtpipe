@@ -2,8 +2,8 @@ using Apache.Arrow;
 using AwesomeAssertions;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.JsonL;
-using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Readers;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Readers;
@@ -117,5 +117,44 @@ public class ConcatenatedStreamReaderTests : IDisposable
         }
 
         rows.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task An_async_source_is_resolved_when_the_reader_opens()
+    {
+        var paths = new[]
+        {
+            Write("a.csv", "id,v\n1,a\n"),
+            Write("b.csv", "id,v\n2,b\n"),
+        };
+        var resolved = 0;
+
+        await using var reader = new ConcatenatedStreamReader(
+            async ct =>
+            {
+                await Task.Yield();
+                resolved++;
+                return paths;
+            },
+            OpenCsv);
+
+        resolved.Should().Be(0, "listing happens at open, not at construction");
+        await reader.OpenAsync();
+        resolved.Should().Be(1);
+
+        var values = new List<string?>();
+        await foreach (var batch in reader.ReadBatchesAsync(100))
+            foreach (var row in batch.ToArray())
+                values.Add(row[1]?.ToString());
+
+        values.Should().Equal("a", "b");
+    }
+
+    [Fact]
+    public async Task An_empty_location_list_fails_the_open()
+    {
+        await using var reader = new ConcatenatedStreamReader(new List<string>(), OpenCsv);
+
+        await reader.Invoking(r => r.OpenAsync()).Should().ThrowAsync<FileNotFoundException>();
     }
 }

@@ -4,9 +4,8 @@ namespace DtPipe.Cli.Infrastructure;
 /// Expands a local path whose last segment carries <c>*</c> or <c>?</c> into the files it matches.
 /// </summary>
 /// <remarks>
-/// Object storage globs because DuckDB does it for us (<c>s3://bucket/dt=*/part-*.parquet</c>);
-/// a local path had no equivalent and raised FileNotFoundException on the pattern itself, so a
-/// directory of daily files needed a shell loop.
+/// Object storage globs through its own provider (<c>s3://bucket/dt=*/part-*.parquet</c>); a local
+/// path is expanded here, so a directory of daily files needs no shell loop.
 ///
 /// The wildcard is allowed in the file name only. A pattern spanning directories would have to
 /// settle what <c>**</c> means and how far it walks, and neither answer is obvious enough to

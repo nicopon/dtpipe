@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text.RegularExpressions;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.Azure;
@@ -13,8 +12,6 @@ namespace DtPipe.Adapters.Azure;
 /// </summary>
 public sealed class AzureBlobUri
 {
-    private static readonly char[] GlobWildcards = ['*', '?'];
-
     public static readonly IReadOnlySet<string> SupportedSchemes =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure", "az", "abfss" };
 
@@ -34,7 +31,7 @@ public sealed class AzureBlobUri
     public required string Extension { get; init; }
 
     /// <summary>Whether <see cref="Key"/> contains <c>*</c> or <c>?</c> glob wildcards.</summary>
-    public bool HasGlob => Key.IndexOfAny(GlobWildcards) >= 0;
+    public bool HasGlob => Common.ObjectKeyGlob.HasWildcard(Key);
 
     /// <summary>Human-readable URI preserving the host for <c>abfss://</c> locations.</summary>
     public string DisplayUri => Host is null
@@ -65,51 +62,6 @@ public sealed class AzureBlobUri
 
         labels[dfsIndex] = "blob";
         return new Uri($"https://{string.Join('.', labels)}");
-    }
-
-    /// <summary>Literal key prefix before the first wildcard character.</summary>
-    public string GlobPrefix()
-    {
-        var idx = Key.IndexOfAny(GlobWildcards);
-        return idx < 0 ? Key : Key[..idx];
-    }
-
-    /// <summary>Matches a concrete blob name against a glob pattern (<c>*</c>, <c>**</c>, <c>?</c>).</summary>
-    public static bool MatchesGlob(string blobName, string pattern)
-    {
-        var regexPattern = ConvertGlobToRegex(pattern);
-        return Regex.IsMatch(blobName, regexPattern, RegexOptions.CultureInvariant);
-    }
-
-    private static string ConvertGlobToRegex(string pattern)
-    {
-        var sb = new System.Text.StringBuilder("^");
-        for (int i = 0; i < pattern.Length; i++)
-        {
-            var c = pattern[i];
-            if (c == '*')
-            {
-                if (i + 1 < pattern.Length && pattern[i + 1] == '*')
-                {
-                    sb.Append(".*");
-                    i++;
-                }
-                else
-                {
-                    sb.Append("[^/]*");
-                }
-            }
-            else if (c == '?')
-            {
-                sb.Append("[^/]");
-            }
-            else
-            {
-                sb.Append(Regex.Escape(c.ToString()));
-            }
-        }
-        sb.Append('$');
-        return sb.ToString();
     }
 
     public static bool TryParse(string connectionString, out AzureBlobUri? uri)

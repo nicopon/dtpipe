@@ -38,23 +38,8 @@ public class AzureBlobUriTests
         => Assert.False(AzureBlobUri.TryParse(raw, out _));
 
     [Theory]
-    [InlineData("az://container/dt=*/part-*.parquet", "dt=", true)]
-    [InlineData("az://container/*.csv", "", true)]
-    [InlineData("az://container/a/b/file.parquet", "a/b/file.parquet", false)]
-    public void GlobPrefix_And_HasGlob_Reflect_Wildcards(string raw, string expectedPrefix, bool expectedHasGlob)
-    {
-        var uri = AzureBlobUri.Parse(raw);
-
-        Assert.Equal(expectedHasGlob, uri.HasGlob);
-        Assert.Equal(expectedPrefix, uri.GlobPrefix());
-    }
-
-    [Theory]
-    [InlineData("dt=2026-01/part-0.parquet", "dt=*/part-*.parquet", true)]
-    [InlineData("dt=2026-01/sub/part-0.parquet", "dt=*/part-*.parquet", false)]
-    [InlineData("dt=2026-01/sub/part-0.parquet", "dt=**/part-*.parquet", true)]
-    [InlineData("part-a.csv", "part-?.csv", true)]
-    [InlineData("part-ab.csv", "part-?.csv", false)]
-    public void MatchesGlob_Follows_Segment_And_Wildcard_Rules(string blobName, string pattern, bool expected)
-        => Assert.Equal(expected, AzureBlobUri.MatchesGlob(blobName, pattern));
+    [InlineData("az://container/dt=*/part-*.parquet", true)]
+    [InlineData("az://container/a/b/file.parquet", false)]
+    public void HasGlob_Reflects_Wildcards(string raw, bool expectedHasGlob)
+        => Assert.Equal(expectedHasGlob, AzureBlobUri.Parse(raw).HasGlob);
 }
