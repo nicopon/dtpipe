@@ -5,7 +5,7 @@ using System.Linq;
 namespace DtPipe.Adapters.Common;
 
 /// <summary>
-/// Closed extension -> DuckDB format map for object-storage locations.
+/// Closed extension -> DuckDB function map for the DuckDB-backed S3 provider.
 ///
 /// Deliberately a lookup and not a sniffer: the engine must never guess a format from content or
 /// from adapter identity. An unknown extension is an error listing what is supported, which is

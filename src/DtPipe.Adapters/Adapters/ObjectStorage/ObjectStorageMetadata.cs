@@ -29,7 +29,7 @@ public static class ObjectStorageMetadata
     public static bool CanHandleAzure(string connectionString)
         => AzureBlobUri.TryParse(connectionString, out var uri)
            && uri is not null
-           && ObjectFormatMap.IsSupported(uri.Extension);
+           && ObjectFormats.IsSupported(uri.Extension);
 
     private static bool CanHandle(string connectionString, IReadOnlySet<string> schemes)
         => ObjectUri.TryParse(connectionString, schemes, out var uri)

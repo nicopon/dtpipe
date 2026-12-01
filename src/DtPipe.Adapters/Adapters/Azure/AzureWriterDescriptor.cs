@@ -2,10 +2,7 @@ using System;
 using System.Collections.Generic;
 using Azure.Storage.Blobs.Specialized;
 using DtPipe.Adapters.Common;
-using DtPipe.Adapters.Csv;
-using DtPipe.Adapters.JsonL;
 using DtPipe.Adapters.ObjectStorage;
-using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Options;
 
@@ -20,25 +17,14 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>, IComposed
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
 
-    public IReadOnlyList<Type> PossibleAdditionalOptionTypes =>
-    [
-        typeof(CsvWriterOptions),
-        typeof(JsonLWriterOptions),
-        typeof(ParquetWriterOptions)
-    ];
+    public IReadOnlyList<Type> PossibleAdditionalOptionTypes => ObjectFormats.AllWriterOptionTypes;
 
     public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
             return [];
 
-        return uri.Extension.ToLowerInvariant() switch
-        {
-            ".csv" or ".tsv" => [typeof(CsvWriterOptions)],
-            ".json" or ".jsonl" or ".ndjson" => [typeof(JsonLWriterOptions)],
-            ".parquet" => [typeof(ParquetWriterOptions)],
-            _ => []
-        };
+        return ObjectFormats.TryGet(uri.Extension, out var format) ? [format.WriterOptionsType] : [];
     }
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
@@ -48,7 +34,7 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>, IComposed
     {
         var opt = (AzureWriterOptions)options;
         var uri = AzureBlobUri.Parse(connectionString);
-        ObjectFormatMap.Resolve(uri.Extension, uri.DisplayUri);
+        var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
 
         var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
         var blobClient = resolved.ServiceClient
@@ -56,19 +42,6 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>, IComposed
             .GetBlockBlobClient(uri.Key);
         var output = new AzureBlobWriterOutput(blobClient, uri.DisplayUri, resolved.Redact);
 
-        var csvOpts = registry.Get<CsvWriterOptions>();
-        if (uri.Extension.Equals(".tsv", StringComparison.OrdinalIgnoreCase) && csvOpts.Separator == ",")
-        {
-            csvOpts = csvOpts with { Separator = "\t" };
-        }
-        var jsonlOpts = registry.Get<JsonLWriterOptions>();
-
-        return uri.Extension.ToLowerInvariant() switch
-        {
-            ".parquet" => new ParquetDataWriter(output),
-            ".csv" or ".tsv" => new CsvDataWriter(output, csvOpts),
-            ".json" or ".jsonl" or ".ndjson" => new JsonLDataWriter(output, jsonlOpts),
-            _ => throw new InvalidOperationException($"Unsupported object-storage extension '{uri.Extension}'.")
-        };
+        return format.OpenWriter(output, uri.Key, registry);
     }
 }

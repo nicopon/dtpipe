@@ -38,6 +38,21 @@ public sealed class AzureBlobUri
         ? $"{Scheme.ToLowerInvariant()}://{Container}/{Key}"
         : $"{Scheme.ToLowerInvariant()}://{Container}@{Host}/{Key}";
 
+    /// <summary>The same location with another blob key; the extension follows the new key.</summary>
+    public AzureBlobUri WithKey(string key)
+    {
+        var lastSegment = key[(key.LastIndexOf('/') + 1)..];
+        var dot = lastSegment.LastIndexOf('.');
+        return new AzureBlobUri
+        {
+            Scheme = Scheme,
+            Container = Container,
+            Host = Host,
+            Key = key,
+            Extension = dot >= 0 ? lastSegment[dot..].ToLowerInvariant() : string.Empty,
+        };
+    }
+
     /// <summary>
     /// Returns the Blob service URI derived from <see cref="Host"/> when the scheme carries an
     /// ABFS host, or null otherwise.

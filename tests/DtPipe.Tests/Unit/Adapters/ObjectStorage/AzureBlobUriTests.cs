@@ -42,4 +42,15 @@ public class AzureBlobUriTests
     [InlineData("az://container/a/b/file.parquet", false)]
     public void HasGlob_Reflects_Wildcards(string raw, bool expectedHasGlob)
         => Assert.Equal(expectedHasGlob, AzureBlobUri.Parse(raw).HasGlob);
+
+    [Theory]
+    [InlineData("az://container/dt=*/part-*.csv", "dt=1/part-0.tsv", "az://container/dt=1/part-0.tsv", ".tsv")]
+    [InlineData("abfss://fs@acct.dfs.core.windows.net/a/*.parquet", "a/x.parquet", "abfss://fs@acct.dfs.core.windows.net/a/x.parquet", ".parquet")]
+    public void WithKey_Rebuilds_DisplayUri_And_Extension(string raw, string key, string display, string extension)
+    {
+        var uri = AzureBlobUri.Parse(raw).WithKey(key);
+
+        Assert.Equal(display, uri.DisplayUri);
+        Assert.Equal(extension, uri.Extension);
+    }
 }
