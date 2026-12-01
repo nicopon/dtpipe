@@ -30,6 +30,12 @@ public class AzureBlobWriterIntegrationTests
         {
             Assert.Skip("Azurite integration tests require DTPIPE_TEST_REUSE_INFRA=true with Azurite reachable on 127.0.0.1:10000.");
         }
+
+        // Every test writes into one container: create it here so no test depends on the infrastructure's
+        // init or on running after another test that creates it.
+        await new BlobServiceClient(DockerHelper.LocalAzuriteConnectionString)
+            .GetBlobContainerClient(ContainerName)
+            .CreateIfNotExistsAsync();
     }
 
     private static IServiceProvider BuildServiceProvider()
