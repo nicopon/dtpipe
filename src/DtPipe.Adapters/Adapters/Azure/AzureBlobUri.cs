@@ -7,10 +7,10 @@ namespace DtPipe.Adapters.Azure;
 
 /// <summary>
 /// A parsed Azure Blob Storage location (<c>azure://</c>, <c>az://</c>, or <c>abfss://</c>).
-/// Keeps <c>abfss://filesystem@host/key</c> authority parsing and <c>dfs</c>→<c>blob</c>
-/// endpoint translation isolated from DuckDB's <see cref="Common.ObjectUri"/>.
+/// Parses <c>abfss://filesystem@host/key</c> authority and translates the last <c>dfs</c> label of the
+/// host to <c>blob</c> for the Blob service endpoint.
 /// </summary>
-public sealed class AzureBlobUri
+internal sealed class AzureBlobUri
 {
     public static readonly IReadOnlySet<string> SupportedSchemes =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure", "az", "abfss" };
@@ -68,7 +68,7 @@ public sealed class AzureBlobUri
         }
 
         var labels = host.Trim().Split('.');
-        var dfsIndex = Array.FindIndex(labels, l => l.Equals("dfs", StringComparison.OrdinalIgnoreCase));
+        var dfsIndex = Array.FindLastIndex(labels, l => l.Equals("dfs", StringComparison.OrdinalIgnoreCase));
         if (dfsIndex < 0)
         {
             throw new InvalidOperationException(

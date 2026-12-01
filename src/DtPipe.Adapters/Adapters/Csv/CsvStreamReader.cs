@@ -34,8 +34,6 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
             filePath,
             validateAccess: true,
             missingErrorPrefix: "CSV file",
-            emptyErrorMessage: $"CSV file has no header line, so it declares no columns: {filePath}. "
-                + "A file holding only a header row is read normally, as zero rows.",
             bufferSize: 65536,
             fileOptions: FileOptions.Asynchronous | FileOptions.SequentialScan,
             requireRedirectedStdio: true,

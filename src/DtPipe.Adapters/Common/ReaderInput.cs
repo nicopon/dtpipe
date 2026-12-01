@@ -25,7 +25,6 @@ internal abstract class ReaderInput
         string filePath,
         bool validateAccess = false,
         string? missingErrorPrefix = null,
-        string? emptyErrorMessage = null,
         int bufferSize = 4096,
         FileOptions fileOptions = FileOptions.None,
         bool requireRedirectedStdio = false,
@@ -34,7 +33,6 @@ internal abstract class ReaderInput
             filePath,
             validateAccess,
             missingErrorPrefix,
-            emptyErrorMessage,
             bufferSize,
             fileOptions,
             requireRedirectedStdio,
@@ -44,7 +42,6 @@ internal abstract class ReaderInput
         string filePath,
         bool validateAccess,
         string? missingErrorPrefix,
-        string? emptyErrorMessage,
         int bufferSize,
         FileOptions fileOptions,
         bool requireRedirectedStdio,
@@ -86,10 +83,6 @@ internal abstract class ReaderInput
         {
             if (!File.Exists(filePath))
                 throw new FileNotFoundException($"{missingErrorPrefix ?? "File"} not found: {filePath}", filePath);
-
-            var fileInfo = new FileInfo(filePath);
-            if (fileInfo.Length == 0 && emptyErrorMessage is not null)
-                throw new InvalidOperationException(emptyErrorMessage);
 
             // Retry loop to handle transient locks or filesystem lag (especially on Mac/Unix)
             int retries = 5;

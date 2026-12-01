@@ -13,10 +13,10 @@ namespace DtPipe.Adapters.Common;
 /// </summary>
 public sealed class ObjectUri
 {
-    /// <summary>Scheme exactly as the user typed it ("s3", "s3a", "azure", "az").</summary>
+    /// <summary>Scheme exactly as the user typed it ("s3" or "s3a").</summary>
     public required string Scheme { get; init; }
 
-    /// <summary>Bucket (S3) or container (Azure) — the first path segment after the scheme.</summary>
+    /// <summary>Bucket — the first path segment after the scheme.</summary>
     public required string Container { get; init; }
 
     /// <summary>Everything after the container, without a leading slash. May contain glob wildcards.</summary>
@@ -26,17 +26,16 @@ public sealed class ObjectUri
     public required string Extension { get; init; }
 
     /// <summary>
-    /// The URI in the form DuckDB's httpfs/azure extensions expect. The alternate spellings
-    /// ("s3a://", "az://") are accepted from users but never emitted into SQL, because the
-    /// extensions only register the canonical scheme.
+    /// The URI in the form DuckDB's httpfs extension expects. The alternate spelling
+    /// ("s3a://") is accepted from users but never emitted into SQL, because the
+    /// extension only registers the canonical scheme.
     /// </summary>
     public string DuckDbUri => $"{CanonicalScheme}://{Container}/{Key}";
 
-    /// <summary>Canonical scheme for the underlying DuckDB extension ("s3" or "azure").</summary>
+    /// <summary>Canonical scheme for the underlying DuckDB extension ("s3").</summary>
     public string CanonicalScheme => Scheme.ToLowerInvariant() switch
     {
         "s3" or "s3a" => "s3",
-        "azure" or "az" => "azure",
         var other => other,
     };
 

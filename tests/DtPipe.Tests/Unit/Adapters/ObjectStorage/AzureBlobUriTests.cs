@@ -53,4 +53,21 @@ public class AzureBlobUriTests
         Assert.Equal(display, uri.DisplayUri);
         Assert.Equal(extension, uri.Extension);
     }
+
+    [Theory]
+    [InlineData("myaccount.dfs.core.windows.net", "https://myaccount.blob.core.windows.net/")]
+    [InlineData("onelake.dfs.fabric.microsoft.com", "https://onelake.blob.fabric.microsoft.com/")]
+    [InlineData("acct.privatelink.dfs.core.windows.net", "https://acct.privatelink.blob.core.windows.net/")]
+    [InlineData("dfs.dfs.core.windows.net", "https://dfs.blob.core.windows.net/")]
+    public void TranslateDfsHostToBlobServiceUri_Replaces_Last_Dfs_Label_With_Blob(string host, string expected)
+        => Assert.Equal(expected, AzureBlobUri.TranslateDfsHostToBlobServiceUri(host).ToString());
+
+    [Fact]
+    public void TranslateDfsHostToBlobServiceUri_Refuses_Host_Without_Dfs_Label()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => AzureBlobUri.TranslateDfsHostToBlobServiceUri("myaccount.blob.core.windows.net"));
+
+        Assert.Contains("dfs", ex.Message);
+    }
 }

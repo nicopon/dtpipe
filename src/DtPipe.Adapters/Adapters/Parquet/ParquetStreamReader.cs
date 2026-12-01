@@ -28,8 +28,7 @@ public class ParquetStreamReader : IColumnarStreamReader
         : this(ReaderInput.ForLocalFile(
             filePath,
             validateAccess: true,
-            missingErrorPrefix: "Parquet file",
-            emptyErrorMessage: $"Parquet file is empty: {filePath}"), logger)
+            missingErrorPrefix: "Parquet file"), logger)
     {
     }
 

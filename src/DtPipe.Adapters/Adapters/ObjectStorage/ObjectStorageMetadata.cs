@@ -22,8 +22,6 @@ public static class ObjectStorageMetadata
     public static readonly IReadOnlySet<string> S3Schemes =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3", "s3a" };
 
-    public static readonly IReadOnlySet<string> AzureSchemes = AzureBlobUri.SupportedSchemes;
-
     public static bool CanHandleS3(string connectionString) => CanHandle(connectionString, S3Schemes);
 
     public static bool CanHandleAzure(string connectionString)

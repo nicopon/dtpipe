@@ -174,9 +174,9 @@ internal sealed class BlockBlobWriteStream : Stream
 
     public async ValueTask CommitAsync(CancellationToken ct = default)
     {
+        if (_committed) return;
         ObjectDisposedException.ThrowIf(_disposed, this);
         ct.ThrowIfCancellationRequested();
-        if (_committed) return;
 
         if (_buffered > 0)
         {

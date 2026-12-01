@@ -8,7 +8,6 @@ namespace DtPipe.Tests.Unit.Adapters.ObjectStorage;
 public class ObjectUriTests
 {
     private static readonly IReadOnlySet<string> S3 = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3", "s3a" };
-    private static readonly IReadOnlySet<string> Azure = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "azure", "az" };
 
     [Theory]
     [InlineData("s3://bucket/key.parquet", "bucket", "key.parquet", ".parquet")]
@@ -33,12 +32,6 @@ public class ObjectUriTests
     [InlineData("s3://bucket/key.parquet", "s3://bucket/key.parquet")]
     public void DuckDbUri_Normalises_Alternate_S3_Schemes(string input, string expected)
         => Assert.Equal(expected, ObjectUri.Parse(input, S3).DuckDbUri);
-
-    [Theory]
-    [InlineData("az://container/blob.parquet", "azure://container/blob.parquet")]
-    [InlineData("azure://container/blob.parquet", "azure://container/blob.parquet")]
-    public void DuckDbUri_Normalises_Alternate_Azure_Schemes(string input, string expected)
-        => Assert.Equal(expected, ObjectUri.Parse(input, Azure).DuckDbUri);
 
     [Fact]
     public void SecretScope_Is_The_Container_Not_The_Key()

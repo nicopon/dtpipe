@@ -30,9 +30,6 @@ internal sealed record AzureBlobClientResolution(
 /// </summary>
 internal static class AzureBlobClientFactory
 {
-    public static Uri TranslateDfsHostToBlobServiceUri(string host)
-        => AzureBlobUri.TranslateDfsHostToBlobServiceUri(host);
-
     public static AzureBlobClientResolution Resolve(
         AzureConnectionOptions options,
         Uri? uriDerivedServiceEndpoint = null)

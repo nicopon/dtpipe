@@ -105,25 +105,6 @@ public class AzureBlobClientFactoryTests
         Assert.Contains("--azure-account-name", ex.Message);
     }
 
-    [Theory]
-    [InlineData("myaccount.dfs.core.windows.net", "https://myaccount.blob.core.windows.net/")]
-    [InlineData("onelake.dfs.fabric.microsoft.com", "https://onelake.blob.fabric.microsoft.com/")]
-    public void TranslateDfsHostToBlobServiceUri_Replaces_Dfs_Label_With_Blob(string host, string expected)
-    {
-        var uri = AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri(host);
-
-        Assert.Equal(expected, uri.ToString());
-    }
-
-    [Fact]
-    public void TranslateDfsHostToBlobServiceUri_Refuses_Host_Without_Dfs_Label()
-    {
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => AzureBlobClientFactory.TranslateDfsHostToBlobServiceUri("myaccount.blob.core.windows.net"));
-
-        Assert.Contains("dfs", ex.Message);
-    }
-
     [Fact]
     public void Abfss_Uri_Combined_With_Endpoint_Option_Is_Refused()
     {
