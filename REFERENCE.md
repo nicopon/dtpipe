@@ -598,9 +598,10 @@ dtpipe -i "exports/part-?.jsonl" -o "pg:Host=…" --table events
 
 Object-storage locations are first-class inputs and outputs. S3 reads and writes stream through the
 in-process DuckDB engine, so globs and range requests work without downloading to a temporary file
-first. Azure Blob reads and writes are decoded and encoded directly by dtpipe's Parquet, CSV and
-JSONL adapters over Azure Blob Storage, reading via HTTP range requests and writing via staged
-block uploads committed once when the pipeline completes.
+first. An Azure Blob location is read and written by the same readers and writers as a local file
+of its extension, over HTTP range requests and staged block uploads committed once when the
+pipeline completes. Its types, refusals and options are those of the local adapters; S3 follows
+DuckDB's type inference and the types DuckDB can write.
 
 ```bash
 dtpipe -i s3://bucket/events/2026-08-*.parquet --s3-region eu-west-1 -o events.csv
@@ -624,9 +625,10 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
   Azure locations accept the reader or writer options of their resolved format (for example
   `--csv-separator` or `--column-types` on `.csv`/`.tsv`, `--path` or `--max-sample` on
   `.jsonl`/`.json`, both on the CLI and under `provider-options` → `azure` / `azure-reader` /
-  `azure-writer`). `.tsv` defaults to tab-separated values, and type rules follow dtpipe's native
-  format readers and writers (for example, native Parquet refuses all-null columns, structs and
-  maps).
+  `azure-writer`). `.tsv` defaults to tab-separated values. On Azure a CSV column is text unless
+  `--auto-column-types` or `--column-types` says otherwise, and Parquet refuses what the local
+  Parquet writer refuses (all-null columns, structs and maps). On S3, DuckDB infers the types of
+  a text file and decides which it can write.
 - **Credentials** accept the usual value forms (`${{keyring://alias}}`, `${{ENV_VAR}}`, `@file`).
   For Azure, credentials resolve in order: `--azure-connection-string`, `--azure-sas`,
   `--azure-account-name` + `--azure-account-key`, then `DefaultAzureCredential` (using standard
@@ -640,8 +642,8 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
   cancelled run leaves the existing object untouched rather than replacing it with a partial one.
 - **Reads glob natively**: `s3://bucket/dt=*/part-*.parquet` and
   `az://container/dt=*/part-*.parquet` read every match in order. Matching nothing on Azure fails
-  with a missing-blob error. A local path globs too, over one directory — see
-  [File globs](#file-globs).
+  with a missing-blob error. The locations of an Azure glob must share column names and types,
+  as in [File globs](#file-globs), which also covers a local path.
 - `https://`, `gs://` and other schemes are **not** claimed by any provider. Reach them through
   the DuckDB engine (`--duck-init "INSTALL httpfs; …"` + `read_parquet(…)` / `COPY … TO …`).
 - Object-storage connection strings count as network access for the SQL safety policy: a job using
