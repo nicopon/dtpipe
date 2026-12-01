@@ -84,7 +84,7 @@ public class AzureBlobWriterIntegrationTests
 
         try
         {
-            var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (writer)
             {
                 await writer.InitializeAsync(columns);
@@ -97,7 +97,7 @@ public class AzureBlobWriterIntegrationTests
                 .ToArray();
             Assert.Equal(cwdBefore, cwdAfter);
 
-            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(uri, readerOptions, sp);
+            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(uri, readerOptions, new OptionsRegistry(), sp);
             await using (reader)
             {
                 await reader.OpenAsync();
@@ -150,7 +150,7 @@ public class AzureBlobWriterIntegrationTests
         try
         {
             // Seed initial valid Parquet blob.
-            var initialWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            var initialWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (initialWriter)
             {
                 await initialWriter.InitializeAsync(columns);
@@ -165,7 +165,7 @@ public class AzureBlobWriterIntegrationTests
                 .ToArray();
 
             // 1. Mid-stream failure: write a batch and dispose without CompleteAsync.
-            var failingWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            var failingWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (failingWriter)
             {
                 await failingWriter.InitializeAsync(columns);
@@ -176,7 +176,7 @@ public class AzureBlobWriterIntegrationTests
             Assert.Equal(initialBytes, afterFailureBytes);
 
             // 2. Cancelled CompleteAsync: must throw OperationCanceledException and leave existing blob intact.
-            var cancelledWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            var cancelledWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (cancelledWriter)
             {
                 await cancelledWriter.InitializeAsync(columns);
@@ -231,7 +231,7 @@ public class AzureBlobWriterIntegrationTests
 
         try
         {
-            var writer = new AzureWriterDescriptor().Create(uri, writerOptions, sp);
+            var writer = new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (writer)
             {
                 if (writer is IColumnarDataWriter colWriter)
@@ -264,7 +264,7 @@ public class AzureBlobWriterIntegrationTests
                 Assert.Contains("1\talpha", raw);
             }
 
-            var reader = new AzureReaderDescriptor().Create(uri, readerOptions, sp);
+            var reader = new AzureReaderDescriptor().Create(uri, readerOptions, new OptionsRegistry(), sp);
             await using (reader)
             {
                 await reader.OpenAsync();
@@ -330,7 +330,7 @@ public class AzureBlobWriterIntegrationTests
         {
             foreach (var (key, startId) in new[] { (key2, 3), (key1, 1) })
             {
-                var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create($"az://{ContainerName}/{key}", writerOptions, sp);
+                var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create($"az://{ContainerName}/{key}", writerOptions, new OptionsRegistry(), sp);
                 await using (writer)
                 {
                     await writer.InitializeAsync(columns);
@@ -339,7 +339,7 @@ public class AzureBlobWriterIntegrationTests
                 }
             }
 
-            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(globUri, readerOptions, sp);
+            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(globUri, readerOptions, new OptionsRegistry(), sp);
             await using (reader)
             {
                 await reader.OpenAsync();
@@ -361,7 +361,7 @@ public class AzureBlobWriterIntegrationTests
                 Assert.Equal([(1, "row-1"), (2, "row-2"), (3, "row-3"), (4, "row-4")], readRows);
             }
 
-            var emptyReader = new AzureReaderDescriptor().Create($"az://{ContainerName}/{folder}/missing-*.parquet", readerOptions, sp);
+            var emptyReader = new AzureReaderDescriptor().Create($"az://{ContainerName}/{folder}/missing-*.parquet", readerOptions, new OptionsRegistry(), sp);
             await using (emptyReader)
             {
                 await Assert.ThrowsAsync<FileNotFoundException>(() => emptyReader.OpenAsync());

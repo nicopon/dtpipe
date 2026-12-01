@@ -14,7 +14,7 @@ namespace DtPipe.Cli.Infrastructure;
 /// Generic adapter that bridges a pure <see cref="IProviderDescriptor{TService}"/> to the CLI infrastructure.
 /// Acts as both a CLI Contributor (exposing options) and a Data Factory (creating services).
 /// </summary>
-public class CliProviderFactory<TService> : ICliContributor, IDataFactory, IComposedOptionsProvider
+public class CliProviderFactory<TService> : ICliContributor, IDataFactory
 {
     protected readonly IProviderDescriptor<TService> _descriptor;
     protected readonly OptionsRegistry _registry;
@@ -39,11 +39,10 @@ public class CliProviderFactory<TService> : ICliContributor, IDataFactory, IComp
         return _descriptor.CanHandle(connectionString);
     }
 
-    public IReadOnlyList<Type> PossibleAdditionalOptionTypes
-        => (_descriptor as IComposedOptionsProvider)?.PossibleAdditionalOptionTypes ?? Array.Empty<Type>();
+    public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
+        => _descriptor.OptionTypesFor(connectionString);
 
-    public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
-        => (_descriptor as IComposedOptionsProvider)?.GetAdditionalOptionTypes(connectionString) ?? Array.Empty<Type>();
+    public IReadOnlyList<Type> AllOptionTypes => _descriptor.AllOptionTypes;
 
     /// <summary>
     /// Hands the selector's "+{variant}" qualifier to options that declare they need it, so the

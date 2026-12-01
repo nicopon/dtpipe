@@ -1,5 +1,6 @@
 using System;
 using DtPipe.Adapters.Azure;
+using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -131,7 +132,7 @@ public class AzureBlobClientFactoryTests
         var sp = new ServiceCollection().BuildServiceProvider();
 
         var ex = Assert.Throws<InvalidOperationException>(
-            () => descriptor.Create("abfss://fs@myaccount.dfs.core.windows.net/path/out.parquet", options, sp));
+            () => descriptor.Create("abfss://fs@myaccount.dfs.core.windows.net/path/out.parquet", options, new OptionsRegistry(), sp));
 
         Assert.Contains("--azure-endpoint", ex.Message);
         Assert.Contains("abfss://", ex.Message);

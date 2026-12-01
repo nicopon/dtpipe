@@ -25,6 +25,10 @@ public class ConnectionRoute : IOptionSet
     /// <summary>The "+{variant}" qualifier stripped off the output selector, or null.</summary>
     public string? OutputVariant { get; init; }
 
+    /// <summary>The route the run registered in <paramref name="registry"/>, or null when none was.</summary>
+    public static ConnectionRoute? In(OptionsRegistry registry)
+        => registry.TryGetByType(typeof(ConnectionRoute), out var route) ? route as ConnectionRoute : null;
+
     public ConnectionRoute() { }
     public ConnectionRoute(string input, string output)
     {

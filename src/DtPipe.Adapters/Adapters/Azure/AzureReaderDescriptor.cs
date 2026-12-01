@@ -10,7 +10,7 @@ using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Azure;
 
-public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>, IComposedOptionsProvider
+public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
 {
     public string ComponentName => ObjectStorageMetadata.AzureComponentName;
     public string Category => "Reader Options";
@@ -20,18 +20,19 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>, ICompos
     public bool RequiresQuery => false;
     public bool YieldsColumnarOutput => true;
 
-    public IReadOnlyList<Type> PossibleAdditionalOptionTypes => ObjectFormats.AllReaderOptionTypes;
+    public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureReaderOptions), .. ObjectFormats.AllReaderOptionTypes];
 
-    public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
+    public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
-            return [];
+            return [OptionsType];
 
-        return ObjectFormats.TryGet(uri.Extension, out var format) ? [format.ReaderOptionsType] : [];
+        return ObjectFormats.TryGet(uri.Extension, out var format) ? [OptionsType, format.ReaderOptionsType] : [OptionsType];
     }
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
-        => Create(connectionString, options, new OptionsRegistry(), serviceProvider);
+        => throw new NotSupportedException(
+            "The Azure provider composes the options of its file format: create it with the run's OptionsRegistry.");
 
     public IStreamReader Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
     {

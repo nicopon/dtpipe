@@ -52,16 +52,11 @@ internal sealed partial class ExportRunState
         }
     }
 
-    private T? FindReaderOption<T>() where T : class
+    internal T? FindReaderOption<T>() where T : class
     {
-        string? inputConn = null;
-        if (Registry.TryGetByType(typeof(DtPipe.Cli.Infrastructure.ConnectionRoute), out var routeObj)
-            && routeObj is DtPipe.Cli.Infrastructure.ConnectionRoute route)
-        {
-            inputConn = route.Input;
-        }
+        var inputConn = DtPipe.Cli.Infrastructure.ConnectionRoute.In(Registry)?.Input;
 
-        foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(ReaderFactory, inputConn))
+        foreach (var optType in ReaderFactory.OptionTypesFor(inputConn))
         {
             if (Registry.Get(optType) is T typed)
                 return typed;
@@ -136,9 +131,7 @@ internal sealed partial class ExportRunState
     /// </summary>
     internal string ComputeCheckpointKey()
     {
-        var route = Registry.TryGetByType(typeof(DtPipe.Cli.Infrastructure.ConnectionRoute), out var routeObj)
-            ? routeObj as DtPipe.Cli.Infrastructure.ConnectionRoute
-            : null;
+        var route = DtPipe.Cli.Infrastructure.ConnectionRoute.In(Registry);
 
         var query = (Registry.Get(ReaderFactory.OptionsType) as DtPipe.Core.Options.IQueryAwareOptions)?.Query;
 

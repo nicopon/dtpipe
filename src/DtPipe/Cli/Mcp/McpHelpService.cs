@@ -313,16 +313,13 @@ public class McpHelpService : IMcpHelpService
         foreach (var factory in factories)
         {
             wrote |= FormatOptionProperties(section, factory.OptionsType, "    ");
-            if (factory is IComposedOptionsProvider { PossibleAdditionalOptionTypes.Count: > 0 } composed)
+            foreach (var extraType in factory.AllOptionTypes.Where(t => t != factory.OptionsType).Distinct())
             {
-                foreach (var extraType in composed.PossibleAdditionalOptionTypes.Distinct())
-                {
-                    using var sub = new StringWriter();
-                    if (!FormatOptionProperties(sub, extraType, "    ")) continue;
-                    section.WriteLine($"    # Format-specific options ({extraType.Name}, selected by file extension):");
-                    section.Write(sub.ToString());
-                    wrote = true;
-                }
+                using var sub = new StringWriter();
+                if (!FormatOptionProperties(sub, extraType, "    ")) continue;
+                section.WriteLine($"    # Format-specific options ({extraType.Name}, selected by file extension):");
+                section.Write(sub.ToString());
+                wrote = true;
             }
         }
 

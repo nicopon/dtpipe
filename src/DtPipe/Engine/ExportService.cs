@@ -78,18 +78,9 @@ public class ExportService
     /// </summary>
     internal static void InjectSchema(IStreamReaderFactory readerFactory, OptionsRegistry registry, string schemaJson)
     {
-        string? inputConn = null;
-        if (registry.TryGetByType(typeof(DtPipe.Cli.Infrastructure.ConnectionRoute), out var routeObj)
-            && routeObj is DtPipe.Cli.Infrastructure.ConnectionRoute route)
-        {
-            inputConn = route.Input;
-        }
+        var inputConn = DtPipe.Cli.Infrastructure.ConnectionRoute.In(registry)?.Input;
 
-        IEnumerable<Type> candidateTypes = readerFactory is IComposedOptionsProvider
-            ? IComposedOptionsProvider.GetAllOptionTypes(readerFactory, inputConn)
-            : readerFactory.GetSupportedOptionTypes();
-
-        foreach (var optType in candidateTypes)
+        foreach (var optType in readerFactory.OptionTypesFor(inputConn))
         {
             var opts = registry.Get(optType);
 

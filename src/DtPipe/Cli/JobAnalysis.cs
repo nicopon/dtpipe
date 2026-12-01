@@ -336,14 +336,11 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
 
     private static IEnumerable<Type> OptionTypesForValidation(DtPipe.Core.Abstractions.IDataFactory factory, JobDefinition job)
     {
-        if (factory is not DtPipe.Core.Abstractions.IComposedOptionsProvider composed)
-            return [factory.OptionsType];
-
         var conn = factory is DtPipe.Core.Abstractions.IDataWriterFactory ? job.Output : job.Input;
         if (string.IsNullOrWhiteSpace(conn) || conn.Contains("${{", StringComparison.Ordinal))
-            return new[] { factory.OptionsType }.Concat(composed.PossibleAdditionalOptionTypes).Distinct();
+            return factory.AllOptionTypes;
 
-        return DtPipe.Core.Abstractions.IComposedOptionsProvider.GetAllOptionTypes(factory, conn);
+        return factory.OptionTypesFor(conn);
     }
 
     /// <summary>A provider-options block name split into its component and the side it pins, if any.</summary>

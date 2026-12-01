@@ -52,7 +52,7 @@ public class ProviderConfigurationService
                 bool isWriter = factory is IDataWriterFactory;
                 var activeConnection = isWriter ? job.Output : job.Input;
                 var otherConnection = isWriter ? job.Input : job.Output;
-                var activeOptionTypes = IComposedOptionsProvider.GetAllOptionTypes(factory, activeConnection);
+                var activeOptionTypes = factory.OptionTypesFor(activeConnection);
 
                 // 1. Bind from ProviderOptions (YAML path) — only for the contributor that
                 //    handles the active connection. Binding every homonymous contributor
@@ -76,7 +76,7 @@ public class ProviderConfigurationService
                     {
                         var siblingOptionTypes = sibling is null
                             ? Array.Empty<Type>()
-                            : IComposedOptionsProvider.GetAllOptionTypes(sibling, otherConnection);
+                            : sibling.OptionTypesFor(otherConnection);
                         var filtered = KeysNotOwnedBy(siblingOptionTypes, activeOptionTypes, opts);
                         BindComposedYaml(instance, activeOptionTypes, filtered, strict);
                     }

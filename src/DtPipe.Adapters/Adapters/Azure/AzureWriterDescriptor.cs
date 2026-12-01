@@ -8,7 +8,7 @@ using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Azure;
 
-public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>, IComposedOptionsProvider
+public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
 {
     public string ComponentName => ObjectStorageMetadata.AzureComponentName;
     public string Category => "Writer Options";
@@ -17,18 +17,19 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>, IComposed
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
 
-    public IReadOnlyList<Type> PossibleAdditionalOptionTypes => ObjectFormats.AllWriterOptionTypes;
+    public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureWriterOptions), .. ObjectFormats.AllWriterOptionTypes];
 
-    public IReadOnlyList<Type> GetAdditionalOptionTypes(string? connectionString)
+    public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
     {
         if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
-            return [];
+            return [OptionsType];
 
-        return ObjectFormats.TryGet(uri.Extension, out var format) ? [format.WriterOptionsType] : [];
+        return ObjectFormats.TryGet(uri.Extension, out var format) ? [OptionsType, format.WriterOptionsType] : [OptionsType];
     }
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
-        => Create(connectionString, options, new OptionsRegistry(), serviceProvider);
+        => throw new NotSupportedException(
+            "The Azure provider composes the options of its file format: create it with the run's OptionsRegistry.");
 
     public IDataWriter Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
     {

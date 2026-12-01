@@ -433,6 +433,7 @@ internal class StreamTransformerReaderAdapter : IStreamReaderFactory, IStreamPro
 
     public IStreamReader Create(OptionsRegistry registry) => new WrappedStreamReader(_transformer);
     public IEnumerable<Type> GetSupportedOptionTypes() => Enumerable.Empty<Type>();
+    public IReadOnlyList<Type> OptionTypesFor(string? connectionString) => [];
 
     private class WrappedStreamReader : IColumnarStreamReader
     {

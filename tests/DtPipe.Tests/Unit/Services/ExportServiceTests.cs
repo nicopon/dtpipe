@@ -258,7 +258,7 @@ public class ExportServiceTests
             .Field(f => f.Name("Day").DataType(Apache.Arrow.Types.Date32Type.Default))
             .Field(f => f.Name("Tags").DataType(new Apache.Arrow.Types.ListType(Apache.Arrow.Types.StringType.Default)))
             .Build();
-        _mockReaderFactory.Setup(f => f.GetSupportedOptionTypes()).Returns(new[] { typeof(DtPipe.Adapters.Csv.CsvReaderOptions) });
+        _mockReaderFactory.Setup(f => f.OptionTypesFor(It.IsAny<string?>())).Returns(new[] { typeof(DtPipe.Adapters.Csv.CsvReaderOptions) });
         var registry = new OptionsRegistry();
         registry.Register(new DtPipe.Adapters.Csv.CsvReaderOptions());
 

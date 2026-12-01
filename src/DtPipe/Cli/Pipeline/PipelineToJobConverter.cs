@@ -300,7 +300,7 @@ public static class PipelineToJobConverter
         if (readerFactory != null && readerArgs is { Length: > 0 } && readerKey != null)
         {
             var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(readerFactory, inputForLookup))
+            foreach (var optType in readerFactory.OptionTypesFor(inputForLookup))
             {
                 var entry = BindToOptionDictionary(optType, readerArgs, readerFactory.ComponentName, lineFlags);
                 if (entry == null) continue;
@@ -313,7 +313,7 @@ public static class PipelineToJobConverter
         if (writerFactory2 != null && writerArgs is { Length: > 0 })
         {
             var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var optType in IComposedOptionsProvider.GetAllOptionTypes(writerFactory2, outputForLookup))
+            foreach (var optType in writerFactory2.OptionTypesFor(outputForLookup))
             {
                 var entry = BindToOptionDictionary(optType, writerArgs, writerFactory2.ComponentName, lineFlags);
                 if (entry == null) continue;
@@ -371,14 +371,9 @@ public static class PipelineToJobConverter
         var componentFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
         {
-            foreach (var name in FlagNamesOf(f.OptionsType))
-                componentFlags.Add(name);
-            if (f is IComposedOptionsProvider composed)
-            {
-                foreach (var extraType in composed.PossibleAdditionalOptionTypes)
-                    foreach (var name in FlagNamesOf(extraType))
-                        componentFlags.Add(name);
-            }
+            foreach (var optionType in f.AllOptionTypes)
+                foreach (var name in FlagNamesOf(optionType))
+                    componentFlags.Add(name);
         }
 
         // Arity has to come from the full catalogue, structural and engine flags included: without
@@ -389,14 +384,9 @@ public static class PipelineToJobConverter
             arity.Register(def);
         foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
         {
-            foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(f.OptionsType))
-                arity.Register(def);
-            if (f is IComposedOptionsProvider composed)
-            {
-                foreach (var extraType in composed.PossibleAdditionalOptionTypes)
-                    foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(extraType))
-                        arity.Register(def);
-            }
+            foreach (var optionType in f.AllOptionTypes)
+                foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionType))
+                    arity.Register(def);
         }
 
         if (reader != null) RejectStage(reader, inputForLookup, readerArgs, "reader", writer, outputForLookup, "writer", componentFlags, arity);
@@ -408,9 +398,9 @@ public static class PipelineToJobConverter
         IDataFactory? counterpart, string? counterpartConnection, string counterpartRole,
         HashSet<string> componentFlags, FlagRegistry arity)
     {
-        var owned = FlagNamesOf(IComposedOptionsProvider.GetAllOptionTypes(target, targetConnection));
+        var owned = FlagNamesOf(target.OptionTypesFor(targetConnection));
         var counterpartOwned = counterpart != null
-            ? FlagNamesOf(IComposedOptionsProvider.GetAllOptionTypes(counterpart, counterpartConnection))
+            ? FlagNamesOf(counterpart.OptionTypesFor(counterpartConnection))
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         for (int i = 0; i < stageArgs.Length; i++)

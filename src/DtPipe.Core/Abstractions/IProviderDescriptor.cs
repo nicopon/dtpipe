@@ -25,7 +25,7 @@ public interface IProviderDescriptor<out TService> : IDataFactory
 
     /// <summary>
     /// Creates the service instance with access to the run's <see cref="OptionsRegistry"/> for
-    /// providers that compose secondary option sets via <see cref="IComposedOptionsProvider"/>.
+    /// providers that bind secondary option sets (<see cref="IDataFactory.OptionTypesFor"/>).
     /// </summary>
     TService Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
         => Create(connectionString, options, serviceProvider);

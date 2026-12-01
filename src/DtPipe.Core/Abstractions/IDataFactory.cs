@@ -1,5 +1,7 @@
 namespace DtPipe.Core.Abstractions;
 
+using System;
+using System.Collections.Generic;
 using DtPipe.Core.Abstractions.Dag;
 
 /// <summary>
@@ -34,4 +36,17 @@ public interface IDataFactory : IComponentDescriptor
     /// </para>
     /// </summary>
     bool CanHandle(string connectionString);
+
+    /// <summary>
+    /// The option types bound for <paramref name="connectionString"/>: <see cref="IComponentDescriptor.OptionsType"/>
+    /// first, then the options of whatever the connection resolves to (a transport provider
+    /// binds those of its file format), each type once.
+    /// </summary>
+    IReadOnlyList<Type> OptionTypesFor(string? connectionString) => [OptionsType];
+
+    /// <summary>
+    /// Every option type this factory may bind for any connection: help, the flag catalogue and
+    /// the validation of a connection that is still a template read it.
+    /// </summary>
+    IReadOnlyList<Type> AllOptionTypes => [OptionsType];
 }
