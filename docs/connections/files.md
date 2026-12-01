@@ -9,7 +9,7 @@ dtpipe -i csv:sales.data -o parquet:sales.out      # a prefix, when the extensio
 
 | Format | Read | Write | Options |
 |:---|:---:|:---:|:---|
-| CSV | ✅ | ✅ | `--csv-separator`, `--csv-has-header` (reader), `--csv-header` (writer), `--encoding` |
+| CSV | ✅ | ✅ | `.csv`, and `.tsv` read and written tab-separated; `--csv-separator`, `--csv-has-header` (reader), `--csv-header` (writer), `--encoding` |
 | JSONL | ✅ | ✅ | One JSON object per line; `--path` selects a sub-document |
 | Parquet | ✅ | ✅ | Columnar, with list columns |
 | Arrow IPC | ✅ | ✅ | `--arrow-compression` |

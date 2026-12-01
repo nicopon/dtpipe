@@ -6,7 +6,7 @@ namespace DtPipe.Adapters.Csv;
 
 [Description("Writes data to a CSV file.")]
 [ComponentHelp(
-    usageNotes: "Connection string is a file path ending in '.csv' (or the 'csv:' prefix; '-'/bare 'csv' for stdout). In YAML, use 'provider-options' -> 'csv-writer' (suffixed, since the reader shares the same 'csv' prefix) to set the separator, quote character, null representation, or date/timestamp formats.",
+    usageNotes: "Connection string is a file path ending in '.csv' or '.tsv' (or the 'csv:' prefix; '-'/bare 'csv' for stdout). A '.tsv' path is written tab-separated unless '--csv-separator' names another separator. In YAML, use 'provider-options' -> 'csv-writer' (suffixed, since the reader shares the same 'csv' prefix) to set the separator, quote character, null representation, or date/timestamp formats.",
     examples: new[] {
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  provider-options:\n    csv-writer:\n      separator: \";\"\n      quote: \"'\"\n      null-value: \"NULL\"\n  output: \"data.csv\""
     })]

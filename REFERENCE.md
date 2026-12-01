@@ -172,7 +172,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **MySQL / MariaDB** | ✅ | ✅ | `mysql:` | ✅ | — | Bulk needs `local_infile=ON`; see [MySQL](#mysql) |
 | **Oracle** | ✅ | ✅ | `ora:` | ✅ | — |
 | **SQL Server** | ✅ | ✅ | `mssql:` | ✅ | — |
-| **CSV** | ✅ | ✅ | `csv:` / `.csv` | — | ✅ |
+| **CSV** | ✅ | ✅ | `csv:` / `.csv`, `.tsv` (tab-separated) | — | ✅ |
 | **JsonL** | ✅ | ✅ | `jsonl:` / `.jsonl` | — | ✅ |
 | **XML** | ✅ | — | `xml:` / `.xml` | — | ✅ |
 | **Apache Arrow** | ✅ | ✅ | `arrow:` / `.arrow` | — | ✅ |

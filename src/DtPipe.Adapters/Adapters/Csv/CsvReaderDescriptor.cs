@@ -16,7 +16,7 @@ public class CsvReaderDescriptor : IProviderDescriptor<IStreamReader>
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
-        var opt = (CsvReaderOptions)options;
+        var opt = CsvSeparator.Apply(connectionString, (CsvReaderOptions)options);
         return new CsvStreamReader(connectionString, opt, serviceProvider.GetRequiredService<ILogger<CsvStreamReader>>());
     }
 }

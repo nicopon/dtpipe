@@ -16,7 +16,7 @@ public class CsvWriterDescriptor : IProviderDescriptor<IDataWriter>
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
-        var opt = (CsvWriterOptions)options;
+        var opt = CsvSeparator.Apply(connectionString, (CsvWriterOptions)options);
         return new CsvDataWriter(connectionString, opt);
     }
 }
