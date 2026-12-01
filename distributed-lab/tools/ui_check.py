@@ -116,20 +116,12 @@ def library_page(browser):
         h = health.get(e["id"])
         if run_off != (not deployment or deployment["state"] != "ready" or bool(h and h["status"] == "critical")):
             wrong.append(f"{e['id']} run disabled={run_off}")
-        active = any(r["pipelineId"] == e["id"] and r["state"] in ("queued", "running") for r in queue)
-        deploy_expected_off = active or (deployment is not None and deployment["state"] == "deploying")
-        deploy_sel = json.dumps(f'.lib-list .menu-pop [data-deploy={json.dumps(e["id"])}]')
-        undeploy_sel = json.dumps(f'.lib-list .menu-pop [data-undeploy={json.dumps(e["id"])}]')
         delete_sel = json.dumps(f'.lib-list .menu-pop [data-delete={json.dumps(e["id"])}]')
-        menu = browser.js(f"({{deployOff: document.querySelector({deploy_sel})?.disabled ?? null,"
-                          f" hasUndeploy: !!document.querySelector({undeploy_sel}),"
-                          f" hasDelete: !!document.querySelector({delete_sel})}})")
-        if menu["deployOff"] != deploy_expected_off:
-            wrong.append(f"{e['id']} deploy disabled={menu['deployOff']!r}, expected {deploy_expected_off!r}")
-        if menu["hasUndeploy"] != (deployment is not None):
-            wrong.append(f"{e['id']} hasUndeploy={menu['hasUndeploy']!r}")
-        if not menu["hasDelete"]:
+        if not browser.js(f"!!document.querySelector({delete_sel})"):
             wrong.append(f"{e['id']} missing Delete in menu")
+    # Deploying and undeploying are the pipeline page's alone: the list offers neither, so never one without the other.
+    if browser.js("!!document.querySelector('.lib-list [data-deploy], .lib-list [data-undeploy]')"):
+        wrong.append("the library list offers Deploy or Undeploy")
     # An armed pipeline's row carries the health chip, with the status /api/health gives; a pipeline not armed carries none.
     probe = entries[0]["id"]
     armed_here = probe not in deployments

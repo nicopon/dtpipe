@@ -21,7 +21,6 @@ let asking = 0;            // the newest read of the library: an older answer is
 let filter = { q: "", show: "all" };
 let addressTimer = null;   // the pending write of the search into the address
 let page = null;           // the detail page, when #/library/{id} is open
-let deploying = new Set(); // pipelines whose Deploy request from this view is in flight
 
 /** The pipelines `f` keeps: the search text in the id or the comments, without case, and the show filter. */
 export function visible(list, f) {
@@ -42,7 +41,6 @@ export function mount(el, params, query) {
   entries = [];
   loaded = false;
   failure = "";
-  deploying = new Set();
   // The bar is drawn once: an event redraws the list, never the field the person is typing in.
   host.innerHTML = `
     <div class="view-head">
@@ -78,7 +76,6 @@ export function leave() {
   if (page) page.leave();
   page = null;
   host = null;
-  deploying = new Set();
 }
 
 export function update(kind) {
@@ -138,13 +135,9 @@ function runBlock(e, d) {
   return causes.length ? `Cannot be launched: ${causes.map((c) => c.message).join(" ")}` : "";
 }
 
-function deployBlock(e, d, active) {
-  if (deploying.has(e.id) || d?.state === "deploying") return "The deployment is not over";
-  if (active) return "A run of this pipeline is queued or running";
-  return "";
-}
-
-// Open is the row's one primary action and Run follows it; Deploy, Undeploy and Delete sit in the menu. A button that is off says why.
+// Open is the row's one primary action and Run follows it; Delete, rare and destructive, sits in the menu. Deploying and
+// undeploying are the pipeline page's alone, where each brick's mode is chosen and the plan is shown: the list offers
+// neither, so it never offers one without the other. A button that is off says why.
 function runRowActions(e) {
   const runWhy = runBlock(e, deploymentOf(e.id));
   return `<button class="small" data-needs="designer" data-run="${esc(e.id)}" ${runWhy ? "disabled" : ""} title="${esc(runWhy)}">Run</button>`;
@@ -160,15 +153,8 @@ function savedCell(e) {
 }
 
 function moreMenu(e) {
-  const deployment = deploymentOf(e.id);
-  const active = isActive(lastRunOf(e.id));
-  const deployWhy = deployBlock(e, deployment, active);
-  const deployTitle = deployWhy || "Deploys the version the library holds";
   return `<details class="menu"><summary aria-label="More actions for ${esc(e.id)}" title="More actions">⋯</summary>
     <div class="menu-pop">
-      <button class="small" data-needs="designer" data-deploy="${esc(e.id)}" ${deployWhy ? "disabled" : ""} title="${esc(deployTitle)}">Deploy</button>
-      ${deployment ? `<button class="small" data-needs="designer" data-undeploy="${esc(e.id)}" ${deployWhy ? "disabled" : ""} title="${esc(deployWhy)}">Undeploy</button>` : ""}
-      <div class="sep"></div>
       <button class="small danger" data-needs="designer" data-delete="${esc(e.id)}">Delete…</button>
     </div></details>`;
 }
@@ -239,22 +225,6 @@ async function onClick(e) {
     if (t.dataset.run) {
       const run = await api("/api/runs", { pipelineId: t.dataset.run });
       toast(`${run.runId} ${runStateLabel(run.state)}.`, "info");
-    } else if (t.dataset.deploy) {
-      const id = t.dataset.deploy;
-      if (deploying.has(id)) return;
-      const current = deploying;
-      current.add(id);
-      renderList();
-      toast(`Deploying ${id}…`, "info");
-      try {
-        await api(`/api/library/${encodeURIComponent(id)}/deploy`, {});
-        toast(`${id} deployed: every fragment registered.`, "info");
-      } finally {
-        current.delete(id);
-        if (host && deploying === current) renderList();
-      }
-    } else if (t.dataset.undeploy) {
-      await api(`/api/deployments/${encodeURIComponent(t.dataset.undeploy)}`, undefined, "DELETE");
     } else if (t.dataset.delete) {
       const id = t.dataset.delete;
       if (!confirm(`Delete ${id} from the library? Its versions stay in the repository.`)) return;
