@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Options;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DtPipe.Adapters.Azure;
 
@@ -33,7 +35,8 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
         var uri = AzureBlobUri.Parse(connectionString);
         var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
 
-        var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
+        var resolved = AzureBlobClientFactory.Resolve(
+            opt, uri.ResolveServiceEndpoint(), serviceProvider.GetService<IStringContentResolver>());
         var containerClient = resolved.ServiceClient.GetBlobContainerClient(uri.Container);
 
         return ObjectStorageDescriptors.OpenReader(

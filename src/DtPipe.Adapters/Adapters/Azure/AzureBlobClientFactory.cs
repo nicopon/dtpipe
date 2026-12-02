@@ -5,6 +5,7 @@ using Azure.Identity;
 using Azure.Storage;
 using Azure.Storage.Blobs;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.Azure;
@@ -32,8 +33,10 @@ internal static class AzureBlobClientFactory
 {
     public static AzureBlobClientResolution Resolve(
         AzureConnectionOptions options,
-        Uri? uriDerivedServiceEndpoint = null)
+        Uri? uriDerivedServiceEndpoint = null,
+        IStringContentResolver? resolver = null)
     {
+        options = ResolveReferences(options, resolver);
         if (uriDerivedServiceEndpoint is not null && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             throw new InvalidOperationException(
@@ -80,6 +83,19 @@ internal static class AzureBlobClientFactory
             throw new InvalidOperationException($"Failed to configure Azure Blob client: {redact(ex.Message)}");
         }
     }
+
+    /// <summary>The options with every reference in a value (<c>${{NAME}}</c>, <c>${{keyring://alias}}</c>) resolved.</summary>
+    internal static AzureConnectionOptions ResolveReferences(AzureConnectionOptions options, IStringContentResolver? resolver)
+        => new ResolvedAzureOptions
+        {
+            ConnectionString = OptionValues.Resolve(resolver, options.ConnectionString),
+            AccountName = OptionValues.Resolve(resolver, options.AccountName),
+            AccountKey = OptionValues.Resolve(resolver, options.AccountKey),
+            SasToken = OptionValues.Resolve(resolver, options.SasToken),
+            Endpoint = OptionValues.Resolve(resolver, options.Endpoint),
+        };
+
+    private sealed class ResolvedAzureOptions : AzureConnectionOptions;
 
     private static Uri ResolveServiceUri(AzureConnectionOptions options, Uri? uriDerivedServiceEndpoint)
     {

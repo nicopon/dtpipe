@@ -1,6 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Threading.Tasks;
 using Amazon.Runtime;
 using DtPipe.Adapters.S3;
+using DtPipe.Core.Expressions;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Adapters.ObjectStorage;
@@ -132,6 +137,41 @@ public class S3ClientFactoryTests
         var text = resolved.Redact("ACCESS_SENTINEL signed with SECRET_SENTINEL under TOKEN_SENTINEL.");
 
         Assert.Equal("*** signed with *** under ***.", text);
+    }
+
+    // Stands for the host's resolver: ${{name}} becomes its value.
+    private sealed class MapResolver(Dictionary<string, string> values) : IStringContentResolver
+    {
+        public Task<string?> ResolveAsync(string? value, CancellationToken ct = default)
+            => Task.FromResult(value is null
+                ? null
+                : Regex.Replace(value, @"\$\{\{([^}]+)\}\}", m => values[m.Groups[1].Value]));
+    }
+
+    [Fact]
+    public void References_In_The_Options_Resolve_Before_The_Client_Is_Built_And_Their_Values_Are_Redacted()
+    {
+        var resolver = new MapResolver(new()
+        {
+            ["endpoint"] = "http://127.0.0.1:9000",
+            ["access"] = "ACCESS_RESOLVED",
+            ["secret"] = "SECRET_RESOLVED",
+            ["token"] = "TOKEN_RESOLVED",
+        });
+        var options = new S3ReaderOptions
+        {
+            Endpoint = "${{endpoint}}",
+            AccessKey = "${{access}}",
+            SecretKey = "${{secret}}",
+            SessionToken = "${{token}}",
+        };
+
+        var resolved = S3ClientFactory.ResolveReferences(options, resolver);
+
+        Assert.Equal(("ACCESS_RESOLVED", "SECRET_RESOLVED", "TOKEN_RESOLVED"), Immutable(S3ClientFactory.BuildCredentials(resolved)!));
+        Assert.Equal("http://127.0.0.1:9000/", S3ClientFactory.BuildConfig(resolved).ServiceURL);
+        Assert.Equal("*** and ***", S3ClientFactory.Resolve(options, resolver).Redact("SECRET_RESOLVED and TOKEN_RESOLVED"));
+        Assert.Equal("${{secret}}", options.SecretKey);
     }
 
     private static (string, string, string) Immutable(AWSCredentials credentials)

@@ -3,6 +3,7 @@ using Amazon;
 using Amazon.Runtime;
 using Amazon.S3;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.S3;
@@ -21,8 +22,9 @@ internal static class S3ClientFactory
 
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 
-    public static S3ClientResolution Resolve(S3ConnectionOptions options)
+    public static S3ClientResolution Resolve(S3ConnectionOptions options, IStringContentResolver? resolver = null)
     {
+        options = ResolveReferences(options, resolver);
         var redact = SecretRedactor.For([options.SecretKey, options.SessionToken, options.AccessKey]);
         var credentials = BuildCredentials(options);
 
@@ -37,6 +39,20 @@ internal static class S3ClientFactory
             throw new InvalidOperationException($"Failed to configure the S3 client: {redact(ex.Message)}");
         }
     }
+
+    /// <summary>The options with every reference in a value (<c>${{NAME}}</c>, <c>${{keyring://alias}}</c>) resolved.</summary>
+    internal static S3ConnectionOptions ResolveReferences(S3ConnectionOptions options, IStringContentResolver? resolver)
+        => new ResolvedS3Options
+        {
+            Endpoint = OptionValues.Resolve(resolver, options.Endpoint),
+            Region = OptionValues.Resolve(resolver, options.Region),
+            AccessKey = OptionValues.Resolve(resolver, options.AccessKey),
+            SecretKey = OptionValues.Resolve(resolver, options.SecretKey),
+            SessionToken = OptionValues.Resolve(resolver, options.SessionToken),
+            UrlStyle = OptionValues.Resolve(resolver, options.UrlStyle),
+        };
+
+    private sealed class ResolvedS3Options : S3ConnectionOptions;
 
     internal static AmazonS3Config BuildConfig(S3ConnectionOptions options)
     {

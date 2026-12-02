@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -33,7 +34,7 @@ public class S3WriterDescriptor : IProviderDescriptor<IDataWriter>
         var uri = S3ObjectUri.Parse(connectionString);
         var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
 
-        var resolved = S3ClientFactory.Resolve((S3WriterOptions)options);
+        var resolved = S3ClientFactory.Resolve((S3WriterOptions)options, serviceProvider.GetService<IStringContentResolver>());
         var logger = serviceProvider.GetService<ILogger<S3UploadStream>>();
         var output = new ObjectWriterOutput(
             () => new S3UploadStream(resolved.Client, uri.Bucket, uri.Key, uri.DisplayUri, resolved.Redact, logger));

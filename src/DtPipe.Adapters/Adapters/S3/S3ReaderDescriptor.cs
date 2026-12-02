@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Options;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DtPipe.Adapters.S3;
 
@@ -31,7 +33,7 @@ public class S3ReaderDescriptor : IProviderDescriptor<IStreamReader>
     {
         var uri = S3ObjectUri.Parse(connectionString);
         var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
-        var resolved = S3ClientFactory.Resolve((S3ReaderOptions)options);
+        var resolved = S3ClientFactory.Resolve((S3ReaderOptions)options, serviceProvider.GetService<IStringContentResolver>());
 
         return ObjectStorageDescriptors.OpenReader(
             format,
