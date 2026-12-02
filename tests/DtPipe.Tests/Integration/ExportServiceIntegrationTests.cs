@@ -112,6 +112,8 @@ public class ExportServiceIntegrationTests
         readerFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(readerMock.Object);
         readerFactory.Setup(f => f.OptionsType).Returns(typeof(DummyReaderOptions));
         readerFactory.Setup(f => f.GetSupportedOptionTypes()).Returns(new[] { typeof(DummyReaderOptions) });
+        // A loose mock answers null for a default interface member: give it the interface's own answer.
+        readerFactory.Setup(f => f.OptionTypesFor(It.IsAny<string?>())).Returns(new[] { typeof(DummyReaderOptions) });
         registry.RegisterByType(typeof(DummyReaderOptions), new DummyReaderOptions());
 
         var writerFactory = new Mock<IDataWriterFactory>();
