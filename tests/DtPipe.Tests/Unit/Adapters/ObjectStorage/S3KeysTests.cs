@@ -90,6 +90,22 @@ public class S3KeysTests
     }
 
     [Fact]
+    public async Task A_Cancelled_Listing_Is_A_Cancellation_Whatever_The_Exception_That_Surfaces()
+    {
+        using var run = new CancellationTokenSource();
+        var client = new Mock<IAmazonS3>();
+        client.Setup(c => c.ListObjectsV2Async(It.IsAny<ListObjectsV2Request>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                run.Cancel();
+                throw new IOException("closed");
+            });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => S3Keys.ListAsync(client.Object, S3ObjectUri.Parse("s3://bucket/in/*.csv"), text => text ?? "", run.Token));
+    }
+
+    [Fact]
     public async Task A_Failing_Listing_Is_Redacted_And_Carries_No_Inner_Exception()
     {
         var client = new Mock<IAmazonS3>();

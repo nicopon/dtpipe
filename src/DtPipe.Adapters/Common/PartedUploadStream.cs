@@ -95,7 +95,7 @@ internal abstract class PartedUploadStream : Stream
         catch (Exception ex)
         {
             await AbandonAsync().ConfigureAwait(false);
-            if (ObjectStorageFault.IsCancellation(ex, ct)) throw;
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             throw Fault(ex);
         }
     }
@@ -216,7 +216,7 @@ internal abstract class PartedUploadStream : Stream
         catch (Exception ex)
         {
             await AbandonAsync().ConfigureAwait(false);
-            if (ObjectStorageFault.IsCancellation(ex, ct)) throw;
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(ct);
             throw Fault(ex);
         }
         _stagedParts++;

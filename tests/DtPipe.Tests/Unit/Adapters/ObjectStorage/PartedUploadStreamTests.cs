@@ -202,6 +202,25 @@ public class PartedUploadStreamTests
     }
 
     [Fact]
+    public async Task A_Cancellation_That_Surfaces_As_Another_Exception_Is_Still_A_Cancellation()
+    {
+        using var run = new CancellationTokenSource();
+        var upload = new RecordingUpload
+        {
+            StageFault = () =>
+            {
+                run.Cancel();
+                return new IOException("closed");
+            },
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await upload.WriteAsync(Bytes(9), run.Token));
+
+        Assert.Equal(1, upload.Abandons);
+    }
+
+    [Fact]
     public async Task A_Timeout_Of_The_Store_Is_A_Fault_Not_A_Cancellation()
     {
         var upload = new RecordingUpload { StageFault = () => new TaskCanceledException("timed out") };

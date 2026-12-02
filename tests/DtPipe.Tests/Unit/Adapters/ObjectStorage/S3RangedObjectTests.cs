@@ -57,6 +57,29 @@ public class S3RangedObjectTests
         Assert.Equal(Head, await source.HeadAsync(CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_Head_Without_An_ETag_Is_Refused_Since_A_Change_Could_Not_Be_Detected()
+    {
+        var (source, client) = Open();
+        client.Setup(c => c.GetObjectMetadataAsync(It.IsAny<GetObjectMetadataRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new GetObjectMetadataResponse { ContentLength = 100 });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => source.HeadAsync(CancellationToken.None));
+
+        Assert.Contains("no ETag", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("v1")]
+    [InlineData("W/\"v1\"")]
+    public async Task The_Same_Version_Quoted_Or_Weak_Is_Not_A_Change(string responseETag)
+    {
+        var (source, client) = Open();
+        Answer(client, Response(10, etag: responseETag));
+
+        await source.ReadRangeAsync(Head, 0, new byte[10], CancellationToken.None);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.NotFound, "does not exist")]
     [InlineData(HttpStatusCode.Forbidden, "HTTP 403")]

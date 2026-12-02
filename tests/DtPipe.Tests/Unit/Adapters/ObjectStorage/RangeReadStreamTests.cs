@@ -216,6 +216,7 @@ public class RangeReadStreamTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ReadSome(stream));
 
         Assert.Contains("no complete response", ex.Message);
+        Assert.Contains($"last of {RangeReadStream.Attempts} attempts", ex.Message);
         Assert.Equal(RangeReadStream.Attempts, source.Ranges.Count);
     }
 

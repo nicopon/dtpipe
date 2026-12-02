@@ -38,7 +38,11 @@ internal sealed class RangedReaderInput : ReaderInput
         {
             _head ??= await _source.HeadAsync(ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!ObjectStorageFault.IsCancellation(ex, ct))
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (Exception ex)
         {
             throw ObjectStorageFault.Read(_displayTarget, _redact, ex);
         }

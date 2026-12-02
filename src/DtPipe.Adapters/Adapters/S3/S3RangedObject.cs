@@ -21,6 +21,11 @@ internal sealed class S3RangedObject(IAmazonS3 client, string bucket, string key
         {
             var response = await client.GetObjectMetadataAsync(
                 new GetObjectMetadataRequest { BucketName = bucket, Key = key }, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(response.ETag))
+            {
+                throw new InvalidOperationException(
+                    "the store returned no ETag, so a change of the object while it is read could not be detected.");
+            }
             return new ObjectHead(response.ContentLength, response.ETag);
         }
         // A HEAD response has no body, so the SDK's message says nothing about the cause.
@@ -33,6 +38,12 @@ internal sealed class S3RangedObject(IAmazonS3 client, string bucket, string key
             throw new InvalidOperationException($"the store answered HTTP {(int)ex.StatusCode} ({ex.StatusCode}): {ex.Message}");
         }
     }
+
+    // The same version may come quoted or weak from one request to the next.
+    private static bool SameVersion(string left, string right)
+        => string.Equals(Bare(left), Bare(right), StringComparison.Ordinal);
+
+    private static string Bare(string etag) => (etag.StartsWith("W/", StringComparison.Ordinal) ? etag[2..] : etag).Trim('"');
 
     public async Task ReadRangeAsync(ObjectHead head, long offset, Memory<byte> destination, CancellationToken ct)
     {
@@ -58,7 +69,7 @@ internal sealed class S3RangedObject(IAmazonS3 client, string bucket, string key
 
         using (response)
         {
-            if (head.Version is not null && response.ETag is not null && response.ETag != head.Version)
+            if (head.Version is not null && response.ETag is not null && !SameVersion(response.ETag, head.Version))
             {
                 throw new ObjectChangedException();
             }

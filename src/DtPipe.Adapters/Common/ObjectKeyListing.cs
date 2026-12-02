@@ -36,7 +36,11 @@ internal static class ObjectKeyListing
                 if (glob.IsMatch(key)) matches.Add(key);
             }
         }
-        catch (Exception ex) when (!ObjectStorageFault.IsCancellation(ex, ct))
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (Exception ex)
         {
             throw ObjectStorageFault.List(displayUri, redact, ex);
         }

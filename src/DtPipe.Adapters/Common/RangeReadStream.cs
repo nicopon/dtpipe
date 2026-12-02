@@ -14,8 +14,9 @@ namespace DtPipe.Adapters.Common;
 /// </summary>
 /// <remarks>
 /// A fetch that fails on the transport, or outlasts the attempt timeout, is tried again from the same offset.
-/// It is cancelled by the token of its read or by the one the stream was opened under, so a caller that passes
-/// none still stops with the run.
+/// A window must arrive within that timeout, so a link slower than about 80 KB/s fails the read. A fetch is
+/// cancelled by the token of its read or by the one the stream was opened under, so a caller that passes none
+/// still stops with the run.
 /// </remarks>
 internal sealed class RangeReadStream : Stream
 {
@@ -214,12 +215,13 @@ internal sealed class RangeReadStream : Stream
             }
             catch (Exception ex) when (attempt < Attempts && IsTransient(ex))
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), ct).ConfigureAwait(false);
+                using var pause = CancellationTokenSource.CreateLinkedTokenSource(_openToken, ct);
+                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), pause.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (attemptSource.IsCancellationRequested)
             {
                 throw ObjectStorageFault.Read(_displayTarget, _redact,
-                    new TimeoutException($"no complete response within {_attemptTimeout.TotalSeconds:0.###} s, {Attempts} times."));
+                    new TimeoutException($"no complete response within {_attemptTimeout.TotalSeconds:0.###} s on the last of {Attempts} attempts."));
             }
             catch (Exception ex)
             {
