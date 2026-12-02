@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Azure;
 using Azure.Identity;
 using Azure.Storage;
 using Azure.Storage.Blobs;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.Azure;
@@ -143,22 +143,7 @@ internal static class AzureBlobClientFactory
             CollectSasSignatures(options.SasToken, sensitive);
         }
 
-        var ordered = sensitive
-            .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Distinct(StringComparer.Ordinal)
-            .OrderByDescending(v => v.Length)
-            .ToArray();
-
-        return text =>
-        {
-            if (string.IsNullOrEmpty(text)) return string.Empty;
-            var sanitized = ConnectionStringSanitizer.Sanitize(text);
-            foreach (var value in ordered)
-            {
-                sanitized = sanitized.Replace(value, "***", StringComparison.Ordinal);
-            }
-            return sanitized;
-        };
+        return SecretRedactor.For(sensitive);
     }
 
     private static void CollectSasSignatures(string sas, List<string> target)

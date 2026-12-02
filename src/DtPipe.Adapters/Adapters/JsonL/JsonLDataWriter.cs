@@ -278,7 +278,15 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
 
     public async ValueTask DisposeAsync()
     {
-        if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
-        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        // An output nothing committed is abandoned before the encoder is torn down.
+        await _output.AbandonAsync();
+        try
+        {
+            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        }
+        finally
+        {
+            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        }
     }
 }

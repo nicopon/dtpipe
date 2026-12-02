@@ -48,12 +48,10 @@ internal sealed class AzureBlobReaderInput : ReaderInput
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            throw new InvalidOperationException($"Failed to read '{_displayTarget}': {_redact(ex.Message)}");
+            throw ObjectStorageFault.Read(_displayTarget, _redact, ex);
         }
     }
 
-    // Do not attach the raw SDK exception as InnerException: ExceptionChainFlattener would emit
-    // unredacted SAS query parameters from Azure.RequestFailedException.Message.
     private sealed class RedactingReadStream(
         Stream inner,
         string displayTarget,
@@ -133,6 +131,6 @@ internal sealed class AzureBlobReaderInput : ReaderInput
         public override ValueTask DisposeAsync() => inner.DisposeAsync();
 
         private InvalidOperationException Wrap(Exception ex)
-            => new($"Failed to read '{displayTarget}': {redact(ex.Message)}");
+            => ObjectStorageFault.Read(displayTarget, redact, ex);
     }
 }

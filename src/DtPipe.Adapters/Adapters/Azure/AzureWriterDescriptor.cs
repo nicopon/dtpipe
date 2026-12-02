@@ -41,7 +41,7 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
         var blobClient = resolved.ServiceClient
             .GetBlobContainerClient(uri.Container)
             .GetBlockBlobClient(uri.Key);
-        var output = new AzureBlobWriterOutput(blobClient, uri.DisplayUri, resolved.Redact);
+        var output = new ObjectWriterOutput(() => new BlockBlobWriteStream(blobClient, uri.DisplayUri, resolved.Redact));
 
         return format.OpenWriter(output, uri.Key, registry);
     }
