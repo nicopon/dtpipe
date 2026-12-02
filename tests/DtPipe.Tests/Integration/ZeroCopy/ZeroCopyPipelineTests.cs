@@ -101,7 +101,7 @@ public class ZeroCopyPipelineTests : IAsyncLifetime
         registry.Register(writerOptions);
 
         // Factories
-        var readerFactory = new DuckDataSourceReaderDescriptor();
+        var readerFactory = new DuckDbReaderDescriptor();
         var writerFactory = new ParquetWriterDescriptor();
 
         // Pipeline: Filter (Columnar)
