@@ -53,15 +53,9 @@ A read and a write in the same pipeline can use different credentials.
 `--duck-init "INSTALL httpfs; LOAD httpfs"` and a `read_parquet(…)` query. See
 [DuckDB](duckdb.md).
 
-## Pitfalls
-
-- A folder named like `dt=2026-01-01` in a glob does not become a `dt` column.
-- A `.json` object is read as JSON Lines, one object per line; a file holding one array is not read.
-- A failure during the commit itself can leave the outcome unknown: check the object.
-- An S3 write killed outright leaves an unfinished upload, which is billed: add a lifecycle rule
-  to the bucket that removes incomplete multipart uploads.
-- One S3 object holds at most about 78 GiB: split a larger output.
-- Without `--s3-region` or `AWS_REGION`, S3 requests go to `us-east-1`.
+What a path does not suggest (folder names as columns, `.json`, the commit's outcome, the size and
+unfinished uploads of an S3 object, the default region) is in
+[Object storage](../../REFERENCE.md#object-storage-s3-azure).
 
 ---
 

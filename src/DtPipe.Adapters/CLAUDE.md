@@ -59,8 +59,8 @@ and passed to the COPY's start and completion, on the direct and the upsert path
 
 ## Object storage stays native and commits once
 
-S3 and Azure Blob reads and writes run over each store's own SDK and the readers and writers of the local
-file adapters (`ObjectFormats`), never through DuckDB. `Common/` holds what the stores share; a provider
+The object-storage providers read and write over each store's own SDK and through the readers and writers of
+the local file adapters (`ObjectFormats`), never through DuckDB. `Common/` holds what the stores share; a provider
 brings its URI, its client factory (with a `SecretRedactor`), its upload stream and its read stream.
 
 - Writes: the upload stream extends `PartedUploadStream`, wrapped in `ObjectWriterOutput`. It publishes
@@ -76,11 +76,15 @@ brings its URI, its client factory (with a `SecretRedactor`), its upload stream 
   whose requests name the version its head returned. A glob expands through `ObjectKeyListing` and reads
   through `ConcatenatedStreamReader` (`src/DtPipe.Core/Infrastructure/Readers/`).
 - A fault goes through `ObjectStorageFault`: the redacted message, never the SDK exception as
-  `InnerException`, and a cancellation only when the run's token asked for it, since an SDK reports its
-  own timeout as one.
+  `InnerException`, and, wherever a token is at hand, a cancellation only when the run's token asked for
+  it, since an SDK reports its own timeout as one.
+- A credential or endpoint option stands for what its value names (`${{NAME}}`, `${{keyring://alias}}`,
+  `@file`): `OptionValues.Resolve` reads it once, before the client is built, and the redactor is built over
+  the resolved values.
 
-`[CI: validate_secret_redaction.sh — failing S3 and Azure reads and writes; PartedUploadStreamTests,
-ObjectWriterDisposalTests, RangeReadStreamTests, S3UploadStreamTests, S3RangedObjectTests, S3KeysTests]`
+`[CI: validate_secret_redaction.sh — failing S3 reads and writes; PartedUploadStreamTests,
+ObjectWriterDisposalTests, RangeReadStreamTests, ObjectStorageReaderFaultTests, S3UploadStreamTests,
+S3RangedObjectTests, S3KeysTests, S3ClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests]`
 `[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
 AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 
