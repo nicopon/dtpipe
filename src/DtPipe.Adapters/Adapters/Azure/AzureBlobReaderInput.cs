@@ -46,7 +46,11 @@ internal sealed class AzureBlobReaderInput : ReaderInput
                 ct).ConfigureAwait(false);
             return new RedactingReadStream(stream, _displayTarget, _redact);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            throw new OperationCanceledException(ct);
+        }
+        catch (Exception ex)
         {
             throw ObjectStorageFault.Read(_displayTarget, _redact, ex);
         }
@@ -101,13 +105,15 @@ internal sealed class AzureBlobReaderInput : ReaderInput
         public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         {
             try { return await inner.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { throw Wrap(ex); }
+            catch (Exception) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
+            catch (Exception ex) { throw Wrap(ex); }
         }
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             try { return await inner.ReadAsync(buffer, cancellationToken).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is not OperationCanceledException) { throw Wrap(ex); }
+            catch (Exception) when (cancellationToken.IsCancellationRequested) { throw new OperationCanceledException(cancellationToken); }
+            catch (Exception ex) { throw Wrap(ex); }
         }
 
         public override long Seek(long offset, SeekOrigin origin)
