@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,22 +45,29 @@ public class ObjectStorageReaderFaultTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => reader.OpenAsync());
     }
 
-    [Fact]
-    public async Task A_Local_File_Still_Falls_Back_To_Text_When_Inference_Fails()
+    // A local input whose second open, the inference's, fails.
+    private sealed class LocalInputFailingOnReopen : ReaderInput
     {
-        var path = Path.Combine(Path.GetTempPath(), $"dtpipe-infer-{Guid.NewGuid():N}.csv");
-        await File.WriteAllBytesAsync(path, Csv);
-        try
-        {
-            await using var reader = new CsvStreamReader(path, new CsvReaderOptions { AutoColumnTypes = true });
-            await reader.OpenAsync();
+        private int _opens;
 
-            Assert.Equal(2, reader.Columns!.Count);
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        public override bool IsLocal => true;
+        public override bool IsStdio => false;
+        public override bool CanReopen => true;
+        public override string DisplayName => "local.csv";
+
+        public override Task<Stream> OpenReadAsync(CancellationToken ct = default)
+            => ++_opens == 1 ? Task.FromResult<Stream>(new MemoryStream(Csv)) : throw new IOException("unreadable");
+    }
+
+    [Fact]
+    public async Task A_Local_Input_Still_Falls_Back_To_Text_When_Inference_Fails()
+    {
+        await using var reader = new CsvStreamReader(
+            new LocalInputFailingOnReopen(), new CsvReaderOptions { AutoColumnTypes = true });
+
+        await reader.OpenAsync();
+
+        Assert.Equal([typeof(string), typeof(string)], reader.Columns!.Select(c => c.ClrType));
     }
 
     [Fact]
