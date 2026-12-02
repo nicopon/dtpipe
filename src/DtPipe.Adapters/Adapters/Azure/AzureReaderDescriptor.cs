@@ -1,11 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Threading;
-using System.Threading.Tasks;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Azure;
@@ -39,23 +36,14 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
         var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
         var containerClient = resolved.ServiceClient.GetBlobContainerClient(uri.Container);
 
-        IStreamReader OpenSingle(string blobKey)
-        {
-            var input = new AzureBlobReaderInput(
-                containerClient.GetBlobClient(blobKey), uri.WithKey(blobKey).DisplayUri, resolved.Redact);
-            return format.OpenReader(input, blobKey, registry, serviceProvider);
-        }
-
-        if (!uri.HasGlob)
-        {
-            return OpenSingle(uri.Key);
-        }
-
-        Task<IReadOnlyList<string>> List(CancellationToken ct)
-            => AzureBlobKeys.ListAsync(containerClient, uri, resolved.Redact, ct);
-
-        return format.IsColumnar
-            ? new ConcatenatedColumnarStreamReader(List, OpenSingle)
-            : new ConcatenatedStreamReader(List, OpenSingle);
+        return ObjectStorageDescriptors.OpenReader(
+            format,
+            uri.Key,
+            uri.HasGlob,
+            blobKey => new AzureBlobReaderInput(
+                containerClient.GetBlobClient(blobKey), uri.WithKey(blobKey).DisplayUri, resolved.Redact),
+            ct => AzureBlobKeys.ListAsync(containerClient, uri, resolved.Redact, ct),
+            registry,
+            serviceProvider);
     }
 }

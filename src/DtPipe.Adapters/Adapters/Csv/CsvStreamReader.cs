@@ -112,7 +112,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
         {
             try
             {
-                var inferred = await InferColumnTypesAsync(_options.MaxSample, default);
+                var inferred = await InferColumnTypesAsync(_options.MaxSample, ct);
                 if (inferred.Count > 0)
                 {
                     _autoAppliedTypes = inferred;
@@ -122,7 +122,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
                         .ToDictionary(x => x.Key, x => x.Type!, StringComparer.OrdinalIgnoreCase);
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Auto column-type inference failed, falling back to string columns.");
             }

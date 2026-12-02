@@ -16,6 +16,9 @@ internal static class ObjectStorageFault
     public static InvalidOperationException Write(string displayTarget, Func<string?, string> redact, Exception cause)
         => new($"Failed to write '{displayTarget}': {redact(cause.Message)}");
 
+    public static InvalidOperationException List(string displayTarget, Func<string?, string> redact, Exception cause)
+        => new($"Failed to list '{displayTarget}': {redact(cause.Message)}");
+
     /// <summary>
     /// Whether <paramref name="cause"/> is the cancellation <paramref name="ct"/> asked for. An SDK reports
     /// its own timeout as a cancellation too, which is a fault and never exit code 130.

@@ -31,9 +31,9 @@ public abstract class S3ConnectionOptions
 
 [Description("Reads a file from S3-compatible object storage (s3://, s3a://).")]
 [ComponentHelp(
-    usageNotes: "Connection string is an object URI such as 's3://bucket/prefix/data.parquet'. The format is resolved from the extension (.parquet, .csv, .tsv, .json, .jsonl, .ndjson); globs like 's3://bucket/dt=*/part-*.parquet' are read natively. Credentials are set through --s3-* options or the ambient AWS credential chain. In YAML, use 'provider-options' -> 's3'.",
+    usageNotes: "Connection string is an object URI such as 's3://bucket/prefix/data.parquet' (or s3a://). Globs such as 's3://bucket/dt=*/part-*.parquet' are expanded natively in ordinal key order. The format is resolved from the extension (.parquet, .csv, .tsv, .json, .jsonl, .ndjson), decoded natively by dtpipe exactly as a local file of that extension (a CSV column is text unless --auto-column-types or --column-types says otherwise; a glob's locations must share column names and types), and accepts that format's reader options (CLI flags and YAML 'provider-options' -> 's3' / 's3-reader'). Credentials are --s3-access-key with --s3-secret-key, else the AWS credential chain. In YAML, use 'provider-options' -> 's3'.",
     examples: new[] {
-        "main:\n  input: \"s3://analytics/events/2026-08-*.parquet\"\n  provider-options:\n    s3:\n      region: \"eu-west-1\"\n      secret-key: \"${{keyring://aws-secret}}\"\n  output: \"<adapter-prefix>:<target>\""
+        "main:\n  input: \"s3://analytics/events/2026-08-*.parquet\"\n  provider-options:\n    s3:\n      region: \"eu-west-1\"\n      access-key: \"${{keyring://aws-key}}\"\n      secret-key: \"${{keyring://aws-secret}}\"\n  output: \"<adapter-prefix>:<target>\""
     })]
 public class S3ReaderOptions : S3ConnectionOptions, IProviderOptions
 {
