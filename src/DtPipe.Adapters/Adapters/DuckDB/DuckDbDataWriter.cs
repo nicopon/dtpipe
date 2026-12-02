@@ -40,7 +40,6 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
         });
 
     private readonly string _connectionString;
-    private readonly DuckHubConnectionInfo _hubInfo;
     private readonly DuckDbWriterOptions _options;
     private readonly ILogger<DuckDbDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
@@ -79,8 +78,7 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
     public DuckDbDataWriter(string connectionString, DuckDbWriterOptions options, ILogger<DuckDbDataWriter> logger, ITypeMapper typeMapper, IStringContentResolver? resolver = null)
     {
-        _hubInfo = DuckHubConnectionParser.Parse(options.Variant, connectionString);
-        _connectionString = connectionString;
+        _connectionString = DuckHubConnectionParser.Resolve(options.Variant, connectionString);
         _options = options;
         _logger = logger;
         _typeMapper = typeMapper;
@@ -373,21 +371,13 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     {
         if (_connection == null)
         {
-            _connection = new DuckDBConnection(_hubInfo.EffectiveConnectionString);
+            _connection = new DuckDBConnection(_connectionString);
         }
 
         if (_connection.State != ConnectionState.Open)
         {
             if (_connection is System.Data.Common.DbConnection dbConn) await dbConn.OpenAsync(ct);
             else _connection.Open();
-
-            if (_hubInfo.IsHub && _hubInfo.InitSqlStatements.Length > 0)
-            {
-                foreach (var stmt in _hubInfo.InitSqlStatements)
-                {
-                    await ExecuteNonQueryAsync(stmt, ct);
-                }
-            }
 
             if (!_initSqlApplied)
             {
@@ -534,12 +524,7 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
         var appenderTarget = _stagingTable ?? _unquotedTable!;
 
-        if (_hubInfo.IsHub)
-        {
-            var hubSchema = _stagingTable != null ? null : _unquotedSchema;
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(_hubInfo.Alias, hubSchema, appenderTarget);
-        }
-        else if (_unquotedSchema != null && _unquotedSchema != "main")
+        if (_unquotedSchema != null && _unquotedSchema != "main")
         {
             _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedSchema, appenderTarget);
         }

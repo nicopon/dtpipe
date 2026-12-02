@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# validate_duck_hub.sh — Integration test for the duck+{provider}: hub prefix (an empty
-# allowlist: every attachable database has a native provider), plus the routes beside it — object
-# storage through its providers (S3, Azure/Azurite) and through --duck-init, Excel — and
-# --duck-init secret resolution.
+# validate_duck_hub.sh — Integration test for the refusal of the duck+{variant}: prefix, with the
+# message that names the route which works, plus the routes beside it — object storage through its
+# providers (S3, Azure/Azurite) and through --duck-init, Excel — and --duck-init secret resolution.
 
 set -euo pipefail
 
@@ -45,6 +44,18 @@ fi
 
 SRC_LINES=$(wc -l < "$SRC_CSV" | tr -d ' ')
 
+# refused_with <message fragment> <dtpipe argument>...: the run must fail AND say the fragment, so a
+# run that fails for another reason does not pass for a refusal. The console wraps the message, so
+# the output is compared with its whitespace squeezed.
+refused_with() {
+    local fragment="$1"; shift
+    local out
+    if out=$("$DTPIPE" "$@" 2>&1); then
+        return 1
+    fi
+    tr -s '[:space:]' ' ' <<<"$out" | grep -qF -- "$fragment"
+}
+
 # ------------------------------------------------------------------------------
 # 1. duck+sqlite: is rejected — the native "sqlite:" provider covers this with
 #    more capability (COPY/bulk, upsert) than an ATTACH catalog ever could.
@@ -52,8 +63,8 @@ SRC_LINES=$(wc -l < "$SRC_CSV" | tr -d ' ')
 echo -e "\n--- Test 1: DuckDB Hub (duck+sqlite:) is rejected ---"
 SQLITE_TGT="$TMP_DIR/hub_target.sqlite"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "duck+sqlite:$SQLITE_TGT" --table "users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+sqlite: was accepted; SQLite has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "duck+sqlite:$SQLITE_TGT" --table "users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+sqlite: was not refused with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+sqlite: rejected as expected"
@@ -65,28 +76,28 @@ echo "  -> duck+sqlite: rejected as expected"
 echo -e "\n--- Test 2: DuckDB Hub (duck+pg:) is rejected ---"
 PG_CONN="duck+pg:host=127.0.0.1 port=5440 dbname=integration user=postgres password=password"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "$PG_CONN" --table "duck_pg_users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+pg: was accepted; PostgreSQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "$PG_CONN" --table "duck_pg_users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+pg: was not refused with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+pg: rejected as expected"
 
 # ------------------------------------------------------------------------------
 # 3. duck+mysql: is rejected in both directions — the native "mysql:" provider reaches
-#    MySqlBulkCopy and ON DUPLICATE KEY UPDATE, which an ATTACH catalog cannot. The hub
-#    allowlist is empty. End-to-end coverage of the native provider is in validate_mysql.sh.
+#    MySqlBulkCopy and ON DUPLICATE KEY UPDATE, which an ATTACH catalog cannot. No variant is
+#    accepted. End-to-end coverage of the native provider is in validate_mysql.sh.
 # ------------------------------------------------------------------------------
 echo -e "\n--- Test 3: DuckDB Hub (duck+mysql:) is rejected ---"
 MYSQL_CONN="duck+mysql:host=127.0.0.1 port=3306 database=integration user=testuser password=password"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "$MYSQL_CONN" --table "duck_mysql_users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+mysql: was accepted for write; MySQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "$MYSQL_CONN" --table "duck_mysql_users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+mysql: was not refused for write with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+mysql: rejected for write as expected"
 
-if "$DTPIPE" -i "$MYSQL_CONN" --query "SELECT 1" -o "$TMP_DIR/mysql_read.csv" --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+mysql: was accepted for read; MySQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$MYSQL_CONN" --query "SELECT 1" -o "$TMP_DIR/mysql_read.csv" --no-stats; then
+    echo "FAIL: duck+mysql: was not refused for read with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+mysql: rejected for read as expected"
@@ -143,8 +154,8 @@ if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
 
     # duck+s3: is not a hub target and must fail closed with the working route named.
     echo "Testing that duck+s3: is rejected: ..."
-    if "$DTPIPE" -i "duck+s3:$S3_TARGET" --query "SELECT 1" -o "$TMP_DIR/hub_s3.csv" --no-stats >/dev/null 2>&1; then
-        echo "FAIL: duck+s3: was accepted; object storage is not an ATTACH target."
+    if ! refused_with "-i s3://" -i "duck+s3:$S3_TARGET" --query "SELECT 1" -o "$TMP_DIR/hub_s3.csv" --no-stats; then
+        echo "FAIL: duck+s3: was not refused with the message naming the s3:// provider."
         exit 1
     fi
     echo "  -> duck+s3: rejected as expected"

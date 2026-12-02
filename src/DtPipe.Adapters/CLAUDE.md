@@ -20,8 +20,9 @@ live under `Adapters/<Name>/`.
   `duck+mysql:Host=…` into variant `mysql` + details `Host=…`; the router puts the variant on
   `ConnectionRoute.InputVariant` / `OutputVariant`, and `CliProviderFactory` pushes it onto options
   implementing `IVariantAwareOptions`. The selector owns the syntax; the provider decides which
-  variants are valid (`DuckHubConnectionParser`). Retiring a variant is a provider change, never a
-  grammar change.
+  variants are valid. DuckDB accepts none: `DuckHubConnectionParser` refuses each, since dropping the
+  variant would read `duck+mysql:Host=…` as a DuckDB connection string. Admitting or retiring a variant
+  is a provider change, never a grammar change.
 
 `[CI: ComponentSelectorTests, RemoteUriClaimTests.No_Component_Selector_Strips_A_Remote_Uri —
 catalogue-wide]` `[unchecked: a routing site that bypasses ComponentSelector entirely]`
