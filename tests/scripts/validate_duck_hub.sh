@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# validate_duck_hub.sh — Integration test for the duck+{provider}: hub prefix (now an empty
-# allowlist: every attachable database has a native provider), plus the DuckDB-engine routes
-# that remain — S3/MinIO, Azure/Azurite, Excel — and --duck-init secret resolution.
+# validate_duck_hub.sh — Integration test for the duck+{provider}: hub prefix (an empty
+# allowlist: every attachable database has a native provider), plus the routes beside it — object
+# storage through its providers (S3, Azure/Azurite) and through --duck-init, Excel — and
+# --duck-init secret resolution.
 
 set -euo pipefail
 
@@ -91,14 +92,14 @@ fi
 echo "  -> duck+mysql: rejected for read as expected"
 
 # ------------------------------------------------------------------------------
-# 4. Test S3 Object Storage (MinIO) via DuckDB httpfs / duck+s3:
+# 4. Test S3 Object Storage: the s3:// provider, --duck-init and the refusal of duck+s3:
 # ------------------------------------------------------------------------------
-echo -e "\n--- Test 4: DuckDB S3 / MinIO (httpfs) ---"
+echo -e "\n--- Test 4: S3 object storage ---"
 if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     S3_OPTS=(--s3-endpoint "$MINIO_ENDPOINT" --s3-access-key "$MINIO_ACCESS_KEY" --s3-secret-key "$MINIO_SECRET_KEY")
     S3_TARGET="s3://dtpipe-test-bucket/users.parquet"
 
-    # Primary route: the s3:// provider streams through DuckDB's httpfs in-process.
+    # Primary route: the s3:// provider, which writes and reads Parquet like a local file.
     echo "Testing write to MinIO S3 bucket via the s3:// provider: ..."
     "$DTPIPE" -i "$SRC_CSV" -o "$S3_TARGET" "${S3_OPTS[@]}" --no-stats
 
@@ -112,7 +113,7 @@ if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     fi
     echo "  -> Write and Read Parquet on MinIO S3 via provider: PASSED ($OUT_LINES lines matched)"
 
-    # Globbing is native to the read function, not something the provider re-implements.
+    # The provider lists the keys the pattern matches and reads them in order.
     echo "Testing glob read across multiple S3 objects: ..."
     "$DTPIPE" -i "$SRC_CSV" -o "s3://dtpipe-test-bucket/glob/a.csv" "${S3_OPTS[@]}" --no-stats
     "$DTPIPE" -i "$SRC_CSV" -o "s3://dtpipe-test-bucket/glob/b.csv" "${S3_OPTS[@]}" --no-stats
@@ -126,19 +127,19 @@ if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     fi
     echo "  -> Glob read across S3 objects: PASSED ($GLOB_LINES lines matched)"
 
-    # Legacy route kept as a regression: --duck-init + read_parquet must keep working for
-    # anything the closed format map does not cover.
+    # --duck-init + read_parquet reaches what the closed format map does not cover, and reads the
+    # provider's Parquet with a third party.
     S3_INIT="INSTALL httpfs; LOAD httpfs; SET s3_endpoint='127.0.0.1:9000'; SET s3_access_key_id='minioadmin'; SET s3_secret_access_key='minioadmin'; SET s3_use_ssl=false; SET s3_url_style='path';"
-    echo "Testing legacy --duck-init read of the same object: ..."
+    echo "Testing --duck-init read of the same object: ..."
     "$DTPIPE" -i "duck:memory" --duck-init "$S3_INIT" \
         --query "SELECT * FROM read_parquet('$S3_TARGET')" -o "$TMP_DIR/s3_read_legacy.csv" --no-stats
 
     OUT_LINES=$(wc -l < "$TMP_DIR/s3_read_legacy.csv" | tr -d ' ')
     if [ "$SRC_LINES" -ne "$OUT_LINES" ]; then
-        echo "FAIL: Expected $SRC_LINES lines from the legacy duck-init route, got $OUT_LINES"
+        echo "FAIL: Expected $SRC_LINES lines from the duck-init route, got $OUT_LINES"
         exit 1
     fi
-    echo "  -> Legacy --duck-init route: PASSED ($OUT_LINES lines matched)"
+    echo "  -> --duck-init route: PASSED ($OUT_LINES lines matched)"
 
     # duck+s3: is not a hub target and must fail closed with the working route named.
     echo "Testing that duck+s3: is rejected: ..."

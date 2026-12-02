@@ -34,11 +34,17 @@ public static class DuckHubConnectionParser
     /// <summary>
     /// Object-storage schemes that users reasonably expect to work as a hub. They never can:
     /// ATTACH integrates a relational catalog, while object storage is a transport for files.
-    /// Listed only so the error can name the route that does work.
+    /// Listed only so the error can name the route that does work: the location itself where a
+    /// provider reads it, else the DuckDB engine.
     /// </summary>
-    private static readonly HashSet<string> ObjectStorageProviders = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> NativeObjectSchemes = new(StringComparer.OrdinalIgnoreCase)
     {
-        "s3", "s3a", "azure", "az", "gs", "gcs", "http", "https",
+        "s3", "s3a", "azure", "az",
+    };
+
+    private static readonly HashSet<string> EngineObjectSchemes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "gs", "gcs", "http", "https",
     };
 
     /// <summary>
@@ -98,12 +104,22 @@ public static class DuckHubConnectionParser
     {
         var shown = provider.Length == 0 ? "(empty)" : provider;
 
-        if (ObjectStorageProviders.Contains(provider))
+        var notATarget =
+            $"'duck+{provider}:' is not a hub target. The hub prefix means ATTACH, which integrates a " +
+            "relational catalog; object storage holds files, not catalogs. ";
+
+        if (NativeObjectSchemes.Contains(provider))
         {
-            return $"'duck+{provider}:' is not a hub target. The hub prefix means ATTACH, which integrates a " +
-                   "relational catalog; object storage holds files, not catalogs. Read or write those locations " +
-                   "through the DuckDB engine instead: " +
-                   "-i duck:memory --duck-init \"INSTALL httpfs; LOAD httpfs; SET s3_region='...'\" " +
+            return notATarget +
+                   $"Give the location itself as input or output: -i {provider}://bucket/key.parquet, with the " +
+                   "options of its provider.";
+        }
+
+        if (EngineObjectSchemes.Contains(provider))
+        {
+            return notATarget +
+                   "Read or write those locations through the DuckDB engine instead: " +
+                   "-i duck:memory --duck-init \"INSTALL httpfs; LOAD httpfs\" " +
                    $"--query \"SELECT * FROM read_parquet('{provider}://bucket/key.parquet')\", or COPY ... TO the " +
                    "same URI via --post-exec.";
         }

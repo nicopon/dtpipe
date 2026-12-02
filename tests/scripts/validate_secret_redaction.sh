@@ -42,9 +42,6 @@ ALLOWED_HELPERS='Safe'
 #    Exempt, with reason:
 #      Adapters/MemoryChannel/     the parameter is named connectionString by the router's
 #                                  signature, but the value is a branch alias
-#      Common/DuckSecretBuilder.cs builds the CREATE SECRET statement sent to DuckDB, which
-#                                  must carry the real credential; its SecretSql.Redact
-#                                  strips those values from anything quoted back to a user
 # ----------------------------------------------------------------------------
 OFFENDERS=""
 while IFS= read -r line; do
@@ -53,7 +50,6 @@ while IFS= read -r line; do
     case "$file" in
         */bin/*|*/obj/*) continue ;;
         */Adapters/MemoryChannel/*) continue ;;
-        */Common/DuckSecretBuilder.cs) continue ;;
     esac
     # A named helper, and only a named one — any identifier would let a helper that
     # redacts nothing through, which is the loophole this check exists to close.

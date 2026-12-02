@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.S3;
@@ -13,15 +11,12 @@ namespace DtPipe.Adapters.ObjectStorage;
 /// file providers must keep refusing them (see <see cref="ConnectionUri.HasRemoteScheme"/>):
 /// claiming "s3://bucket/x.parquet" as a local path silently wrote a directory named "s3:".
 /// A location is claimed only when its format is also recognised, so an unsupported extension
-/// surfaces as "no provider" rather than as a DuckDB error deep into the run.
+/// surfaces as "no provider" rather than as a fault deep into the run.
 /// </summary>
 public static class ObjectStorageMetadata
 {
     public const string S3ComponentName = "s3";
     public const string AzureComponentName = "azure";
-
-    public static readonly IReadOnlySet<string> S3Schemes =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3", "s3a" };
 
     public static bool CanHandleS3(string connectionString)
         => S3ObjectUri.TryParse(connectionString, out var uri)

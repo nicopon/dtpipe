@@ -55,18 +55,19 @@ public class DuckHubConnectionParserTests
     /// ATTACH target. Failing closed with the working route named is the contract.
     /// </summary>
     [Theory]
-    [InlineData("s3")]
-    [InlineData("azure")]
-    [InlineData("az")]
-    [InlineData("gs")]
-    [InlineData("https")]
-    public void Parse_ObjectStorageVariant_Throws_And_Names_The_Working_Route(string variant)
+    [InlineData("s3", "-i s3://")]
+    [InlineData("s3a", "-i s3a://")]
+    [InlineData("azure", "-i azure://")]
+    [InlineData("az", "-i az://")]
+    [InlineData("gs", "--duck-init")]
+    [InlineData("https", "--duck-init")]
+    public void Parse_ObjectStorageVariant_Throws_And_Names_The_Working_Route(string variant, string route)
     {
         var ex = Assert.Throws<InvalidOperationException>(
             () => DuckHubConnectionParser.Parse(variant, "bucket/key.parquet"));
 
         Assert.Contains("not a hub target", ex.Message);
-        Assert.Contains("--duck-init", ex.Message);
+        Assert.Contains(route, ex.Message);
     }
 
     /// <summary>
