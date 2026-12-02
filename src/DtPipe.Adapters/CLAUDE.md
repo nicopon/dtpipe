@@ -82,10 +82,14 @@ brings its URI, its client factory (with a `SecretRedactor`), its upload stream 
 - A credential or endpoint option stands for what its value names (`${{NAME}}`, `${{keyring://alias}}`,
   `@file`): `OptionValues.Resolve` reads it once, before the client is built, and the redactor is built over
   the resolved values.
+- A location whose bucket or container carries user information (`key:secret@`), and an endpoint that does,
+  are refused by every provider without being printed: no pattern masks every shape of them, and a location
+  is printed in every fault.
 
 `[CI: validate_secret_redaction.sh — failing S3 reads and writes; PartedUploadStreamTests,
 ObjectWriterDisposalTests, RangeReadStreamTests, ObjectStorageReaderFaultTests, S3UploadStreamTests,
-S3RangedObjectTests, S3KeysTests, S3ClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests]`
+S3RangedObjectTests, S3KeysTests, S3ObjectUriTests, S3ClientFactoryTests, AzureBlobUriTests,
+AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests]`
 `[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
 AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 

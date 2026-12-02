@@ -119,6 +119,11 @@ internal sealed class AzureBlobUri
         return true;
     }
 
+    /// <summary>
+    /// The location, or a refusal. A container holding ':' or '@', such as <c>key:secret@name</c>, carries
+    /// credentials rather than a name: it is refused here rather than read, and never printed, since no
+    /// pattern masks every shape of it.
+    /// </summary>
     public static AzureBlobUri Parse(string connectionString)
     {
         if (!TryParse(connectionString, out var uri) || uri is null)
@@ -127,6 +132,14 @@ internal sealed class AzureBlobUri
                 $"'{ConnectionStringSanitizer.Redact(connectionString)}' is not a valid Azure Blob location. " +
                 "Expected azure://<container>/<key>, az://<container>/<key>, or abfss://<filesystem>@<host>/<key>.");
         }
+        if (uri.Container.IndexOfAny(CredentialMarks) >= 0)
+        {
+            throw new InvalidOperationException(
+                "The location is not a valid Azure Blob location: its container holds ':' or '@'. Credentials go in " +
+                "--azure-connection-string, --azure-sas or --azure-account-key, never in the location.");
+        }
         return uri;
     }
+
+    private static readonly char[] CredentialMarks = [':', '@'];
 }

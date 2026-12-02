@@ -106,6 +106,21 @@ public class AzureBlobClientFactoryTests
     }
 
     [Fact]
+    public void Endpoint_Holding_Credentials_Is_Refused_Without_Printing_Them()
+    {
+        var options = new AzureWriterOptions
+        {
+            AccountName = "devstoreaccount1",
+            Endpoint = "http://user:Sup3rS3cret@127.0.0.1:10000/devstoreaccount1",
+        };
+
+        var ex = Assert.Throws<InvalidOperationException>(() => AzureBlobClientFactory.Resolve(options));
+
+        Assert.DoesNotContain("Sup3rS3cret", ex.Message);
+        Assert.Contains("without credentials", ex.Message);
+    }
+
+    [Fact]
     public void Abfss_Uri_Combined_With_Endpoint_Option_Is_Refused()
     {
         var descriptor = new AzureWriterDescriptor();

@@ -108,10 +108,13 @@ internal static class AzureBlobClientFactory
         {
             var rawEndpoint = options.Endpoint.Trim();
             if (!Uri.TryCreate(rawEndpoint, UriKind.Absolute, out var parsed)
-                || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp))
+                || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp)
+                || parsed.UserInfo.Length > 0)
             {
+                // A value holding '@' may carry credentials in a shape no pattern masks.
+                var shown = rawEndpoint.Contains('@') ? "***" : ConnectionStringSanitizer.Redact(rawEndpoint);
                 throw new InvalidOperationException(
-                    $"Invalid '--azure-endpoint' URI '{ConnectionStringSanitizer.Redact(rawEndpoint)}': expected an absolute http:// or https:// URI.");
+                    $"Invalid '--azure-endpoint' URI '{shown}': expected an absolute http:// or https:// URI without credentials.");
             }
             return parsed;
         }
