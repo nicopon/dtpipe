@@ -86,10 +86,9 @@ internal abstract class PartedUploadStream : Stream
             throw _fault ?? new InvalidOperationException(
                 $"'{DisplayTarget}' cannot be committed: its upload was abandoned.");
         }
-        ct.ThrowIfCancellationRequested();
-
         try
         {
+            ct.ThrowIfCancellationRequested();
             await CommitUploadAsync(new ArraySegment<byte>(_buffer, 0, _buffered), _stagedParts, ct).ConfigureAwait(false);
             _committed = true;
         }

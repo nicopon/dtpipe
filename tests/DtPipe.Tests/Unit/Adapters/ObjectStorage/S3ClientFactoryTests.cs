@@ -60,6 +60,9 @@ public class S3ClientFactoryTests
     [Theory]
     [InlineData("ftp://host")]
     [InlineData("http://user:SENTINEL@host:9000")]
+    [InlineData("user:SENTINEL@host:9000")]
+    [InlineData("SENTINEL@host:9000")]
+    [InlineData("http://SENTINEL@host:9000")]
     public void An_Endpoint_That_Is_Not_An_Http_Address_Without_Credentials_Is_Refused_Redacted(string endpoint)
     {
         var ex = Assert.Throws<InvalidOperationException>(

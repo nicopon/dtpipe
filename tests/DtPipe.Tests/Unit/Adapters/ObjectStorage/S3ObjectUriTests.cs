@@ -50,6 +50,25 @@ public class S3ObjectUriTests
     public void Refuses_What_Is_Not_An_S3_Location(string input)
         => Assert.False(S3ObjectUri.TryParse(input, out _));
 
+    [Theory]
+    [InlineData("s3a://AKIASENTINEL:SENTINELSECRET@bucket/x.parquet")]
+    [InlineData("s3a://AKIASENTINEL:SENTINEL/SECRET@bucket/x.parquet")]
+    [InlineData("s3://SENTINELTOKEN@bucket/x.csv")]
+    [InlineData("s3://SENTINEL TOKEN@bucket/x.csv")]
+    public void Credentials_Written_Into_A_Location_Are_Refused_Without_Being_Printed(string input)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => S3ObjectUri.Parse(input));
+
+        Assert.DoesNotContain("SENTINEL", ex.Message);
+        Assert.Contains("--s3-secret-key", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("s3://Legacy_Bucket.v1/data.csv")]
+    [InlineData("s3://bucket/mail@domain/data.csv")]
+    public void A_Legacy_Bucket_Name_And_An_At_Sign_In_The_Key_Are_Accepted(string input)
+        => Assert.NotNull(S3ObjectUri.Parse(input));
+
     [Fact]
     public void A_Refusal_Names_The_Expected_Shape()
     {

@@ -6,8 +6,9 @@ using DtPipe.Core.Security;
 namespace DtPipe.Adapters.Common;
 
 /// <summary>
-/// The redaction of what an object store's SDK says: <see cref="ConnectionStringSanitizer.Sanitize"/> for the
-/// shapes it knows, then every literal secret the connection holds, masked wherever it appears.
+/// The redaction of what an object store's SDK says: every literal secret the connection holds, masked wherever
+/// it appears, then <see cref="ConnectionStringSanitizer.Sanitize"/> for the shapes it knows. In that order, so
+/// a pattern never leaves part of a secret its literal no longer matches.
 /// </summary>
 internal static class SecretRedactor
 {
@@ -24,12 +25,11 @@ internal static class SecretRedactor
         return text =>
         {
             if (string.IsNullOrEmpty(text)) return string.Empty;
-            var sanitized = ConnectionStringSanitizer.Sanitize(text);
             foreach (var value in ordered)
             {
-                sanitized = sanitized.Replace(value, "***", StringComparison.Ordinal);
+                text = text.Replace(value, "***", StringComparison.Ordinal);
             }
-            return sanitized;
+            return ConnectionStringSanitizer.Sanitize(text);
         };
     }
 }

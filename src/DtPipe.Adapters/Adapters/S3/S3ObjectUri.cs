@@ -69,14 +69,26 @@ internal sealed class S3ObjectUri
         return true;
     }
 
+    /// <summary>
+    /// The location, or a refusal. A bucket holding anything else than a bucket name does, such as
+    /// <c>key:secret@name</c>, is refused here rather than claimed by no one, and never printed.
+    /// </summary>
     public static S3ObjectUri Parse(string connectionString)
     {
-        if (!TryParse(connectionString, out var uri) || uri is null)
+        if (!TryParse(connectionString, out var uri) || uri is null || !uri.Bucket.All(IsBucketCharacter))
         {
+            // A location holding '@' may carry credentials in a shape no pattern masks.
+            var shown = connectionString.Contains('@')
+                ? "The location"
+                : $"'{ConnectionStringSanitizer.Redact(connectionString)}'";
             throw new InvalidOperationException(
-                $"'{ConnectionStringSanitizer.Redact(connectionString)}' is not a valid S3 location. " +
-                "Expected s3://<bucket>/<key> or s3a://<bucket>/<key>.");
+                $"{shown} is not a valid S3 location. Expected s3://<bucket>/<key> or s3a://<bucket>/<key>, " +
+                "with a bucket name of letters, digits, '.', '-' and '_'. Credentials go in --s3-access-key and " +
+                "--s3-secret-key, never in the location.");
         }
         return uri;
     }
+
+    // Legacy bucket names of us-east-1 hold capitals and underscores, so this is no stricter.
+    private static bool IsBucketCharacter(char c) => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_';
 }

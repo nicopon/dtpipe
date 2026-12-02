@@ -219,7 +219,6 @@ public class PartedUploadStreamTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             async () => await upload.CommitAsync(new CancellationToken(canceled: true)));
-        await upload.DisposeAsync();
 
         Assert.Null(upload.Committed);
         Assert.Equal(1, upload.Abandons);

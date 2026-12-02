@@ -110,8 +110,10 @@ internal static class S3ClientFactory
             || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp)
             || parsed.UserInfo.Length > 0)
         {
+            // A value holding '@' may carry credentials in a shape no pattern masks.
+            var shown = raw.Contains('@') ? "***" : ConnectionStringSanitizer.Redact(raw);
             throw new InvalidOperationException(
-                $"Invalid '--s3-endpoint' '{ConnectionStringSanitizer.Redact(raw)}': expected host[:port] or an http:// or https:// URI without credentials.");
+                $"Invalid '--s3-endpoint' '{shown}': expected host[:port] or an http:// or https:// URI without credentials.");
         }
         return absolute;
     }
