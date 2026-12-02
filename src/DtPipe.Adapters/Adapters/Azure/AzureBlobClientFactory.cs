@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Azure;
 using Azure.Identity;
 using Azure.Storage;
 using Azure.Storage.Blobs;
+using DtPipe.Adapters.Common;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.Azure;
@@ -32,8 +33,10 @@ internal static class AzureBlobClientFactory
 {
     public static AzureBlobClientResolution Resolve(
         AzureConnectionOptions options,
-        Uri? uriDerivedServiceEndpoint = null)
+        Uri? uriDerivedServiceEndpoint = null,
+        IStringContentResolver? resolver = null)
     {
+        options = ResolveReferences(options, resolver);
         if (uriDerivedServiceEndpoint is not null && !string.IsNullOrWhiteSpace(options.Endpoint))
         {
             throw new InvalidOperationException(
@@ -81,6 +84,19 @@ internal static class AzureBlobClientFactory
         }
     }
 
+    /// <summary>The options with every reference in a value (<c>${{NAME}}</c>, <c>${{keyring://alias}}</c>) resolved.</summary>
+    internal static AzureConnectionOptions ResolveReferences(AzureConnectionOptions options, IStringContentResolver? resolver)
+        => new ResolvedAzureOptions
+        {
+            ConnectionString = OptionValues.Resolve(resolver, options.ConnectionString),
+            AccountName = OptionValues.Resolve(resolver, options.AccountName),
+            AccountKey = OptionValues.Resolve(resolver, options.AccountKey),
+            SasToken = OptionValues.Resolve(resolver, options.SasToken),
+            Endpoint = OptionValues.Resolve(resolver, options.Endpoint),
+        };
+
+    private sealed class ResolvedAzureOptions : AzureConnectionOptions;
+
     private static Uri ResolveServiceUri(AzureConnectionOptions options, Uri? uriDerivedServiceEndpoint)
     {
         if (uriDerivedServiceEndpoint is not null)
@@ -92,10 +108,13 @@ internal static class AzureBlobClientFactory
         {
             var rawEndpoint = options.Endpoint.Trim();
             if (!Uri.TryCreate(rawEndpoint, UriKind.Absolute, out var parsed)
-                || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp))
+                || (parsed.Scheme != Uri.UriSchemeHttps && parsed.Scheme != Uri.UriSchemeHttp)
+                || parsed.UserInfo.Length > 0)
             {
+                // A value holding '@' may carry credentials in a shape no pattern masks.
+                var shown = rawEndpoint.Contains('@') ? "***" : ConnectionStringSanitizer.Redact(rawEndpoint);
                 throw new InvalidOperationException(
-                    $"Invalid '--azure-endpoint' URI '{ConnectionStringSanitizer.Redact(rawEndpoint)}': expected an absolute http:// or https:// URI.");
+                    $"Invalid '--azure-endpoint' URI '{shown}': expected an absolute http:// or https:// URI without credentials.");
             }
             return parsed;
         }
@@ -143,22 +162,7 @@ internal static class AzureBlobClientFactory
             CollectSasSignatures(options.SasToken, sensitive);
         }
 
-        var ordered = sensitive
-            .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Distinct(StringComparer.Ordinal)
-            .OrderByDescending(v => v.Length)
-            .ToArray();
-
-        return text =>
-        {
-            if (string.IsNullOrEmpty(text)) return string.Empty;
-            var sanitized = ConnectionStringSanitizer.Sanitize(text);
-            foreach (var value in ordered)
-            {
-                sanitized = sanitized.Replace(value, "***", StringComparison.Ordinal);
-            }
-            return sanitized;
-        };
+        return SecretRedactor.For(sensitive);
     }
 
     private static void CollectSasSignatures(string sas, List<string> target)

@@ -60,8 +60,6 @@ DuckDB scan states and drops every vector reference so the releases `CArrowArray
 run while `_sources` and its `GCHandle` / converted schemas / `--ref` batches are still valid.
 `[CI: DuckDBSqlProcessorTests — RefBatchesNoScanRead]`
 
-- `DuckHubConnectionParser` parses `duck+{provider}:` strings and issues `INSTALL` / `LOAD` /
-  `ATTACH`.
 - `--duck-init` / `--compute` / `--expand` values resolve through `IStringContentResolver`
   (`CompositeStringContentResolver` for the CLI, `DefaultStringContentResolver` headless).
 - `DuckInitSqlRunner` (Core) is the single init-SQL runner for reader, writer and processor.

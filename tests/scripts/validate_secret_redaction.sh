@@ -42,9 +42,6 @@ ALLOWED_HELPERS='Safe'
 #    Exempt, with reason:
 #      Adapters/MemoryChannel/     the parameter is named connectionString by the router's
 #                                  signature, but the value is a branch alias
-#      Common/DuckSecretBuilder.cs builds the CREATE SECRET statement sent to DuckDB, which
-#                                  must carry the real credential; its SecretSql.Redact
-#                                  strips those values from anything quoted back to a user
 # ----------------------------------------------------------------------------
 OFFENDERS=""
 while IFS= read -r line; do
@@ -53,7 +50,6 @@ while IFS= read -r line; do
     case "$file" in
         */bin/*|*/obj/*) continue ;;
         */Adapters/MemoryChannel/*) continue ;;
-        */Common/DuckSecretBuilder.cs) continue ;;
     esac
     # A named helper, and only a named one — any identifier would let a helper that
     # redacts nothing through, which is the loophole this check exists to close.
@@ -238,6 +234,111 @@ PY
     pass "failing Azure SAS read redacts signature"
 else
     echo "  SKIP: dist/release/dtpipe not built; skipping live Azure SAS failure check"
+fi
+
+# ----------------------------------------------------------------------------
+# 6. A failing S3 write or read must never print a credential. The secret key is never sent, so the stub
+#    echoes what is: the session token and the Authorization header, which names the access key. Each case
+#    also checks that the store's own words reached the output, or an empty message would pass.
+# ----------------------------------------------------------------------------
+if [ -x "$DTPIPE" ]; then
+    S3_ACCESS_SENTINEL="SENTINELACCESS123456"
+    S3_SECRET_SENTINEL="SENTINEL_SECRET_987654321"
+    S3_TOKEN_SENTINEL="SENTINEL_TOKEN_192837465"
+    S3_STUB_DIR=$(mktemp -d)
+    S3_STUB_PORT_FILE="$S3_STUB_DIR/port"
+    python3 - "$S3_STUB_PORT_FILE" <<'PY' &
+import http.server, sys, pathlib
+from xml.sax.saxutils import escape
+
+port_file = pathlib.Path(sys.argv[1])
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def _refuse(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length:
+            self.rfile.read(length)
+        echo = "token=%s auth=%s" % (self.headers.get("x-amz-security-token"), self.headers.get("Authorization"))
+        body = ('<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code>'
+                '<Message>stub-refusal %s</Message></Error>' % escape(echo)).encode()
+        self.send_response(403)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_PUT = do_POST = do_DELETE = _refuse
+
+    def do_HEAD(self):
+        # An object whose head answers and whose bytes are refused, or one that is not there.
+        missing = "missing" in self.path
+        self.send_response(404 if missing else 200)
+        self.send_header("Content-Length", "0" if missing else "100")
+        if not missing:
+            self.send_header("ETag", '"stub"')
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+port_file.write_text(str(server.server_port))
+server.serve_forever()
+PY
+    S3_STUB_PID=$!
+    cleanup_s3_stub() {
+        kill "$S3_STUB_PID" 2>/dev/null || true
+        rm -rf "$S3_STUB_DIR"
+    }
+    trap cleanup_s3_stub EXIT
+
+    for _ in $(seq 1 50); do
+        [ -s "$S3_STUB_PORT_FILE" ] && break
+        sleep 0.05
+    done
+    [ -s "$S3_STUB_PORT_FILE" ] || fail "failed to start local S3 stub"
+    S3_STUB_PORT=$(cat "$S3_STUB_PORT_FILE")
+
+    # An option binds the stage it follows, so each case places these after its S3 location.
+    S3_FLAGS=(--s3-endpoint "http://127.0.0.1:${S3_STUB_PORT}"
+        --s3-access-key "$S3_ACCESS_SENTINEL"
+        --s3-secret-key "$S3_SECRET_SENTINEL"
+        --s3-session-token "$S3_TOKEN_SENTINEL")
+
+    # check_s3_failure <label> <text the output must hold> <dtpipe arguments...>
+    check_s3_failure() {
+        local label="$1" expected="$2" out status sentinel
+        shift 2
+        set +e
+        out=$("$DTPIPE" "$@" --no-stats 2>&1)
+        status=$?
+        set -e
+
+        [ "$status" -ne 0 ] || fail "$label against the S3 stub unexpectedly succeeded"
+        for sentinel in "$S3_ACCESS_SENTINEL" "$S3_SECRET_SENTINEL" "$S3_TOKEN_SENTINEL"; do
+            if echo "$out" | grep -qF "$sentinel"; then
+                echo "$out"
+                fail "a credential leaked in the output of the failing $label"
+            fi
+        done
+        echo "$out" | grep -qF "$expected" || { echo "$out"; fail "$label did not report '$expected'"; }
+        pass "failing $label redacts the credentials"
+    }
+
+    check_s3_failure "S3 write" "stub-refusal" -i "generate:1" -o "s3://bucket/out.csv" "${S3_FLAGS[@]}"
+    check_s3_failure "S3 read" "stub-refusal" -i "s3://bucket/in.csv" "${S3_FLAGS[@]}" -o "null:"
+    check_s3_failure "S3 glob listing" "stub-refusal" -i "s3://bucket/in/*.csv" "${S3_FLAGS[@]}" -o "null:"
+    check_s3_failure "S3 read of a missing object" "does not exist" \
+        -i "s3://bucket/missing.csv" "${S3_FLAGS[@]}" -o "null:"
+
+    cleanup_s3_stub
+    trap - EXIT
+else
+    echo "  SKIP: dist/release/dtpipe not built; skipping live S3 failure check"
 fi
 
 echo ""

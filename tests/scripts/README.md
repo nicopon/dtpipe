@@ -51,7 +51,7 @@ DtPipe uses a centralized Docker infrastructure for all integration tests.
 |:---|:---|:---|
 | **`smoke.sh`** | Vicious edge cases (CSV escaping, SQL injection, NULL, UTF-8), 1M rows, composite-key upsert on all DB drivers. | Yes |
 | **`validate_drivers.sh`** | Read/write for all drivers, Upsert/Ignore strategies, cross-driver chain (CSV→PG→MSSQL→Oracle→Parquet), Oracle insert modes. | Yes |
-| **`validate_duck_hub.sh`** | DuckDB Extender & Hub (`duck+{provider}:`): SQLite, Postgres, MySQL, and MinIO S3 Object Storage (`httpfs` / `duck+s3:`). | Yes |
+| **`validate_duck_hub.sh`** | DuckDB extender and the refusal of `duck+{variant}:` (SQLite, Postgres, MySQL, S3 — with the message that names the working route), object storage through its providers and `--duck-init`, Excel. | Yes |
 
 ### 🧪 Feature Validation (no Docker)
 | Script | Validates |

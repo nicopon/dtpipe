@@ -112,7 +112,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
         {
             try
             {
-                var inferred = await InferColumnTypesAsync(_options.MaxSample, default);
+                var inferred = await InferColumnTypesAsync(_options.MaxSample, ct);
                 if (inferred.Count > 0)
                 {
                     _autoAppliedTypes = inferred;
@@ -122,7 +122,9 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
                         .ToDictionary(x => x.Key, x => x.Type!, StringComparer.OrdinalIgnoreCase);
                 }
             }
-            catch (Exception ex)
+            // A remote input's fault is never a type that cannot be inferred: taken for one, it would end in text
+            // columns and exit code 0 over an object that changed or could not be read.
+            catch (Exception ex) when (_input.IsLocal && !ct.IsCancellationRequested)
             {
                 _logger.LogWarning(ex, "Auto column-type inference failed, falling back to string columns.");
             }

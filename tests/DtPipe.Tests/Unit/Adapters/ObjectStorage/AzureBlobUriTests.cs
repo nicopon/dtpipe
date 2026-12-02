@@ -38,6 +38,17 @@ public class AzureBlobUriTests
         => Assert.False(AzureBlobUri.TryParse(raw, out _));
 
     [Theory]
+    [InlineData("az://user:Sup3rS3cret@container/blob.parquet")]
+    [InlineData("abfss://user:Sup3rS3cret@acct.dfs.core.windows.net/blob.parquet")]
+    public void Parse_Refuses_Credentials_In_The_Container_Without_Printing_Them(string raw)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => AzureBlobUri.Parse(raw));
+
+        Assert.DoesNotContain("Sup3rS3cret", ex.Message);
+        Assert.Contains("never in the location", ex.Message);
+    }
+
+    [Theory]
     [InlineData("az://container/dt=*/part-*.parquet", true)]
     [InlineData("az://container/a/b/file.parquet", false)]
     public void HasGlob_Reflects_Wildcards(string raw, bool expectedHasGlob)

@@ -184,6 +184,7 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
 
     private async ValueTask DiscardFileAsync()
     {
+        await _output.AbandonAsync();
         if (_writer != null) { await _writer.DisposeAsync(); _writer = null; }
         if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
         _output.Discard();
@@ -293,16 +294,24 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
 
     public async ValueTask DisposeAsync()
     {
-        if (_writer != null)
+        // An output nothing committed is abandoned before the Parquet writer is torn down, so the footer it
+        // writes then is sent nowhere.
+        await _output.AbandonAsync();
+        try
         {
-            await _writer.DisposeAsync();
-            _writer = null;
+            if (_writer != null)
+            {
+                await _writer.DisposeAsync();
+                _writer = null;
+            }
         }
-
-        if (_outputStream != null)
+        finally
         {
-            await _outputStream.DisposeAsync();
-            _outputStream = null;
+            if (_outputStream != null)
+            {
+                await _outputStream.DisposeAsync();
+                _outputStream = null;
+            }
         }
     }
 }

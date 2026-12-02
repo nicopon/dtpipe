@@ -19,6 +19,12 @@ internal abstract class WriterOutput
 
     public virtual ValueTask CommitAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
 
+    /// <summary>
+    /// Ends an output that is not going to be committed, so that nothing written to its stream afterwards is
+    /// sent anywhere. No effect after <see cref="CommitAsync"/>, nor on a local file, which keeps what it holds.
+    /// </summary>
+    public virtual ValueTask AbandonAsync() => ValueTask.CompletedTask;
+
     public virtual void Discard() { }
 
     public static WriterOutput ForLocalFile(

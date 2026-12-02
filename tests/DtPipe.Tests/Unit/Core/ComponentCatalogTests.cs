@@ -53,7 +53,6 @@ public class ComponentCatalogTests
     public void Excluded_Legacy_Descriptors_Are_Not_Discovered()
     {
         var catalog = Discover();
-        Assert.DoesNotContain(catalog.Readers, e => e.ImplementationType.Name == "DuckDataSourceReaderDescriptor");
         Assert.DoesNotContain(catalog.StreamTransformers, e => e.ImplementationType.Name == "DuckDBSqlTransformerFactory");
     }
 

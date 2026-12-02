@@ -340,9 +340,17 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
 
     public async ValueTask DisposeAsync()
     {
-        if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
-        if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
-        if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
-        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        // An output nothing committed is abandoned before the encoder is torn down.
+        await _output.AbandonAsync();
+        try
+        {
+            if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
+            if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
+            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        }
+        finally
+        {
+            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        }
     }
 }

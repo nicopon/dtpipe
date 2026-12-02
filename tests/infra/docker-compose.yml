@@ -65,7 +65,9 @@ services:
       retries: 10
 
   minio:
-    image: minio/minio:latest
+    # Silo, the maintained fork of the MinIO server: the S3 API, the MINIO_* variables and the bundled `mc`
+    # are MinIO's, so the service keeps its name. Pinned to a release; minio-init runs the same image.
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     container_name: dtpipe-integ-minio
     command: server /data --console-address ":9001"
     environment:
@@ -83,7 +85,7 @@ services:
       retries: 5
 
   minio-init:
-    image: minio/mc:latest
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     container_name: dtpipe-integ-minio-init
     depends_on:
       minio:

@@ -4,7 +4,9 @@ using Azure.Storage.Blobs.Specialized;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Options;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DtPipe.Adapters.Azure;
 
@@ -20,12 +22,8 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureWriterOptions), .. ObjectFormats.AllWriterOptionTypes];
 
     public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
-            return [OptionsType];
-
-        return ObjectFormats.TryGet(uri.Extension, out var format) ? [OptionsType, format.WriterOptionsType] : [OptionsType];
-    }
+        => ObjectStorageDescriptors.WriterOptionTypes(
+            OptionsType, AzureBlobUri.TryParse(connectionString ?? string.Empty, out var uri) ? uri?.Extension : null);
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
         => throw new NotSupportedException(
@@ -37,11 +35,12 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
         var uri = AzureBlobUri.Parse(connectionString);
         var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
 
-        var resolved = AzureBlobClientFactory.Resolve(opt, uri.ResolveServiceEndpoint());
+        var resolved = AzureBlobClientFactory.Resolve(
+            opt, uri.ResolveServiceEndpoint(), serviceProvider.GetService<IStringContentResolver>());
         var blobClient = resolved.ServiceClient
             .GetBlobContainerClient(uri.Container)
             .GetBlockBlobClient(uri.Key);
-        var output = new AzureBlobWriterOutput(blobClient, uri.DisplayUri, resolved.Redact);
+        var output = new ObjectWriterOutput(() => new BlockBlobWriteStream(blobClient, uri.DisplayUri, resolved.Redact));
 
         return format.OpenWriter(output, uri.Key, registry);
     }

@@ -28,8 +28,6 @@ namespace DtPipe.Adapters.DuckDB;
 public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequiresOptions<DuckDbReaderOptions>, IBatchSizeConfigurable
 {
     private readonly DuckDBConnection _connection;
-    private readonly bool _ownsConnection;
-    private readonly DuckHubConnectionInfo _hubInfo;
     private readonly string _query;
     private readonly string? _initSql;
     private readonly IStringContentResolver? _resolver;
@@ -52,9 +50,7 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
     // never reads. Cancellation is the token.
     public DuckDataSourceReader(string connectionString, string query, DuckDbReaderOptions options, ILogger? logger = null, int queryTimeout = 0, IStringContentResolver? resolver = null, IMcpSecurityContext? mcpSecurityContext = null)
     {
-        _hubInfo = DuckHubConnectionParser.Parse(options.Variant, connectionString);
-        _connection = new DuckDBConnection(_hubInfo.EffectiveConnectionString);
-        _ownsConnection = true;
+        _connection = new DuckDBConnection(DuckHubConnectionParser.Resolve(options.Variant, connectionString));
 
         ValidateQueryIsSafeSelect(query);
 
@@ -62,21 +58,6 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
         _initSql = options.InitSql;
         _resolver = resolver;
         _logger = logger ?? NullLogger.Instance;
-        _mcpSecurityContext = mcpSecurityContext;
-    }
-
-    // Same contract, over a connection the caller owns and keeps.
-    public DuckDataSourceReader(DuckDBConnection connection, string query, DuckDbReaderOptions options, ILogger? logger = null, int queryTimeout = 0, IStringContentResolver? resolver = null, IMcpSecurityContext? mcpSecurityContext = null)
-    {
-        _hubInfo = new DuckHubConnectionInfo { IsHub = false };
-        ValidateQueryIsSafeSelect(query);
-
-        _query = query;
-        _initSql = options.InitSql;
-        _resolver = resolver;
-        _logger = logger ?? NullLogger.Instance;
-        _connection = connection;
-        _ownsConnection = false;
         _mcpSecurityContext = mcpSecurityContext;
     }
 
@@ -87,16 +68,6 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
     {
         if (_connection.State != System.Data.ConnectionState.Open)
             await _connection.OpenAsync(ct);
-
-        if (_hubInfo.IsHub && _hubInfo.InitSqlStatements.Length > 0)
-        {
-            foreach (var stmt in _hubInfo.InitSqlStatements)
-            {
-                using var hubCmd = _connection.CreateCommand();
-                hubCmd.CommandText = stmt;
-                await hubCmd.ExecuteNonQueryAsync(ct);
-            }
-        }
 
         // Cap memory to prevent Jetsam overcommit kills when multiple branches run concurrently
         using (var limitCmd = _connection.CreateCommand())
@@ -182,8 +153,7 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
         {
             _arrowReader?.Dispose();
             _arrowReader = null;
-            if (_ownsConnection)
-                await _connection.DisposeAsync();
+            await _connection.DisposeAsync();
         }
         finally
         {

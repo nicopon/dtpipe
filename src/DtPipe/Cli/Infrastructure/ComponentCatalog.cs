@@ -41,12 +41,11 @@ public sealed class ComponentCatalog
         => _instances is not null && _instances.TryGetValue(implementationType, out var instance) ? instance : null;
 
     /// <summary>
-    /// Concrete types that exist in an assembly but are intentionally NOT registered
-    /// (legacy/dormant descriptors). Mirrors the historical manual manifest.
+    /// Concrete types that exist in an assembly but are intentionally NOT registered:
+    /// another component uses them directly.
     /// </summary>
     public static readonly IReadOnlySet<string> ExcludedTypes = new HashSet<string>(StringComparer.Ordinal)
     {
-        typeof(DtPipe.Adapters.DuckDB.DuckDataSourceReaderDescriptor).FullName!,
         typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).FullName!,
     };
 

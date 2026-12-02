@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# validate_duck_hub.sh — Integration test for the duck+{provider}: hub prefix (now an empty
-# allowlist: every attachable database has a native provider), plus the DuckDB-engine routes
-# that remain — S3/MinIO, Azure/Azurite, Excel — and --duck-init secret resolution.
+# validate_duck_hub.sh — Integration test for the refusal of the duck+{variant}: prefix, with the
+# message that names the route which works, plus the routes beside it — object storage through its
+# providers (S3, Azure/Azurite) and through --duck-init, Excel — and --duck-init secret resolution.
 
 set -euo pipefail
 
@@ -44,6 +44,18 @@ fi
 
 SRC_LINES=$(wc -l < "$SRC_CSV" | tr -d ' ')
 
+# refused_with <message fragment> <dtpipe argument>...: the run must fail AND say the fragment, so a
+# run that fails for another reason does not pass for a refusal. The console wraps the message, so
+# the output is compared with its whitespace squeezed.
+refused_with() {
+    local fragment="$1"; shift
+    local out
+    if out=$("$DTPIPE" "$@" 2>&1); then
+        return 1
+    fi
+    tr -s '[:space:]' ' ' <<<"$out" | grep -qF -- "$fragment"
+}
+
 # ------------------------------------------------------------------------------
 # 1. duck+sqlite: is rejected — the native "sqlite:" provider covers this with
 #    more capability (COPY/bulk, upsert) than an ATTACH catalog ever could.
@@ -51,8 +63,8 @@ SRC_LINES=$(wc -l < "$SRC_CSV" | tr -d ' ')
 echo -e "\n--- Test 1: DuckDB Hub (duck+sqlite:) is rejected ---"
 SQLITE_TGT="$TMP_DIR/hub_target.sqlite"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "duck+sqlite:$SQLITE_TGT" --table "users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+sqlite: was accepted; SQLite has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "duck+sqlite:$SQLITE_TGT" --table "users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+sqlite: was not refused with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+sqlite: rejected as expected"
@@ -64,41 +76,41 @@ echo "  -> duck+sqlite: rejected as expected"
 echo -e "\n--- Test 2: DuckDB Hub (duck+pg:) is rejected ---"
 PG_CONN="duck+pg:host=127.0.0.1 port=5440 dbname=integration user=postgres password=password"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "$PG_CONN" --table "duck_pg_users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+pg: was accepted; PostgreSQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "$PG_CONN" --table "duck_pg_users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+pg: was not refused with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+pg: rejected as expected"
 
 # ------------------------------------------------------------------------------
 # 3. duck+mysql: is rejected in both directions — the native "mysql:" provider reaches
-#    MySqlBulkCopy and ON DUPLICATE KEY UPDATE, which an ATTACH catalog cannot. The hub
-#    allowlist is empty. End-to-end coverage of the native provider is in validate_mysql.sh.
+#    MySqlBulkCopy and ON DUPLICATE KEY UPDATE, which an ATTACH catalog cannot. No variant is
+#    accepted. End-to-end coverage of the native provider is in validate_mysql.sh.
 # ------------------------------------------------------------------------------
 echo -e "\n--- Test 3: DuckDB Hub (duck+mysql:) is rejected ---"
 MYSQL_CONN="duck+mysql:host=127.0.0.1 port=3306 database=integration user=testuser password=password"
 
-if "$DTPIPE" -i "$SRC_CSV" -o "$MYSQL_CONN" --table "duck_mysql_users" --strategy Recreate --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+mysql: was accepted for write; MySQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$SRC_CSV" -o "$MYSQL_CONN" --table "duck_mysql_users" --strategy Recreate --no-stats; then
+    echo "FAIL: duck+mysql: was not refused for write with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+mysql: rejected for write as expected"
 
-if "$DTPIPE" -i "$MYSQL_CONN" --query "SELECT 1" -o "$TMP_DIR/mysql_read.csv" --no-stats >/dev/null 2>&1; then
-    echo "FAIL: duck+mysql: was accepted for read; MySQL has a native provider and is not a hub target."
+if ! refused_with "dtpipe providers" -i "$MYSQL_CONN" --query "SELECT 1" -o "$TMP_DIR/mysql_read.csv" --no-stats; then
+    echo "FAIL: duck+mysql: was not refused for read with the message naming 'dtpipe providers'."
     exit 1
 fi
 echo "  -> duck+mysql: rejected for read as expected"
 
 # ------------------------------------------------------------------------------
-# 4. Test S3 Object Storage (MinIO) via DuckDB httpfs / duck+s3:
+# 4. Test S3 Object Storage: the s3:// provider, --duck-init and the refusal of duck+s3:
 # ------------------------------------------------------------------------------
-echo -e "\n--- Test 4: DuckDB S3 / MinIO (httpfs) ---"
+echo -e "\n--- Test 4: S3 object storage ---"
 if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     S3_OPTS=(--s3-endpoint "$MINIO_ENDPOINT" --s3-access-key "$MINIO_ACCESS_KEY" --s3-secret-key "$MINIO_SECRET_KEY")
     S3_TARGET="s3://dtpipe-test-bucket/users.parquet"
 
-    # Primary route: the s3:// provider streams through DuckDB's httpfs in-process.
+    # Primary route: the s3:// provider, which writes and reads Parquet like a local file.
     echo "Testing write to MinIO S3 bucket via the s3:// provider: ..."
     "$DTPIPE" -i "$SRC_CSV" -o "$S3_TARGET" "${S3_OPTS[@]}" --no-stats
 
@@ -112,7 +124,7 @@ if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     fi
     echo "  -> Write and Read Parquet on MinIO S3 via provider: PASSED ($OUT_LINES lines matched)"
 
-    # Globbing is native to the read function, not something the provider re-implements.
+    # The provider lists the keys the pattern matches and reads them in order.
     echo "Testing glob read across multiple S3 objects: ..."
     "$DTPIPE" -i "$SRC_CSV" -o "s3://dtpipe-test-bucket/glob/a.csv" "${S3_OPTS[@]}" --no-stats
     "$DTPIPE" -i "$SRC_CSV" -o "s3://dtpipe-test-bucket/glob/b.csv" "${S3_OPTS[@]}" --no-stats
@@ -126,24 +138,24 @@ if nc -z 127.0.0.1 9000 2>/dev/null || nc -w 2 127.0.0.1 9000 2>/dev/null; then
     fi
     echo "  -> Glob read across S3 objects: PASSED ($GLOB_LINES lines matched)"
 
-    # Legacy route kept as a regression: --duck-init + read_parquet must keep working for
-    # anything the closed format map does not cover.
+    # --duck-init + read_parquet reaches what the closed format map does not cover, and reads the
+    # provider's Parquet with a third party.
     S3_INIT="INSTALL httpfs; LOAD httpfs; SET s3_endpoint='127.0.0.1:9000'; SET s3_access_key_id='minioadmin'; SET s3_secret_access_key='minioadmin'; SET s3_use_ssl=false; SET s3_url_style='path';"
-    echo "Testing legacy --duck-init read of the same object: ..."
+    echo "Testing --duck-init read of the same object: ..."
     "$DTPIPE" -i "duck:memory" --duck-init "$S3_INIT" \
         --query "SELECT * FROM read_parquet('$S3_TARGET')" -o "$TMP_DIR/s3_read_legacy.csv" --no-stats
 
     OUT_LINES=$(wc -l < "$TMP_DIR/s3_read_legacy.csv" | tr -d ' ')
     if [ "$SRC_LINES" -ne "$OUT_LINES" ]; then
-        echo "FAIL: Expected $SRC_LINES lines from the legacy duck-init route, got $OUT_LINES"
+        echo "FAIL: Expected $SRC_LINES lines from the duck-init route, got $OUT_LINES"
         exit 1
     fi
-    echo "  -> Legacy --duck-init route: PASSED ($OUT_LINES lines matched)"
+    echo "  -> --duck-init route: PASSED ($OUT_LINES lines matched)"
 
     # duck+s3: is not a hub target and must fail closed with the working route named.
     echo "Testing that duck+s3: is rejected: ..."
-    if "$DTPIPE" -i "duck+s3:$S3_TARGET" --query "SELECT 1" -o "$TMP_DIR/hub_s3.csv" --no-stats >/dev/null 2>&1; then
-        echo "FAIL: duck+s3: was accepted; object storage is not an ATTACH target."
+    if ! refused_with "-i s3://" -i "duck+s3:$S3_TARGET" --query "SELECT 1" -o "$TMP_DIR/hub_s3.csv" --no-stats; then
+        echo "FAIL: duck+s3: was not refused with the message naming the s3:// provider."
         exit 1
     fi
     echo "  -> duck+s3: rejected as expected"

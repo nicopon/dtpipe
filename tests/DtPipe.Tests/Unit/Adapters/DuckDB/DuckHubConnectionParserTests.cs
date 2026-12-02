@@ -10,20 +10,17 @@ namespace DtPipe.Tests.Unit.Adapters.DuckDB;
 /// These tests therefore drive it the way the runtime does — (variant, details) — and the
 /// selector grammar itself is covered by ComponentSelectorTests.
 /// <para>
-/// The hub allowlist is empty: a hub route only ever covers a database with no native provider,
-/// and every attachable one now has it. The prefix exists solely to fail with an actionable
-/// message naming the native route, instead of an obscure DuckDB parse error.
+/// A variant is always refused: ATTACH gives a catalog but neither COPY, bulk load nor upsert, so
+/// no database is routed that way. The refusal carries an actionable message, and keeps the
+/// variant from being dropped and its details read as a DuckDB connection string.
 /// </para>
 /// </summary>
 public class DuckHubConnectionParserTests
 {
     [Fact]
-    public void Parse_NoVariant_ReturnsNonHub()
+    public void Resolve_NoVariant_ReturnsTheEffectiveConnectionString()
     {
-        var info = DuckHubConnectionParser.Parse(null, "mydb.duckdb");
-
-        Assert.False(info.IsHub);
-        Assert.Equal("Data Source=mydb.duckdb;", info.EffectiveConnectionString);
+        Assert.Equal("Data Source=mydb.duckdb;", DuckHubConnectionParser.Resolve(null, "mydb.duckdb"));
     }
 
     /// <summary>
@@ -40,10 +37,10 @@ public class DuckHubConnectionParserTests
     [InlineData("sqlite")]
     [InlineData("mssql")]
     [InlineData("oracle")]
-    public void Parse_DatabaseVariant_Throws_And_Points_At_The_Live_Provider_List(string variant)
+    public void Resolve_DatabaseVariant_Throws_And_Points_At_The_Live_Provider_List(string variant)
     {
         var ex = Assert.Throws<InvalidOperationException>(
-            () => DuckHubConnectionParser.Parse(variant, "Host=127.0.0.1;Database=sales;"));
+            () => DuckHubConnectionParser.Resolve(variant, "Host=127.0.0.1;Database=sales;"));
 
         Assert.Contains("not a supported connection", ex.Message);
         Assert.Contains("use its own prefix", ex.Message);
@@ -55,40 +52,41 @@ public class DuckHubConnectionParserTests
     /// ATTACH target. Failing closed with the working route named is the contract.
     /// </summary>
     [Theory]
-    [InlineData("s3")]
-    [InlineData("azure")]
-    [InlineData("az")]
-    [InlineData("gs")]
-    [InlineData("https")]
-    public void Parse_ObjectStorageVariant_Throws_And_Names_The_Working_Route(string variant)
+    [InlineData("s3", "-i s3://")]
+    [InlineData("s3a", "-i s3a://")]
+    [InlineData("azure", "-i azure://")]
+    [InlineData("az", "-i az://")]
+    [InlineData("gs", "--duck-init")]
+    [InlineData("https", "--duck-init")]
+    public void Resolve_ObjectStorageVariant_Throws_And_Names_The_Working_Route(string variant, string route)
     {
         var ex = Assert.Throws<InvalidOperationException>(
-            () => DuckHubConnectionParser.Parse(variant, "bucket/key.parquet"));
+            () => DuckHubConnectionParser.Resolve(variant, "bucket/key.parquet"));
 
         Assert.Contains("not a hub target", ex.Message);
-        Assert.Contains("--duck-init", ex.Message);
+        Assert.Contains(route, ex.Message);
     }
 
     /// <summary>
-    /// The open "_ => provider" fallback forwarded any unknown provider into the TYPE clause,
-    /// producing invalid SQL such as "ATTACH ... (TYPE EXCEL)".
+    /// An unknown variant is refused before it can reach DuckDB, where it would surface as a raw
+    /// parse error.
     /// </summary>
     [Theory]
     [InlineData("excel")]
     [InlineData("bigquery")]
     [InlineData("nonsense")]
-    public void Parse_UnknownVariant_Throws_And_Points_At_DuckInit(string variant)
+    public void Resolve_UnknownVariant_Throws_And_Points_At_DuckInit(string variant)
     {
         var ex = Assert.Throws<InvalidOperationException>(
-            () => DuckHubConnectionParser.Parse(variant, "whatever"));
+            () => DuckHubConnectionParser.Resolve(variant, "whatever"));
 
         Assert.Contains("not a supported connection", ex.Message);
         Assert.Contains("--duck-init", ex.Message);
     }
 
     /// <summary>
-    /// Pins the empty allowlist. Re-adding a hub provider must be a deliberate edit that also
-    /// revisits this test, not something that slips in because nothing asserted the state.
+    /// Pins the refusal: re-admitting a hub variant must be a deliberate edit that also revisits
+    /// this test, not something that slips in because nothing asserted the state.
     /// </summary>
     [Fact]
     public void No_Variant_Is_Accepted_As_A_Hub_Target()
@@ -96,20 +94,18 @@ public class DuckHubConnectionParserTests
         foreach (var variant in new[] { "mysql", "pg", "sqlite", "mssql", "oracle", "duckdb", "excel", "s3" })
         {
             Assert.Throws<InvalidOperationException>(
-                () => DuckHubConnectionParser.Parse(variant, "Host=localhost;Database=db;"));
+                () => DuckHubConnectionParser.Resolve(variant, "Host=localhost;Database=db;"));
         }
     }
 
-    /// <summary>Plain DuckDB targets carry no variant and must bypass the hub entirely.</summary>
+    /// <summary>Plain DuckDB targets carry no variant and resolve to their connection string.</summary>
     [Theory]
-    [InlineData("memory")]
-    [InlineData(":memory:")]
-    [InlineData("data/warehouse.duckdb")]
-    public void Parse_NonHubConnection_IsNotAffected(string details)
+    [InlineData("memory", "Data Source=:memory:;")]
+    [InlineData(":memory:", "Data Source=:memory:;")]
+    [InlineData("data/warehouse.duckdb", "Data Source=data/warehouse.duckdb;")]
+    public void Resolve_NoVariant_IsNotAffected(string details, string expected)
     {
-        var info = DuckHubConnectionParser.Parse(null, details);
-
-        Assert.False(info.IsHub);
-        Assert.Empty(info.InitSqlStatements);
+        Assert.Equal(expected, DuckHubConnectionParser.Resolve(null, details));
+        Assert.Equal(expected, DuckHubConnectionParser.Resolve("  ", details));
     }
 }

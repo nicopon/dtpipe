@@ -87,6 +87,14 @@ internal static class ObjectFormats
     public static IReadOnlyList<Type> AllWriterOptionTypes { get; } =
         ByExtension.Values.Select(f => f.WriterOptionsType).Distinct().ToArray();
 
+    /// <summary>The lower-case extension of a key's last segment, with its dot; empty when it has none.</summary>
+    public static string ExtensionOf(string key)
+    {
+        var lastSegment = key[(key.LastIndexOf('/') + 1)..];
+        var dot = lastSegment.LastIndexOf('.');
+        return dot >= 0 ? lastSegment[dot..].ToLowerInvariant() : string.Empty;
+    }
+
     public static bool IsSupported(string extension) =>
         !string.IsNullOrEmpty(extension) && ByExtension.ContainsKey(extension);
 

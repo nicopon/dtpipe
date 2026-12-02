@@ -20,8 +20,9 @@ live under `Adapters/<Name>/`.
   `duck+mysql:Host=…` into variant `mysql` + details `Host=…`; the router puts the variant on
   `ConnectionRoute.InputVariant` / `OutputVariant`, and `CliProviderFactory` pushes it onto options
   implementing `IVariantAwareOptions`. The selector owns the syntax; the provider decides which
-  variants are valid (`DuckHubConnectionParser`). Retiring a variant is a provider change, never a
-  grammar change.
+  variants are valid. DuckDB accepts none: `DuckHubConnectionParser` refuses each, since dropping the
+  variant would read `duck+mysql:Host=…` as a DuckDB connection string. Admitting or retiring a variant
+  is a provider change, never a grammar change.
 
 `[CI: ComponentSelectorTests, RemoteUriClaimTests.No_Component_Selector_Strips_A_Remote_Uri —
 catalogue-wide]` `[unchecked: a routing site that bypasses ComponentSelector entirely]`
@@ -57,23 +58,40 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
-## Azure Blob transport stays native and commits once
+## Object storage stays native and commits once
 
-Azure Blob reads and writes (`azure://`, `az://`, `abfss://`) run directly over
-`Azure.Storage.Blobs` and `Azure.Identity` without DuckDB:
-- Writes: `BlockBlobWriteStream` buffers bytes and stages blocks via `StageBlock`/`StageBlockAsync`,
-  calling `CommitBlockListAsync` once at the end of `CompleteAsync` (never on `Flush` or
-  `Dispose`). Never use `BlockBlobClient.OpenWrite`/`OpenWriteAsync`, which commits on every `Flush`
-  (including Parquet.Net's per-row-group flush) and on `Dispose` — publishing a partial blob on a
-  failed or cancelled run.
-- Reads: `AzureBlobReaderInput` opens a seekable range-request stream via
-  `BlobClient.OpenReadAsync`. A glob expands over `AzureBlobKeys` and `ObjectKeyGlob` (keys in
-  ordinal order) and reads through the shared `ConcatenatedStreamReader`
-  (`src/DtPipe.Core/Infrastructure/Readers/`). Both read and write paths wrap Azure SDK exceptions
-  with credential redaction without attaching the raw `InnerException`.
+The object-storage providers read and write over each store's own SDK and through the readers and writers of
+the local file adapters (`ObjectFormats`), never through DuckDB. `Common/` holds what the stores share; a provider
+brings its URI, its client factory (with a `SecretRedactor`), its upload stream and its read stream.
 
-`[CI: validate_secret_redaction.sh — a failing SAS read and write]`
-`[local: AzureBlobWriterIntegrationTests (Azurite) — one commit, a failed or cancelled run leaves the blob]`
+- Writes: the upload stream extends `PartedUploadStream`, wrapped in `ObjectWriterOutput`. It publishes
+  from `CommitAsync` alone, at the end of `CompleteAsync`, never on `Flush` or disposal. A format writer's
+  `DisposeAsync` calls `WriterOutput.AbandonAsync` before tearing its encoder down, and disposes the
+  stream whatever the teardown does. Never write through an SDK helper that commits on `Flush` or
+  `Dispose` (`BlockBlobClient.OpenWrite`): a failed or cancelled run would publish a partial object.
+- An S3 multipart upload that is not completed is aborted under a token of its own, since S3 keeps and
+  bills its parts. Every part but the last has one size, which Cloudflare R2 requires: never grow it to
+  pass the part limit.
+- Reads: a seekable range-request stream pinned to one version of the object, either the SDK's own
+  (`BlobClient.OpenReadAsync` without modifications) or a `RangedReaderInput` over an `IRangedObject`,
+  whose requests name the version its head returned. A glob expands through `ObjectKeyListing` and reads
+  through `ConcatenatedStreamReader` (`src/DtPipe.Core/Infrastructure/Readers/`).
+- A fault goes through `ObjectStorageFault`: the redacted message, never the SDK exception as
+  `InnerException`, and, wherever a token is at hand, a cancellation only when the run's token asked for
+  it, since an SDK reports its own timeout as one.
+- A credential or endpoint option stands for what its value names (`${{NAME}}`, `${{keyring://alias}}`,
+  `@file`): `OptionValues.Resolve` reads it once, before the client is built, and the redactor is built over
+  the resolved values.
+- A location whose bucket or container carries user information (`key:secret@`), and an endpoint that does,
+  are refused by every provider without being printed: no pattern masks every shape of them, and a location
+  is printed in every fault.
+
+`[CI: validate_secret_redaction.sh — failing S3 reads and writes; PartedUploadStreamTests,
+ObjectWriterDisposalTests, RangeReadStreamTests, ObjectStorageReaderFaultTests, S3UploadStreamTests,
+S3RangedObjectTests, S3KeysTests, S3ObjectUriTests, S3ClientFactoryTests, AzureBlobUriTests,
+AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests]`
+`[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
+AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

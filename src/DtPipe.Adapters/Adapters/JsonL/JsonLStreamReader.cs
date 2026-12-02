@@ -107,13 +107,13 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             BuildSchemaFromArrowJson(_options.Schema);
             _shape = JsonLRecordShape.Of(Schema!);
             _shapeIsDeclared = true;
-            await ResetReaderAsync();
+            await ResetReaderAsync(ct);
         }
         else if (!string.IsNullOrWhiteSpace(_options.ColumnTypes))
         {
             // Flat scalar type overrides declared by the user via --json-column-types.
             BuildSchemaFromColumnTypes();
-            await ResetReaderAsync();
+            await ResetReaderAsync(ct);
         }
         else
         {
@@ -124,9 +124,9 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
                     "Declare the columns with '--schema-load' or '--column-types', or give a sample of 1 or more.");
             }
 
-            await ResetReaderAsync();
+            await ResetReaderAsync(ct);
             await InferSchemaAsync(ct);
-            await ResetReaderAsync();
+            await ResetReaderAsync(ct);
             _shape = JsonLRecordShape.Of(Schema!);
         }
 
@@ -163,7 +163,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             arrowSchema.FieldsList.Count, _options.Path ?? "(root)");
     }
 
-    private async Task ResetReaderAsync()
+    private async Task ResetReaderAsync(CancellationToken ct)
     {
         _bufferPos = 0; // Reset buffer pointer to allow re-reading from start of buffer
 
@@ -173,7 +173,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             if (_streamReader == null)
             {
                 var encoding = Encoding.GetEncoding(_options.Encoding);
-                _streamReader = new StreamReader(await _input.OpenReadAsync(), encoding);
+                _streamReader = new StreamReader(await _input.OpenReadAsync(ct), encoding);
             }
             return;
         }
@@ -196,7 +196,7 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             }
 
             var encoding2 = Encoding.GetEncoding(_options.Encoding);
-            _stream = await _input.OpenReadAsync();
+            _stream = await _input.OpenReadAsync(ct);
             _streamReader = new StreamReader(_stream, encoding2, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
         }
     }
