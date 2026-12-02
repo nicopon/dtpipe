@@ -20,12 +20,8 @@ public class AzureWriterDescriptor : IProviderDescriptor<IDataWriter>
     public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureWriterOptions), .. ObjectFormats.AllWriterOptionTypes];
 
     public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
-            return [OptionsType];
-
-        return ObjectFormats.TryGet(uri.Extension, out var format) ? [OptionsType, format.WriterOptionsType] : [OptionsType];
-    }
+        => ObjectStorageDescriptors.WriterOptionTypes(
+            OptionsType, AzureBlobUri.TryParse(connectionString ?? string.Empty, out var uri) ? uri?.Extension : null);
 
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
         => throw new NotSupportedException(

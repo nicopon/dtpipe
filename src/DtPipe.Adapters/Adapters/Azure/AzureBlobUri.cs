@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Security;
 
 namespace DtPipe.Adapters.Azure;
@@ -31,7 +32,7 @@ internal sealed class AzureBlobUri
     public required string Extension { get; init; }
 
     /// <summary>Whether <see cref="Key"/> contains <c>*</c> or <c>?</c> glob wildcards.</summary>
-    public bool HasGlob => Common.ObjectKeyGlob.HasWildcard(Key);
+    public bool HasGlob => ObjectKeyGlob.HasWildcard(Key);
 
     /// <summary>Human-readable URI preserving the host for <c>abfss://</c> locations.</summary>
     public string DisplayUri => Host is null
@@ -39,19 +40,14 @@ internal sealed class AzureBlobUri
         : $"{Scheme.ToLowerInvariant()}://{Container}@{Host}/{Key}";
 
     /// <summary>The same location with another blob key; the extension follows the new key.</summary>
-    public AzureBlobUri WithKey(string key)
+    public AzureBlobUri WithKey(string key) => new()
     {
-        var lastSegment = key[(key.LastIndexOf('/') + 1)..];
-        var dot = lastSegment.LastIndexOf('.');
-        return new AzureBlobUri
-        {
-            Scheme = Scheme,
-            Container = Container,
-            Host = Host,
-            Key = key,
-            Extension = dot >= 0 ? lastSegment[dot..].ToLowerInvariant() : string.Empty,
-        };
-    }
+        Scheme = Scheme,
+        Container = Container,
+        Host = Host,
+        Key = key,
+        Extension = ObjectFormats.ExtensionOf(key),
+    };
 
     /// <summary>
     /// Returns the Blob service URI derived from <see cref="Host"/> when the scheme carries an
@@ -112,17 +108,13 @@ internal sealed class AzureBlobUri
         }
 
         var key = remainder[(slash + 1)..];
-        var lastSegment = key[(key.LastIndexOf('/') + 1)..];
-        var dot = lastSegment.LastIndexOf('.');
-        var extension = dot >= 0 ? lastSegment[dot..].ToLowerInvariant() : string.Empty;
-
         uri = new AzureBlobUri
         {
             Scheme = scheme,
             Container = container,
             Host = host,
             Key = key,
-            Extension = extension,
+            Extension = ObjectFormats.ExtensionOf(key),
         };
         return true;
     }

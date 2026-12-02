@@ -23,12 +23,8 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
     public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureReaderOptions), .. ObjectFormats.AllReaderOptionTypes];
 
     public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString) || !AzureBlobUri.TryParse(connectionString, out var uri) || uri is null)
-            return [OptionsType];
-
-        return ObjectFormats.TryGet(uri.Extension, out var format) ? [OptionsType, format.ReaderOptionsType] : [OptionsType];
-    }
+        => ObjectStorageDescriptors.ReaderOptionTypes(
+            OptionsType, AzureBlobUri.TryParse(connectionString ?? string.Empty, out var uri) ? uri?.Extension : null);
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
         => throw new NotSupportedException(

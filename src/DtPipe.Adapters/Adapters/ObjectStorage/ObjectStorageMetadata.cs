@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Common;
+using DtPipe.Adapters.S3;
 
 namespace DtPipe.Adapters.ObjectStorage;
 
@@ -22,15 +23,13 @@ public static class ObjectStorageMetadata
     public static readonly IReadOnlySet<string> S3Schemes =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "s3", "s3a" };
 
-    public static bool CanHandleS3(string connectionString) => CanHandle(connectionString, S3Schemes);
+    public static bool CanHandleS3(string connectionString)
+        => S3ObjectUri.TryParse(connectionString, out var uri)
+           && uri is not null
+           && ObjectFormats.IsSupported(uri.Extension);
 
     public static bool CanHandleAzure(string connectionString)
         => AzureBlobUri.TryParse(connectionString, out var uri)
            && uri is not null
            && ObjectFormats.IsSupported(uri.Extension);
-
-    private static bool CanHandle(string connectionString, IReadOnlySet<string> schemes)
-        => ObjectUri.TryParse(connectionString, schemes, out var uri)
-           && uri is not null
-           && ObjectFormatMap.IsSupported(uri.Extension);
 }

@@ -1,8 +1,9 @@
 using System;
-using DtPipe.Adapters.DuckDB;
+using System.Collections.Generic;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.ObjectStorage;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Expressions;
+using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -17,14 +18,26 @@ public class S3WriterDescriptor : IProviderDescriptor<IDataWriter>
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
 
+    public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(S3WriterOptions), .. ObjectFormats.AllWriterOptionTypes];
+
+    public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
+        => ObjectStorageDescriptors.WriterOptionTypes(
+            OptionsType, S3ObjectUri.TryParse(connectionString ?? string.Empty, out var uri) ? uri?.Extension : null);
+
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => throw new NotSupportedException(
+            "The S3 provider composes the options of its file format: create it with the run's OptionsRegistry.");
+
+    public IDataWriter Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
     {
-        var opt = (S3WriterOptions)options;
-        var binding = ObjectStorageFactory.ForS3(connectionString, opt);
-        return new ObjectStorageDataWriter(
-            binding,
-            serviceProvider.GetRequiredService<ILogger<DuckDbDataWriter>>(),
-            new DuckDbTypeConverter(),
-            serviceProvider.GetService<IStringContentResolver>());
+        var uri = S3ObjectUri.Parse(connectionString);
+        var format = ObjectFormats.Get(uri.Extension, uri.DisplayUri);
+
+        var resolved = S3ClientFactory.Resolve((S3WriterOptions)options);
+        var logger = serviceProvider.GetService<ILogger<S3UploadStream>>();
+        var output = new ObjectWriterOutput(
+            () => new S3UploadStream(resolved.Client, uri.Bucket, uri.Key, uri.DisplayUri, resolved.Redact, logger));
+
+        return format.OpenWriter(output, uri.Key, registry);
     }
 }
