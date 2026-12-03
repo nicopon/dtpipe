@@ -1,6 +1,6 @@
 // A run's own page, `#/runs/<runId>`: its outcome and report, the pipeline it ran, and the lines of the stream that name it.
 // A run in flight is the queue's and follows it to its end; a run that is over is the server's, read once.
-import { $, api, cursorsOf, duration, endNotes, esc, fmt, info, isActive, linesOfRun, protectionOf, protectionWord, ranPlan, runStateLabel, shortNode, store, toast } from "./core.js";
+import { $, api, cursorsOf, duration, endNotes, esc, fmt, info, isActive, linesOfRun, protectionOf, protectionWord, ranPlan, runStateLabel, shortNode, store, toast, valuesLine } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { lineHtml } from "./events.js";
 
@@ -81,6 +81,7 @@ function drawHead() {
   const facts = [
     run.pipelineId ? "" : `plan ${esc(run.planId)}`,
     run.launchedBy ? `by ${esc(run.launchedBy)}` : "",
+    run.parameters ? `with ${esc(valuesLine(run.parameters))}` : "",
     run.queuedAt ? `queued ${esc(new Date(run.queuedAt).toLocaleString())}` : "",
     run.state === "queued" ? "" : `started ${esc(new Date(run.startedAt).toLocaleString())}`,
     run.finishedAt ? `ended ${esc(new Date(run.finishedAt).toLocaleString())} · ${esc(duration(run))}` : "",

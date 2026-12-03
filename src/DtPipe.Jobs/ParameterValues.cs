@@ -87,6 +87,34 @@ public static partial class ParameterValues
     }
 
     /// <summary>
+    /// The value every parameter of <paramref name="union"/> takes in a run that is <paramref name="given"/> these values: the given
+    /// value, else the default, judged by <see cref="Resolve(ParameterDeclaration, string?)"/>. Or why the run cannot be: a name given
+    /// that <paramref name="union"/> does not hold (refused first, naming what it holds), then the first parameter, by name, whose
+    /// value is missing or refused by its type. <paramref name="owner"/> says whose parameters they are, for that first sentence.
+    /// </summary>
+    public static (IReadOnlyDictionary<string, string> Values, string? Refusal) ResolveAll(
+        IReadOnlyDictionary<string, ParameterDeclaration> union, IReadOnlyDictionary<string, string>? given, string owner)
+    {
+        var none = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in (given?.Keys ?? []).Order(StringComparer.Ordinal))
+        {
+            if (!union.ContainsKey(name))
+                return (none, $"{owner} declares no parameter '{name}'"
+                    + (union.Count == 0 ? "." : $" (it declares {string.Join(", ", union.Keys.Order(StringComparer.Ordinal))})."));
+        }
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var declaration in union.Values.OrderBy(d => d.Name, StringComparer.Ordinal))
+        {
+            // A name given with no text is a value the type refuses, never a request for the default.
+            string? asked = given is not null && given.TryGetValue(declaration.Name, out var text) ? text ?? "" : null;
+            var (value, refusal) = Resolve(declaration, asked);
+            if (value is null) return (none, refusal);
+            values[declaration.Name] = value;
+        }
+        return (values, null);
+    }
+
+    /// <summary>
     /// <paramref name="text"/> with every <c>${{param://name}}</c> replaced by its declaration's default, for an execution
     /// nobody gave values to; or why it cannot be: a token whose parameter is not declared or has no default. Any other
     /// <c>${{…}}</c> is left for whoever resolves it.

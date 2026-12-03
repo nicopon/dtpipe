@@ -4,7 +4,7 @@
 // job's, shown and never chosen here; the runner is never named. Each brick's mode is chosen in its own box of the diagram; Deploy
 // saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here. This
 // page is the one place that deploys and undeploys.
-import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast } from "./core.js";
+import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast, valuesLine } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
 import { drawLanes, fragmentJobs, legendFor, planProblems } from "./placement.js";
@@ -349,7 +349,7 @@ function cursorRow(c, why) {
   const alias = esc(c.alias);
   const off = why || busy ? "disabled" : "";
   return `<tr><td><span class="mono">${alias}</span></td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
-    <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
+    <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${c.parameters ? `<code>${esc(valuesLine(c.parameters))}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
     <td title="${esc(c.updatedAt)}">${esc(new Date(c.updatedAt).toLocaleString())}</td>
     <td class="wrap">${problems.map((p) => `<span class="mismatch">${esc(p.message)}</span>`).join(" ")}</td>
     <td><span class="actions"><input class="mono narrow" data-cursor-value="${alias}" value="${esc(cursorDraft[c.alias] ?? "")}" placeholder="new ${esc(c.type)} value" autocomplete="off" aria-label="New value of the cursor ${alias}">
@@ -362,7 +362,7 @@ function cursorsCard() {
   const why = store.queue.some((r) => r.pipelineId === id && isActive(r)) ? "A run of this pipeline is queued or running" : "";
   return `<section class="card"><div class="card-head"><h2>Cursors</h2></div>
     ${cursors?.length ? `<table class="journal">
-      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>values</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
       ${cursors.map((c) => cursorRow(c, why)).join("")}</table>
     <p class="hint">Where the next run of each branch starts. Set value keeps the cursor's type; Reset forgets the cursor.</p>` : ""}
     ${cursorError ? `<p class="mismatch">${esc(cursorError)}</p>` : ""}</section>`;

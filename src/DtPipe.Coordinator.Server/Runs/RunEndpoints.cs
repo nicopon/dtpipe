@@ -22,14 +22,22 @@ internal static partial class RunEndpoints
     private const int DefaultPage = 50;
     private const int MaxPage = 500;
 
-    private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy);
+    private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy, ParametersOf(c));
+
+    /// <summary>
+    /// The values the cursor was kept under, of its sink and its source together: a run gives a name one value, so the two never
+    /// disagree. Null for a cursor a person set, which has none yet, and for bricks that declare no parameter.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string>? ParametersOf(CursorRecord c) =>
+        c.Basis?.SelectMany(b => b.Parameters ?? new Dictionary<string, string>()).DistinctBy(p => p.Key).ToDictionary(p => p.Key, p => p.Value) is { Count: > 0 } kept ? kept : null;
 
     /// <summary>
     /// A kept cursor with its pipeline, for the page that lists them all. <see cref="Orphan"/>: no library pipeline and no deployment
     /// holds the pipeline, so no run can read the cursor. A pipeline deleted from the library but still deployed is not one.
     /// </summary>
     private sealed record CursorListing(
-        string Pipeline, string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy, bool InLibrary, bool Orphan);
+        string Pipeline, string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy, bool InLibrary, bool Orphan,
+        IReadOnlyDictionary<string, string>? Parameters = null);
 
     public static void MapRuns(this RouteGroupBuilder api, RouteGroupBuilder designer)
     {
@@ -40,7 +48,7 @@ internal static partial class RunEndpoints
             return new { plan, run = deployments.CurrentRun(plan?.PipelineId), history = journal.List(limit: 20) };
         });
         designer.MapPost("/runs", (RunRequest? request, DeploymentManager deployments, HttpContext http) =>
-            deployments.Enqueue(request?.PipelineId, TrustedIdp.CallerOf(http)));
+            deployments.Enqueue(request?.PipelineId, TrustedIdp.CallerOf(http), request?.Parameters));
         // The cursors of a pipeline: whoever sees the pipeline sees its values; the right to launch it resets or sets one.
         api.MapGet(CoordinatorApi.CursorsRoute, (string id, DeploymentManager deployments) =>
             CoordinatorApi.IsPipelineId(id)
@@ -55,7 +63,7 @@ internal static partial class RunEndpoints
                 inLibrary[pipeline] = CoordinatorApi.IsPipelineId(pipeline) && await library.HeadAsync(pipeline, ct) is not null;
             return kept.Select(c => new CursorListing(
                 c.Pipeline, c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy,
-                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null)).ToList();
+                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null, ParametersOf(c))).ToList();
         });
         designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, DeploymentManager deployments, HttpContext http) =>
             !CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias)
@@ -195,5 +203,5 @@ internal sealed record EventStreamOptions(TimeSpan HeartbeatInterval)
     public static readonly EventStreamOptions Default = new(TimeSpan.FromSeconds(15));
 }
 
-internal sealed record RunRequest(string? PipelineId = null);
+internal sealed record RunRequest(string? PipelineId = null, IReadOnlyDictionary<string, string>? Parameters = null);
 internal sealed record CancelRequest(string? RunId);

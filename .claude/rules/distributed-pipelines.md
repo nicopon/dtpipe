@@ -201,8 +201,9 @@ the control plane, over each replica's node channel; TransportR carries the data
   coordinator or a file a brick names: the node gives each sink branch that sets `cursor` a state file of its own, reads it once the
   child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the fragment holding the one source upstream of
   the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances nothing. A cursor is tied to the versions of its
-  sink brick (which holds the column) and its source brick: a change refuses the run by name until a person resets the cursor or
-  sets a value, which the next run adopts with the bricks it meets. `CursorKeeper.Judge` is the one judge: a launch raises its first
+  sink brick (which holds the column) and its source brick, and to the values their parameters had: a change of either refuses the run
+  by name until a person resets the cursor or sets a value, which the next run adopts with the bricks and the values it meets. A cursor
+  kept under `region=EU` and read under `US` would skip rows with exit code 0. `CursorKeeper.Judge` is the one judge: a launch raises its first
   refusal, the health of a pipeline reads its refusals as a critical `cursor` cause (only on a deployable plan), and a page judges
   nothing. A set, a reset and a kept value publish `cursors`. A launch beside a run of the same
   pipeline is refused, never queued, once a cursor exists. A value is substituted into the source's SQL, so `CursorValues` is the one

@@ -2,6 +2,7 @@ using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
+using DtPipe.Jobs;
 
 namespace DtPipe.Coordinator.Server.Runs;
 
@@ -57,17 +58,22 @@ internal sealed class RunQueue
     }
 
     /// <summary>Queues a run of <paramref name="pipelineId"/>, or of the plan deployed last when it is null, launched by <paramref name="by"/>.</summary>
-    public RunView Enqueue(string? pipelineId, string? by = null) => Launch(pipelineId, by, null).Run;
+    public RunView Enqueue(string? pipelineId, string? by = null, IReadOnlyDictionary<string, string>? parameters = null) =>
+        Launch(pipelineId, by, null, parameters).Run;
 
     /// <summary>
     /// <see cref="Enqueue"/> for a caller that may ask twice: a second request from <paramref name="by"/> with the same
     /// <paramref name="idempotencyKey"/> answers the run the first one made, whatever became of it, and queues none. The same
     /// key for another pipeline is refused. The key is looked up where the run is queued, under the ledger's lock, among the runs
-    /// in flight and the journaled ones: a run is journaled before it leaves the ledger, so none is missed between the two.
+    /// in flight and the journaled ones: a run is journaled before it leaves the ledger, so none is missed between the two. The same key
+    /// with other <paramref name="parameters"/> than the first request gave is refused, never answered with the first run.
+    /// The values are judged where the run starts, against the plan it is made with: the union of what its bricks declare is known
+    /// only there, and a plan read earlier may be out of date.
     /// </summary>
-    public LaunchedRun Launch(string? pipelineId, string? by, string? idempotencyKey)
+    public LaunchedRun Launch(string? pipelineId, string? by, string? idempotencyKey, IReadOnlyDictionary<string, string>? parameters = null)
     {
         Ticket ticket;
+        var given = ParameterSets.Copy(parameters);
         lock (_ledger.Lock)
         {
             pipelineId ??= _ledger.LastDeployed ?? throw new ConflictException("Deploy a plan first.");
@@ -75,6 +81,9 @@ internal sealed class RunQueue
             {
                 if (earlier.PipelineId != pipelineId)
                     throw new ConflictException($"The key '{idempotencyKey}' started a run of '{earlier.PipelineId}', not of '{pipelineId}'.");
+                if (!ParameterSets.Same(earlier.Parameters, given))
+                    throw new ConflictException(
+                        $"The key '{idempotencyKey}' started a run of '{pipelineId}' with {ParameterSets.Show(earlier.Parameters)}, not with {ParameterSets.Show(given)}: launch with another key to run with other values.");
                 return new LaunchedRun(earlier, true);
             }
             var deployment = _ledger.Deployments.GetValueOrDefault(pipelineId) ?? throw new ConflictException($"'{pipelineId}' is not deployed.");
@@ -85,7 +94,7 @@ internal sealed class RunQueue
                 throw new ConflictException($"Run {running.RunId} of '{pipelineId}' is {(running.State == RunState.Queued ? "waiting" : "in flight")} and advances its cursor when it ends: launch again then.");
             var now = DateTimeOffset.UtcNow;
             ticket = new Ticket(new RunView(
-                _journal.NextRunId(), deployment.PlanId, RunState.Queued, now, null, null, null, null, pipelineId, now, LaunchedBy: by, IdempotencyKey: idempotencyKey));
+                _journal.NextRunId(), deployment.PlanId, RunState.Queued, now, null, null, null, null, pipelineId, now, LaunchedBy: by, IdempotencyKey: idempotencyKey, Parameters: given));
             // On disk before the ticket is visible: a restart finds the run, and its id is never given again.
             _journal.Record(ticket.View);
             _ledger.Queued.Add(ticket);
@@ -249,6 +258,7 @@ internal sealed class RunQueue
         DistributionPlan plan;
         RunPlan journaled;
         IReadOnlyList<RunFragment> fragments;
+        IReadOnlyDictionary<string, string> values;
         try
         {
             if (deployment is null) throw new ConflictException($"'{pipelineId}' is no longer deployed.");
@@ -268,12 +278,20 @@ internal sealed class RunQueue
             foreach (var node in _inventory.Snapshot()) roles[node.Name] = node.Role;
             if (RunDispatch.Unheld(plan, ticket.Held, roles) is { Count: > 0 } unheld)
                 throw new ConflictException($"The plan of '{pipelineId}' reaches {string.Join(", ", unheld)}, which the run does not hold: it is not run.");
+            // The values are judged against the plan this run is made with, before a cursor or a node is asked for anything.
+            var (resolved, refusal) = ParameterValuesOf(plan, view.Parameters);
+            if (refusal is not null) throw new ConflictException($"The run of '{pipelineId}' is refused: {refusal}");
+            values = resolved;
+            var ofFragment = ParameterValuesByFragment(plan, values);
             journaled = _planner.Describe(plan, launch.Runner, bindings, verdicts);
-            var starts = _cursors.Launches(pipelineId, plan);
-            var values = ParameterValuesOf(plan);
+            journaled = journaled with
+            {
+                Fragments = [.. journaled.Fragments.Select(f => ofFragment.TryGetValue(f.Name, out var ran) ? f with { Parameters = ran } : f)],
+            };
+            var starts = _cursors.Launches(pipelineId, plan, values);
             fragments = _deployments.RunFragmentsOf(plan)
                 .Select(f => starts.TryGetValue(f.Name, out var cursor) ? f with { Cursor = cursor } : f)
-                .Select(f => values.TryGetValue(f.Name, out var given) ? f with { Parameters = given } : f).ToList();
+                .Select(f => ofFragment.TryGetValue(f.Name, out var given) ? f with { Parameters = given } : f).ToList();
         }
         catch (Exception ex)
         {
@@ -303,7 +321,7 @@ internal sealed class RunQueue
             var result = await _orchestrator.RunAsync(spec, ticket.Cancel.Token);
             final = view with { State = StateOf(result.Outcome), Result = result, Description = result.Describe() };
             // Kept at the verdict of the whole run, before the run leaves the ledger: the next run of the pipeline reads it.
-            if (result.Outcome == RunOutcome.Succeeded && _cursors.Commit(spec.RunId, pipelineId, plan, result) is { Count: > 0 } kept)
+            if (result.Outcome == RunOutcome.Succeeded && _cursors.Commit(spec.RunId, pipelineId, plan, result, values) is { Count: > 0 } kept)
             {
                 final = final with { Cursors = kept };
                 foreach (var outcome in kept.Where(o => o.Kept)) PublishCursor(pipelineId, outcome.Alias);
@@ -322,17 +340,24 @@ internal sealed class RunQueue
     }
 
     /// <summary>
-    /// The value each fragment's launch gives the parameters its bricks declare, by fragment: only the names that fragment's bricks
-    /// declare, each its declared default, since no launch gives a value yet. The planner refused a plan whose declaration has none.
+    /// The value every parameter of the plan's union takes in a run the launcher <paramref name="given"/> these values: the given value
+    /// by <see cref="ParameterValues.ResolveAll"/>, else the declared default. Or why the run is refused, by the name of the value.
     /// </summary>
-    private static Dictionary<string, IReadOnlyDictionary<string, string>> ParameterValuesOf(DistributionPlan plan)
-    {
-        var defaults = (plan.Parameters ?? []).ToDictionary(p => p.Name, p => p.Default!, StringComparer.Ordinal);
-        return plan.Fragments.Where(f => f.ParameterNames is { Count: > 0 }).ToDictionary(
+    private static (IReadOnlyDictionary<string, string> Values, string? Refusal) ParameterValuesOf(
+        DistributionPlan plan, IReadOnlyDictionary<string, string>? given) =>
+        ParameterValues.ResolveAll(
+            (plan.Parameters ?? []).ToDictionary(p => p.Name, p => p.ToDeclaration(), StringComparer.Ordinal), given, $"'{plan.PipelineId}'");
+
+    /// <summary>
+    /// What each fragment's launch gives the parameters its bricks declare, by fragment: only the names that fragment's bricks declare,
+    /// each its value in <paramref name="values"/>. A fragment whose bricks declare none is not in it.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> ParameterValuesByFragment(
+        DistributionPlan plan, IReadOnlyDictionary<string, string> values) =>
+        plan.Fragments.Where(f => f.ParameterNames is { Count: > 0 }).ToDictionary(
             f => f.Name,
-            f => (IReadOnlyDictionary<string, string>)f.ParameterNames!.ToDictionary(n => n, n => defaults[n], StringComparer.Ordinal),
+            f => (IReadOnlyDictionary<string, string>)f.ParameterNames!.ToDictionary(n => n, n => values[n], StringComparer.Ordinal),
             StringComparer.Ordinal);
-    }
 
     private static RunState StateOf(RunOutcome outcome) => outcome switch
     {

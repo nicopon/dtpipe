@@ -41,7 +41,7 @@ internal static partial class ServiceEndpoints
             if (rights.Find(caller) is not { } identity || !identity.Launches(pipelineId))
                 return Results.Json(new { error = $"'{caller}' may not launch '{pipelineId}'." }, statusCode: StatusCodes.Status403Forbidden);
 
-            var launched = deployments.Launch(pipelineId, caller, key);
+            var launched = deployments.Launch(pipelineId, caller, key, request.Parameters);
             var body = ServiceRun.Of(launched.Run);
             return launched.Replayed ? Results.Ok(body) : Results.Json(body, statusCode: StatusCodes.Status202Accepted);
         });
@@ -77,18 +77,19 @@ internal static partial class ServiceEndpoints
     }
 }
 
-internal sealed record ServiceRunRequest(string? PipelineId);
+/// <param name="Parameters">The values the run gives the parameters its bricks declare (name to value); a parameter left out takes its default.</param>
+internal sealed record ServiceRunRequest(string? PipelineId, IReadOnlyDictionary<string, string>? Parameters = null);
 
 /// <summary>
 /// What a scheduler reads of a run: its id and state, and whether its sinks may be partial (<see cref="RunView.SinkMayBePartial"/>),
-/// never the plan, the nodes or the replicas.
+/// never the plan, the nodes or the replicas. <see cref="Parameters"/> are the values the request gave, which a value never makes secret.
 /// </summary>
 internal sealed record ServiceRun(
     string RunId, string PipelineId, [property: JsonConverter(typeof(WireEnumConverter<RunState>))] RunState State,
     DateTimeOffset? QueuedAt, DateTimeOffset? StartedAt, DateTimeOffset? FinishedAt, string? Description, string? Refusal, string? LaunchedBy,
-    bool SinkMayBePartial)
+    bool SinkMayBePartial, IReadOnlyDictionary<string, string>? Parameters = null)
 {
     public static ServiceRun Of(RunView run) => new(
         run.RunId, run.PipelineId!, run.State, run.QueuedAt, run.State == RunState.Queued ? null : run.StartedAt, run.FinishedAt,
-        run.Description, run.Refusal, run.LaunchedBy, run.SinkMayBePartial);
+        run.Description, run.Refusal, run.LaunchedBy, run.SinkMayBePartial, run.Parameters);
 }

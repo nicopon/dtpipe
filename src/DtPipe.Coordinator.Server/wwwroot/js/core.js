@@ -305,6 +305,9 @@ export function cursorOrigin(c) {
   return `set by ${esc(c.setBy || "hand")}`;
 }
 
+/** Parameter values as a line, by name (`region=EU, since=2024-01-01`), or an empty string when there are none. */
+export const valuesLine = (values) => Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, value]) => `${name}=${value}`).join(", ");
+
 /** The health's `cursor` causes of a pipeline's branch, as the server wrote them. */
 export const cursorProblems = (pipelineId, alias) => (healthOf(pipelineId)?.causes ?? []).filter((p) => p.code === "cursor" && p.alias === alias);
 
@@ -653,7 +656,7 @@ export function cursorsOf(run) {
 // and each binding with the brick version it met and what its mode found.
 export function ranPlan(p) {
   if (!p) return "";
-  const fragments = p.fragments.map((f) => `<li><span class="mono">${esc(f.name)}</span> on ${esc(f.node)} <span class="hint">${esc(f.version.slice(0, 12))}</span></li>`).join("");
+  const fragments = p.fragments.map((f) => `<li><span class="mono">${esc(f.name)}</span> on ${esc(f.node)} <span class="hint">${esc(f.version.slice(0, 12))}</span>${f.parameters ? ` with <code>${esc(valuesLine(f.parameters))}</code>` : ""}</li>`).join("");
   const bindings = p.bindings.map((b) => `<li><span class="mono">${esc(b.alias)}</span> → brick ${esc(b.brick)} on ${esc(b.node)} <span class="hint">${esc(b.brickVersion.slice(0, 12))} · ${esc(b.mode)}: ${esc(b.verdict)}</span></li>`).join("");
   return `<p><b>Plan it ran</b> <span class="hint">${esc(p.planId)}${p.runner ? ` · runner ${esc(p.runner)}` : ""}</span></p>
     <ul class="msgs">${fragments}</ul>${bindings ? `<ul class="msgs">${bindings}</ul>` : ""}`;

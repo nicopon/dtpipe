@@ -2,7 +2,7 @@
 // they are set and reset; this view links there. A cursor whose pipeline has left the library has no page that reaches it, so its row
 // carries the reset. The server says whether a pipeline is in the library and whether anything still reads its cursor, and the page
 // infers neither. The problem on a row is the health's `cursor` cause, shown as the server wrote it.
-import { $, api, cursorOrigin, cursorProblems, esc, info, isActive, store, toast } from "./core.js";
+import { $, api, cursorOrigin, cursorProblems, esc, info, isActive, store, toast, valuesLine } from "./core.js";
 
 let host = null;
 let list = null;          // what the server last listed; null until the first read answers
@@ -69,7 +69,7 @@ function actionCell(c) {
 function row(c) {
   const problems = cursorProblems(c.pipeline, c.alias);
   return `<tr><td>${pipelineCell(c)}</td><td><span class="mono">${esc(c.alias)}</span></td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
-    <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
+    <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${c.parameters ? `<code>${esc(valuesLine(c.parameters))}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
     <td title="${esc(c.updatedAt)}">${esc(new Date(c.updatedAt).toLocaleString())}</td>
     <td class="wrap">${problems.map((p) => `<span class="mismatch">${esc(p.message)}</span>`).join(" ")}</td>
     <td>${actionCell(c)}</td></tr>`;
@@ -82,7 +82,7 @@ function draw() {
   if (!list) { body.innerHTML = `<p class="hint">Reading the cursors…</p>`; return; }
   body.innerHTML = list.length
     ? `<table class="journal">
-        <tr><th>pipeline</th><th>branch</th><th>value</th><th>type</th><th>column</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+        <tr><th>pipeline</th><th>branch</th><th>value</th><th>type</th><th>column</th><th>values</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
         ${list.map(row).join("")}</table>`
     : `<p class="hint">No pipeline keeps a cursor.</p>`;
 }

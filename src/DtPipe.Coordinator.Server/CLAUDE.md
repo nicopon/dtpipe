@@ -531,7 +531,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   with its author: the lookup is `(LaunchedBy, key)` among the runs queued or in flight and the journaled ones, taken under the
   ledger's lock where the run is queued, and a run is journaled before it leaves the ledger, so a retry that races the end of the
   first finds it in one or the other. A repeat answers the first run whatever became of it (a new attempt takes a new key), the same
-  key for another pipeline is a conflict, and a request with no key is never a repeat. The key lives as long as its run is
+  key for another pipeline is a conflict, so is one with other parameter values than the first request gave (`RunView.Parameters`, the
+  values as sent, compared by name with none and empty alike; the union is not needed, so the check precedes the deployment lookup), and
+  a request with no key is never a repeat. The key lives as long as its run is
   journaled, which is among the latest ten that are over of its pipeline (`RunJournal.KeptPerPipeline`, applied at start as when
   recording): ten later runs of that pipeline end it. A run in flight when the server stops is ended at the next
   start (`RunJournal.RestartedRefusal`) and answers its key as that run. `RunJournal.Find` scans every kept run, `List`'s limit being a page.
@@ -716,8 +718,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   one source brick upstream of the sink (through `plan.Units` dependencies), and `Commit` after `RunOutcome.Succeeded`, before the run
   leaves the ledger, so the next run of the pipeline reads it; the run records what became of each cursor (`RunView.Cursors`: kept, or the
   reason it was not, a store that refuses included, which leaves the run succeeded). The record keeps the versions of the sink and source
-  bricks (`CursorBasis`); the judge refuses the run by name when either changed, a sink or source is gone, two cursors read from one
-  fragment, or a sink has several sources. `PipelineHealth` reads the same judge on `launch.Plan`, and only when `launch.Ok`, as a launch
+  bricks and the values of the parameters each declares (`CursorBasis`, `Parameters` null when absent, read as no values); the judge
+  refuses the run by name when either version or any value changed, a sink or source is gone, two cursors read from one
+  fragment, or a sink has several sources. The health judges no values (`Judge` with null `values`): it launches nothing, and a cursor kept
+  under one value is not critical because the default is another. `PipelineHealth` reads the same judge on `launch.Plan`, and only when `launch.Ok`, as a launch
   does: a plan refused may have lost the fragment of a sink, which the judge would read as a cursor to reset. Each refusal is a critical
   `cursor` cause carrying its `Alias`; no page judges a cursor. A person's `PUT` keeps no basis and no run, before any run or after one: the first run
   that follows adopts the bricks it meets, so a value set after a brick changed serves the run the change refused. `RunQueue.Launch`
@@ -755,7 +759,12 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   declaration that has no usable default is one too, since a launch gives a parameter its default until a run gives a value; a
   branch that declares `parameters:` on a runner is refused by its name. Each `PlannedFragment` names only the parameters its own
   bricks declare (`ParameterNames`), and `RunQueue` puts those names, with their values, on `RunFragment.Parameters`, never on a
-  runner's fragment, and logs them with the run. A value is no part of a version. `[CI: PlanModeTests, RunQueueTests]`
+  runner's fragment, and logs them with the run. A launch gives values by name (`parameters` of `/service/runs` and `/api/runs`);
+  `RunQueue.RunOneAsync` judges them with `ParameterValues.ResolveAll` against the plan the run is made with, since the union is
+  known only there (`Deployment.Plan` can be null after a restart or stale): a name outside the union, a value its type refuses or a
+  parameter with neither is a `Refused` run naming it, before a cursor or a node is asked. The values the launcher gave stay on
+  `RunView.Parameters`; what each fragment ran with, a default included, is `RunPlanFragment.Parameters`. A value is no part of a
+  version, and never a secret. `[CI: PlanModeTests, RunQueueTests, CursorRunTests]`
 - The pages are this library's `wwwroot`, which `dotnet publish` puts at the root of the `wwwroot` beside any host that
   references it, beside the host's own pages: `index.html` + `js/` (the coordinator's views, ES modules, no build). `/healthz`, the protected resource
   metadata (`CoordinatorApi.Metadata`, RFC 9728: the provider, the contract, the studio's client) and

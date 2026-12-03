@@ -8,8 +8,11 @@ using DtPipe.Coordinator.Server.Stores;
 
 namespace DtPipe.Coordinator.Server.Runs;
 
-/// <summary>A fragment of the plan a run ran, as the plan named it.</summary>
-public sealed record RunPlanFragment(string Name, string Node, string Version);
+/// <summary>
+/// A fragment of the plan a run ran, as the plan named it. <see cref="Parameters"/> are the values the fragment's bricks ran with, a
+/// default included, for the names those bricks declare; null for a fragment whose bricks declare none.
+/// </summary>
+public sealed record RunPlanFragment(string Name, string Node, string Version, IReadOnlyDictionary<string, string>? Parameters = null);
 
 /// <summary>
 /// A binding as a run met it: the brick it names and that brick's version then, the mode it is held to and what that mode found
@@ -62,13 +65,15 @@ public sealed record RunPlan(
 /// true for a run a restart ended after it had started: its fragments had been launched and may have written part of their
 /// sinks. It ranks no recovery strategy and nothing reruns the run; a run that was only queued, or that ended any other way, is not
 /// labelled. <see cref="Cursors"/> says what became of each cursor a run that succeeded reported: kept, or not and why.
+/// <see cref="Parameters"/> are the values the launcher gave (name to value), never a default and never changed after the launch; null
+/// when it gave none. What a fragment ran with, a default included, is <see cref="RunPlanFragment.Parameters"/>. A value is never a secret.
 /// </summary>
 public sealed record RunView(
     string RunId, string PlanId, [property: JsonConverter(typeof(WireEnumConverter<RunState>))] RunState State, DateTimeOffset StartedAt,
     DateTimeOffset? FinishedAt,
     RunResult? Result, string? Description, string? Refusal,
     string? PipelineId = null, DateTimeOffset? QueuedAt = null, RunPlan? Plan = null, string? LaunchedBy = null, string? IdempotencyKey = null,
-    bool SinkMayBePartial = false, IReadOnlyList<CursorOutcome>? Cursors = null)
+    bool SinkMayBePartial = false, IReadOnlyList<CursorOutcome>? Cursors = null, IReadOnlyDictionary<string, string>? Parameters = null)
 {
     [JsonIgnore] public bool IsOver => State is not (RunState.Queued or RunState.Running);
 
