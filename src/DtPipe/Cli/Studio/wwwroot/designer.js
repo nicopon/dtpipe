@@ -1127,12 +1127,20 @@ function brickRowsView(brick) {
   ];
 }
 
+// The rows a card shows were read with the values chosen then: a changed choice leaves them to be read again.
+export function forgetBrickRows() {
+  reading.cancel();
+  state.brickRows = null;
+  invalidate("inspector");
+}
+
 async function readBrick(key) {
   const ticket = reading.begin();
   state.brickRows = { key, phase: "loading" };
   invalidate("inspector");
   try {
-    const answer = await api("/api/bricks/preview", { key });
+    // The job's path says whose chosen values the node reads the brick with, as the Variables tab shows them.
+    const answer = await api("/api/bricks/preview", { key, path: state.job?.path || undefined });
     if (reading.stale(ticket)) return;
     state.brickRows = { key, phase: "done", csv: answer.csv, columns: answer.columns };
   } catch (e) {

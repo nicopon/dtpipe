@@ -16,7 +16,7 @@ internal sealed class CoordinatorRoutes(
 {
     private sealed record OpenLibraryRequest(string? Id, string? Path = null, string? OverwriteHash = null);
 
-    private sealed record BrickPreviewRequest(string? Key);
+    private sealed record BrickPreviewRequest(string? Key, string? Path = null);
 
     private sealed record PublishRequest(string? Path, string? Hash, string? Id, string? Message, string? Replace);
 
@@ -343,7 +343,10 @@ internal sealed class CoordinatorRoutes(
         var brick = link.Catalog?.Bricks.FirstOrDefault(b => b.Key == asked.Key)
             ?? throw new StudioRefusal(409, $"'{asked.Key}' is no brick of the catalog read last: sign in to the coordinator.");
         if (link.Status().State != CoordinatorLink.SignedIn) throw new StudioRefusal(409, "Sign in to the coordinator to read the rows of a brick.");
-        try { await StudioHttp.JsonAsync(context, await link.PreviewAsync(brick.Node, brick.Id, context.RequestAborted)); }
+        // The values chosen for the open job reach the brick's node, which judges them: the card reads what a sample of the job would read.
+        var declared = brick.Parameters is { Count: > 0 } ? new BrickParameters(brick.Key, brick.Parameters) : null;
+        var values = CurrentWorkspace.Variables.BrickValues(design.JobPath(asked.Path), declared);
+        try { await StudioHttp.JsonAsync(context, await link.PreviewAsync(brick.Node, brick.Id, context.RequestAborted, values)); }
         catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, ex.Message); }
     }
 }

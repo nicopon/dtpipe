@@ -123,8 +123,8 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
 
     /// <summary>
     /// What a sample of <paramref name="yaml"/> would resolve its variables with, as text to hash: a typed text and a process
-    /// variable by value, a keyring alias by its name. Never opens the keyring, so a changed keyring value is not seen;
-    /// empty when the job names no variable.
+    /// variable by value, a keyring alias by its name, and a text chosen for a parameter that no token of the job cites (a brick's)
+    /// by value. Never opens the keyring, so a changed keyring value is not seen; empty when the job names no variable and has none chosen.
     /// </summary>
     public string Fingerprint(string? job, string yaml)
     {
@@ -145,6 +145,12 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
             };
             material.Append(expression).Append('=').Append(resolved).Append('\0');
         }
+        // A brick reads the text chosen for its parameters although no token of the job's text cites them: what a sample read depends on
+        // them, so a text chosen for a parameter the job does not cite is part of what it was read with.
+        var cited = VariableTokens.Expressions(yaml).ToHashSet(StringComparer.Ordinal);
+        foreach (var (expression, chosen) in overrides.OrderBy(o => o.Key, StringComparer.Ordinal))
+            if (expression.StartsWith(ParameterValues.Scheme, StringComparison.OrdinalIgnoreCase) && chosen.Value is { } text && !cited.Contains(expression))
+                material.Append(expression).Append("=text:").Append(text).Append('\0');
         return material.ToString();
     }
 
@@ -175,9 +181,9 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
     /// <see cref="ParameterOverride.Arm"/>, since a parameter without one takes its default when the job is read. Refuses, before
     /// anything is read, written or created, a job whose parameters cannot all take a value, by the rule of
     /// <see cref="ParameterValues.ResolveAll"/>, those of its <paramref name="bricks"/> included. A text kept for a parameter
-    /// the job no longer declares is not given, nor one that only a brick declares: the action reads that brick's rows from its
-    /// node as its node reads them with the defaults, and the job it runs here holds no declaration for the engine to hand the
-    /// text to.
+    /// the job no longer declares is not given, nor one that only a brick declares: the job it runs here holds no
+    /// declaration for the engine to hand the text to, and the action's read of that brick's rows gives it to the brick's node instead
+    /// (<see cref="BrickValues"/>).
     /// </summary>
     public IReadOnlyDictionary<string, string> LaunchParameters(string? job, string yaml, IReadOnlyList<BrickParameters>? bricks = null)
     {
@@ -191,6 +197,22 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
             throw new StudioRefusal(422, $"A parameter has no usable value: {refusal} Choose it in the Variables tab.");
         var branches = bricks is { Count: > 0 } ? Union(yaml, null) : union;
         return given.Where(g => branches.ContainsKey(g.Key)).ToDictionary(g => g.Key, g => g.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The values chosen for the job <paramref name="job"/> that a read of <paramref name="brick"/> is given, by name: the texts the
+    /// person typed for the parameters its node declares, and no other (a node refuses a name it does not declare). Not judged here,
+    /// the node judges them against its own declaration; a parameter with no text takes its default there. None for a brick that
+    /// declares none, or a job that was never saved, whose choices are kept nowhere.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> BrickValues(string? job, BrickParameters? brick)
+    {
+        var given = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (job is null || brick is null) return given;
+        var overrides = local.ReadLaunch(job);
+        foreach (var declaration in brick.Declarations)
+            if (overrides.GetValueOrDefault(ParameterValues.Scheme + declaration.Name)?.Value is { } text) given[declaration.Name] = text;
+        return given;
     }
 
     /// <summary>

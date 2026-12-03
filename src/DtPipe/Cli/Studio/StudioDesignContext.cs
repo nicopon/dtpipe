@@ -193,7 +193,9 @@ internal sealed class StudioDesignContext(
             foreach (var (alias, brick) in sampling.Sources)
             {
                 byte[] arrow;
-                try { arrow = await (Coordinator ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct); }
+                // The brick's node reads it with the values chosen for the job and judges them.
+                var chosen = ws.Variables.BrickValues(JobPath(path), sampling.Declared?.FirstOrDefault(d => d.Key == brick.Key));
+                try { arrow = await (Coordinator ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct, chosen); }
                 catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, $"'{alias}': {ex.Message}"); }
                 files.Add(ws.Local.SampleFile(arrow));
                 inputs.Add((alias, Bindable(files[^1])));

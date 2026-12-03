@@ -136,6 +136,11 @@ public sealed class StudioVariablesTests : IDisposable
         Choose(("param://country", "BE"));
         Assert.Empty(variables.LaunchParameters("a.yaml", BrickJob, declared));
 
+        // It goes to the node that reads the brick, which judges it, and a level read under another value is not reused: the fingerprint holds it.
+        Assert.Equal("BE", variables.BrickValues("a.yaml", declared[0])["country"]);
+        Assert.Empty(variables.BrickValues(null, declared[0]));
+        Assert.Contains("param://country=text:BE", variables.Fingerprint("a.yaml", BrickJob));
+
         // A brick that declares what a branch of the text declares alike adds no second line, and the value goes to the branch.
         var both = variables.Of("a.yaml", "a:\n  input: \"csv:a-${{param://country}}.csv\"\n  parameters:\n    country: { type: enum, values: [BE, FR], default: FR }\n", declared);
         Assert.Equal(["n1/customers-by-country"], Assert.Single(both).Parameter!.Bricks);

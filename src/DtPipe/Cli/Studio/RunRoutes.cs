@@ -153,13 +153,23 @@ internal sealed class RunRoutes(
         var material = new StringBuilder(job.Text).Append('\0');
         foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
         foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
-        foreach (var (alias, brick) in sampling.Sources.OrderBy(s => s.Alias, StringComparer.Ordinal)) material.Append("source-brick:").Append(alias).Append('=').Append(brick.Key).Append('\0');
+        foreach (var (alias, brick) in sampling.Sources.OrderBy(s => s.Alias, StringComparer.Ordinal))
+        {
+            material.Append("source-brick:").Append(alias).Append('=').Append(brick.Key).Append('\0');
+            // The values its node reads the brick with are part of what the person confirmed, as the job's own are.
+            foreach (var (name, value) in BrickValues(ws, path, sampling, brick).OrderBy(p => p.Key, StringComparer.Ordinal))
+                material.Append("brick-value:").Append(alias).Append('.').Append(name).Append('=').Append(value).Append('\0');
+        }
         foreach (var alias in sampling.Sinks.Order(StringComparer.Ordinal)) material.Append("throwaway:").Append(alias).Append('\0');
         if (stagedRun is not null) material.Append("staged:").Append(stagedRun.Signature).Append('\0');
         if (only is not null) material.Append("targets:").Append(string.Join(',', only.Order(StringComparer.OrdinalIgnoreCase))).Append('\0');
         var digest = Convert.ToHexStringLower(HMACSHA256.HashData(token, Encoding.UTF8.GetBytes(material.ToString())));
         return new RunPlan(path, sampling, launch, writes, digest, sample, stagedRun, subset, only?.Order(StringComparer.OrdinalIgnoreCase).ToList(), parameters);
     }
+
+    /// <summary>The values chosen for the job at <paramref name="path"/> that the read of a source <paramref name="brick"/> is given.</summary>
+    private static IReadOnlyDictionary<string, string> BrickValues(StudioWorkspace ws, string path, BrickSampling sampling, CatalogBrick brick) =>
+        ws.Variables.BrickValues(path, sampling.Declared?.FirstOrDefault(d => d.Key == brick.Key));
 
     /// <summary>
     /// The saved job cut at the watchers it was left with, its levels judged against the text and the values it would
@@ -356,7 +366,7 @@ internal sealed class RunRoutes(
                 if (plan.Cut?.Dropped.Contains(alias) == true) continue;
                 if (plan.Cut?.Unread.Contains(alias) == true) continue;
                 byte[] arrow;
-                try { arrow = await (coordinator.Current ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, CoordinatorApi.MaxSampleRows, context.RequestAborted); }
+                try { arrow = await (coordinator.Current ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, CoordinatorApi.MaxSampleRows, context.RequestAborted, BrickValues(CurrentWorkspace, plan.Path, plan.Sampling, brick)); }
                 catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, $"'{alias}': {ex.Message}"); }
                 files.Add(local.SampleFile(arrow));
                 inputs.Add($"{alias}={StudioDesignContext.Bindable(files[^1])}");

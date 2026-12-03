@@ -177,8 +177,9 @@ dtpipe --job orders.yaml --params region=US,since=2024-06-01
   `keyring://`, and a declaration holds no `${{…}}`.
 - The studio's **Variables** tab lists the parameters of the job, offers an `enum`'s values, and
   runs a sample with the value chosen there, else the default. A brick of the coordinator's
-  catalog gives its own parameters to the list; a sample reads that brick on its node with
-  the brick's defaults, and the tab says so beside the value.
+  catalog gives its own parameters to the list; its node reads the brick with the value chosen
+  there, for the card's preview, a sample and a trial run, and refuses by name a value its
+  declaration does not admit. The check of a save reads the brick with its defaults.
 
 ### Examples
 

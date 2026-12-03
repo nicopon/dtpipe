@@ -193,7 +193,7 @@ public sealed class StudioBrickTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_bricks_parameter_is_listed_from_the_catalog_and_a_value_chosen_for_it_is_judged_while_the_sample_reads_the_brick_with_its_defaults()
+    public async Task A_bricks_parameter_is_listed_from_the_catalog_and_a_value_chosen_for_it_is_judged_and_sent_to_the_node_that_reads_the_brick()
     {
         _fakes.OrdersParameters = [new ParameterDeclaration("country", "enum", ["BE", "FR"], "FR")];
         await SignInAsync();
@@ -213,18 +213,46 @@ public sealed class StudioBrickTests : IAsyncLifetime
         Assert.Equal(["BE", "FR"], line.GetProperty("parameter").GetProperty("values").EnumerateArray().Select(v => v.GetString()));
         Assert.Equal([StudioFakes.SourceKey], line.GetProperty("parameter").GetProperty("bricks").EnumerateArray().Select(v => v.GetString()));
 
-        // A fitting value is no input of the sample: the node gives the brick's rows with its defaults, and the job run here declares nothing to take it.
+        // A sample of a job with no choice asks the node for the defaults: no body.
+        Assert.Equal(HttpStatusCode.OK, (await Sample()).Status);
+        Assert.Equal("", _fakes.SampleBody);
+
+        // A fitting value is no input of the job run here, which declares nothing to take it: it goes to the node that reads the brick.
         await Choose("BE");
         Assert.Equal(HttpStatusCode.OK, (await Sample()).Status);
         Assert.Null(armed);
         Assert.Equal(3, _fakes.SampleRows);
+        Assert.Equal("""{"parameters":{"country":"BE"}}""", _fakes.SampleBody);
 
         // A value its type refuses stops the sample unread, naming the parameter.
         await Choose("CH");
         var (status, body) = await Sample();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
         Assert.Contains("'country'", body.GetProperty("error").GetString());
-        Assert.Equal(1, ran);
+        Assert.Equal(2, ran);
+    }
+
+    [Fact]
+    public async Task A_card_reads_its_brick_with_the_values_chosen_for_the_open_job_and_only_the_names_the_brick_declares()
+    {
+        _fakes.OrdersParameters = [new ParameterDeclaration("country", "enum", ["BE", "FR"], "FR")];
+        await SignInAsync();
+        async Task Choose(string name, string value) => await CallAsync(HttpMethod.Put, "/api/launch", new
+        {
+            path = "a.yaml",
+            overrides = new Dictionary<string, object> { ["param://country"] = new { value = "BE" }, [$"param://{name}"] = new { value } },
+        });
+
+        // Nothing chosen, or no job named: the node reads the defaults.
+        await CallAsync(HttpMethod.Post, "/api/bricks/preview", new { key = StudioFakes.SourceKey, path = "a.yaml" });
+        Assert.Equal("", _fakes.PreviewBody);
+
+        await Choose("other", "x");
+        await CallAsync(HttpMethod.Post, "/api/bricks/preview", new { key = StudioFakes.SourceKey });
+        Assert.Equal("", _fakes.PreviewBody);
+        await CallAsync(HttpMethod.Post, "/api/bricks/preview", new { key = StudioFakes.SourceKey, path = "a.yaml" });
+
+        Assert.Equal("""{"parameters":{"country":"BE"}}""", _fakes.PreviewBody);
     }
 
     [Fact]

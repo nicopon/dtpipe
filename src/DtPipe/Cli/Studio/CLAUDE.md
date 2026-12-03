@@ -75,9 +75,11 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   carries from the node's announcement, `BrickSampling.DeclaredBy` keeps it for the bricks a job places (none without a catalog,
   for a brick the catalog lacks or whose node is offline), and `StudioVariables` joins it to the text branches' declarations in the
   one `ParameterValues.Union`, so two bricks declaring a name two ways refuse by their keys. **A brick's value is judged, never armed**:
-  a sample asks the node for the brick's rows with the brick's defaults (the node channel carries no value) and the job run here holds
-  no declaration for the engine to hand a value to, so `LaunchParameters` returns only the names a text branch declares and the page
-  says beside the value that the brick reads its default. `[CI: StudioServerTests, StudioVariablesTests, StudioBrickTests]`
+  the job run here holds no declaration the engine could hand a value to, so `LaunchParameters` returns only the names a text branch
+  declares; the value reaches a brick as `BrickValues` (the names its catalog declaration lists, never judged here) in the optional body
+  (`BrickReadRequest`) of the coordinator's preview and sample routes, which the card's preview (`path` names the job), a sample and a trial
+  run send, and the brick's node judges it; the check of a publication sends none and reads the defaults. `Fingerprint` and the run's digest
+  carry those values, so a level or a confirmation kept under another value is not reused. `[CI: StudioServerTests, StudioVariablesTests, StudioBrickTests]`
   `[CI: StudioServerTests, StudioSampleTests — the values reach every branch of a DAG]` The
   launch file holds an alias or a typed text, never a keyring value; the page sees names and
   aliases only. The keyring is opened only for a job that needs it, and its alias list is kept for the session

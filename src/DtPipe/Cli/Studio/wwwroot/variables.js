@@ -2,7 +2,7 @@
 // The Variables tab: the ${{…}} the composed job reads, and what the studio launches it with.
 
 import { api, el, status } from "./dom.js";
-import { brickBranches, compose } from "./designer.js";
+import { brickBranches, compose, forgetBrickRows } from "./designer.js";
 import { invalidate } from "./render.js";
 import { sequence, state } from "./state.js";
 
@@ -43,6 +43,7 @@ async function launch(name, chosen) {
   if (chosen) overrides[name] = chosen; else delete overrides[name];
   try {
     await api("/api/launch", { path: state.job?.path, overrides }, "PUT");
+    forgetBrickRows();
     await loadVariables(await compose());
     afterLaunch();
   } catch (e) { status(e.message, "bad"); }
@@ -54,8 +55,8 @@ function describe(v) {
     if (!p) return "no branch of the job declares this parameter";
     const shape = p.type === "enum" ? `one of ${p.values.join(", ")}` : p.type;
     const chosen = v.override ? `launched with ${v.override.value}` : p.default !== null && p.default !== undefined ? `default ${p.default}` : "no default: choose a value";
-    // A brick reads its parameters on its node, and a sample asks the node for its rows with the defaults: say so beside the value.
-    const bricks = p.bricks?.length ? `; ${p.bricks.join(", ")} reads ${p.default !== null && p.default !== undefined ? `its default (${p.default})` : "its default"} in a sample, whatever is chosen here` : "";
+    // A brick reads its parameters on its node, which is given the value chosen here for a preview, a sample and a trial run, and the default for a check of a save.
+    const bricks = p.bricks?.length ? `; ${p.bricks.join(", ")} reads it${v.override ? "" : " (its default)"} in a preview and a sample, and a check of a save reads the default` : "";
     return `${shape}; ${chosen}${bricks}`;
   }
   if (v.kind === "keyring") return v.defined ? "in the keyring" : `not in the keyring: dtpipe secret set ${v.name}`;

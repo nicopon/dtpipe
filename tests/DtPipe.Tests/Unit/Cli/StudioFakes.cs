@@ -52,6 +52,8 @@ internal sealed class StudioFakes : IAsyncDisposable
     public string? Judged;
     public int EdgeJudgments, EdgeStatus = 200;
     public int SampleRows, PreviewCalls;
+    /// <summary>The body of the last preview and of the last sample asked of a brick: empty when the request had none.</summary>
+    public string PreviewBody = "", SampleBody = "";
     public readonly Dictionary<string, (string Yaml, string Commit)> Library = [];
     public string? LastSaveBody;
     /// <summary>Held while a library save is answered: <c>SaveReached</c> says the save arrived, <c>SaveGate</c> lets it end.</summary>
@@ -222,10 +224,12 @@ internal sealed class StudioFakes : IAsyncDisposable
                 break;
             case "/api/bricks/n1/orders/preview":
                 PreviewCalls++;
+                PreviewBody = await new StreamReader(context.Request.Body).ReadToEndAsync();
                 await context.Response.WriteAsJsonAsync(new BrickPreviewView("id\n1\n", [new CatalogColumn("id", "BIGINT", false)]), JsonSerializerOptions.Web);
                 break;
             case "/api/bricks/n1/orders/sample":
                 SampleRows = int.Parse(context.Request.Query["rows"]!);
+                SampleBody = await new StreamReader(context.Request.Body).ReadToEndAsync();
                 context.Response.ContentType = "application/vnd.apache.arrow.stream";
                 await context.Response.Body.WriteAsync(Arrow(Math.Min(SampleRows, 3)));
                 break;

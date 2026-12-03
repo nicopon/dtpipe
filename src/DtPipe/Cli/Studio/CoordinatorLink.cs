@@ -304,24 +304,34 @@ public sealed class CoordinatorLink : IDisposable
         throw new CoordinatorLinkException($"{Url} sent a judgment of the job's edges that this studio cannot read.");
     }
 
-    /// <summary>A source brick's first <paramref name="rows"/> rows as Arrow IPC, read by its node.</summary>
-    public async Task<byte[]> SampleAsync(string node, string id, int rows, CancellationToken ct)
+    /// <summary>
+    /// A source brick's first <paramref name="rows"/> rows as Arrow IPC, read by its node, with the <paramref name="parameters"/> chosen for
+    /// the brick (name to value) and its defaults for the rest. The studio judges none of them here: the node does.
+    /// </summary>
+    public async Task<byte[]> SampleAsync(string node, string id, int rows, CancellationToken ct, IReadOnlyDictionary<string, string>? parameters = null)
     {
-        using var response = await SendAsync(HttpMethod.Post, $"{CoordinatorApi.Sample(node, id)}?rows={rows}", ct: ct);
+        using var response = await SendAsync(HttpMethod.Post, $"{CoordinatorApi.Sample(node, id)}?rows={rows}", ReadBody(parameters), ct: ct);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/vnd.apache.arrow.stream")
             throw new CoordinatorLinkException($"{node}/{id} sent no sample: {await ErrorOf(response, ct)}");
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
-    /// <summary>A brick's first rows and the types they have, read by its node when a person looks at the brick.</summary>
-    public async Task<BrickPreviewView> PreviewAsync(string node, string id, CancellationToken ct)
+    /// <summary>
+    /// A brick's first rows and the types they have, read by its node when a person looks at the brick, with the
+    /// <paramref name="parameters"/> chosen for it (name to value) and its defaults for the rest.
+    /// </summary>
+    public async Task<BrickPreviewView> PreviewAsync(string node, string id, CancellationToken ct, IReadOnlyDictionary<string, string>? parameters = null)
     {
-        using var response = await SendAsync(HttpMethod.Post, CoordinatorApi.Preview(node, id), ct: ct);
+        using var response = await SendAsync(HttpMethod.Post, CoordinatorApi.Preview(node, id), ReadBody(parameters), ct: ct);
         if (!response.IsSuccessStatusCode)
             throw new CoordinatorLinkException($"{node}/{id} sent no preview: {await ErrorOf(response, ct)}");
         return await response.Content.ReadFromJsonAsync<BrickPreviewView>(JsonSerializerOptions.Web, ct)
             ?? throw new CoordinatorLinkException($"{node}/{id} sent no preview.");
     }
+
+    /// <summary>The body of a brick's read: the chosen values, or none when there are none.</summary>
+    private static byte[]? ReadBody(IReadOnlyDictionary<string, string>? parameters) =>
+        parameters is { Count: > 0 } ? JsonSerializer.SerializeToUtf8Bytes(new BrickReadRequest(parameters), JsonSerializerOptions.Web) : null;
 
     /// <summary>The pipelines of the coordinator's library, each with the version of its job.</summary>
     public async Task<IReadOnlyList<LibraryItem>> LibraryAsync(CancellationToken ct)
