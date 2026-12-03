@@ -17,6 +17,9 @@ export NUGET_SCRATCH="$SCRIPT_DIR/.nuget_scratch"
 mkdir -p "$DOTNET_CLI_HOME" "$NUGET_PACKAGES" "$NUGET_HTTP_CACHE_PATH" "$NUGET_PLUGINS_CACHE_PATH" "$NUGET_SCRATCH"
 
 cd "$SCRIPT_DIR"
+# shellcheck source=tests/scripts/lib/require.sh
+source "$SCRIPT_DIR/tests/scripts/lib/require.sh"
+require_tools dotnet curl
 
 # Colors
 GREEN='\033[0;32m'
@@ -88,9 +91,11 @@ dotnet publish src/DtPipe/DtPipe.csproj -c Release \
     -p:DebugSymbols=false \
     -o "$RELEASE_DIR"
 
-# Rename to lowercase (standard unix convention)
+# Rename to lowercase (standard unix convention), through a name of its own: on a case-insensitive file system (a folder
+# shared with macOS) both names are one file, and mv refuses to move a file onto itself.
 if [ -f "$RELEASE_DIR/DtPipe$EXT" ]; then
-    mv "$RELEASE_DIR/DtPipe$EXT" "$RELEASE_DIR/dtpipe$EXT"
+    mv "$RELEASE_DIR/DtPipe$EXT" "$RELEASE_DIR/dtpipe$EXT.rename"
+    mv "$RELEASE_DIR/dtpipe$EXT.rename" "$RELEASE_DIR/dtpipe$EXT"
 fi
 chmod +x "$RELEASE_DIR/dtpipe$EXT"
 

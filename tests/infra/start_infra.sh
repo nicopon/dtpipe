@@ -19,8 +19,10 @@ if command -v docker &> /dev/null && docker info &> /dev/null; then
 elif command -v podman &> /dev/null && podman info &> /dev/null; then
     ENGINE_CMD="podman"
 else
-    echo -e "${RED}Error: Neither Docker nor Podman is installed or running${NC}"
-    exit 1
+    # Neither answers: the check says which part is missing, or which socket is not started.
+    # shellcheck source=../scripts/lib/require.sh
+    source "$SCRIPT_DIR/../scripts/lib/require.sh"
+    require_container_engine
 fi
 
 # Detect compose tool: docker-compose, docker compose, or podman-compose
@@ -123,6 +125,11 @@ if check_all_ready; then
     echo -e "${GREEN}✓ All containers are already running and healthy${NC}"
     exit 0
 fi
+
+# The SQL Server readiness check runs sqlcmd in the tools sidecar, whose image is built for amd64 alone.
+# shellcheck source=../scripts/lib/require.sh
+source "$SCRIPT_DIR/../scripts/lib/require.sh"
+require_amd64_emulation "dtpipe-integ-mssql-tools (mcr.microsoft.com/mssql-tools)"
 
 # Start containers
 echo -e "${YELLOW}Starting container infrastructure with $ENGINE_CMD...${NC}"

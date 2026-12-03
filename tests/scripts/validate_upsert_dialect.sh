@@ -7,6 +7,9 @@ set -e
 # resolved, no duplicates).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/require.sh
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools sqlite3 nc
 
 # Test infrastructure endpoints. Sourcing this is what declares that this script
 # needs tests/infra running (see lib/test_connections.sh).

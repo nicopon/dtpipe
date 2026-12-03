@@ -2,11 +2,24 @@
 
 Chrome's own --screenshot mode stops the page at load, before the lab's fetches finish, and its
 --virtual-time-budget never ends while the event stream is open; driving the page over the DevTools
-protocol has neither problem. Set CHROME to the browser binary if it is not at the macOS default.
+protocol has neither problem. The browser is CHROME when it is set, else Chrome at its macOS place,
+else the first of google-chrome, chromium and chromium-browser on the PATH.
 """
 import base64, json, os, socket, struct, subprocess, tempfile, time, urllib.request, shutil
 
-CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+def _chrome():
+    if os.environ.get("CHROME"):
+        return os.environ["CHROME"]
+    mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if os.path.exists(mac):
+        return mac
+    for name in ("google-chrome", "chromium", "chromium-browser"):
+        if shutil.which(name):
+            return shutil.which(name)
+    # Stops the check before it starts anything: found later, a missing browser fails as a page that never answers.
+    raise SystemExit("No Chrome found: install Chrome or Chromium (sudo apt install chromium), or set CHROME to its binary.")
+
+CHROME = _chrome()
 
 class WS:
     def __init__(self, url):

@@ -6,6 +6,9 @@ set -e
 # SQLite tests run without Docker. Postgres tests require Docker.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/require.sh
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools sqlite3
 
 # Test infrastructure endpoints. Sourcing this is what declares that this script
 # needs tests/infra running (see lib/test_connections.sh).

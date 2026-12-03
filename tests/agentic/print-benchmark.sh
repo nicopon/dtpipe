@@ -2,6 +2,9 @@
 set -eo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
+# shellcheck source=../scripts/lib/require.sh
+source "$SCRIPT_DIR/../scripts/lib/require.sh"
+require_tools jq
 REPO_ROOT="$( cd "$SCRIPT_DIR/../.." && pwd )"
 STATS_FILE="$REPO_ROOT/tests/agentic/artifacts/benchmark_results.jsonl"
 

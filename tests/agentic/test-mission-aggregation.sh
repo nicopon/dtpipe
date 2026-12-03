@@ -3,6 +3,7 @@ set -eo pipefail
 
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
 source "$SCRIPT_DIR/agent_runner.sh"
+require_tools bc
 
 setup_data() {
     echo "Creating test source data for Aggregation and Compute mission (JSONL)..."

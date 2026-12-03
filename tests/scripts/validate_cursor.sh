@@ -6,6 +6,9 @@ set -e
 # Uses SQLite as both source and target. No Docker required.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/require.sh
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools sqlite3
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 ARTIFACTS_DIR="$SCRIPT_DIR/artifacts"
 mkdir -p "$ARTIFACTS_DIR"

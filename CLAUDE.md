@@ -78,6 +78,11 @@ DEBUG=1 dtpipe --input … --output …                 # per-branch logging to 
 `DtPipe.Tests` plus every other `tests/*/*.Tests.csproj`, discovered rather than listed. Prefer the
 `dtpipe-test` skill for a targeted run.
 
+A script declares each command it runs on the host with `require_tools`
+(`tests/scripts/lib/require.sh`), never one it runs in a container: the prepush gate reads those
+lines to check the host before anything starts.
+`[unchecked: a script that runs a host tool it does not declare]`
+
 **C# is formatted as `.editorconfig` says**: four spaces, LF, `dotnet format whitespace`. Run
 `tests/scripts/format_csharp.sh` before you commit; its `--verify` form is the check `build.sh` and
 `build.yml` run. List a commit that only reformats or renames in `.git-blame-ignore-revs`; a clone

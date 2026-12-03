@@ -85,12 +85,9 @@ for node in "${NODES[@]}"; do
     done
 done
 
-require_dtpipe() {
-    if [[ ! -x "$DTPIPE" ]]; then
-        echo "dtpipe not found at $DTPIPE: run ./build.sh at the repository root first (or set DTPIPE)." >&2
-        exit 1
-    fi
-}
+# What the host must hold (require_tools, require_dtpipe): the checks every script of the repository shares.
+# shellcheck source=../tests/scripts/lib/require.sh
+source "$REPO/tests/scripts/lib/require.sh"
 
 build() {
     [[ "${LAB_NO_BUILD:-}" == 1 ]] && return 0
@@ -105,7 +102,7 @@ build() {
 }
 
 seed() {
-    require_dtpipe
+    require_dtpipe "$DTPIPE"
     echo "Seeding the node databases"
     "$LAB/seed/seed.sh" "$DTPIPE" "$STATE" "${LAB_SCALE:-1}"
 }
@@ -288,7 +285,8 @@ EOF
 }
 
 up() {
-    require_dtpipe
+    require_tools dotnet python3 curl git
+    require_dtpipe "$DTPIPE"
     require_clean_start
     mkdir -p "$STATE/logs" "$STATE/run"
     build
@@ -481,6 +479,9 @@ stack() {
             mkdir -p "$STACK"/{idp,coordinator,library.git,node-1,node-2,node-3,node-4,e2e}
             [[ "${LAB_STACK_STORE:-postgresql}" == sqlite ]] || mkdir -p "$STACK/postgres"
             # The key is the user's, mode 0400: the nodes run as the user, the runner reads it as root before it drops its privileges.
+            require_container_engine
+            require_tools curl python3
+            [[ "${LAB_STACK_E2E:-}" == 1 ]] && require_tools openssl
             if [[ "${LAB_STACK_E2E:-}" == 1 && ! -s "$STACK/e2e/key" ]]; then
                 (umask 077 && openssl rand -base64 32 >"$STACK/e2e/key") && chmod 0400 "$STACK/e2e/key"
             fi

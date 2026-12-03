@@ -10,6 +10,15 @@ DtPipe uses a centralized Docker infrastructure for all integration tests.
 - **Startup & Health**: Scripts call [start_infra.sh](../infra/start_infra.sh) which ensures all services are not just running, but fully ready for connections.
 - **Persistence**: Containers persist after scripts finish. Use [stop_infra.sh](../infra/stop_infra.sh) if you need a full cleanup.
 
+## Host Tools
+
+A script names each command it runs on the host with `require_tools` ([lib/require.sh](lib/require.sh)), never one
+it runs inside a container (`docker exec … psql`). A missing tool stops the script at once, naming every missing
+tool and the line that installs it. The prepush gate reads these lines in the validators it is about to run and
+checks them before it builds or starts anything, with the container engine (and the socket `DOCKER_HOST` names) and
+a reused `dist/release/dtpipe` that starts here; `start_infra.sh` checks, on an arm64 Linux host, the amd64 emulator
+the SQL Server sidecar needs.
+
 ## Quick Start
 
 ```bash

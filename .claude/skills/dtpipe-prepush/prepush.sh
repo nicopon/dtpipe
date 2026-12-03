@@ -44,19 +44,29 @@ step() {
 
 step "commit trailers" "$LOG_DIR/prepush_trailers.log" bash tests/scripts/validate_commit_trailers.sh
 
+# Same rule build.yml uses to skip a script: sourcing lib/test_connections.sh declares a database.
+if $ALL; then
+    ONLY=""
+    SCRIPTS=(tests/scripts/validate_*.sh)
+else
+    ONLY="$(grep -l 'lib/test_connections.sh' tests/scripts/validate_*.sh | xargs -n1 basename | sed 's/\.sh$//' | tr '\n' ' ')"
+    $SKIP_XML || ONLY="$ONLY validate_xml"
+    SCRIPTS=()
+    for name in $ONLY; do SCRIPTS+=("tests/scripts/$name.sh"); done
+fi
+
+# What the host must hold, checked before anything starts: the tools the validators about to run declare (lib/require.sh),
+# the container engine, and a reused binary that starts here.
+TOOLS="$(sed -nE 's/^[[:space:]]*require_tools[[:space:]]+//p' "${SCRIPTS[@]}" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+step "host" "$LOG_DIR/prepush_host.log" bash -c 'source tests/scripts/lib/require.sh && require_tools $1 && require_container_engine \
+    && { [ "$2" = false ] || require_dtpipe dist/release/dtpipe; }' _ "$TOOLS" "$SKIP_BUILD" \
+    || { echo "Host not ready; validators not run."; exit 1; }
+
 if ! $SKIP_BUILD; then
     step "build.sh" "$LOG_DIR/prepush_build.log" ./build.sh || { echo "Build failed; validators not run."; exit 1; }
 fi
 
 step "infra" "$LOG_DIR/prepush_infra.log" tests/infra/start_infra.sh || { echo "Infra not up; validators not run."; exit 1; }
-
-# Same rule build.yml uses to skip a script: sourcing lib/test_connections.sh declares a database.
-if $ALL; then
-    ONLY=""
-else
-    ONLY="$(grep -l 'lib/test_connections.sh' tests/scripts/validate_*.sh | xargs -n1 basename | sed 's/\.sh$//' | tr '\n' ' ')"
-    $SKIP_XML || ONLY="$ONLY validate_xml"
-fi
 
 echo "--- validators ---"
 DTPIPE_VITALS_ONLY="$ONLY" bash tests/scripts/validate_vitals.sh > "$LOG_DIR/prepush_vitals.log" 2>&1

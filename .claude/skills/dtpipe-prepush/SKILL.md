@@ -34,6 +34,8 @@ failure.
   then a bounded `Read`), never whole. Diagnose before re-running: a validator that fails on
   infrastructure (connection refused, container unhealthy) is not a code regression — restart
   with `tests/infra/stop_infra.sh && tests/infra/start_infra.sh` and say so.
+- `host` failing names what this machine lacks: a tool, the engine or the socket `DOCKER_HOST`
+  names, or a `dist/release/dtpipe` built elsewhere. Nothing ran; report it as it is printed.
 - `commit trailers` failing means an unpushed commit carries assistant attribution. The log prints
   the `git rebase -i` command; show it and ask before rewriting anything.
 

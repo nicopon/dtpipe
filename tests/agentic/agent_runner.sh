@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Common agentic ReAct loop test runner for dtpipe MCP with Trajectory Tracing
 
+# shellcheck source=../scripts/lib/require.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../scripts/lib/require.sh"
+require_tools jq curl
+
 # One definition, called from both the completed and the abandoned path.
 record_benchmark_row() {
     local MODEL="$1" MISSION_NAME="$2" SUCCESS_FLAG="$3" ITER="$4" TOOLS="$5"

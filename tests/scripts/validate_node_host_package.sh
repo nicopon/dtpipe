@@ -18,6 +18,9 @@ set -e
 # not pass it.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/require.sh
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools unzip
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$PROJECT_ROOT"
 
