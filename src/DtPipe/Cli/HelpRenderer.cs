@@ -55,6 +55,7 @@ public static class HelpRenderer
         WriteFlag(console, "--cursor <column>", "Cursor column for incremental loading (writer-side)");
         WriteFlag(console, "--state <path>", "State file path for cursor persistence (writer-side)");
         WriteFlag(console, "--cursor-from <value>", "Override starting cursor value for this run");
+        WriteFlag(console, "--params <name=value,...|@file>", "Values of the job's parameters for this run");
         WriteFlag(console, "--session <name>", "Session that materialised artefacts belong to");
         WriteFlag(console, "--checkpoint <name>", "Materialise this branch's output in the session store");
         WriteFlag(console, "--from-checkpoint <key>", "Resume this branch from a stored checkpoint");

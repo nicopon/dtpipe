@@ -34,6 +34,7 @@ public static class CoreFlagRegistry
         registry.Register(new FlagDef("--cursor", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Cursor column for incremental loading (writer-side)", FlagStage.All));
         registry.Register(new FlagDef("--state", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "State file path for cursor persistence (writer-side)", FlagStage.All));
         registry.Register(new FlagDef("--cursor-from", new string[] { }, FlagArity.Scalar, FlagScope.Global, "Override cursor value for this run", FlagStage.All));
+        registry.Register(new FlagDef("--params", new string[] { }, FlagArity.Scalar, FlagScope.Global, "Values of the job's parameters for this run (name=value[,name=value...] or @file)", FlagStage.All));
 
         // Session — names the store that materialised artefacts belong to. Scalar like every
         // other value flag: repetition means "open a branch" in this grammar, and only for

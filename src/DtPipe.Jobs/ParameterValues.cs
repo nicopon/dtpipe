@@ -75,6 +75,41 @@ public static partial class ParameterValues
     }
 
     /// <summary>
+    /// The value a run gives <paramref name="declaration"/>: <paramref name="given"/> when there is one, the default otherwise;
+    /// or why there is none (no default and none given) or why its type refuses it. Never a stand-in value.
+    /// </summary>
+    public static (string? Value, string? Refusal) Resolve(ParameterDeclaration declaration, string? given)
+    {
+        var value = given ?? declaration.Default;
+        if (value is null)
+            return (null, $"the value of '{declaration.Name}' is missing: it declares no default and none was given.");
+        return Refusal(declaration, value) is { } refusal ? (null, refusal) : (value, null);
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with every <c>${{param://name}}</c> replaced by its declaration's default, for an execution
+    /// nobody gave values to; or why it cannot be: a token whose parameter is not declared or has no default. Any other
+    /// <c>${{…}}</c> is left for whoever resolves it.
+    /// </summary>
+    public static (string Text, string? Refusal) WithDefaults(string text, IReadOnlyList<ParameterDeclaration> declarations)
+    {
+        var builder = new System.Text.StringBuilder();
+        var last = 0;
+        foreach (var token in VariableTokens.Of(text))
+        {
+            if (!token.Expression.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)) continue;
+            var name = token.Expression[Scheme.Length..].Trim();
+            var declaration = declarations.FirstOrDefault(d => d.Name == name);
+            if (declaration is null) return (text, $"{Cited(name)} names no parameter this branch declares.");
+            var (value, refusal) = Resolve(declaration, null);
+            if (value is null) return (text, refusal);
+            builder.Append(text, last, token.Index - last).Append(value);
+            last = token.Index + token.Length;
+        }
+        return (builder.Append(text, last, text.Length - last).ToString(), null);
+    }
+
+    /// <summary>
     /// The parameters of a run made of several branches, each named by <c>Owner</c> (a branch's alias, or a node's brick), or why
     /// they cannot be one: a name declared differently by two owners is refused, naming both, since a run gives one value to every
     /// branch that declares the name.

@@ -117,9 +117,10 @@ channel by alias.
 sibling]` `[unchecked: an entry that runs the engine without JobExecutor]` Detail: `src/DtPipe/CLAUDE.md`.
 
 **A value of one run is armed for its call chain, never written to the process environment**
-(`LaunchValues`, `CursorOverride`): the environment reaches every branch, every run beside it and
-every child. `--cursor-from` is armed before the job is read, so a `--job` file resolves it too;
-`DTPIPE_CURSOR_OVERRIDE`, which a node gives its child, is read once for the process, under the flag.
+(`LaunchValues`, `CursorOverride`, `ParameterOverride`): the environment reaches every branch, every
+run beside it and every child. `--cursor-from` and `--params` are armed before the job is read, so a
+`--job` file resolves them too; `DTPIPE_CURSOR_OVERRIDE` and `DTPIPE_PARAMETERS`, which a node gives
+its child, are read once for the process, under the flag.
 `[CI: validate_process_environment.sh, CursorFromTests]`
 
 ## Sample mode — there is no second engine
@@ -165,6 +166,9 @@ or none, and `CarriesLiteralSecret` refuses a text that holds one.
 admits no character that structures a SQL text, a URI or a path, and no end that forms `--` or `/*`
 with a neighbouring literal; an `enum` lists the author's own literals. **The position of a
 `${{param://…}}` is never judged**: where the author writes it is the author's choice, as with a
-literal. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
+literal. **A `${{param://…}}` fails closed**: `ParameterInterpolator` resolves it against the declaration
+of its own branch (the loader arms it per scalar) and throws, naming the parameter, for a name not
+declared, a value missing without a default or refused by its type; it never answers `null`, which
+would leave a literal token to be written. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
-`[CI: ParameterValuesTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.
+`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.

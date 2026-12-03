@@ -18,7 +18,7 @@ public sealed class CompositeStringContentResolver : IStringContentResolver
 
     /// <summary>
     /// The resolver every run uses, the one place the chain's order is fixed: launch values, keyring, cursor,
-    /// then the environment, which answers any name and so comes last. Without a secrets manager the
+    /// parameter, then the environment, which answers any name and so comes last. Without a secrets manager the
     /// chain has no keyring.
     /// </summary>
     public static CompositeStringContentResolver Standard(ISecretsManager? secrets)
@@ -26,6 +26,7 @@ public sealed class CompositeStringContentResolver : IStringContentResolver
         var chain = new List<IStringInterpolator> { new LaunchValueInterpolator() };
         if (secrets != null) chain.Add(new KeyringInterpolator(secrets));
         chain.Add(new CursorInterpolator());
+        chain.Add(new ParameterInterpolator());
         chain.Add(new EnvVarInterpolator());
         return new CompositeStringContentResolver(chain);
     }

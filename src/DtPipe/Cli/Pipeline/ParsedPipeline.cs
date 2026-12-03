@@ -39,6 +39,9 @@ public record GlobalOptions
     /// <summary>--cursor-from &lt;value&gt;. Armed as the run's <c>CursorOverride</c> before the job is read.</summary>
     public string? CursorFrom { get; init; }
 
+    /// <summary>--params &lt;name=value,…|@file&gt;. Armed as the run's <c>ParameterOverride</c> before the job is read.</summary>
+    public string? Params { get; init; }
+
     /// <summary>
     /// Suppress every human-facing console rendering the run would otherwise emit — the DAG
     /// topology panel, the live progress display, the results table, orchestrator log events.

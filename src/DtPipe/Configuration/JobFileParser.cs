@@ -74,8 +74,11 @@ public static partial class JobFileParser
         try
         {
             YamlDuplicateKeyGuard.Check(content);
-            var jobs = Deserialize(content, secretsManager, interpolate);
-            RefuseParameters(content);
+            // Read before anything is deserialized: a declaration is judged as written, and the scalars of a branch are
+            // resolved against the declarations of that branch alone.
+            var declared = ReadParameters(content);
+            if (interpolate) JudgeRunParameters(declared);
+            var jobs = Deserialize(content, secretsManager, interpolate, declared);
 
             // Reported here because this is the last place that still holds the job as written: the
             // cursor:// token is replaced during deserialization, so afterwards there is no way to
@@ -91,7 +94,8 @@ public static partial class JobFileParser
         }
     }
 
-    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate)
+    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(
+        string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, IReadOnlyList<BranchParameters> declared)
     {
         // A key this loader does not know is refused, not dropped. Three defects of one shape have
         // been found this way — 'columns:' on a project transformer, an 'options:' block that built
@@ -100,7 +104,7 @@ public static partial class JobFileParser
         // ToolError then quotes back to the caller.
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(HyphenatedNamingConvention.Instance)
-            .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate), s => s.OnTop())
+            .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate, declared), s => s.OnTop())
             .Build();
 
         // 1. Deserialize as a dictionary (DAG)
@@ -130,22 +134,51 @@ public static partial class JobFileParser
         return branches;
     }
 
+    /// <summary>A branch of the text as written: its alias, where its node stands in the text, and the parameters it declares.</summary>
+    private sealed record BranchParameters(string Alias, long Start, long End, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations);
+
     /// <summary>
-    /// Refuses, by its name, the first branch whose parameters <see cref="DtPipe.Jobs.ParameterValues.Read"/> refuses. It reads the
-    /// text as written, since the deserializer has already interpolated every scalar: a <c>${{…}}</c> inside a declaration, and
-    /// every <c>${{param://…}}</c> token, are judged before any resolver sees them.
+    /// The parameters of every branch, each read by <see cref="DtPipe.Jobs.ParameterValues.Read"/>; the first branch it refuses is
+    /// refused by its name. It reads the text as written, since the deserializer interpolates every scalar: a <c>${{…}}</c> inside a
+    /// declaration, and every <c>${{param://…}}</c> token, are judged before any resolver sees them.
     /// </summary>
-    private static void RefuseParameters(string content)
+    private static List<BranchParameters> ReadParameters(string content)
     {
+        var branches = new List<BranchParameters>();
         var stream = new YamlDotNet.RepresentationModel.YamlStream();
         using (var reader = new StringReader(content)) stream.Load(reader);
-        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlDotNet.RepresentationModel.YamlMappingNode root) return;
-        foreach (var (key, value) in root.Children)
+        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlDotNet.RepresentationModel.YamlMappingNode root) return branches;
+        // A branch ends where the next top-level key starts: the end mark of a node is not the end of its text.
+        var entries = root.Children.ToList();
+        for (var i = 0; i < entries.Count; i++)
         {
-            if (key is YamlDotNet.RepresentationModel.YamlScalarNode { Value: { } alias }
-                && value is YamlDotNet.RepresentationModel.YamlMappingNode branch
-                && DtPipe.Jobs.ParameterValues.Read(alias, branch).Refusal is { } refusal)
-                throw new InvalidOperationException(refusal);
+            if (entries[i].Key is not YamlDotNet.RepresentationModel.YamlScalarNode { Value: { } alias }
+                || entries[i].Value is not YamlDotNet.RepresentationModel.YamlMappingNode branch) continue;
+            var (declarations, refusal) = DtPipe.Jobs.ParameterValues.Read(alias, branch);
+            if (refusal is not null) throw new InvalidOperationException(refusal);
+            var end = i + 1 < entries.Count ? entries[i + 1].Key.Start.Index : long.MaxValue;
+            branches.Add(new BranchParameters(alias, branch.Start.Index, end, declarations));
+        }
+        return branches;
+    }
+
+    /// <summary>
+    /// What a job loaded to run is refused for, before it reads, writes or creates anything: two branches that declare a name
+    /// differently, a value given for a name no branch declares, and a parameter whose value is missing (no default, none given)
+    /// or refused by its type.
+    /// </summary>
+    private static void JudgeRunParameters(IReadOnlyList<BranchParameters> branches)
+    {
+        var (union, conflict) = DtPipe.Jobs.ParameterValues.Union(branches.Select(b => (b.Alias, b.Declarations)));
+        if (conflict is not null) throw new InvalidOperationException(conflict);
+        if (DtPipe.Cli.Expressions.ParameterOverride.Names.FirstOrDefault(n => !union.ContainsKey(n)) is { } unknown)
+            throw new InvalidOperationException(
+                $"A value is given for '{unknown}', which no branch of the job declares: "
+                + (union.Count == 0 ? "the job declares no parameter (a branch declares them under parameters:)." : $"it declares {string.Join(", ", union.Keys)}."));
+        foreach (var declaration in union.Values)
+        {
+            if (DtPipe.Jobs.ParameterValues.Resolve(declaration, DtPipe.Cli.Expressions.ParameterOverride.Get(declaration.Name)).Refusal is { } refusal)
+                throw new InvalidOperationException($"The job cannot run: {DtPipe.Cli.Expressions.ParameterInterpolator.Explained(declaration.Name, refusal)}");
         }
     }
 
@@ -214,18 +247,33 @@ public static partial class JobFileParser
     {
         private readonly DtPipe.Cli.Security.ISecretsManager? _secretsManager;
         private readonly bool _interpolate;
+        private readonly IReadOnlyList<BranchParameters> _branches;
 
-        public InterpolatingNodeDeserializer(DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate)
+        public InterpolatingNodeDeserializer(DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, IReadOnlyList<BranchParameters> branches)
         {
             _secretsManager = secretsManager;
             _interpolate = interpolate;
+            _branches = branches;
+        }
+
+        /// <summary>
+        /// A scalar resolved with the declarations of the branch it stands in armed, found by its position in the text; a scalar
+        /// outside every branch has none.
+        /// </summary>
+        private string Interpolated(YamlDotNet.Core.Events.Scalar scalar)
+        {
+            if (!_interpolate) return scalar.Value;
+            var at = scalar.Start.Index;
+            var branch = _branches.FirstOrDefault(b => b.Start <= at && at < b.End);
+            using var armed = DtPipe.Cli.Expressions.ParameterScope.Arm(branch is null ? null : new DtPipe.Cli.Expressions.ParameterScope.Branch(branch.Alias, branch.Declarations));
+            return InterpolateVariables(scalar.Value, _secretsManager);
         }
 
         public bool Deserialize(YamlDotNet.Core.IParser parser, Type expectedType, Func<YamlDotNet.Core.IParser, Type, object?> nestedObjectDeserializer, out object? value, YamlDotNet.Serialization.ObjectDeserializer rootDeserializer)
         {
             if (expectedType == typeof(string) && parser.TryConsume<YamlDotNet.Core.Events.Scalar>(out var scalar))
             {
-                value = _interpolate ? InterpolateVariables(scalar.Value, _secretsManager) : scalar.Value;
+                value = Interpolated(scalar);
                 return true;
             }
 
@@ -233,7 +281,7 @@ public static partial class JobFileParser
             // normally reads scalars as strings. We want to intercept those too, but ONLY if the next event is a scalar.
             if (expectedType == typeof(object) && parser.TryConsume<YamlDotNet.Core.Events.Scalar>(out var objScalar))
             {
-                value = _interpolate ? InterpolateVariables(objScalar.Value, _secretsManager) : objScalar.Value;
+                value = Interpolated(objScalar);
                 return true;
             }
 

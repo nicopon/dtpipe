@@ -85,6 +85,25 @@ public sealed class BrickPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sink_preview_reads_with_the_defaults_of_its_parameters_and_a_missing_default_reads_nothing()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string sink = "output: sqlite:shop-${{param://region}}.db\nprovider-options:\n  sqlite-writer:\n    table: orders\n"
+            + "parameters:\n  region: { type: enum, values: [EU, US], default: EU }\n";
+        var without = sink.Replace(", default: EU", "");
+        var host = await HostAsync(
+            new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(sink)),
+            new BrickDeclaration("orders-bare", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(without)));
+
+        Assert.Null((await host.PreviewAsync("orders-out", 5)).Error);
+        var refused = await host.PreviewAsync("orders-bare", 5);
+
+        Assert.Contains("'region' is missing", refused.Error);
+        var call = Assert.Single(File.ReadAllLines(Path.Combine(_dir, "calls.log")));
+        Assert.StartsWith("--input sqlite:shop-EU.db --query SELECT * FROM orders", call);
+    }
+
+    [Fact]
     public async Task A_run_of_a_brick_never_changes_its_declaration()
     {
         if (OperatingSystem.IsWindows()) return;

@@ -389,6 +389,7 @@ public class PipelineLexer
             EdgesOnly = dict.ContainsKey("--edges-only"),
             IgnoreNulls = dict.ContainsKey("--ignore-nulls"),
             CursorFrom = dict.TryGetValue("--cursor-from", out var cfVal) ? cfVal?.ToString() : null,
+            Params = dict.TryGetValue("--params", out var paramsVal) ? paramsVal?.ToString() : null,
             AllFlags = dict
         };
     }

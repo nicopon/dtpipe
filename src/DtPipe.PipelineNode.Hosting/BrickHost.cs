@@ -78,6 +78,15 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
         {
             var input = JobYaml.Scalar(brick.Branch, JobKeys.Output) ?? throw new InvalidOperationException("The sink names no output.");
             var table = ProviderOption(brick.Branch, "-writer", "table") ?? throw new InvalidOperationException("The sink names no table.");
+            // The command line below declares nothing, so a parameter of the brick is given its default here, by the one rule;
+            // a brick with a parameter that has none is refused by name before anything is read.
+            var (declarations, declared) = ParameterValues.Read(id, brick.Branch);
+            if (declared is not null) return new BrickPreview(null, declared);
+            string? refusal;
+            (input, refusal) = ParameterValues.WithDefaults(input, declarations);
+            if (refusal is not null) return new BrickPreview(null, $"{node}: the output of '{id}': {refusal}");
+            (table, refusal) = ParameterValues.WithDefaults(table, declarations);
+            if (refusal is not null) return new BrickPreview(null, $"{node}: the table of '{id}': {refusal}");
             var result = await dtpipe.RunAsync(
                 ["--input", input, "--query", $"SELECT * FROM {table}", "--limit", rows.ToString(), "--output", "csv:-", "--no-stats"],
                 CancellationToken.None);
