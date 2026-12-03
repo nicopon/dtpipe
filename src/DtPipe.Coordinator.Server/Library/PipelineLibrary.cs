@@ -149,7 +149,8 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         await File.WriteAllTextAsync(yamlPath, yaml, NoCancel);
         var kept = ReadBindings(id);
         // A strict binding re-reads its brick from the text it now holds; one in another mode keeps its brick by id.
-        var merged = kept.ToDictionary(b => b.Key, b => Bindings.IsStrict(b.Value) ? b.Value with { Brick = null } : b.Value, StringComparer.Ordinal);
+        // A branch the job no longer has takes its binding with it: kept, it would block every arming.
+        var merged = Bindings.Prune(yaml, kept).ToDictionary(b => b.Key, b => Bindings.IsStrict(b.Value) ? b.Value with { Brick = null } : b.Value, StringComparer.Ordinal);
         foreach (var (alias, binding) in bindings ?? new Dictionary<string, Binding>())
             merged[alias] = binding with { Mode = binding.Mode ?? kept.GetValueOrDefault(alias)?.Mode };
         var resolved = new Dictionary<string, Binding>(BrickReferences.Expand(yaml, merged), StringComparer.Ordinal);

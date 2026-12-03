@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Coordinator.Server.Library;
@@ -71,6 +72,19 @@ public static class Bindings
         foreach (var (alias, binding) in requested ?? new Dictionary<string, Binding>())
             merged[alias] = binding with { Mode = binding.Mode ?? held.GetValueOrDefault(alias)?.Mode, Pin = null };
         return merged;
+    }
+
+    /// <summary>
+    /// <paramref name="bindings"/> without the entries of an alias that is no branch of <paramref name="yaml"/>: a job saved over another one
+    /// no longer has the branches it dropped or renamed, and a binding kept for one would block every arming (<see cref="BindingCauses.NoBranch"/>).
+    /// A job that is not readable prunes nothing.
+    /// </summary>
+    public static Dictionary<string, Binding> Prune(string yaml, IReadOnlyDictionary<string, Binding> bindings)
+    {
+        HashSet<string> aliases;
+        try { aliases = JobYaml.Branches(JobYaml.Parse(yaml)).Select(b => b.Alias).ToHashSet(StringComparer.Ordinal); }
+        catch (Exception) { return new Dictionary<string, Binding>(bindings, StringComparer.Ordinal); }
+        return bindings.Where(b => aliases.Contains(b.Key)).ToDictionary(b => b.Key, b => b.Value, StringComparer.Ordinal);
     }
 
     /// <summary>

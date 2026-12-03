@@ -296,7 +296,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   library — a studio publishes]`
 - **A save may carry the bindings it knows.** `LibrarySave.Bindings` sets the
   bindings it names into the ones the library keeps, entry by entry, in the same commit as the job; an alias it does not name
-  keeps its node, and none leaves the bindings as they were. A binding is a node, a brick (its id on that node), a mode and,
+  keeps its node, and none leaves the bindings as they were. **A save drops the bindings of an alias the new job has no branch for**
+  (`Bindings.Prune`, in `PipelineLibrary.SaveAsync` under the lock and before the check): kept, one would block every arming as `no-branch`. A binding is a node, a brick (its id on that node), a mode and,
   for a mode other than `strict`, a pin. **An entry that names no mode keeps the mode the library holds** (`Bindings.Merge`): a
   a publisher that names no mode must not turn a `tolerant` binding back into `strict`; `dtpipe studio` sends none. The modes are `strict`, `contract`, `compatible` and `tolerant`; a request for another is refused (400),
   and **a pin a request brings is never read**: the check writes it. A reference names its node and its brick, so the binding of its alias holds the mode and the pin

@@ -23,7 +23,7 @@ internal static class LibraryEndpoints
             if (Refusal(request.Bindings) is { } malformed) return Results.BadRequest(new { error = malformed });
             // The check samples each brick on the node its binding names: the one this save carries over the one kept. What a check
             // pins is written with them; a pin the request brings is not read.
-            var held = (await library.GetAsync(id, ct))?.Bindings ?? new Dictionary<string, Binding>();
+            var held = Bindings.Prune(request.Yaml, (await library.GetAsync(id, ct))?.Bindings ?? new Dictionary<string, Binding>());
             var referenced = BrickReferences.In(request.Yaml).Keys.ToHashSet(StringComparer.Ordinal);
             var bound = BrickReferences.Expand(request.Yaml, Bindings.Merge(held, request.Bindings));
             var (refused, check) = await CheckedAsync(validator, request.Yaml, bound, ct);

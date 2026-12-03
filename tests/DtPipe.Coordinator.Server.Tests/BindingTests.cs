@@ -349,6 +349,21 @@ public sealed class BindingTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Save_Drops_The_Bindings_Of_The_Branches_The_Job_No_Longer_Has()
+    {
+        var library = Library();
+        await library.SaveAsync("p", Job, "create", Ct,
+            bindings: new Dictionary<string, Binding> { ["customers"] = new Binding("", null, "tolerant", new BindingPin("v")), ["sink"] = new Binding("node-z", "sink") });
+
+        await library.SaveAsync("p", Job.Replace("sink:", "renamed:"), "rename", Ct);
+
+        var bindings = (await library.GetAsync("p", Ct))!.Bindings;
+        Assert.Equal(["customers"], bindings.Keys);
+        Assert.Equal("tolerant", bindings["customers"].Mode);
+        Assert.DoesNotContain("sink", await File.ReadAllTextAsync(Path.Combine(_dir, "library", "pipelines", "p", "bindings.json"), Ct));
+    }
+
+    [Fact]
     public void The_Designers_Check_Takes_The_Brick_A_Reference_Names_And_No_Other()
     {
         Announce("node-a", SourceBrick());
