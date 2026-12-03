@@ -26,6 +26,7 @@ let cursors = null;       // the cursors the server keeps for this pipeline (one
 let cursorError = "";     // what the read of them said when it failed
 let cursorReads = 0;      // the newest read of them: an older answer is dropped
 let cursorDraft = {};     // alias -> the value typed in its row and not sent yet
+let launchValues = {};    // parameter -> the value chosen or typed for the next run; a parameter left out takes its default at the server
 let asking = 0;           // the newest read of those runs: an older answer is dropped
 let versionsOpen = false; // the Versions section is unfolded; its commits are read when it opens, never at a drawing
 let commits = null;       // the pipeline's commits, newest first, once read
@@ -52,7 +53,7 @@ export function mount(el, params) {
   doc = null; plan = null; edgeProtections = [];
   draft = {}; taken = sorted(draft);
   journaled = null; journalError = "";
-  cursors = null; cursorError = ""; cursorDraft = {};
+  cursors = null; cursorError = ""; cursorDraft = {}; launchValues = {};
   versionsOpen = false; commits = null; versionsError = ""; shown = null;
   host.addEventListener("click", onClick);
   host.addEventListener("change", onChange);
@@ -225,6 +226,7 @@ function render() {
   const crumbHtml = title ? `${esc(title)} <span class="mono muted">${esc(id)}</span>` : `<span class="mono">${esc(id)}</span>`;
   // A value being typed in a cursor's row survives the drawing: its text is the draft, its focus is given back below.
   const typing = host.contains(document.activeElement) ? document.activeElement.dataset.cursorValue : undefined;
+  const typingParam = host.contains(document.activeElement) ? document.activeElement.dataset.paramValue : undefined;
   host.innerHTML = `
     <div class="view-head">
       ${crumbs([{ html: "Library", href: "#/library" }, { html: crumbHtml }])}
@@ -249,6 +251,7 @@ function render() {
       ${strayBindings()}
       ${run?.result && !runMatches ? `<p class="hint">Row counts hidden: the last run used other edges.</p>` : ""}
     </section>
+    ${parametersCard()}
     ${recentRunsCard()}
     ${cursorsCard()}
     <section class="card"><h2>Fragment jobs</h2>${fragmentJobs(plan)}</section>
@@ -256,6 +259,8 @@ function render() {
     <pre id="x-job">${esc(doc.yaml)}</pre></section>
     ${versionsCard()}`;
   drawLanes($("x-lanes"), plan, brickOfUnit, { run, running, current: runMatches, extra: modeControl, edgeProtections });
+  const paramInput = typingParam === undefined ? null : [...host.querySelectorAll("[data-param-value]")].find((i) => i.dataset.paramValue === typingParam);
+  if (paramInput?.tagName === "INPUT") { paramInput.focus(); paramInput.setSelectionRange(paramInput.value.length, paramInput.value.length); }
   const input = typing === undefined ? null : [...host.querySelectorAll("input[data-cursor-value]")].find((i) => i.dataset.cursorValue === typing);
   if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
 }
@@ -371,6 +376,27 @@ function cursorsCard() {
 function onInput(e) {
   const alias = e.target.dataset?.cursorValue;
   if (alias !== undefined) cursorDraft[alias] = e.target.value;
+  const name = e.target.dataset?.paramValue;
+  if (name !== undefined) launchValues[name] = e.target.value;
+}
+
+// The parameters a launch of this pipeline takes, as the plan's union gives them: the type, the choices of an enum and the default are
+// shown for the person to pick or type from. The page judges nothing: it sends what was chosen and the server's refusal is read on the run.
+function parametersCard() {
+  const declared = plan.parameters ?? [];
+  if (!declared.length) return "";
+  const rows = declared.map((p) => {
+    const aria = `Value of ${esc(p.name)}`;
+    const control = p.type === "enum"
+      ? `<select data-needs="designer" data-param-value="${esc(p.name)}" aria-label="${aria}">
+          <option value="" ${(launchValues[p.name] ?? "") === "" ? "selected" : ""}>${p.default ? `the default (${esc(p.default)})` : "choose a value"}</option>
+          ${(p.values ?? []).map((v) => `<option value="${esc(v)}" ${launchValues[p.name] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`
+      : `<input data-needs="designer" class="mono" data-param-value="${esc(p.name)}" value="${esc(launchValues[p.name] ?? "")}" placeholder="${esc(p.default ?? p.type)}" autocomplete="off" aria-label="${aria}">`;
+    return `<tr><td><code>${esc(p.name)}</code></td><td>${esc(p.type)}</td><td>${p.default ? `<code>${esc(p.default)}</code>` : `<span class="hint">none</span>`}</td><td>${control}</td></tr>`;
+  });
+  return `<section class="card"><div class="card-head"><h2>Launch values</h2></div>
+    <table class="journal"><tr><th>parameter</th><th>type</th><th>default</th><th>value for the next run</th></tr>${rows.join("")}</table>
+    <p class="hint">A parameter left empty takes its default. Values are public: a secret is never a parameter.</p></section>`;
 }
 
 // A cursor is set or reset on the pipeline and the page the click began on. The server refuses a run in flight, another type and a
@@ -511,7 +537,10 @@ async function onClick(e) {
       toast(`Allowed in the flow matrix: ${edges.map((e) => `${e.from} → ${e.to}`).join(", ")}.`, "info");
       await loadPlan(pipeline, mine);
     } else if (b.id === "x-run") {
-      const run = await api("/api/runs", { pipelineId: pipeline });
+      // Only what was chosen or typed goes: a value equal to the default and no value are two requests, as the server keeps them.
+      const shown = new Set((plan.parameters ?? []).map((p) => p.name));
+      const given = Object.fromEntries(Object.entries(launchValues).filter(([name, v]) => v !== "" && shown.has(name)));
+      const run = await api("/api/runs", Object.keys(given).length ? { pipelineId: pipeline, parameters: given } : { pipelineId: pipeline });
       toast(`${run.runId} ${runStateLabel(run.state)}.`, "info");
     } else if (b.id === "x-undeploy") {
       await api(`/api/deployments/${encodeURIComponent(pipeline)}`, undefined, "DELETE");

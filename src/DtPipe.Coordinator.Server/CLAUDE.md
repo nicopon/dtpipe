@@ -765,6 +765,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   parameter with neither is a `Refused` run naming it, before a cursor or a node is asked. The values the launcher gave stay on
   `RunView.Parameters`; what each fragment ran with, a default included, is `RunPlanFragment.Parameters`. A value is no part of a
   version, and never a secret. `[CI: PlanModeTests, RunQueueTests, CursorRunTests]`
+  **The pipeline's page judges none of it**: `library-detail.js` reads the union from `plan.parameters`, offers the declared choices
+  of an `enum` and the type and default of the others, and sends in `parameters` only what was chosen or typed (a value equal to the
+  default and no value are two requests, which the key's replay compares); a refusal is read on the run (`Reason`, `refusal`), not at
+  the `POST`. `[unchecked: the page; the lab's replay]`
 - The pages are this library's `wwwroot`, which `dotnet publish` puts at the root of the `wwwroot` beside any host that
   references it, beside the host's own pages: `index.html` + `js/` (the coordinator's views, ES modules, no build). `/healthz`, the protected resource
   metadata (`CoordinatorApi.Metadata`, RFC 9728: the provider, the contract, the studio's client) and
