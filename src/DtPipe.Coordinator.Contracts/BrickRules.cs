@@ -36,8 +36,9 @@ public static class BrickRules
     // that computes (transformers, ref) or touches the node's disk (checkpoint, state, a log or metrics path)
     // is not on the list, so a key dtpipe adds later is refused until someone decides. The one exception
     // is a sink's cursor column (CursorKey): the file that keeps it is the node's own, never the brick's.
+    // The parameters a branch declares are read and judged by ParameterValues, which DeclaredRefusal applies.
     private static readonly HashSet<string> IoKeys = new(
-        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed"],
+        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed"],
         StringComparer.Ordinal);
     private static readonly YamlScalarNode FromKey = new(JobKeys.From);
 
@@ -131,10 +132,18 @@ public static class BrickRules
     /// <summary>
     /// Why a node must not offer the brick <paramref name="id"/> declared as <paramref name="branch"/>, or
     /// <c>null</c> when it may: a brick is something the node itself would run, so it obeys the structure
-    /// rule too, and is announced only if it does.
+    /// rule too, and is announced only if it does. Its parameters obey <see cref="ParameterValues.Read"/>, and each has a
+    /// default: a brick is checked with its defaults, at registration and at arming, never with a run's values.
     /// </summary>
-    public static string? DeclaredRefusal(string id, YamlMappingNode branch) =>
-        Refusal(id, branch, new HashSet<string>(StringComparer.Ordinal) { id }, [], requireBricks: false);
+    public static string? DeclaredRefusal(string id, YamlMappingNode branch)
+    {
+        if (Refusal(id, branch, new HashSet<string>(StringComparer.Ordinal) { id }, [], requireBricks: false) is { } structure) return structure;
+        var (declarations, refusal) = ParameterValues.Read(id, branch);
+        if (refusal is not null) return refusal;
+        return declarations.FirstOrDefault(d => d.Default is null) is { } missing
+            ? $"'{id}' declares the parameter '{missing.Name}' without a default: a brick is checked with its defaults, so each of its parameters has one."
+            : null;
+    }
 
     /// <summary>
     /// The first branch of a fragment's job a data node may not run, described, or <c>null</c> when it may

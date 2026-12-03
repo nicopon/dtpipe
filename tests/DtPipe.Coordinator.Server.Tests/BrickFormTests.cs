@@ -65,6 +65,18 @@ public sealed class BrickFormTests
     }
 
     [Fact]
+    public void A_Declared_Parameter_Enters_The_Version_With_Its_Default()
+    {
+        const string Source = "input: pg:Host=db\nprovider-options:\n  pg:\n    query: SELECT * FROM t WHERE region = '${{param://region}}'\n";
+        static string Version(string parameters) => BrickRules.VersionOf(BrickKind.Source, JobYaml.ParseBranch(Source + parameters));
+
+        var eu = Version("parameters:\n  region: { type: enum, values: [EU, US], default: EU }\n");
+
+        Assert.NotEqual(Version(""), eu);
+        Assert.NotEqual(eu, Version("parameters:\n  region: { type: enum, values: [EU, US], default: US }\n"));
+    }
+
+    [Fact]
     public void A_Bricks_Version_Is_The_Plain_Hash_Of_Its_Canonical_Form()
     {
         var branch = JobYaml.ParseBranch(Declaration);
