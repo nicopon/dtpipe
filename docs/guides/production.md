@@ -42,6 +42,7 @@ stream1:
 | `transformers` | The steps, in order, each with `mappings` and `options` |
 | `provider-options` | Options per component: `pg-reader`, `csv-writer`, `sql`… |
 | `cursor`, `state` | [Incremental loading](incremental.md) |
+| `parameters` | The values a run may choose: [Parameters](parameters.md) |
 | `batch-size`, `limit`, `sampling-rate`, `metrics-path`, `prefix` | Engine controls |
 
 An unknown option key gets a warning that lists the valid keys. Values can come from the

@@ -14,6 +14,7 @@ databases, files and object storage, and can anonymize, join, filter and reshape
 | Join two sources, merge them, or fan one out | [DAG pipelines](guides/dag.md) |
 | Reshape rows with SQL or JavaScript | [SQL and JavaScript](guides/sql-and-javascript.md) |
 | Transfer only what changed | [Incremental loading](guides/incremental.md) |
+| Run one job with different values | [Parameters](guides/parameters.md) |
 | See what a pipeline will do before it does it | [Preview and checkpoints](guides/preview-and-checkpoints.md) |
 | Save a pipeline and run it from CI or every night | [Jobs and production](guides/production.md) |
 | Keep credentials out of the command line | [Secrets](guides/secrets.md) |

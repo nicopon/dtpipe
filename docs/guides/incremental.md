@@ -70,11 +70,35 @@ main:
 - **One state file per writing branch.** Two branches sharing one are refused.
 - **Prefer an id to a timestamp** when both exist: an increasing id is immune to clock skew and to
   rows inserted with an older timestamp.
+- **A cursor keeps the values of the job's [parameters](parameters.md).** A run given other values
+  is refused: give `--cursor-from` to start it from a value, or delete the state file.
 
 ## In a distributed pipeline
 
-The coordinator keeps the cursor instead of a state file, and the source filters with a token that
-names no file: `${{cursor://|DEFAULT}}`. The rules are in
+The coordinator keeps the cursor instead of a state file. Two bricks make it, each on the node that
+owns its database:
+
+```bash
+dtpipe node --name shop --coordinator http://coordinator.localtest.me:8080 \
+  --client-secret '${{SHOP_KEY}}' --alias orders-new \
+  -i sqlite:/srv/shop/shop.db \
+  --query 'SELECT * FROM orders WHERE OrderId > ${{cursor://|-1}} ORDER BY OrderId'
+dtpipe node --name warehouse --coordinator http://coordinator.localtest.me:8080 \
+  --client-secret '${{WAREHOUSE_KEY}}' --alias orders-copy \
+  -o sqlite:/srv/warehouse/warehouse.db --table orders_copy --cursor OrderId
+```
+
+A pipeline that reads `brick:shop/orders-new` and writes `brick:warehouse/orders-copy` loads only
+the new orders on each run. The source filters with `${{cursor://|DEFAULT}}`, a token that names no
+file; the sink names the column with `--cursor` and sets no `--state`.
+
+- The value advances only when the whole run succeeds.
+- The pipeline's library page shows its cursors, and sets or resets each one. The **Cursors** view
+  lists those of every pipeline.
+- A cursor keeps the values of its bricks' [parameters](parameters.md): a launch given other values
+  is refused until you set or reset it.
+
+Every rule and route:
 [REFERENCE.md](../../REFERENCE.md#incremental-loading-in-a-distributed-pipeline).
 
 ---

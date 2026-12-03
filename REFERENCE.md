@@ -141,7 +141,7 @@ Not all mechanisms are available in every context:
 ### Parameters of a branch
 
 A branch of a job file declares the values a run may choose under `parameters:` and cites each as
-`${{param://name}}`:
+`${{param://name}}` in any text value:
 
 ```yaml
 orders:
@@ -159,27 +159,32 @@ orders:
 dtpipe --job orders.yaml --params region=US,since=2024-06-01
 ```
 
+| Key | Holds |
+|:---|:---|
+| `type` | `enum`, `integer`, `date` or `instant` |
+| `values` | The values an `enum` offers; a declaration of another type lists none |
+| `default` | The value of a run that gives none. Without one, every run must give a value |
+
+| Type | Admits |
+|:---|:---|
+| `enum` | One of its `values`, each 1 to 64 letters, digits, `_`, `.` or `-` |
+| `integer` | 1 to 18 digits |
+| `date` | `YYYY-MM-DD` |
+| `instant` | `YYYY-MM-DDThh:mm:ss` (a space may replace `T`), up to 7 fractional digits, then `Z`, `±hh:mm` or nothing |
+
 - `--params` takes `name=value` pairs separated by commas, or `@file` with one pair per line. It
-  is a global flag and is given once. A parameter given no value takes its default.
-- A declaration is `{ type, values, default }`. A `values` list belongs to an `enum` alone; a
-  declaration of another type lists none. A type that is not one of those admitted is refused, and
-  the refusal lists them.
-- A value is refused, naming its parameter and before anything is read, written or created, when
-  its type does not admit it, when it has no default and none was given, and when no branch declares
-  its name.
-- A type other than `enum` admits no quote, separator or path character, so a value never leaves
-  the place of its token. Where the token stands is the author's choice, as with a literal.
-- A branch cites only its own parameters, and declares only parameters it cites. Branches that
-  declare one name declare it alike, and a run gives that name one value. A branch that references
-  a brick declares none: the brick declares its own on its node.
-- A command line without `--job` declares none: `${{param://…}}` is refused there.
-- A value is public: the pages show it and the run's log keeps it. A secret stays `${{NAME}}` or
-  `keyring://`, and a declaration holds no `${{…}}`.
-- The studio's **Variables** tab lists the parameters of the job, offers an `enum`'s values, and
-  runs a sample with the value chosen there, else the default. A brick of the coordinator's
-  catalog gives its own parameters to the list; its node reads the brick with the value chosen
-  there, for the card's preview, a sample and a trial run, and refuses by name a value its
-  declaration does not admit. The check of a save reads the brick with its defaults.
+  is a global flag and is given once. `DTPIPE_PARAMETERS`, a JSON object of name to value, gives
+  values too; `--params` wins name by name.
+- A run stops before anything is read, written or created, naming the parameter, for a value its
+  type refuses, a value missing with no default, a name no branch declares, or two branches that
+  declare one name differently.
+- A branch cites only its own parameters, and declares only parameters it cites. A branch that
+  references a brick declares none: the brick declares its own on its node.
+- A command line without `--job` declares none: `${{param://…}}` and `--params` are refused there.
+- A value is public: the pages show it and the run's log keeps it. A declaration holds no `${{…}}`.
+- A cursor's state file keeps the values it was kept with: [State File Format](#state-file-format).
+
+Walkthrough: [Parameters](docs/guides/parameters.md).
 
 ### Examples
 
@@ -1140,9 +1145,15 @@ The state file is stored as a simple, human-readable JSON file:
     "completed_at": "2026-06-16T02:03:42Z",
     "rows_transferred": 1234,
     "status": "success"
-  }
+  },
+  "parameters": { "region": "EU" }
 }
 ```
+
+`parameters` holds the values of the job's [parameters](#parameters-of-a-branch) the cursor was
+kept with, and is absent for a job that declares none. A `${{cursor://…}}` that reads a file kept
+with other values stops the run, naming both: give `--cursor-from` to start this run from a value,
+or delete the file to start from the token's default.
 
 ### DAG Validation
 
@@ -1409,7 +1420,9 @@ A preview with bricks reads at most 100 rows of each source brick through the co
 brick receives nothing, its rows going to a throwaway file under `.dtpipe/studio/samples/`. A run
 with a source brick is refused unless every output is a sink brick. **Run for real…** also writes a
 sink brick to a throwaway file, never to its node. A brick's variables belong to its node and do
-not appear in the Variables tab.
+not appear in the Variables tab. Its parameters do: its node reads the brick with the value chosen
+there, for the card's preview, a sample and a trial run, and refuses by name a value its declaration
+does not admit. The check of a save reads the brick with its defaults.
 
 The page listens on 127.0.0.1 only, answers only the address it printed (which carries a session
 token), refuses requests from other sites, and reads and writes only the `.yaml` and `.yml` files
@@ -1552,22 +1565,10 @@ dtpipe keygen runner-1 --out runner-1.key
 #### Incremental loading in a distributed pipeline
 
 The coordinator keeps the cursor of each branch that writes, since replicas share no disk and a run
-succeeds by the coordinator's verdict, not a fragment's. Two bricks make it: a source that filters
-with a token naming no file, and a sink that names the column to follow, each declared on the node
-that owns its database, with absolute paths:
-
-```bash
-dtpipe node --name shop --coordinator http://coordinator.localtest.me:8080 \
-  --client-secret '${{SHOP_KEY}}' --alias orders-new \
-  -i sqlite:/srv/shop/shop.db \
-  --query 'SELECT * FROM orders WHERE OrderId > ${{cursor://|-1}} ORDER BY OrderId'
-dtpipe node --name warehouse --coordinator http://coordinator.localtest.me:8080 \
-  --client-secret '${{WAREHOUSE_KEY}}' --alias orders-copy \
-  -o sqlite:/srv/warehouse/warehouse.db --table orders_copy --cursor OrderId
-```
-
-A pipeline that reads `brick:shop/orders-new` and writes `brick:warehouse/orders-copy` then loads
-only the new orders on each run.
+succeeds by the coordinator's verdict, not a fragment's. A source brick filters with a token naming
+no file, a sink brick names the column to follow, each declared on the node that owns its database
+with absolute paths. Walkthrough:
+[Incremental loading](docs/guides/incremental.md#in-a-distributed-pipeline).
 
 - **Key**: the library pipeline and the alias of the branch that writes. The column is the sink
   brick's `cursor`; a brick never sets `state` (the node gives the child a file of its own and reads

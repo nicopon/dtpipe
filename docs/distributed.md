@@ -129,15 +129,14 @@ curl -X POST "$COORDINATOR/service/runs" -H "Authorization: Bearer $TOKEN" \
 A run that is given no value uses the default. A value the brick does not admit, or a name no
 brick declares, ends the run `refused` and its page says which.
 
-- A cursor is kept under the values it was loaded with: a run given another value is refused until
-  you reset the cursor.
+- A cursor keeps the values of its run: see
+  [Incremental loading](guides/incremental.md#in-a-distributed-pipeline).
 - A value is public: the pages show it and the run keeps it. A secret stays a `${{NAME}}` variable
   of the node or a `keyring://` reference.
 - A brick is checked with its defaults when a pipeline is published or deployed, not with the
   value of a run. A `region` that picks a table checks the table of `EU` alone.
 
-The declaration and the flag for a job run by hand:
-[REFERENCE.md](../REFERENCE.md#parameters-of-a-branch).
+Types, refusals and the flag for a job run by hand: [Parameters](guides/parameters.md).
 
 ## The studio
 
