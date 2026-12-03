@@ -58,5 +58,11 @@ public record JobDefinition
     /// judges them on the job's text, before any interpolation, by the one rule of <c>DtPipe.Jobs</c>'s <c>ParameterValues</c>.
     /// </summary>
     public Dictionary<string, Dictionary<string, object?>>? Parameters { get; init; }
+
+    /// <summary>
+    /// The value each parameter of the job takes in this run, given or its default: set by the loader on every branch of a job read
+    /// to run, never read from a job file nor written to one. A branch that keeps a cursor writes them beside it.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
 }
 

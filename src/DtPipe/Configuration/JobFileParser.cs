@@ -77,8 +77,14 @@ public static partial class JobFileParser
             // Read before anything is deserialized: a declaration is judged as written, and each token is held to a parameter its
             // own branch declares, so the union of the branches resolves every token as its own branch would.
             var declared = ReadParameters(content);
-            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(RunParameters(declared)) : null;
+            var run = interpolate ? RunParameters(declared) : default;
+            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;
             var jobs = Deserialize(content, secretsManager, interpolate);
+            // Every branch carries the run's values: a branch that keeps a cursor writes them beside it, and the cursor token held
+            // the state file to them while the job was read.
+            if (interpolate)
+                foreach (var alias in jobs.Keys.ToList())
+                    jobs[alias] = jobs[alias] with { ResolvedParameters = run.Values };
 
             // Reported here because this is the last place that still holds the job as written: the
             // cursor:// token is replaced during deserialization, so afterwards there is no way to
@@ -104,6 +110,7 @@ public static partial class JobFileParser
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(HyphenatedNamingConvention.Instance)
             .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate), s => s.OnTop())
+            .WithAttributeOverride(typeof(DtPipe.Core.Models.JobDefinition), nameof(DtPipe.Core.Models.JobDefinition.ResolvedParameters), new YamlIgnoreAttribute())
             .Build();
 
         // 1. Deserialize as a dictionary (DAG)
@@ -152,20 +159,21 @@ public static partial class JobFileParser
     }
 
     /// <summary>
-    /// The parameters of a job loaded to run: the union of its branches' declarations, which <see cref="DtPipe.Cli.Expressions.ParameterScope"/>
-    /// arms while the job is read. Refused before the job reads, writes or creates anything: two branches that declare a name
-    /// differently, then what <see cref="DtPipe.Jobs.ParameterValues.ResolveAll"/> refuses of the values the run is given (a name
-    /// no branch declares, a value missing with no default or refused by its type).
+    /// The parameters of a job loaded to run: the union of its branches' declarations and the value each takes in the run, which
+    /// <see cref="DtPipe.Cli.Expressions.ParameterScope"/> arms while the job is read. Refused before the job reads, writes or
+    /// creates anything: two branches that declare a name differently, then what <see cref="DtPipe.Jobs.ParameterValues.ResolveAll"/>
+    /// refuses of the values the run is given (a name no branch declares, a value missing with no default or refused by its type).
     /// </summary>
-    private static IReadOnlyDictionary<string, DtPipe.Jobs.ParameterDeclaration> RunParameters(
+    private static (IReadOnlyDictionary<string, DtPipe.Jobs.ParameterDeclaration> Union, IReadOnlyDictionary<string, string> Values) RunParameters(
         IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared)
     {
         var (union, conflict) = DtPipe.Jobs.ParameterValues.Union(declared);
         if (conflict is not null) throw new InvalidOperationException(conflict);
-        if (DtPipe.Jobs.ParameterValues.ResolveAll(union, DtPipe.Cli.Expressions.ParameterOverride.Values, "the job").Refusal is { } refusal)
+        var (values, refusal) = DtPipe.Jobs.ParameterValues.ResolveAll(union, DtPipe.Cli.Expressions.ParameterOverride.Values, "the job");
+        if (refusal is not null)
             throw new InvalidOperationException(
                 $"The job cannot run: {refusal} A run gives its values with --params name=VALUE, or {DtPipe.Jobs.ParameterValues.Variable}.");
-        return union;
+        return (union, values);
     }
 
     /// <summary>

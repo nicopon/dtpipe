@@ -1,6 +1,7 @@
 namespace DtPipe.Adapters.Shared.Cursor;
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -22,6 +23,10 @@ public static class CursorStateStore
 
         [JsonPropertyName("last_run")]
         public LastRunDto? LastRun { get; set; }
+
+        [JsonPropertyName("parameters")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? Parameters { get; set; }
     }
 
     private class CursorDto
@@ -74,6 +79,18 @@ public static class CursorStateStore
     /// <summary>Reads the cursor value from a state file, or null if the file does not exist or is invalid.</summary>
     public static CursorValue? Read(string statePath)
     {
+        var dto = Load(statePath);
+        return dto?.Cursor == null ? null : new CursorValue(dto.Cursor.Column, dto.Cursor.Value, ParseType(dto.Cursor.Type));
+    }
+
+    /// <summary>
+    /// The values of the job's parameters the file's cursor was kept with; none for a file that keeps none, does not exist or is
+    /// invalid, as a run without parameters keeps none.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string>? ReadParameters(string statePath) => Load(statePath)?.Parameters;
+
+    private static StateFileDto? Load(string statePath)
+    {
         if (string.IsNullOrEmpty(statePath) || !File.Exists(statePath))
         {
             return null;
@@ -81,18 +98,7 @@ public static class CursorStateStore
 
         try
         {
-            var json = File.ReadAllText(statePath);
-            var dto = JsonSerializer.Deserialize<StateFileDto>(json);
-            if (dto?.Cursor == null)
-            {
-                return null;
-            }
-
-            return new CursorValue(
-                dto.Cursor.Column,
-                dto.Cursor.Value,
-                ParseType(dto.Cursor.Type)
-            );
+            return JsonSerializer.Deserialize<StateFileDto>(File.ReadAllText(statePath));
         }
         catch (Exception)
         {
@@ -100,8 +106,11 @@ public static class CursorStateStore
         }
     }
 
-    /// <summary>Writes the cursor value and run metadata to a state file. Creates or overwrites.</summary>
-    public static void Save(string statePath, CursorValue cursor, CursorRunMetadata metadata)
+    /// <summary>
+    /// Writes the cursor value and run metadata to a state file, with the values of the job's parameters the run took
+    /// (<paramref name="parameters"/>; none are written when there are none). Creates or overwrites.
+    /// </summary>
+    public static void Save(string statePath, CursorValue cursor, CursorRunMetadata metadata, IReadOnlyDictionary<string, string>? parameters = null)
     {
         if (string.IsNullOrEmpty(statePath))
         {
@@ -129,7 +138,8 @@ public static class CursorStateStore
                 CompletedAt = metadata.CompletedAt,
                 RowsTransferred = metadata.RowsTransferred,
                 Status = metadata.Status
-            }
+            },
+            Parameters = parameters is { Count: > 0 } ? new Dictionary<string, string>(parameters, StringComparer.Ordinal) : null
         };
 
         var options = new JsonSerializerOptions

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using DtPipe.Adapters.Shared.Cursor;
@@ -127,5 +128,21 @@ public class CursorStateStoreTests : IAsyncLifetime
         Assert.Equal("updated_at", result.Column);
         Assert.Equal("2026-06-15T23:59:59.000", result.Value);
         Assert.Equal(CursorType.DateTime, result.Type);
+        Assert.Null(CursorStateStore.ReadParameters(path));
+    }
+
+    [Fact]
+    public void Save_Keeps_The_Parameter_Values_Of_The_Run_And_Writes_None_Without_Them()
+    {
+        var path = GetTempPath("params.sync");
+        var cursor = new CursorValue("id", "4", CursorType.Integer);
+        var meta = new CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 5, "success");
+
+        CursorStateStore.Save(path, cursor, meta, new Dictionary<string, string> { ["region"] = "EU" });
+        Assert.Equal("EU", CursorStateStore.ReadParameters(path)!["region"]);
+
+        CursorStateStore.Save(path, cursor, meta);
+        Assert.Null(CursorStateStore.ReadParameters(path));
+        Assert.DoesNotContain("parameters", File.ReadAllText(path));
     }
 }

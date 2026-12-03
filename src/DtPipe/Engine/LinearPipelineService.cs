@@ -198,6 +198,7 @@ public class LinearPipelineService
             DryRunInteractiveBranch = run.Globals?.DryRunInteractiveBranch,
             Cursor = job.Cursor,
             State = job.State,
+            ResolvedParameters = job.ResolvedParameters,
             Checkpoint = job.Checkpoint,
             FromCheckpoint = job.FromCheckpoint,
             DefinitionFingerprint = ctx?.DefinitionFingerprint

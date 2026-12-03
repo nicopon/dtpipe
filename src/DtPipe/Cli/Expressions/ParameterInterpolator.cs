@@ -7,22 +7,28 @@ namespace DtPipe.Cli.Expressions;
 /// The parameters of the job file being read, ambient like <see cref="LaunchValues"/>: the loader arms the union of its branches'
 /// declarations while it deserializes them. <see cref="ParameterValues.Read"/> has already held each token to a parameter its own
 /// branch declares, and <see cref="ParameterValues.Union"/> made one declaration of each name, so the union resolves every token as
-/// its own branch would. Outside a job file (a command line) nothing is armed and no parameter resolves.
+/// its own branch would. Beside the union it arms the value each parameter takes in the run, which a cursor's state file is held
+/// to. Outside a job file (a command line) nothing is armed, no parameter resolves and the run takes no values.
 /// </summary>
 internal static class ParameterScope
 {
-    private static readonly AsyncLocal<IReadOnlyDictionary<string, ParameterDeclaration>?> Armed = new();
+    private static readonly IReadOnlyDictionary<string, string> NoValues = new Dictionary<string, string>();
 
-    internal static IReadOnlyDictionary<string, ParameterDeclaration>? Current => Armed.Value;
+    private static readonly AsyncLocal<(IReadOnlyDictionary<string, ParameterDeclaration> Declared, IReadOnlyDictionary<string, string> Values)?> Armed = new();
 
-    internal static IDisposable Arm(IReadOnlyDictionary<string, ParameterDeclaration>? declared)
+    internal static IReadOnlyDictionary<string, ParameterDeclaration>? Current => Armed.Value?.Declared;
+
+    /// <summary>The value each parameter of the job takes in this run, given or its default; none outside a job file.</summary>
+    internal static IReadOnlyDictionary<string, string> Values => Armed.Value?.Values ?? NoValues;
+
+    internal static IDisposable Arm(IReadOnlyDictionary<string, ParameterDeclaration> declared, IReadOnlyDictionary<string, string> values)
     {
         var previous = Armed.Value;
-        Armed.Value = declared;
+        Armed.Value = (declared, values);
         return new Restorer(previous);
     }
 
-    private sealed class Restorer(IReadOnlyDictionary<string, ParameterDeclaration>? previous) : IDisposable
+    private sealed class Restorer((IReadOnlyDictionary<string, ParameterDeclaration>, IReadOnlyDictionary<string, string>)? previous) : IDisposable
     {
         private bool _disposed;
 

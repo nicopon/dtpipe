@@ -172,4 +172,8 @@ job's text before anything is resolved otherwise, and branches that declare one 
 `ParameterInterpolator` throws, naming the parameter, for a name not declared, a value missing without
 a default or refused by its type; it never answers `null`, which would leave a literal token to be written. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
-`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.
+**A cursor's state file keeps the values of its run**, as the coordinator keeps a cursor's: the loader
+arms them beside the union and sets them on every branch (`JobDefinition.ResolvedParameters`), and a
+`${{cursor://path|…}}` that reads a file kept with other values throws, naming both; `--cursor-from`
+starts the run anew. A value kept under another region would skip what that region selects.
+`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests, CursorStateStoreTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.

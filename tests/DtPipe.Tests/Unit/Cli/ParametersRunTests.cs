@@ -82,6 +82,38 @@ public sealed class ParametersRunTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Cursor_Kept_Under_One_Value_Is_Refused_To_Another_Until_A_Start_Is_Given()
+    {
+        var job = Path.Combine(_dir, "cursor.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id) WHERE id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              cursor: id
+              state: {{{state}}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        // The default and the same value given are one value.
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=EU")).Code);
+        var (refused, refusal) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.Equal(1, refused);
+        Assert.Contains("kept with region=EU, and this run takes region=US", refusal);
+        Assert.Equal(["out-EU.csv"], Written);
+
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=US", "--cursor-from", "0")).Code);
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=US")).Code);
+        Assert.Equal(["out-EU.csv", "out-US.csv"], Written);
+    }
+
+    [Fact]
     public async Task Two_Branches_That_Declare_A_Name_Differently_Are_Refused_Naming_Both()
     {
         var job = Path.Combine(_dir, "two.yaml");

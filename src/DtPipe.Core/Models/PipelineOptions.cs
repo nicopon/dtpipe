@@ -43,6 +43,8 @@ public sealed record PipelineOptions : IOptionSet
     // Incremental loading — set from JobDefinition by LinearPipelineService
     public string? Cursor { get; init; }
     public string? State { get; init; }
+    /// <summary>The value each parameter of the job takes in this run, kept in the state file beside the cursor.</summary>
+    public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
 
     // Materialisation — set from JobDefinition by LinearPipelineService
     public string? Checkpoint { get; init; }

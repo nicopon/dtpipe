@@ -47,7 +47,8 @@ public static class JobFileWriter
             // anchored '&o0' and aliased on every later branch, because that initialiser is one
             // shared instance. An empty collection carries nothing an exported job needs.
             .ConfigureDefaultValuesHandling(DefaultValuesHandling.OmitNull | DefaultValuesHandling.OmitDefaults | DefaultValuesHandling.OmitEmptyCollections)
-            .WithAttributeOverride<JobDefinition>(j => j.NoStats, new YamlIgnoreAttribute());
+            .WithAttributeOverride<JobDefinition>(j => j.NoStats, new YamlIgnoreAttribute())
+            .WithAttributeOverride<JobDefinition>(j => j.ResolvedParameters, new YamlIgnoreAttribute());
 
         for (int i = 0; i < KeyOrder.Length; i++)
             builder = builder.WithAttributeOverride(typeof(JobDefinition), KeyOrder[i], new YamlMemberAttribute { Order = i + 1 });

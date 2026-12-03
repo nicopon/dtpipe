@@ -21,7 +21,7 @@ public sealed class ParameterInterpolatorTests
         var given = new Dictionary<string, string>();
         if (region is not null) given["region"] = region;
         if (since is not null) given["since"] = since;
-        using var job = ParameterScope.Arm(Shop);
+        using var job = ParameterScope.Arm(Shop, new Dictionary<string, string>());
         using var values = ParameterOverride.Arm(given);
         return await new ParameterInterpolator().TryResolveAsync(expression, CancellationToken.None);
     }

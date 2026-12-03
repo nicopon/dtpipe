@@ -375,7 +375,7 @@ internal sealed partial class ExportRunState
                     CompletedAt: DateTime.UtcNow,
                     RowsTransferred: Progress.GetMetrics().WriteCount,
                     Status: "success");
-                DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(Options.State, CursorTracker.TrackedMaxValue, runMeta);
+                DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(Options.State, CursorTracker.TrackedMaxValue, runMeta, Options.ResolvedParameters);
                 if (!SilenceInternal)
                     Observer.LogMessage($"   Cursor saved: {Options.Cursor} = {CursorTracker.TrackedMaxValue.Value} → {Options.State}", MessageTone.Detail);
             }

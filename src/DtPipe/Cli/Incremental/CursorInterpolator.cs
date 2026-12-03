@@ -2,6 +2,7 @@ using DtPipe.Cli.Expressions;
 using DtPipe.Adapters.Shared.Cursor;
 using DtPipe.Core.Cursor;
 using DtPipe.Core.Expressions;
+using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Incremental;
 
@@ -39,10 +40,16 @@ public sealed class CursorInterpolator : IStringInterpolator
         if (EdgesOnlyScope.IsArmed)
             throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
 
-        // 3. Read state file
+        // 3. Read state file, kept with the values of the job's parameters: a value kept under other values is not this run's
+        // start, and would skip what those values select.
         var cursorValue = CursorStateStore.Read(path);
         if (cursorValue != null && !string.IsNullOrEmpty(cursorValue.Value))
         {
+            var kept = CursorStateStore.ReadParameters(path);
+            if (!ParameterSets.Same(kept, ParameterScope.Values))
+                throw new InvalidOperationException(
+                    $"The cursor of '{path}' was kept with {ParameterSets.Show(kept)}, and this run takes {ParameterSets.Show(ParameterScope.Values)}: "
+                    + "give --cursor-from VALUE to start from a value, or delete the file to start from the default.");
             return cursorValue.Value;
         }
 
