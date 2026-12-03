@@ -78,8 +78,9 @@ public sealed class ServiceRoutesTests : IDisposable
     {
         var launcher = Launcher();
 
-        using var known = await launcher.SendAsync(Post("""{"pipelineId":"crm"}"""), Ct);
-        using var ghost = await launcher.SendAsync(Post("""{"pipelineId":"ghost"}"""), Ct);
+        // Values never tell a pipeline that exists from one that does not: the identity is judged before there is a value to judge.
+        using var known = await launcher.SendAsync(Post("""{"pipelineId":"crm","parameters":{"zone":"x"}}"""), Ct);
+        using var ghost = await launcher.SendAsync(Post("""{"pipelineId":"ghost","parameters":{"zone":"x"}}"""), Ct);
 
         Assert.Equal((HttpStatusCode.Forbidden, HttpStatusCode.Forbidden), (known.StatusCode, ghost.StatusCode));
         Assert.Equal(await known.Content.ReadAsStringAsync(Ct), (await ghost.Content.ReadAsStringAsync(Ct)).Replace("ghost", "crm"));
@@ -88,7 +89,8 @@ public sealed class ServiceRoutesTests : IDisposable
     [Fact]
     public async Task A_Listed_Pipeline_That_Is_Not_Armed_Is_A_Conflict_And_Nothing_Is_Deployed()
     {
-        using var response = await Launcher().SendAsync(Post("""{"pipelineId":"sales"}""", "night-1"), Ct);
+        // The values are not judged where there is no plan to judge them against: the pipeline's own state is what is told.
+        using var response = await Launcher().SendAsync(Post("""{"pipelineId":"sales","parameters":{"zone":"x"}}""", "night-1"), Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains("not deployed", await response.Content.ReadAsStringAsync(Ct));

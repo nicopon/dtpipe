@@ -234,6 +234,85 @@ public sealed class RunQueueTests : IDisposable
         await FinishedAsync(run.RunId);
     }
 
+    private static DistributionPlan ParameterizedPlan(params ParameterInfo[] declared)
+    {
+        var plan = DataPlan("p", "n");
+        return plan with { Parameters = declared, Fragments = [plan.Fragments[0] with { ParameterNames = declared.Select(p => p.Name).ToList() }] };
+    }
+
+    private static readonly ParameterInfo Region = new("region", "enum", ["EU", "US"], "EU");
+    private static readonly ParameterInfo Since = new("since", "date", null, "2024-01-01");
+
+    [Fact]
+    public async Task A_Given_Value_Replaces_The_Default_By_Name_Reaches_The_Fragment_And_Is_Kept_With_The_Run()
+    {
+        await ReplicaAsync("n");
+        await DeployAsync(ParameterizedPlan(Region, Since));
+
+        var run = _deployments.Enqueue(null, null, new Dictionary<string, string> { ["region"] = "US" });
+        await RunningAsync(run.RunId);
+        _runs.End(run.RunId, RunOutcome.Succeeded);
+        await FinishedAsync(run.RunId);
+
+        Assert.Equal(new Dictionary<string, string> { ["region"] = "US", ["since"] = "2024-01-01" }, Assert.Single(Assert.Single(_runs.Specs).Fragments).Parameters);
+        var done = Journaled(run.RunId);
+        Assert.Equal(new Dictionary<string, string> { ["region"] = "US" }, done.Parameters);
+        Assert.Equal(new Dictionary<string, string> { ["region"] = "US", ["since"] = "2024-01-01" }, Assert.Single(done.Plan!.Fragments).Parameters);
+    }
+
+    [Theory]
+    [InlineData("zone", "x", "The run of 'p' is refused: 'p' declares no parameter 'zone' (it declares region, since).")]
+    [InlineData("region", "AS", "The run of 'p' is refused: the value of 'region' is none of EU, US.")]
+    [InlineData("since", "yesterday", "The run of 'p' is refused: the value of 'since' is not an ISO 8601 date (YYYY-MM-DD).")]
+    public async Task A_Value_The_Plan_Does_Not_Admit_Refuses_The_Run_By_Its_Name_And_Launches_Nothing(string name, string value, string sentence)
+    {
+        await ReplicaAsync("n");
+        await DeployAsync(ParameterizedPlan(Region, Since));
+
+        var run = _deployments.Enqueue(null, null, new Dictionary<string, string> { [name] = value });
+        await FinishedAsync(run.RunId);
+
+        var refused = Journaled(run.RunId);
+        Assert.Equal((RunState.Refused, sentence), (refused.State, refused.Refusal));
+        Assert.Empty(_runs.Specs);
+    }
+
+    [Fact]
+    public async Task A_Parameter_With_Neither_A_Value_Nor_A_Default_Refuses_The_Run_By_Its_Name()
+    {
+        await ReplicaAsync("n");
+        await DeployAsync(ParameterizedPlan(new ParameterInfo("n", "integer")));
+
+        var run = _deployments.Enqueue(null);
+        await FinishedAsync(run.RunId);
+
+        Assert.Equal("The run of 'p' is refused: the value of 'n' is missing: it declares no default and none was given.", Journaled(run.RunId).Refusal);
+        Assert.Empty(_runs.Specs);
+    }
+
+    [Fact]
+    public async Task A_Key_Replayed_With_Other_Values_Is_Refused_By_Its_Name_And_With_The_Same_Values_Answers_The_First_Run()
+    {
+        await ReplicaAsync("n");
+        await DeployAsync(ParameterizedPlan(Region));
+
+        var first = _deployments.Launch("p", "cron", "night-1", new Dictionary<string, string> { ["region"] = "US" });
+        await RunningAsync(first.Run.RunId);
+        var same = _deployments.Launch("p", "cron", "night-1", new Dictionary<string, string> { ["region"] = "US" });
+        var other = Assert.Throws<ConflictException>(() => _deployments.Launch("p", "cron", "night-1", new Dictionary<string, string> { ["region"] = "EU" }));
+        var none = Assert.Throws<ConflictException>(() => _deployments.Launch("p", "cron", "night-1"));
+
+        Assert.Equal((first.Run.RunId, true), (same.Run.RunId, same.Replayed));
+        Assert.Equal(
+            "The key 'night-1' started a run of 'p' with region=US, not with region=EU: launch with another key to run with other values.", other.Message);
+        Assert.Equal(
+            "The key 'night-1' started a run of 'p' with region=US, not with no values: launch with another key to run with other values.", none.Message);
+        Assert.Single(_runs.Specs);
+        Assert.Single(_deployments.Queue);
+        _runs.End(first.Run.RunId, RunOutcome.Succeeded);
+        await FinishedAsync(first.Run.RunId);
+    }
+
     [Fact]
     public async Task A_Run_Names_Who_Launched_It_In_Flight_And_In_The_Journal()
     {

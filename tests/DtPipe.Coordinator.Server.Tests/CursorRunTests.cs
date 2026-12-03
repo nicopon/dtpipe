@@ -101,37 +101,42 @@ public sealed class CursorRunTests : IDisposable
 
     public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true); }
 
-    private static BrickInfo Source() => TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source");
+    private static readonly ParameterInfo Region = new("region", "enum", ["EU", "US"], "EU");
+
+    /// <summary>The source brick; <paramref name="declares"/> makes it declare <c>region</c>, which the sink never does.</summary>
+    private static BrickInfo Source(bool declares = false) =>
+        TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source") with { Parameters = declares ? [Region] : null };
 
     private static BrickInfo Sink(string json = SinkJson) => TestBricks.Announced("snk", BrickKind.Sink, json, "sink");
 
-    private async Task AnnounceAsync(BrickInfo sink)
+    private async Task AnnounceAsync(BrickInfo sink, bool declares = false)
     {
         var client = Guid.NewGuid();
         await _state.SaveClientAsync(new ClientRegistration(client, "data-n", ["crm"], null, null, DateTime.UtcNow, Subject: "node-n"));
-        var announcement = new NodeAnnouncement("n", "", [], NodeRole.Data, [Source(), sink], InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
+        var announcement = new NodeAnnouncement("n", "", [], NodeRole.Data, [Source(declares), sink], InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
         _registry.Announce($"c-{Interlocked.Increment(ref _connections)}", "node-n", announcement, ["crm"], () => { });
         _inventory.Announced("n", "node-n", announcement, ["crm"]);
     }
 
     /// <summary>The pipeline <c>p</c>: the source <c>src</c> feeds the sink <c>snk</c>, both on <c>n</c>.</summary>
-    private static DistributionPlan Plan()
+    private static DistributionPlan Plan(bool declares = false)
     {
         FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk", FragmentUnitKind.Sink, "snk", "src")];
         var fragment = new PlannedFragment(
-            "p@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Source(), Sink()])), [], ["src", "snk"], FragmentForm.Bricks, Composition: units);
+            "p@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Source(declares), Sink()])), [], ["src", "snk"], FragmentForm.Bricks, Composition: units,
+            ParameterNames: declares ? ["region"] : null);
         UnitView[] views =
         [
             new("src", "src", new BranchView("src", "brick:n/src", null, [], [], null, [], [], []), [], "n", "n"),
             new("snk", "snk", new BranchView("snk", null, "brick:n/snk", ["src"], [], null, [], [], []), ["src"], "n", "n"),
         ];
-        return new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null);
+        return new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null, declares ? [Region] : null);
     }
 
-    private async Task DeployAsync()
+    private async Task DeployAsync(bool declares = false)
     {
-        await AnnounceAsync(Sink());
-        await _deployments.DeployAsync(Plan(), "test", CancellationToken.None);
+        await AnnounceAsync(Sink(), declares);
+        await _deployments.DeployAsync(Plan(declares), "test", CancellationToken.None);
     }
 
     private static async Task UntilAsync(Func<bool> condition, string what)
@@ -144,9 +149,9 @@ public sealed class CursorRunTests : IDisposable
         }
     }
 
-    private async Task<RunView> RunToEndAsync(RunOutcome outcome, string? reported)
+    private async Task<RunView> RunToEndAsync(RunOutcome outcome, string? reported, string? region = null)
     {
-        var run = _deployments.Enqueue("p");
+        var run = _deployments.Enqueue("p", null, region is null ? null : new Dictionary<string, string> { ["region"] = region });
         await UntilAsync(() => _deployments.Queue.Any(r => r.RunId == run.RunId && r.State == RunState.Running), $"{run.RunId} to run");
         _runs.End(run.RunId, outcome, reported);
         await UntilAsync(() => _journal.List().Any(r => r.RunId == run.RunId), $"{run.RunId} to be journaled");
@@ -252,6 +257,37 @@ public sealed class CursorRunTests : IDisposable
         Assert.Equal(["p/snk", "p/snk"], CursorEvents());
         var restarted = await RunToEndAsync(RunOutcome.Succeeded, "7");
         Assert.Null(StartedFrom(restarted.RunId));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Run_Given_Other_Values_Than_The_Cursor_Was_Kept_Under_Is_Refused_And_Advances_Nothing_Until_A_Reset_Or_A_Value(bool setAValue)
+    {
+        await DeployAsync(declares: true);
+        var kept = await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+        var basis = Assert.Single(_deployments.Cursors.Of("p")).Basis!;
+        Assert.Equal([("n/snk", null), ("n/src", "EU")], basis.OrderBy(b => b.Brick).Select(b => (b.Brick, b.Parameters?["region"])));
+
+        var run = _deployments.Enqueue("p", null, new Dictionary<string, string> { ["region"] = "US" });
+        await UntilAsync(() => _journal.List().Any(r => r.RunId == run.RunId), "the refusal");
+
+        var refused = _journal.List().Single(r => r.RunId == run.RunId);
+        Assert.Equal(RunState.Refused, refused.State);
+        Assert.Equal(
+            "The source brick 'n/src' is given other parameter values than when the cursor of 'snk' was kept (region=EU → region=US): reset the cursor or set a value.",
+            refused.Refusal);
+        Assert.DoesNotContain(_runs.Specs, s => s.RunId == run.RunId);
+        Assert.Equal(("42", kept.RunId), (Assert.Single(_deployments.Cursors.Of("p")).Value, _deployments.Cursors.Of("p")[0].RunId));
+
+        var same = await RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
+        Assert.Equal("42", StartedFrom(same.RunId)!.Value);
+
+        if (setAValue) _deployments.SetCursor("p", "snk", null, "50", "ann@x.test");
+        else Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        var adopted = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "US");
+        Assert.Equal(setAValue ? "50" : null, StartedFrom(adopted.RunId)?.Value);
+        Assert.Equal("US", Assert.Single(_deployments.Cursors.Of("p")).Basis!.Single(b => b.Brick == "n/src").Parameters!["region"]);
     }
 
     [Fact]
