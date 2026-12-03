@@ -1,7 +1,10 @@
-namespace DtPipe.Coordinator.Server.Runs;
+namespace DtPipe.Jobs;
 
-/// <summary>Parameter values as a launch gives them and a cursor keeps them: a set of name to value, where none and empty are the same set.</summary>
-internal static class ParameterSets
+/// <summary>
+/// Parameter values as a launch gives them, a cursor keeps them and a log or a refusal shows them: a set of name to value, where none
+/// and empty are the same set. The coordinator and the node show a set by <see cref="Show"/> alone.
+/// </summary>
+public static class ParameterSets
 {
     /// <summary>Whether <paramref name="a"/> and <paramref name="b"/> hold the same names with the same values.</summary>
     public static bool Same(IReadOnlyDictionary<string, string>? a, IReadOnlyDictionary<string, string>? b) =>

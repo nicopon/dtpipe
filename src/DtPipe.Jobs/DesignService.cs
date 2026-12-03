@@ -210,21 +210,13 @@ public sealed partial class DesignService(IBrickLookup bricks, IEndpointRules? e
 
     /// <summary>
     /// Judges the parameters of the branches as composed, once joined (a declaration and the token that cites it can come from two
-    /// cards that became one branch), by the one rule every reader of a job applies: <see cref="ParameterValues.Read"/> for each
-    /// branch, then <see cref="ParameterValues.Union"/> for a name two branches declare differently. A declaration is written in
-    /// a card's own YAML, so a branch that declares one opens as a <see cref="StepKinds.Branch"/> card, and no card holds
-    /// parameters beside its YAML.
+    /// cards that became one branch), by the one rule every reader of a job applies (<see cref="ParameterValues.Of"/>): its first
+    /// refusal is an error of the composition. A declaration is written in a card's own YAML, so a branch that declares one opens
+    /// as a <see cref="StepKinds.Branch"/> card, and no card holds parameters beside its YAML.
     /// </summary>
     private static void JudgeParameters(List<(string Alias, YamlMappingNode Branch, string? Comment)> ordered, List<string> errors)
     {
-        var declared = new List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>();
-        foreach (var (alias, branch, _) in ordered)
-        {
-            var (declarations, refusal) = ParameterValues.Read(alias, branch);
-            if (refusal is not null) errors.Add(refusal);
-            else declared.Add((alias, declarations));
-        }
-        if (ParameterValues.Union(declared).Refusal is { } conflict) errors.Add(conflict);
+        if (ParameterValues.Of(ordered.Select(o => (o.Alias, o.Branch))).Refusal is { } refusal) errors.Add(refusal);
     }
 
     /// <summary>

@@ -5,23 +5,23 @@ using Xunit;
 namespace DtPipe.Tests.Unit.Cli;
 
 /// <summary>
-/// <c>${{param://name}}</c> resolves against the declaration of its own branch: the value given for the run, else the default.
+/// <c>${{param://name}}</c> resolves against the declarations of its job: the value given for the run, else the default.
 /// A name no declaration carries, a missing value and a value its type refuses each throw an error that names the parameter.
 /// </summary>
 public sealed class ParameterInterpolatorTests
 {
-    private static readonly ParameterScope.Branch Shop = new("shop",
-    [
-        new ParameterDeclaration("region", ParameterValues.Enum, ["EU", "US"], "EU"),
-        new ParameterDeclaration("since", ParameterValues.Date, [], null),
-    ]);
+    private static readonly IReadOnlyDictionary<string, ParameterDeclaration> Shop = new Dictionary<string, ParameterDeclaration>
+    {
+        ["region"] = new("region", ParameterValues.Enum, ["EU", "US"], "EU"),
+        ["since"] = new("since", ParameterValues.Date, [], null),
+    };
 
     private static async Task<string?> ResolveAsync(string expression, string? region = null, string? since = null)
     {
         var given = new Dictionary<string, string>();
         if (region is not null) given["region"] = region;
         if (since is not null) given["since"] = since;
-        using var branch = ParameterScope.Arm(Shop);
+        using var job = ParameterScope.Arm(Shop);
         using var values = ParameterOverride.Arm(given);
         return await new ParameterInterpolator().TryResolveAsync(expression, CancellationToken.None);
     }
@@ -58,15 +58,15 @@ public sealed class ParameterInterpolatorTests
     }
 
     [Fact]
-    public async Task A_Name_Its_Branch_Does_Not_Declare_Is_Refused_By_Name()
+    public async Task A_Name_The_Job_Does_Not_Declare_Is_Refused_By_Name()
     {
         var fault = await Assert.ThrowsAsync<InvalidOperationException>(() => ResolveAsync("param://country"));
-        Assert.Contains("'shop'", fault.Message);
-        Assert.Contains("declares no parameter 'country'", fault.Message);
+        Assert.Contains("${{param://country}}", fault.Message);
+        Assert.Contains("names no parameter the job declares", fault.Message);
     }
 
     [Fact]
-    public async Task Outside_A_Branch_No_Parameter_Resolves()
+    public async Task Outside_A_Job_File_No_Parameter_Resolves()
     {
         var fault = await Assert.ThrowsAsync<InvalidOperationException>(
             () => new ParameterInterpolator().TryResolveAsync("param://region", CancellationToken.None));

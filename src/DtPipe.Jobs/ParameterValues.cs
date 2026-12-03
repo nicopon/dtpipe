@@ -33,6 +33,12 @@ public static partial class ParameterValues
     /// <summary>The scheme of a parameter's token, compared without case like every scheme of a job.</summary>
     public const string Scheme = "param://";
 
+    /// <summary>
+    /// The variable a pipeline node gives the <c>dtpipe</c> it starts: the run's values, a JSON object of name to value, read
+    /// once for that process. The node and the CLI both read the name here, so the two cannot name different variables.
+    /// </summary>
+    public const string Variable = "DTPIPE_PARAMETERS";
+
     public const string Enum = "enum";
     public const string Integer = "integer";
     public const string Date = "date";
@@ -163,6 +169,38 @@ public static partial class ParameterValues
             }
         }
         return (union.ToDictionary(kv => kv.Key, kv => kv.Value.Declaration, StringComparer.Ordinal), null);
+    }
+
+    /// <summary>
+    /// The declarations of each of <paramref name="branches"/>, under its alias, each read by <see cref="Read"/>; or the first
+    /// refusal. Each branch is judged alone: two branches that declare a name differently are <see cref="Union"/>'s to refuse,
+    /// once they run together.
+    /// </summary>
+    public static (IReadOnlyList<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)> Branches, string? Refusal) Declared(
+        IEnumerable<(string Alias, YamlMappingNode Branch)> branches)
+    {
+        var declared = new List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>();
+        foreach (var (alias, branch) in branches)
+        {
+            var (declarations, refusal) = Read(alias, branch);
+            if (refusal is not null) return ([], refusal);
+            declared.Add((alias, declarations));
+        }
+        return (declared, null);
+    }
+
+    /// <summary>
+    /// The parameters of a run of <paramref name="branches"/> and of what <paramref name="beside"/> declares elsewhere (a brick, on
+    /// its node): each branch read by <see cref="Read"/>, then all joined by <see cref="Union"/>. Or the first refusal of either.
+    /// </summary>
+    public static (IReadOnlyDictionary<string, ParameterDeclaration> Union, string? Refusal) Of(
+        IEnumerable<(string Alias, YamlMappingNode Branch)> branches,
+        IEnumerable<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>? beside = null)
+    {
+        var (declared, refusal) = Declared(branches);
+        return refusal is null
+            ? Union(declared.Concat(beside ?? []))
+            : (new Dictionary<string, ParameterDeclaration>(StringComparer.Ordinal), refusal);
     }
 
     /// <summary>

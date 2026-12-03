@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using DtPipe.Coordinator.Contracts;
+using DtPipe.Jobs;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 
@@ -182,7 +183,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 return new LaunchResult(false, $"{spec.Fragment} is not a fragment of bricks, so it takes no parameter value.");
             if (FragmentParameters.Refusal(yaml, parameters) is { } refusal)
                 return new LaunchResult(false, $"the parameter values for {spec.Fragment} are refused: {refusal}");
-            environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { [FragmentParameters.Variable] = FragmentParameters.Text(parameters) };
+            environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { [ParameterValues.Variable] = FragmentParameters.Text(parameters) };
         }
 
         var stem = SafeFileName($"{request.RunId}-{spec.Fragment}");
@@ -215,7 +216,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
             _logger.LogInformation("Running {Fragment} of {RunId} ({Edges}){Cursor}{Parameters}", spec.Fragment, request.RunId,
                 string.Join(", ", spec.Edges.Select(e => $"{e.Direction} {e.Alias}")),
                 request.Cursor is { } start ? $", its source starting from {start.Column} {start.Value}" : "",
-                request.Parameters is { Count: > 0 } given ? $", with {string.Join(", ", given.Select(p => $"{p.Key}={p.Value}"))}" : "");
+                request.Parameters is { Count: > 0 } given ? $", with {ParameterSets.Show(given)}" : "");
             if (spec.Edges.Count == 0) StartCompletion(key, entry);
             else _ = AbandonIfUnwiredAsync(key, entry);
             return new LaunchResult(true);

@@ -203,15 +203,7 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
         YamlMappingNode job;
         try { job = JobYaml.Parse(yaml); }
         catch (Exception) { return new Dictionary<string, ParameterDeclaration>(StringComparer.Ordinal); }
-        var owners = new List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>();
-        foreach (var (alias, branch) in JobYaml.Branches(job))
-        {
-            var (declarations, refusal) = ParameterValues.Read(alias, branch);
-            if (refusal is not null) throw new StudioRefusal(422, refusal);
-            owners.Add((alias, declarations));
-        }
-        owners.AddRange((bricks ?? []).Select(b => (b.Key, b.Declarations)));
-        var (union, conflict) = ParameterValues.Union(owners);
-        return conflict is null ? union : throw new StudioRefusal(422, conflict);
+        var (union, refusal) = ParameterValues.Of(JobYaml.Branches(job), (bricks ?? []).Select(b => (b.Key, b.Declarations)));
+        return refusal is null ? union : throw new StudioRefusal(422, refusal);
     }
 }

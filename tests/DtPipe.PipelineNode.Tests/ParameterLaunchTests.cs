@@ -34,7 +34,9 @@ public class ParameterLaunchTests : IDisposable
         var record = Path.Combine(_dir.FullName, "record.txt");
         var script = Path.Combine(_dir.FullName, "fake-dtpipe.sh");
         await File.WriteAllTextAsync(script, $"#!/bin/sh\necho \"PARAMS=$DTPIPE_PARAMETERS\" >> '{record}'\necho DONE= >> '{record}'\n", TestContext.Current.CancellationToken);
-        File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        // The tests that use the script return early on Windows; the guard tells the platform analyzer so.
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return (script, record);
     }
 
@@ -70,7 +72,7 @@ public class ParameterLaunchTests : IDisposable
         while (DateTime.UtcNow < deadline && !(File.Exists(record) && File.ReadAllText(record).Contains("DONE=")))
             await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal("""PARAMS={"region":"US"}""", File.ReadAllLines(record)[0]);
-        Assert.Null(Environment.GetEnvironmentVariable(FragmentParameters.Variable));
+        Assert.Null(Environment.GetEnvironmentVariable(ParameterValues.Variable));
     }
 
     [Fact]

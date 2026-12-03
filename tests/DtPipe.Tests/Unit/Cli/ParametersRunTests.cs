@@ -60,7 +60,7 @@ public sealed class ParametersRunTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains("the value of 'region' is missing", error);
-        Assert.Contains("--params region=VALUE", error);
+        Assert.Contains("--params name=VALUE", error);
         Assert.DoesNotContain("${{", string.Join(' ', Directory.GetFileSystemEntries(_dir).Select(Path.GetFileName)));
         Assert.Empty(Written);
     }
@@ -76,7 +76,7 @@ public sealed class ParametersRunTests : IDisposable
 
         Assert.Equal([1, 1, 1], [refused, unknown, bare]);
         Assert.Contains("none of EU, US", refusal);
-        Assert.Contains("'country', which no branch of the job declares", unknownName);
+        Assert.Contains("the job declares no parameter 'country' (it declares region)", unknownName);
         Assert.Contains("a command line declares none", bareRefusal);
         Assert.Empty(Written);
     }

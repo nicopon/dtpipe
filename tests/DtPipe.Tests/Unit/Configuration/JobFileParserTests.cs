@@ -108,6 +108,21 @@ joined:
     }
 
     [Fact]
+    public void A_Parameter_Only_Another_Branch_Declares_Is_Refused_When_The_Job_Loads()
+    {
+        // The loader resolves every token against the job's union: this refusal is what holds a token to its own branch.
+        var yaml = "a:\n  input: in.csv\n  output: a_${{param://region}}.csv\n  parameters:\n    region: { type: enum, values: [EU, US], default: EU }\n"
+            + "b:\n  input: in.csv\n  output: b_${{param://region}}.csv\n";
+
+        foreach (var interpolate in new[] { true, false })
+        {
+            var ex = Assert.Throws<InvalidOperationException>(() => JobFileParser.ParseContent(yaml, interpolate: interpolate));
+            ex.Message.Should().Contain("'b'");
+            ex.Message.Should().Contain("declares no parameter 'region'");
+        }
+    }
+
+    [Fact]
     public void Log_Path_Is_Refused_With_Where_The_Log_Lives()
     {
         var yaml = "main:\n  input: in.csv\n  output: out.csv\n  log-path: run.log\n";

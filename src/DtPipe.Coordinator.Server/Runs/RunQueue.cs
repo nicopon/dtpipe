@@ -308,8 +308,7 @@ internal sealed class RunQueue
         _deployments.PublishDeployments();
         // A value is never a secret: it is logged with the run.
         foreach (var fragment in fragments.Where(f => f.Parameters is { Count: > 0 }))
-            _logger.LogInformation("Run {RunId}: {Fragment} runs with {Parameters}", view.RunId, fragment.Name,
-                string.Join(", ", fragment.Parameters!.Select(p => $"{p.Key}={p.Value}")));
+            _logger.LogInformation("Run {RunId}: {Fragment} runs with {Parameters}", view.RunId, fragment.Name, ParameterSets.Show(fragment.Parameters));
 
         var spec = new RunSpec(
             view.RunId, fragments,

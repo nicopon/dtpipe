@@ -6,15 +6,12 @@ namespace DtPipe.Cli.Expressions;
 /// <summary>
 /// The values a run gives the parameters its branches declare, ahead of their defaults. Two sources, one answer:
 /// <c>--params</c>, armed for the run it is given to and flowing with it like <see cref="LaunchValues"/>, and
-/// <see cref="Variable"/>, a JSON object of name to value that a pipeline node gives the <c>dtpipe</c> it starts, read once for
-/// the process. The flag wins, name by name. Nothing writes the process environment: a value written there would reach every
-/// branch, every run beside it and every child process.
+/// <see cref="ParameterValues.Variable"/>, a JSON object of name to value that a pipeline node gives the <c>dtpipe</c> it starts,
+/// read once for the process. The flag wins, name by name. Nothing writes the process environment: a value written there would
+/// reach every branch, every run beside it and every child process.
 /// </summary>
 public static class ParameterOverride
 {
-    /// <summary>The variable a node sets for its child.</summary>
-    public const string Variable = "DTPIPE_PARAMETERS";
-
     private static readonly (IReadOnlyDictionary<string, string> Values, string? Fault) FromProcess = ReadProcess();
 
     private static readonly AsyncLocal<IReadOnlyDictionary<string, string>?> Armed = new();
@@ -59,29 +56,31 @@ public static class ParameterOverride
         return FromProcess.Values.GetValueOrDefault(name);
     }
 
-    /// <summary>Every name a value is given for, from both sources.</summary>
-    internal static IReadOnlyCollection<string> Names
+    /// <summary>The value given for each name, from both sources, the flag's over the variable's: what <see cref="Get"/> answers name by name.</summary>
+    internal static IReadOnlyDictionary<string, string> Values
     {
         get
         {
             if (FromProcess.Fault is { } fault) throw new InvalidOperationException(fault);
-            return (Armed.Value?.Keys ?? Enumerable.Empty<string>()).Concat(FromProcess.Values.Keys).Distinct(StringComparer.Ordinal).ToList();
+            var values = new Dictionary<string, string>(FromProcess.Values, StringComparer.Ordinal);
+            foreach (var (name, value) in Armed.Value ?? new Dictionary<string, string>()) values[name] = value;
+            return values;
         }
     }
 
     private static (IReadOnlyDictionary<string, string>, string?) ReadProcess()
     {
         var none = new Dictionary<string, string>(StringComparer.Ordinal);
-        var raw = Environment.GetEnvironmentVariable(Variable);
+        var raw = Environment.GetEnvironmentVariable(ParameterValues.Variable);
         if (string.IsNullOrWhiteSpace(raw)) return (none, null);
         try
         {
             var values = JsonSerializer.Deserialize<Dictionary<string, string>>(raw);
-            return values is null ? (none, $"{Variable} is not a JSON object of name to value.") : (values, null);
+            return values is null ? (none, $"{ParameterValues.Variable} is not a JSON object of name to value.") : (values, null);
         }
         catch (JsonException)
         {
-            return (none, $"{Variable} is not a JSON object of name to value, every value a string.");
+            return (none, $"{ParameterValues.Variable} is not a JSON object of name to value, every value a string.");
         }
     }
 
