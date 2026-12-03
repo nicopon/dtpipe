@@ -42,7 +42,11 @@ none. One node per process, which is one replica of its node's identity; a secon
   not apply. A source brick's preview is that sample (`PreviewSourceAsync`): its types come from
   `dtpipe inspect` on the sample's own bytes and its values from the same file, never from a schema read
   from the input and query alone: a node announces none. A sink's preview
-  reads its table. It refuses by name a sample over `MaxSampleBytes` before
+  reads its table. A read takes the values chosen for the brick's parameters (the last argument of `PreviewBrick` and `SampleBrick`):
+  `BrickHost` judges them against its own declaration (`FragmentParameters.Refusal`: a name it does not declare or a value its type
+  refuses starts no child), gives a source's child `DTPIPE_PARAMETERS` in the child's own environment (`childEnvironment` of
+  `DtPipeCommand.RunAsync`, never the node's) and substitutes them into a sink's text (`ParameterValues.Substitute`); `CheckSourceAsync`
+  passes none, so a binding's verdict is of the defaults. It refuses by name a sample over `MaxSampleBytes` before
   sending, so an answer stays under the coordinator's channel message limit.
   `CheckSinkAsync` runs `dtpipe contract check` on a sink brick fed from `arrow:-`, which inspects
   the target and writes nothing. The sample also saves the contract it produced, by the job key `contract-save` set to an absolute path

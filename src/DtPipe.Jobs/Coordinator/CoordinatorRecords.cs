@@ -54,6 +54,13 @@ public sealed record CatalogBrick(
 /// </summary>
 public sealed record BrickPreviewView(string? Csv, IReadOnlyList<CatalogColumn>? Columns);
 
+/// <summary>
+/// The body, optional, of a brick's preview and of its sample: the values a person chose for the brick's parameters, name to value.
+/// The coordinator judges none of them: the brick's node does, against its own declaration, and reads nothing when one is refused.
+/// Without a body, or without values, the node reads the defaults.
+/// </summary>
+public sealed record BrickReadRequest(IReadOnlyDictionary<string, string>? Parameters = null);
+
 public sealed record BrickCatalogView(IReadOnlyList<CatalogNode> Nodes, IReadOnlyList<CatalogBrick> Bricks);
 
 /// <summary>A job whose top-level branches are to be recognised, as <see cref="JobYaml.Serialize"/> writes it.</summary>

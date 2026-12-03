@@ -8,7 +8,8 @@ namespace DtPipe.Jobs.Coordinator;
 /// The part of the coordinator's HTTP API that <c>dtpipe studio</c> calls: the contract number, the
 /// routes and the rules both sides apply to what crosses them. The server maps these routes and
 /// serialises the records of this namespace; the studio builds its requests from them. A change to a
-/// route or a record a deployed studio reads takes a new <see cref="Contract"/>.
+/// route or a record a deployed studio reads takes a new <see cref="Contract"/>. A brick's preview and sample take the values chosen
+/// for its parameters as their optional body (<see cref="BrickReadRequest"/>).
 /// </summary>
 public static partial class CoordinatorApi
 {
@@ -17,7 +18,7 @@ public static partial class CoordinatorApi
     /// anything else: a studio and a coordinator deployed at different times refuse each other by name
     /// rather than misreading each other.
     /// </summary>
-    public const int Contract = 13;
+    public const int Contract = 14;
 
     /// <summary>The protected resource metadata (RFC 9728): anonymous, the one entry point a studio needs.</summary>
     public const string Metadata = "/.well-known/oauth-protected-resource";

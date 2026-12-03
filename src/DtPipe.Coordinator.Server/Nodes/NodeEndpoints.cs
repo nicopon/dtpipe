@@ -42,17 +42,19 @@ internal static class NodeEndpoints
             return Results.Ok(new RecognizeResponse(answers));
         });
 
+        // The values a person chose for the brick's parameters ride along, judged by none of the coordinator's code: the node that owns the
+        // brick judges them against its own declaration and reads nothing when one is refused. A check of a save never sends any.
         // A brick is read by the node that owns it, never by the coordinator. Reading the rows of any brick is the designer's
         // right, whatever groups the flow matrix gives its node: rows reach the person through the control plane, never a
         // transfer, and each read is logged under the caller's name.
-        designer.MapPost(CoordinatorApi.SampleRoute, async (string node, string id, int? rows, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
+        designer.MapPost(CoordinatorApi.SampleRoute, async (string node, string id, int? rows, BrickReadRequest? read, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
         {
             var bound = TimeSpan.FromSeconds(40);
             var limit = Math.Clamp(rows ?? CoordinatorApi.MaxSampleRows, 1, CoordinatorApi.MaxSampleRows);
             Logged(loggers, http, "a sample", node, id, limit);
             try
             {
-                var sample = await nodes.AskAsync<BrickSample>(node, NodeChannel.SampleBrick, [id, limit], bound, ct);
+                var sample = await nodes.AskAsync<BrickSample>(node, NodeChannel.SampleBrick, [id, limit, read?.Parameters], bound, ct);
                 return sample.Arrow is { } arrow ? Results.Bytes(arrow, "application/vnd.apache.arrow.stream") : Results.BadRequest(new { error = sample.Error });
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -60,10 +62,10 @@ internal static class NodeEndpoints
                 return Results.Json(new { error = $"{node} did not answer within {bound.TotalSeconds:F0}s." }, statusCode: StatusCodes.Status504GatewayTimeout);
             }
         });
-        designer.MapPost(CoordinatorApi.PreviewRoute, async (string node, string id, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
+        designer.MapPost(CoordinatorApi.PreviewRoute, async (string node, string id, BrickReadRequest? read, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
         {
             Logged(loggers, http, "a preview", node, id, PreviewRows);
-            var preview = await nodes.AskAsync<BrickPreview>(node, NodeChannel.PreviewBrick, [id, PreviewRows], TimeSpan.FromSeconds(40), ct);
+            var preview = await nodes.AskAsync<BrickPreview>(node, NodeChannel.PreviewBrick, [id, PreviewRows, read?.Parameters], TimeSpan.FromSeconds(40), ct);
             return preview.Error is null
                 ? Results.Ok(new BrickPreviewView(preview.Csv, preview.Columns?.Select(c => new CatalogColumn(c.Name, c.Type, c.IsNullable)).ToList()))
                 : Results.BadRequest(new { error = preview.Error });

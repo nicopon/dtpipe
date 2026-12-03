@@ -50,7 +50,9 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
         }
     }
 
-    public async Task<DtPipeCommandResult> RunAsync(IEnumerable<string> args, CancellationToken ct, TimeSpan? timeout = null, string? inDirectory = null)
+    // childEnvironment: variables of this child alone, set after the node's own and never written to this process's environment.
+    public async Task<DtPipeCommandResult> RunAsync(IEnumerable<string> args, CancellationToken ct, TimeSpan? timeout = null, string? inDirectory = null,
+        IReadOnlyDictionary<string, string>? childEnvironment = null)
     {
         var bound = timeout ?? DefaultTimeout;
         var psi = new ProcessStartInfo
@@ -65,6 +67,7 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
         // A job checked for the coordinator is a designer's text: it gets neither the node's variables nor the host's.
         if (arguments.Contains(EdgesOnlyEnvironment.Flag)) EdgesOnlyEnvironment.Restrict(psi.Environment);
         else foreach (var (name, value) in environment) psi.Environment[name] = value;
+        foreach (var (name, value) in childEnvironment ?? new Dictionary<string, string>()) psi.Environment[name] = value;
         foreach (var arg in arguments) psi.ArgumentList.Add(arg);
         psi.Environment["NO_COLOR"] = "1";
         psi.Environment["DTPIPE_NO_TUI"] = "1";

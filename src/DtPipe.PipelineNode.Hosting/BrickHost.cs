@@ -72,24 +72,31 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
         return Task.CompletedTask;
     }
 
-    /// <summary>A source's first rows, as its declared branch reads them, or what a sink's table holds now.</summary>
-    public async Task<BrickPreview> PreviewAsync(string id, int rows)
+    /// <summary>
+    /// A source's first rows, as its declared branch reads them, or what a sink's table holds now. A parameter of the brick takes
+    /// the value <paramref name="values"/> give it, else its default; the node judges them against its own declaration of the brick
+    /// (<see cref="FragmentParameters.Refusal(string, IReadOnlyList{ParameterDeclaration}, IReadOnlyDictionary{string, string}?)"/>) and
+    /// reads nothing when one is refused.
+    /// </summary>
+    public async Task<BrickPreview> PreviewAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null)
     {
         var brick = declared.FirstOrDefault(b => b.Id == id);
         if (brick is null) return new BrickPreview(null, $"{node} offers no brick '{id}'.");
-        if (brick.Kind == BrickKind.Source) return await PreviewSourceAsync(id, rows);
+        if (brick.Kind == BrickKind.Source) return await PreviewSourceAsync(id, rows, values);
         try
         {
             var input = JobYaml.Scalar(brick.Branch, JobKeys.Output) ?? throw new InvalidOperationException("The sink names no output.");
             var table = ProviderOption(brick.Branch, "-writer", "table") ?? throw new InvalidOperationException("The sink names no table.");
-            // The command line below declares nothing, so a parameter of the brick is given its default here, by the one rule;
-            // a brick with a parameter that has none is refused by name before anything is read.
+            // The command line below declares nothing, so a parameter of the brick is given its value here, by the one rule: the value
+            // asked for, else the default. A value the brick's declaration refuses, or a parameter with neither, is refused by name
+            // before anything is read.
             var (declarations, declared) = ParameterValues.Read(id, brick.Branch);
             if (declared is not null) return new BrickPreview(null, declared);
+            if (FragmentParameters.Refusal(id, declarations, values) is { } refused) return new BrickPreview(null, $"{node}: {refused}");
             string? refusal;
-            (input, refusal) = ParameterValues.WithDefaults(input, declarations);
+            (input, refusal) = ParameterValues.Substitute(input, declarations, values);
             if (refusal is not null) return new BrickPreview(null, $"{node}: the output of '{id}': {refusal}");
-            (table, refusal) = ParameterValues.WithDefaults(table, declarations);
+            (table, refusal) = ParameterValues.Substitute(table, declarations, values);
             if (refusal is not null) return new BrickPreview(null, $"{node}: the table of '{id}': {refusal}");
             var result = await dtpipe.RunAsync(
                 ["--input", input, "--query", $"SELECT * FROM {table}", "--limit", rows.ToString(), "--output", "csv:-", "--no-stats"],
@@ -107,9 +114,9 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// options, bounded like a sample. The types and the values are then read from those same bytes, the
     /// types by <c>dtpipe inspect</c> and the values as CSV, so a column's type is the Arrow's own.
     /// </summary>
-    private async Task<BrickPreview> PreviewSourceAsync(string id, int rows)
+    private async Task<BrickPreview> PreviewSourceAsync(string id, int rows, IReadOnlyDictionary<string, string>? values)
     {
-        var sample = await SampleAsync(id, rows);
+        var sample = await SampleAsync(id, rows, values);
         if (sample.Arrow is not { } arrow) return new BrickPreview(null, sample.Error);
         var dir = Path.Combine(dtpipe.WorkingDirectory, "bricks", Guid.NewGuid().ToString("N"));
         try
@@ -119,10 +126,10 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             await File.WriteAllBytesAsync(file, arrow);
             var types = await dtpipe.RunAsync(["inspect", "--input", "arrow:" + file, "--format", "json"], CancellationToken.None);
             if (!types.Succeeded) return new BrickPreview(null, types.Diagnostic);
-            var values = await dtpipe.RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], CancellationToken.None);
-            return values.Succeeded
-                ? new BrickPreview(values.Stdout, null, JsonSerializer.Deserialize<List<BrickColumn>>(types.Stdout, Json))
-                : new BrickPreview(null, values.Diagnostic);
+            var read = await dtpipe.RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], CancellationToken.None);
+            return read.Succeeded
+                ? new BrickPreview(read.Stdout, null, JsonSerializer.Deserialize<List<BrickColumn>>(types.Stdout, Json))
+                : new BrickPreview(null, read.Diagnostic);
         }
         catch (Exception ex)
         {
@@ -139,16 +146,23 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// its fragment sends the runner: the same reader and writer, so the coordinator checks a job
     /// against the schema the runner will receive. A real read bounded by <c>--limit</c>, like a
     /// preview, not a sample run: the source-side guarantees of <c>--dry-run</c> do not apply. The schema
-    /// contract that read produced comes with it.
+    /// contract that read produced comes with it. The values of <paramref name="values"/> go to the child alone, as
+    /// <see cref="ParameterValues.Variable"/>, after the node has judged them against its own declaration of the brick; one it
+    /// refuses starts no child. Without values the child reads the defaults.
     /// </summary>
-    public async Task<BrickSample> SampleAsync(string id, int rows)
+    public async Task<BrickSample> SampleAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null)
     {
         var brick = _offered.FirstOrDefault(o => o.Announced.Id == id && o.Announced.Kind == BrickKind.Source)?.Declaration;
         if (brick is null) return new BrickSample(null, $"{node} offers no source brick '{id}'.");
         try
         {
+            var (declarations, _) = ParameterValues.Read(id, brick.Branch);
+            if (FragmentParameters.Refusal(id, declarations, values) is { } refused) return new BrickSample(null, $"{node}: {refused}");
+            IReadOnlyDictionary<string, string>? childEnvironment = values is { Count: > 0 }
+                ? new Dictionary<string, string> { [ParameterValues.Variable] = FragmentParameters.Text(values) }
+                : null;
             var (result, contract) = await RunBranchAsync(brick, JobKeys.Output, new Dictionary<string, string>(),
-                job => ["--job", job, "--limit", rows.ToString(), "--no-stats"], saveContract: true);
+                job => ["--job", job, "--limit", rows.ToString(), "--no-stats"], saveContract: true, childEnvironment);
             if (!result.Succeeded) return new BrickSample(null, result.Diagnostic);
             return result.Output.Length > MaxSampleBytes
                 ? new BrickSample(null, $"{node}: the first {rows} row(s) of '{id}' take {result.Output.Length:N0} bytes, over the {MaxSampleBytes:N0} a sample may.")
@@ -286,7 +300,8 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// directory, which a concurrent run shares), and it is read back before the directory goes.
     /// </summary>
     private async Task<(DtPipeCommandResult Result, string? Contract)> RunBranchAsync(
-        BrickDeclaration brick, string endpoint, IReadOnlyDictionary<string, string> files, Func<string, string[]> args, bool saveContract = false)
+        BrickDeclaration brick, string endpoint, IReadOnlyDictionary<string, string> files, Func<string, string[]> args, bool saveContract = false,
+        IReadOnlyDictionary<string, string>? childEnvironment = null)
     {
         var dir = Path.GetFullPath(Path.Combine(dtpipe.WorkingDirectory, "bricks", Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(dir);
@@ -301,7 +316,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             var job = Path.Combine(dir, "job.yaml");
             await File.WriteAllTextAsync(job, JobYaml.Serialize(new YamlMappingNode { { "brick", branch } }));
             foreach (var (name, content) in files) await File.WriteAllTextAsync(Path.Combine(dir, name), content);
-            var result = await dtpipe.RunAsync(args(job), CancellationToken.None);
+            var result = await dtpipe.RunAsync(args(job), CancellationToken.None, childEnvironment: childEnvironment);
             return (result, saveContract && File.Exists(saved) ? await File.ReadAllTextAsync(saved) : null);
         }
         finally

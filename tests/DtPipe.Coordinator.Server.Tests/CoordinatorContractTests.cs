@@ -91,6 +91,16 @@ public sealed class CoordinatorContractTests
         Assert.Equal(valid, CoordinatorApi.IsPipelineId(id));
 
     [Fact]
+    public void A_Brick_Read_Carries_The_Chosen_Values_As_An_Optional_Body_Under_Contract_14()
+    {
+        // The contract that adds the body of a brick's preview and sample, and the last argument of their node calls.
+        Assert.Equal(14, CoordinatorApi.Contract);
+        Assert.Equal("""{"parameters":{"country":"BE"}}""",
+            JsonSerializer.Serialize(new BrickReadRequest(new Dictionary<string, string> { ["country"] = "BE" }), Server));
+        Assert.Null(JsonSerializer.Deserialize<BrickReadRequest>("{}", Server)!.Parameters);
+    }
+
+    [Fact]
     public void Routes_Escape_What_They_Carry()
     {
         Assert.Equal("/api/bricks/n%2F1/a%20b/sample", CoordinatorApi.Sample("n/1", "a b"));

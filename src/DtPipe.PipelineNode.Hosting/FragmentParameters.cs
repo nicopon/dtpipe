@@ -22,6 +22,18 @@ internal static class FragmentParameters
         return refusal ?? ParameterValues.ResolveAll(union, values, "this fragment").Refusal;
     }
 
+    /// <summary>
+    /// Why <paramref name="values"/> are not values of the parameters one brick <paramref name="declarations"/> declares, or
+    /// <c>null</c> when each is (and an empty set always is): by the same rule, <see cref="ParameterValues.ResolveAll"/>, which also
+    /// refuses a parameter the brick declares without a default. The declarations are the node's own, never taken from the call.
+    /// </summary>
+    public static string? Refusal(string brick, IReadOnlyList<ParameterDeclaration> declarations, IReadOnlyDictionary<string, string>? values)
+    {
+        if (values is not { Count: > 0 }) return null;
+        var union = declarations.ToDictionary(d => d.Name, StringComparer.Ordinal);
+        return ParameterValues.ResolveAll(union, values, $"the brick '{brick}'").Refusal;
+    }
+
     /// <summary>The text of <see cref="ParameterValues.Variable"/>: a JSON object of name to value.</summary>
     public static string Text(IReadOnlyDictionary<string, string> values) => JsonSerializer.Serialize(values);
 }

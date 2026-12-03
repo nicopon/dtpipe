@@ -31,7 +31,7 @@ public sealed class BrickPreviewTests : IDisposable
             echo "$@" >> "$here/calls.log"
             same() { case "$1" in arrow:*) cmp -s "${1#arrow:}" "$here/fixture.arrows" || { echo "not the sample's bytes" >&2; exit 7; } ;; esac; }
             case "$1" in
-              --job) cp "$2" "$here/job.yaml"; cat "$here/fixture.arrows" ;;
+              --job) cp "$2" "$here/job.yaml"; echo "${DTPIPE_PARAMETERS-unset}" >> "$here/params.log"; cat "$here/fixture.arrows" ;;
               inspect) same "$3"; echo '[{"name":"id","type":"BIGINT","isNullable":false}]' ;;
               --input) same "$2"; printf 'id\n1\n2\n' ;;
             esac
@@ -101,6 +101,63 @@ public sealed class BrickPreviewTests : IDisposable
         Assert.Contains("'region' is missing", refused.Error);
         var call = Assert.Single(File.ReadAllLines(Path.Combine(_dir, "calls.log")));
         Assert.StartsWith("--input sqlite:shop-EU.db --query SELECT * FROM orders", call);
+    }
+
+    private const string RegionSource = "input: csv:orders-${{param://region}}.csv\n"
+        + "parameters:\n  region: { type: enum, values: [EU, US], default: EU }\n";
+    private const string RegionSink = "output: sqlite:shop-${{param://region}}.db\nprovider-options:\n  sqlite-writer:\n    table: orders\n"
+        + "parameters:\n  region: { type: enum, values: [EU, US], default: EU }\n";
+
+    private string[] Params() => File.Exists(Path.Combine(_dir, "params.log")) ? File.ReadAllLines(Path.Combine(_dir, "params.log")) : [];
+
+    [Fact]
+    public async Task A_given_value_reaches_the_child_of_a_source_read_alone_and_without_one_the_child_reads_the_defaults()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var host = await HostAsync(new BrickDeclaration("orders", BrickKind.Source, "Orders", null, JobYaml.ParseBranch(RegionSource)));
+        var us = new Dictionary<string, string> { ["region"] = "US" };
+
+        Assert.Null((await host.PreviewAsync("orders", 5, us)).Error);
+        Assert.Null((await host.SampleAsync("orders", 5, us)).Error);
+        Assert.Null((await host.SampleAsync("orders", 5)).Error);
+        Assert.Null((await host.SampleAsync("orders", 5, new Dictionary<string, string>())).Error);
+
+        Assert.Equal(["{\"region\":\"US\"}", "{\"region\":\"US\"}", "unset", "unset"], Params());
+        // The node's own process never holds a value: only the child it starts does.
+        Assert.Null(Environment.GetEnvironmentVariable(ParameterValues.Variable));
+    }
+
+    [Fact]
+    public async Task A_given_value_is_substituted_into_a_sinks_read_where_its_default_would_be()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var host = await HostAsync(new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(RegionSink)));
+
+        Assert.Null((await host.PreviewAsync("orders-out", 5, new Dictionary<string, string> { ["region"] = "US" })).Error);
+
+        var call = Assert.Single(File.ReadAllLines(Path.Combine(_dir, "calls.log")));
+        Assert.StartsWith("--input sqlite:shop-US.db --query SELECT * FROM orders", call);
+    }
+
+    [Fact]
+    public async Task A_value_its_type_refuses_or_a_name_not_declared_is_refused_by_name_and_reads_nothing()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var host = await HostAsync(
+            new BrickDeclaration("orders", BrickKind.Source, "Orders", null, JobYaml.ParseBranch(RegionSource)),
+            new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(RegionSink)));
+        var outside = new Dictionary<string, string> { ["region"] = "XX" };
+        var undeclared = new Dictionary<string, string> { ["nope"] = "EU" };
+
+        Assert.Contains("'region' is none of EU, US", (await host.PreviewAsync("orders", 5, outside)).Error);
+        Assert.Contains("'region' is none of EU, US", (await host.SampleAsync("orders", 5, outside)).Error);
+        Assert.Contains("'region' is none of EU, US", (await host.PreviewAsync("orders-out", 5, outside)).Error);
+        Assert.Contains("declares no parameter 'nope'", (await host.PreviewAsync("orders", 5, undeclared)).Error);
+        Assert.Contains("declares no parameter 'nope'", (await host.SampleAsync("orders", 5, undeclared)).Error);
+        Assert.Contains("declares no parameter 'nope'", (await host.PreviewAsync("orders-out", 5, undeclared)).Error);
+
+        // No child was started for any of them: the fake binary logs every call it gets.
+        Assert.False(File.Exists(Path.Combine(_dir, "calls.log")));
     }
 
     [Fact]

@@ -113,8 +113,8 @@ internal sealed class NodeAgent : BackgroundService
             .WithAutomaticReconnect(new KeepRetrying())
             .Build();
 
-        hub.On<string, int, BrickPreview>(NodeChannel.PreviewBrick, (id, rows) => _bricks.PreviewAsync(id, rows));
-        hub.On<string, int, BrickSample>(NodeChannel.SampleBrick, (id, rows) => _bricks.SampleAsync(id, rows));
+        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickPreview>(NodeChannel.PreviewBrick, (id, rows, values) => _bricks.PreviewAsync(id, rows, values));
+        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrick, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
         hub.On<string, string, string, SourceCheck>(NodeChannel.CheckSource, (id, contract, mode) => _bricks.CheckSourceAsync(id, contract, mode));
         hub.On<string, string, SinkCheck>(NodeChannel.CheckSink, (id, contract) => _bricks.CheckSinkAsync(id, contract));
         hub.On<JobCheck, JobCheckResult>(NodeChannel.ValidateJob, check => _jobs.ValidateAsync(check));

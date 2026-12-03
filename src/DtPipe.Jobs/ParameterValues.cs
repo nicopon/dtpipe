@@ -121,11 +121,14 @@ public static partial class ParameterValues
     }
 
     /// <summary>
-    /// <paramref name="text"/> with every <c>${{param://name}}</c> replaced by its declaration's default, for an execution
-    /// nobody gave values to; or why it cannot be: a token whose parameter is not declared or has no default. Any other
-    /// <c>${{…}}</c> is left for whoever resolves it.
+    /// <paramref name="text"/> with every <c>${{param://name}}</c> replaced by the value its parameter takes, for an execution
+    /// that no job file arms: the value <paramref name="given"/> for it, else its declaration's default (<see cref="Resolve(ParameterDeclaration, string?)"/>);
+    /// or why it cannot be: a token whose parameter is not declared, has no default and no given value, or is given a value its type
+    /// refuses. A name in <paramref name="given"/> that no token cites is not judged here (<see cref="ResolveAll"/> judges the whole).
+    /// Any other <c>${{…}}</c> is left for whoever resolves it.
     /// </summary>
-    public static (string Text, string? Refusal) WithDefaults(string text, IReadOnlyList<ParameterDeclaration> declarations)
+    public static (string Text, string? Refusal) Substitute(
+        string text, IReadOnlyList<ParameterDeclaration> declarations, IReadOnlyDictionary<string, string>? given = null)
     {
         var builder = new System.Text.StringBuilder();
         var last = 0;
@@ -135,7 +138,7 @@ public static partial class ParameterValues
             var name = token.Expression[Scheme.Length..].Trim();
             var declaration = declarations.FirstOrDefault(d => d.Name == name);
             if (declaration is null) return (text, $"{Cited(name)} names no parameter this branch declares.");
-            var (value, refusal) = Resolve(declaration, null);
+            var (value, refusal) = Resolve(declaration, given is not null && given.TryGetValue(name, out var chosen) ? chosen ?? "" : null);
             if (value is null) return (text, refusal);
             builder.Append(text, last, token.Index - last).Append(value);
             last = token.Index + token.Length;

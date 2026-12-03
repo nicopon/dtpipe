@@ -276,7 +276,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   sends, below the channel's message limit), and `/api/bricks/{node}/{id}/preview` for the first rows and their types, read when a
   person looks at a brick and kept nowhere. Both are the designer's right over every brick, whatever groups the flow matrix gives
   its node: the rows reach the person through the control plane, never a transfer, and each read is logged under
-  `NodeEndpoints.ReadsLog`, naming the caller (`CallerOf`), the node, the brick and the bound.
+  `NodeEndpoints.ReadsLog`, naming the caller (`CallerOf`), the node, the brick and the bound. Both take the values chosen for the
+  brick's parameters as an optional body (`BrickReadRequest`) and pass them as the last argument of `PreviewBrick` and `SampleBrick`: the
+  coordinator judges none and the brick's node does, while `DesignValidator`'s `SampleBrick` and a brick's health send none and read the defaults.
   `[CI: CoordinatorContractTests, StudioRoutesTests, LaunchRoutesTests (the judgment of a job text), RouteTableTests] [local: the lab's smoke.py bricks — the studio's routes]`
   `[unchecked: the log of a read]`
 - **Every save into the library is checked first, and a refused one writes nothing.** The handler of
