@@ -175,6 +175,12 @@ none. One node per process, which is one replica of its node's identity; a secon
   after `CursorValues` has judged it. A `LaunchRequest.Cursor` is judged by the same rule before the child starts and reaches it as
   `DTPIPE_CURSOR_OVERRIDE`; a refused value is a refused launch. The files are deleted with the run. A fragment written as a job (a
   runner's) is never armed. `[CI: Hosting.Tests FragmentCursorsTests]`
+- **A run's parameter values reach the data node's child alone, judged by the node's own declarations.** `BrickHost` announces each
+  brick's declaration whole in `BrickInfo.Parameters`. `ReplicaRuns` judges `LaunchRequest.Parameters` against the declarations of the
+  bricks it composed the job from (`FragmentParameters.Refusal`: a name no brick declares, a value its type refuses, each a refused
+  launch by name) and gives them to the child as `DTPIPE_PARAMETERS`, a JSON object, in a copy of the child's environment: never the
+  node's own, which would reach every run beside it. A runner (`--edges-only`) and a fragment written as a job take no value: the
+  launch is refused. A value is no part of a version. `[CI: PipelineNode.Tests ParameterLaunchTests; Hosting.Tests BrickPreviewTests]`
 - **A run ends in one place: it is reported, then thrown away.** `ReplicaRuns` runs a fragment to completion,
   sends `Exited`, and drops the run with its child and its job file. A report the coordinator does not know
   the connection of, or that cannot be delivered, is held and sent once after the next announcement it

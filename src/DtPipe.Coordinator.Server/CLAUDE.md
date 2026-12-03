@@ -748,6 +748,14 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   it must equal the `stream-processor` entries of `dtpipe providers --format json`. The replica decides again at
   `Launch`, with the same function. `[CI: PipelineNode.Tests BrickRulesProcessorsTests] [local: the lab's smoke.py
   bricks, sandbox]`
+- **The parameters of a run are the union of what its bricks declare, computed once, by the planner.** A node announces each
+  brick's declaration whole (`BrickInfo.Parameters`, enum values included; `BrickView.Parameters`), and `PlanBuilder.Build` joins them
+  with `ParameterValues.Union` into `DistributionPlan.Parameters`, which `GET /api/library/{id}/plan` carries in `plan`: a page reads
+  it and never joins or judges a declaration. A name two bricks declare differently is a plan error naming both as `node/brick`; a
+  declaration that has no usable default is one too, since a launch gives a parameter its default until a run gives a value; a
+  branch that declares `parameters:` on a runner is refused by its name. Each `PlannedFragment` names only the parameters its own
+  bricks declare (`ParameterNames`), and `RunQueue` puts those names, with their values, on `RunFragment.Parameters`, never on a
+  runner's fragment, and logs them with the run. A value is no part of a version. `[CI: PlanModeTests, RunQueueTests]`
 - The pages are this library's `wwwroot`, which `dotnet publish` puts at the root of the `wwwroot` beside any host that
   references it, beside the host's own pages: `index.html` + `js/` (the coordinator's views, ES modules, no build). `/healthz`, the protected resource
   metadata (`CoordinatorApi.Metadata`, RFC 9728: the provider, the contract, the studio's client) and

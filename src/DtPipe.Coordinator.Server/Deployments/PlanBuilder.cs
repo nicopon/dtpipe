@@ -35,9 +35,14 @@ public enum FragmentForm
     Job,
 }
 
+/// <param name="ParameterNames">
+/// The parameters the bricks of <paramref name="Composition"/> declare: the only names a launch gives the fragment, and null for a
+/// fragment that is no composition of bricks.
+/// </param>
 public sealed record PlannedFragment(
     string Name, string Node, IReadOnlyList<string> Groups, string Yaml, string Version, IReadOnlyList<FragmentEdge> Edges,
-    IReadOnlyList<string> Units, FragmentForm Form, IReadOnlyList<FragmentUnit>? Composition = null);
+    IReadOnlyList<string> Units, FragmentForm Form, IReadOnlyList<FragmentUnit>? Composition = null,
+    IReadOnlyList<string>? ParameterNames = null);
 
 public sealed record PlannedEdge(
     string ProducerFragment, string ProducerAlias, string ConsumerFragment, string ConsumerAlias,
@@ -48,10 +53,15 @@ public sealed record PlannedEdge(
         new($"{ProducerFragment}.{ProducerAlias} -> {ConsumerFragment}.{ConsumerAlias}", ProducerGroups, ConsumerGroups);
 }
 
+/// <param name="Parameters">
+/// The parameters of a run of the plan: the union of what the bricks of its fragments declare, by name, each a declaration every brick
+/// that names it shares. Null when no brick declares one. A page reads it and never joins declarations itself.
+/// </param>
 public sealed record DistributionPlan(
     string Id, string PipelineId, IReadOnlyList<UnitView> Units,
     IReadOnlyList<PlannedFragment> Fragments, IReadOnlyList<PlannedEdge> Edges,
-    IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, string? FlowRejection)
+    IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, string? FlowRejection,
+    IReadOnlyList<ParameterInfo>? Parameters = null)
 {
     public bool Deployable => Errors.Count == 0 && FlowRejection is null && Fragments.Count > 0;
 }
@@ -114,8 +124,8 @@ public sealed class PlanBuilder(
         var errors = new List<string>();
         var warnings = new List<string>();
         DistributionPlan Result(IReadOnlyList<UnitView> units, IReadOnlyList<PlannedFragment>? fragments = null,
-            IReadOnlyList<PlannedEdge>? edges = null, string? flowRejection = null) =>
-            new(planId, pipelineId, units, fragments ?? [], edges ?? [], errors, warnings, flowRejection);
+            IReadOnlyList<PlannedEdge>? edges = null, string? flowRejection = null, IReadOnlyList<ParameterInfo>? parameters = null) =>
+            new(planId, pipelineId, units, fragments ?? [], edges ?? [], errors, warnings, flowRejection, parameters);
 
         YamlMappingNode job;
         try { job = JobYaml.Parse(request.Yaml); }
@@ -238,6 +248,7 @@ public sealed class PlanBuilder(
 
         // 3. Assemble, then check what the planner can check before anything is deployed.
         var fragments = new List<PlannedFragment>();
+        var declaring = new List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>();
         foreach (var draft in drafts.Values.OrderBy(d => d.Node, StringComparer.Ordinal))
         {
             var root = new YamlMappingNode();
@@ -250,6 +261,13 @@ public sealed class PlanBuilder(
             if (node.Role == NodeRole.Runner && RunnerEndpoints.Refusals(yaml, draft.Edges) is { Count: > 0 } endpoints)
             {
                 foreach (var refusal in endpoints) errors.Add($"{draft.Name}: {refusal}");
+                continue;
+            }
+            // A runner hosts no data and receives no value: a branch that declares a parameter would be asked for one nobody gives it.
+            if (node.Role == NodeRole.Runner && draft.Owned.Where(b => JobYaml.Has(b.Branch, JobKeys.Parameters)).Select(b => b.Key).ToList() is { Count: > 0 } declared)
+            {
+                foreach (var key in declared)
+                    errors.Add($"{draft.Name}: '{key}' declares {JobKeys.Parameters} and runs on {draft.Node}, a runner, which takes no parameter value: a brick declares them on its data node.");
                 continue;
             }
             if (node.Role != NodeRole.Runner)
@@ -293,8 +311,17 @@ public sealed class PlanBuilder(
                            (owners.Count > 0 ? $" (hosted by {string.Join(", ", owners)})." : "."));
             }
 
-            fragments.Add(new PlannedFragment(draft.Name, draft.Node, draft.Groups, yaml, version, draft.Edges, draft.Units, form, composition));
+            var parameterNames = DeclaredBy(draft, composition, declaring, errors);
+            fragments.Add(new PlannedFragment(draft.Name, draft.Node, draft.Groups, yaml, version, draft.Edges, draft.Units, form, composition, parameterNames));
         }
+
+        // The parameters of the run are the union of what every brick declares; a name two bricks declare differently is refused naming
+        // both, since a run gives one value to every brick that declares it.
+        var (union, conflict) = ParameterValues.Union(declaring);
+        if (conflict is not null) errors.Add(conflict);
+        IReadOnlyList<ParameterInfo>? parameters = conflict is null && union.Count > 0
+            ? union.Values.OrderBy(d => d.Name, StringComparer.Ordinal).Select(ParameterInfo.Of).ToList()
+            : null;
 
         // An edge joins two fragments of the plan: a fragment refused above is not in it, and an edge to it would point at nothing for
         // every reader of the plan. Allowed starts false: the matrix decides it, once, for the whole plan.
@@ -305,7 +332,33 @@ public sealed class PlanBuilder(
             .ToList();
         var (plannedEdges, flowRejection) = PlanFlow.Judge(planRegistry, planId, asked);
 
-        return Result(unitViews, fragments, plannedEdges, flowRejection);
+        return Result(unitViews, fragments, plannedEdges, flowRejection, parameters);
+    }
+
+    /// <summary>
+    /// The parameter names the bricks of <paramref name="composition"/> declare, as their nodes announced them, and each brick's
+    /// declarations added to <paramref name="declaring"/> under <c>node/brick</c>. A declaration with no usable default is an error of the plan: a
+    /// run gives a parameter its default until a launch gives it a value, and a node's announcement is not trusted to have one.
+    /// Null for a fragment that is no composition of bricks.
+    /// </summary>
+    private IReadOnlyList<string>? DeclaredBy(
+        FragmentDraft draft, IReadOnlyList<FragmentUnit>? composition,
+        List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)> declaring, List<string> errors)
+    {
+        if (composition is null) return null;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var brick in composition.Where(u => u.Brick is not null).Select(u => u.Brick!).Distinct(StringComparer.Ordinal))
+        {
+            var owner = $"{draft.Node}/{brick}";
+            if (bricks.Find(owner)?.Parameters is not { Count: > 0 } announced) continue;
+            var declarations = announced.Select(p => p.ToDeclaration()).ToList();
+            foreach (var declaration in declarations)
+                if (ParameterValues.Resolve(declaration, null).Refusal is { } refusal)
+                    errors.Add($"{draft.Name}: the brick '{owner}' declares a parameter no run can give a default: {refusal}");
+            declaring.Add((owner, declarations));
+            names.UnionWith(declarations.Select(d => d.Name));
+        }
+        return names.Count == 0 ? null : [.. names];
     }
 
     /// <summary>

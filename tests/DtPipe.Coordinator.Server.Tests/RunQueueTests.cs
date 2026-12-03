@@ -216,6 +216,25 @@ public sealed class RunQueueTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Fragment_Is_Launched_With_The_Default_Of_Each_Parameter_Its_Own_Bricks_Declare_And_Nothing_Else()
+    {
+        await ReplicaAsync("n");
+        var plan = DataPlan("p", "n");
+        await DeployAsync(plan with
+        {
+            Parameters = [new("region", "enum", ["EU", "US"], "EU"), new("since", "date", null, "2024-01-01")],
+            Fragments = [plan.Fragments[0] with { ParameterNames = ["region"] }],
+        });
+
+        var run = _deployments.Enqueue(null);
+        await RunningAsync(run.RunId);
+
+        Assert.Equal(new Dictionary<string, string> { ["region"] = "EU" }, Assert.Single(Assert.Single(_runs.Specs).Fragments).Parameters);
+        _runs.End(run.RunId, RunOutcome.Succeeded);
+        await FinishedAsync(run.RunId);
+    }
+
+    [Fact]
     public async Task A_Run_Names_Who_Launched_It_In_Flight_And_In_The_Journal()
     {
         await ReplicaAsync("n");

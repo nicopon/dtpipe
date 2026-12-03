@@ -174,6 +174,16 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 return new LaunchResult(false, $"the cursor value for {spec.Fragment} is refused: {refusal}");
             environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { [FragmentCursors.OverrideVariable] = cursor.Value };
         }
+        // The values of the run's parameters go to this child alone, judged against the declarations of the bricks this node composed
+        // the job from. A runner has no brick and takes no value, and a fragment written as a job has no declaration of the node's own.
+        if (request.Parameters is { Count: > 0 } parameters)
+        {
+            if (_edgesOnly || spec.Units is null)
+                return new LaunchResult(false, $"{spec.Fragment} is not a fragment of bricks, so it takes no parameter value.");
+            if (FragmentParameters.Refusal(yaml, parameters) is { } refusal)
+                return new LaunchResult(false, $"the parameter values for {spec.Fragment} are refused: {refusal}");
+            environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { [FragmentParameters.Variable] = FragmentParameters.Text(parameters) };
+        }
 
         var stem = SafeFileName($"{request.RunId}-{spec.Fragment}");
         var jobPath = Path.Combine(_jobsDirectory, stem + ".yaml");
@@ -202,9 +212,10 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 await entry.Run.DisposeAsync();
                 return new LaunchResult(false, $"{spec.Fragment} already runs in {request.RunId}.");
             }
-            _logger.LogInformation("Running {Fragment} of {RunId} ({Edges}){Cursor}", spec.Fragment, request.RunId,
+            _logger.LogInformation("Running {Fragment} of {RunId} ({Edges}){Cursor}{Parameters}", spec.Fragment, request.RunId,
                 string.Join(", ", spec.Edges.Select(e => $"{e.Direction} {e.Alias}")),
-                request.Cursor is { } start ? $", its source starting from {start.Column} {start.Value}" : "");
+                request.Cursor is { } start ? $", its source starting from {start.Column} {start.Value}" : "",
+                request.Parameters is { Count: > 0 } given ? $", with {string.Join(", ", given.Select(p => $"{p.Key}={p.Value}"))}" : "");
             if (spec.Edges.Count == 0) StartCompletion(key, entry);
             else _ = AbandonIfUnwiredAsync(key, entry);
             return new LaunchResult(true);

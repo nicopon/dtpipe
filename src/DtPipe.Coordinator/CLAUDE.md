@@ -120,6 +120,9 @@ the table, `OnExitedAsync` and the pure rules (`DetermineOutcome`, `PeersOwingAR
   no part of a fragment's version; `FragmentExit.Cursors` reaches `FragmentExitReport` under the same rule as the rest of an `Exited`: heard
   from the replica the run placed and under the launch's token. What is kept, and when, is the host's (`CursorKeeper`).
   `[CI: Server.Tests CursorRunTests]`
+- **A fragment's parameter values ride on the launch, and the library keeps none.** `RunFragment.Parameters` is sent in
+  `LaunchRequest.Parameters`, only for the names the fragment's bricks declare and never for a runner's fragment; it is no part of a
+  fragment's version. `[CI: Server.Tests RunQueueTests]`
 - **A 0 exit code is not proof of delivery.** `DetermineOutcome` also compares each edge's two row
   counts (`RunResult.EdgeCounts`) and fails the run, naming the edge, on a mismatch even when every
   fragment reported 0 - a fragment attests its own process, not what its peer received. A count

@@ -9,10 +9,11 @@ namespace DtPipe.Coordinator.Server.Library;
 /// <summary>
 /// One brick as the page sees it. <see cref="Key"/> is <c>node/id</c>; <see cref="Yaml"/> is the reference a job makes to it;
 /// <see cref="Version"/> is the hash its node took of the brick's canonical branch, so it changes exactly when what dtpipe
-/// would run changes.
+/// would run changes. <see cref="Parameters"/> is what its node announced of its declaration, null for a brick that declares none.
 /// </summary>
 public sealed record BrickView(
-    string Key, string Node, string Id, BrickKind Kind, string Title, string Description, string Yaml, string Version, bool Online);
+    string Key, string Node, string Id, BrickKind Kind, string Title, string Description, string Yaml, string Version, bool Online,
+    IReadOnlyList<ParameterInfo>? Parameters = null);
 
 /// <summary>
 /// Every brick the nodes announce, by its reference: a job names a brick by node and id (<c>brick:&lt;node&gt;/&lt;id&gt;</c>), and a brick its
@@ -48,7 +49,7 @@ public sealed class BrickCatalog(NodeInventory inventory)
                 var branch = ReferenceTo(node.Name, brick);
                 resolved.Add(new Resolved(
                     new BrickView($"{node.Name}/{brick.Id}", node.Name, brick.Id, brick.Kind, brick.Title, brick.Description,
-                        JobYaml.Serialize(branch), brick.Version, node.Online),
+                        JobYaml.Serialize(branch), brick.Version, node.Online, brick.Parameters),
                     branch));
             }
         }

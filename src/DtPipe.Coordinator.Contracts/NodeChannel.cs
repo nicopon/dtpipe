@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using DtPipe.Jobs;
 
 namespace DtPipe.Coordinator.Contracts;
 
@@ -146,9 +147,26 @@ public sealed record BrickColumn(string Name, string Type, bool IsNullable);
 /// description and <see cref="Version"/>, the hash of the declared text taken on the node
 /// (<see cref="BrickRules.VersionOf"/>). The text, its variables and its schema stay on the node; a job
 /// references the brick as <c>brick:&lt;node&gt;/&lt;id&gt;</c> and the node composes the branch from its own declarations. A schema
-/// depends on the rows, so it is read on demand (<c>PreviewBrick</c>), never announced.
+/// depends on the rows, so it is read on demand (<c>PreviewBrick</c>), never announced. <see cref="Parameters"/> is what the brick
+/// declares under <c>parameters:</c>, whole: a node announces them so the coordinator can join those of a pipeline's bricks and judge a
+/// value before it launches; null for a brick that declares none.
 /// </summary>
-public sealed record BrickInfo(string Id, BrickKind Kind, string Title, string Description, string Version);
+public sealed record BrickInfo(
+    string Id, BrickKind Kind, string Title, string Description, string Version, IReadOnlyList<ParameterInfo>? Parameters = null);
+
+/// <summary>
+/// A parameter a brick declares, as the node announces it: <see cref="ParameterDeclaration"/> over the wire. <see cref="Values"/> is the
+/// set an <c>enum</c> admits and is null for any other type. The values of an <c>enum</c> are as public as the brick's title.
+/// </summary>
+public sealed record ParameterInfo(string Name, string Type, IReadOnlyList<string>? Values = null, string? Default = null)
+{
+    /// <summary>The announcement of <paramref name="declaration"/>.</summary>
+    public static ParameterInfo Of(ParameterDeclaration declaration) =>
+        new(declaration.Name, declaration.Type, declaration.Values.Count == 0 ? null : declaration.Values, declaration.Default);
+
+    /// <summary>The declaration this announcement states, to be judged by <see cref="ParameterValues"/> like one read from a branch.</summary>
+    public ParameterDeclaration ToDeclaration() => new(Name, Type, Values ?? [], Default);
+}
 
 /// <summary>
 /// What <c>PreviewBrick</c> answers: CSV text, or why the node could not read it. For a source brick
@@ -250,8 +268,12 @@ public sealed record FragmentSpec(
 /// What <c>Launch</c> asks: run <see cref="Spec"/> as part of the run <see cref="RunId"/>. <see cref="LaunchToken"/> is
 /// minted by the coordinator for this launch alone and returned by the replica in its <c>Exited</c>: it tells the report of
 /// this child from the report of an earlier one that held the same run id, fragment and replica. It is no secret.
+/// <see cref="Parameters"/> are the values of the parameters the fragment's bricks declare, by name: only those names, and only for a
+/// data node's fragment, never a runner's. The node judges each against its own declarations and gives them to the child alone; they
+/// are no part of the fragment's version.
 /// </summary>
-public sealed record LaunchRequest(string RunId, FragmentSpec Spec, string LaunchToken, CursorLaunch? Cursor = null);
+public sealed record LaunchRequest(
+    string RunId, FragmentSpec Spec, string LaunchToken, CursorLaunch? Cursor = null, IReadOnlyDictionary<string, string>? Parameters = null);
 
 /// <summary>
 /// The value a pipeline's kept cursor has when a run starts, for the fragment that holds the source it filters: the node gives it to

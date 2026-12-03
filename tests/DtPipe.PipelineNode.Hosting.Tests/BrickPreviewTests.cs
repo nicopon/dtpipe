@@ -104,6 +104,21 @@ public sealed class BrickPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_brick_announces_its_whole_declaration_and_a_brick_with_none_announces_none()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string sink = "output: sqlite:shop-${{param://region}}.db\nprovider-options:\n  sqlite-writer:\n    table: orders\n"
+            + "parameters:\n  region: { type: enum, values: [EU, US], default: EU }\n";
+        var host = await HostAsync(
+            new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(sink)),
+            new BrickDeclaration("orders", BrickKind.Source, "Orders", null, JobYaml.ParseBranch(Orders)));
+
+        var announced = Assert.Single(host.Bricks.Single(b => b.Id == "orders-out").Parameters!);
+        Assert.Equal(("region", "enum", "EU,US", "EU"), (announced.Name, announced.Type, string.Join(',', announced.Values!), announced.Default));
+        Assert.Null(host.Bricks.Single(b => b.Id == "orders").Parameters);
+    }
+
+    [Fact]
     public async Task A_run_of_a_brick_never_changes_its_declaration()
     {
         if (OperatingSystem.IsWindows()) return;

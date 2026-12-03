@@ -270,7 +270,10 @@ internal sealed class RunQueue
                 throw new ConflictException($"The plan of '{pipelineId}' reaches {string.Join(", ", unheld)}, which the run does not hold: it is not run.");
             journaled = _planner.Describe(plan, launch.Runner, bindings, verdicts);
             var starts = _cursors.Launches(pipelineId, plan);
-            fragments = _deployments.RunFragmentsOf(plan).Select(f => starts.TryGetValue(f.Name, out var cursor) ? f with { Cursor = cursor } : f).ToList();
+            var values = ParameterValuesOf(plan);
+            fragments = _deployments.RunFragmentsOf(plan)
+                .Select(f => starts.TryGetValue(f.Name, out var cursor) ? f with { Cursor = cursor } : f)
+                .Select(f => values.TryGetValue(f.Name, out var given) ? f with { Parameters = given } : f).ToList();
         }
         catch (Exception ex)
         {
@@ -285,6 +288,10 @@ internal sealed class RunQueue
         _journal.Record(view);
         _bus.Publish("run", view);
         _deployments.PublishDeployments();
+        // A value is never a secret: it is logged with the run.
+        foreach (var fragment in fragments.Where(f => f.Parameters is { Count: > 0 }))
+            _logger.LogInformation("Run {RunId}: {Fragment} runs with {Parameters}", view.RunId, fragment.Name,
+                string.Join(", ", fragment.Parameters!.Select(p => $"{p.Key}={p.Value}")));
 
         var spec = new RunSpec(
             view.RunId, fragments,
@@ -312,6 +319,19 @@ internal sealed class RunQueue
             final = view with { State = RunState.Error, Refusal = ex.Message };
         }
         Finish(ticket, final);
+    }
+
+    /// <summary>
+    /// The value each fragment's launch gives the parameters its bricks declare, by fragment: only the names that fragment's bricks
+    /// declare, each its declared default, since no launch gives a value yet. The planner refused a plan whose declaration has none.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, string>> ParameterValuesOf(DistributionPlan plan)
+    {
+        var defaults = (plan.Parameters ?? []).ToDictionary(p => p.Name, p => p.Default!, StringComparer.Ordinal);
+        return plan.Fragments.Where(f => f.ParameterNames is { Count: > 0 }).ToDictionary(
+            f => f.Name,
+            f => (IReadOnlyDictionary<string, string>)f.ParameterNames!.ToDictionary(n => n, n => defaults[n], StringComparer.Ordinal),
+            StringComparer.Ordinal);
     }
 
     private static RunState StateOf(RunOutcome outcome) => outcome switch

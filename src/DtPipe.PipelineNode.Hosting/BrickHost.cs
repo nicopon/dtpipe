@@ -60,7 +60,11 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
                 continue;
             }
             var version = BrickRules.VersionOf(brick.Kind, brick.Branch);
-            offered.Add(new Offered(brick, new BrickInfo(brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version)));
+            // The declaration whole, enum values included: the coordinator judges a run's values by it. A brick that declares none
+            // announces none, and its form and version are what they were.
+            var (declarations, _) = ParameterValues.Read(brick.Id, brick.Branch);
+            IReadOnlyList<ParameterInfo>? parameters = declarations.Count == 0 ? null : declarations.Select(ParameterInfo.Of).ToList();
+            offered.Add(new Offered(brick, new BrickInfo(brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version, parameters)));
         }
         _offered = offered;
         Bricks = offered.Select(o => o.Announced).ToList();

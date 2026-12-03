@@ -167,4 +167,62 @@ public sealed class PlanModeTests : IDisposable
         Assert.False(plan.Deployable);
     }
 
+    private static ParameterInfo Region(string @default = "EU") => new("region", "enum", ["EU", "US"], @default);
+
+    /// <summary>A source brick <c>src</c> on <c>d</c> and a sink brick <c>mirror</c> on <c>e</c>, each announcing the parameters given, and a job that chains them.</summary>
+    private DistributionPlan PlanOfBricks(ParameterInfo[]? ofSource, ParameterInfo[]? ofSink,
+        string job = "a:\n  input: brick:d/src\nb:\n  from: a\n  output: brick:e/mirror\n", string nodeOfB = "e")
+    {
+        var source = TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""") with { Parameters = ofSource };
+        var sink = TestBricks.Announced("mirror", BrickKind.Sink, """{"output":"sqlite:b"}""") with { Parameters = ofSink };
+        foreach (var (name, group, brick) in new[] { ("d", "data", source), ("e", "store", sink) })
+        {
+            var announcement = new NodeAnnouncement(name, "", [], NodeRole.Data, [brick], InstanceId: Guid.NewGuid());
+            _registry.Announce("connection-" + name, "node-" + name, announcement, [group], () => { });
+            _inventory.Announced(name, "node-" + name, announcement, [group]);
+        }
+        _matrix.Groups["data"] = new GroupAccess { CanSendTo = ["store"] };
+        return _planner.Build(
+            new PlanRequest("p", job, new Dictionary<string, string> { ["a"] = "d", ["b"] = nodeOfB },
+                new Dictionary<string, string> { ["a"] = "src", ["b"] = "mirror" }), PlanMode.Library);
+    }
+
+    [Fact]
+    public void The_Plan_Joins_The_Parameters_Its_Bricks_Declare_And_Gives_Each_Fragment_Only_Its_Own_Names()
+    {
+        var plan = PlanOfBricks([Region(), new("since", "date", null, "2024-01-01")], [Region()]);
+
+        Assert.Empty(plan.Errors);
+        Assert.Equal(
+            [("region", "enum", "EU,US", "EU"), ("since", "date", "", "2024-01-01")],
+            plan.Parameters!.Select(p => (p.Name, p.Type, string.Join(',', p.Values ?? []), p.Default)));
+        Assert.Equal(["region", "since"], plan.Fragments.Single(f => f.Node == "d").ParameterNames);
+        Assert.Equal(["region"], plan.Fragments.Single(f => f.Node == "e").ParameterNames);
+    }
+
+    [Fact]
+    public void A_Plan_Refuses_A_Parameter_Two_Bricks_Declare_Differently_And_One_That_Has_No_Default_Naming_The_Bricks()
+    {
+        var conflict = PlanOfBricks([Region()], [Region("US")]);
+        var error = Assert.Single(conflict.Errors);
+        Assert.Contains("'region'", error);
+        Assert.Contains("'d/src'", error);
+        Assert.Contains("'e/mirror'", error);
+        Assert.False(conflict.Deployable);
+        Assert.Null(conflict.Parameters);
+
+        var none = PlanOfBricks([new("since", "date")], null);
+        Assert.Contains(none.Errors, e => e.StartsWith("p@d:", StringComparison.Ordinal) && e.Contains("'d/src'") && e.Contains("'since'"));
+        Assert.False(none.Deployable);
+    }
+
+    [Fact]
+    public void A_Branch_On_A_Runner_That_Declares_A_Parameter_Is_Refused_By_Its_Name()
+    {
+        var plan = PlanOfBricks(null, null, "a:\n  input: brick:d/src\nb:\n  from: a\n  parameters:\n    n: { type: integer, default: '1' }\n", nodeOfB: "r");
+
+        Assert.False(plan.Deployable);
+        Assert.Contains(plan.Errors, e => e.Contains("'b'") && e.Contains("runner") && e.Contains("parameters"));
+    }
+
 }
