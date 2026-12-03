@@ -367,9 +367,9 @@ function cursorsCard() {
   const why = store.queue.some((r) => r.pipelineId === id && isActive(r)) ? "A run of this pipeline is queued or running" : "";
   return `<section class="card"><div class="card-head"><h2>Cursors</h2></div>
     ${cursors?.length ? `<table class="journal">
-      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>values</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>parameters</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
       ${cursors.map((c) => cursorRow(c, why)).join("")}</table>
-    <p class="hint">Where the next run of each branch starts. Set value keeps the cursor's type; Reset forgets the cursor.</p>` : ""}
+    <p class="hint">Where the next run of each branch starts. A cursor belongs to the parameters of the run that kept it: a launch with others is refused until Set value or Reset. Set value keeps the cursor's type; Reset forgets the cursor.</p>` : ""}
     ${cursorError ? `<p class="mismatch">${esc(cursorError)}</p>` : ""}</section>`;
 }
 

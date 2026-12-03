@@ -17,7 +17,7 @@ export function mount(el) {
   resetting = "";
   host.innerHTML = `
     <div class="view-head"><h1>Cursors</h1>
-      <p class="hint">Where the next run of each pipeline's sinks starts. ${info("A pipeline of the library keeps its cursors on its own page, where a value is set or a cursor reset. A pipeline that has left the library has no such page: reset its cursors here.")}</p></div>
+      <p class="hint">Where the next run of each pipeline's sinks starts. ${info("A pipeline of the library keeps its cursors on its own page, where a value is set or a cursor reset. A pipeline that has left the library has no such page: reset its cursors here. A cursor belongs to the parameters of the run that kept it: a launch with others is refused until a value is set or the cursor reset.")}</p></div>
     <section class="card" id="cu-body"></section>`;
   host.addEventListener("click", onClick);
   draw();
@@ -82,7 +82,7 @@ function draw() {
   if (!list) { body.innerHTML = `<p class="hint">Reading the cursors…</p>`; return; }
   body.innerHTML = list.length
     ? `<table class="journal">
-        <tr><th>pipeline</th><th>branch</th><th>value</th><th>type</th><th>column</th><th>values</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+        <tr><th>pipeline</th><th>branch</th><th>value</th><th>type</th><th>column</th><th>parameters</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
         ${list.map(row).join("")}</table>`
     : `<p class="hint">No pipeline keeps a cursor.</p>`;
 }
