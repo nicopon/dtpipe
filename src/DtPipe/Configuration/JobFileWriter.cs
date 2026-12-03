@@ -32,6 +32,7 @@ public static class JobFileWriter
         nameof(JobDefinition.Cursor), nameof(JobDefinition.State), nameof(JobDefinition.Session),
         nameof(JobDefinition.MetricsPath),
         nameof(JobDefinition.ProviderOptions),
+        nameof(JobDefinition.Parameters),
     ];
 
 #pragma warning disable CS8603

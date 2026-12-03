@@ -97,6 +97,17 @@ joined:
     }
 
     [Fact]
+    public void A_Parameter_Its_Branch_Does_Not_Declare_Is_Refused_When_The_Job_Loads()
+    {
+        var yaml = "main:\n  input: in.csv\n  output: out_${{param://region}}.csv\n";
+
+        var ex = Assert.Throws<InvalidOperationException>(() => JobFileParser.ParseContent(yaml));
+
+        ex.Message.Should().Contain("${{param://region}}");
+        ex.Message.Should().Contain("parameters:");
+    }
+
+    [Fact]
     public void Log_Path_Is_Refused_With_Where_The_Log_Lives()
     {
         var yaml = "main:\n  input: in.csv\n  output: out.csv\n  log-path: run.log\n";

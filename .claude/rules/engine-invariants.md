@@ -2,6 +2,7 @@
 paths:
   - "src/DtPipe/**"
   - "src/DtPipe.Core/**"
+  - "src/DtPipe.Jobs/**"
   - "src/DtPipe.Processors/**"
   - "src/Apache.Arrow.*/**"
   - "tests/DtPipe.Tests/**"
@@ -158,3 +159,12 @@ coordinator's identity key (`dtp_…`) is a secret by its shape: both entry poin
 or none, and `CarriesLiteralSecret` refuses a text that holds one.
 `[CI: ConnectionStringSanitizerTests, validate_secret_redaction.sh]` Detail:
 `src/DtPipe.Core/CLAUDE.md`.
+
+## A parameter value is confined by its type
+**A value is confined by its type, never by where its token stands.** A type other than `enum`
+admits no character that structures a SQL text, a URI or a path, and no end that forms `--` or `/*`
+with a neighbouring literal; an `enum` lists the author's own literals. **The position of a
+`${{param://…}}` is never judged**: where the author writes it is the author's choice, as with a
+literal. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
+(a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
+`[CI: ParameterValuesTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.

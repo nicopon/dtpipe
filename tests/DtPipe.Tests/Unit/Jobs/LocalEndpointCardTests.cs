@@ -127,6 +127,7 @@ public sealed class LocalEndpointCardTests
     [InlineData("  batch-size: 100\n", "an engine setting no side owns")]
     [InlineData("  metrics-path: m.json\n", "a path that describes the whole run")]
     [InlineData("  provider-options:\n    mystery:\n      x: 1\n", "a block neither component owns")]
+    [InlineData("  parameters:\n    r:\n      type: enum\n      values: [EU, US]\n      default: EU\n", "a declaration no card holds")]
     public void A_Branch_With_Something_No_Card_Can_Hold_Stays_As_Written(string extra, string why)
     {
         var job = "main:\n  input: csv:a.csv\n  output: csv:b.csv\n" + extra;

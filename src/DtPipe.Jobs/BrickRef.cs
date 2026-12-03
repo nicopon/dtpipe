@@ -63,8 +63,9 @@ public static class BrickRef
 
     /// <summary>
     /// What is wrong with the use of the scheme in a branch that is not a plain reference: a reference that is
-    /// malformed or shares the branch with other keys, a sink reference that reads no branch or several, or one in a place that is
-    /// neither a source's <c>input</c> nor a sink's <c>output</c>. Null when the branch uses it correctly or not at all.
+    /// malformed or shares the branch with other keys (parameters named among them, since the brick declares its own), a sink
+    /// reference that reads no branch or several, or one in a place that is neither a source's <c>input</c> nor a sink's
+    /// <c>output</c>. Null when the branch uses it correctly or not at all.
     /// </summary>
     public static string? Misuse(string alias, YamlMappingNode branch)
     {
@@ -72,6 +73,7 @@ public static class BrickRef
         {
             if (JobYaml.Scalar(branch, key) is not { } value || !value.StartsWith(Scheme, StringComparison.Ordinal)) continue;
             if (!TryParse(value, out _, out _)) return $"'{alias}' has a malformed brick reference '{value}': write brick:<node>/<brick>.";
+            if (JobYaml.Has(branch, JobKeys.Parameters)) return ParameterValues.BrickReferenceRefusal(alias);
             if (key == JobKeys.Input)
             {
                 if (branch.Children.Count != 1) return $"'{alias}' references a brick and says more: the node composes the rest of the branch.";

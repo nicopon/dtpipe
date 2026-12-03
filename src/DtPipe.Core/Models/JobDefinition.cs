@@ -52,5 +52,11 @@ public record JobDefinition
 
     /// <summary>Provider-specific options. Keyed by provider name (e.g. 'oracle-writer').</summary>
     public Dictionary<string, Dictionary<string, object?>>? ProviderOptions { get; init; }
+
+    /// <summary>
+    /// The parameters the branch declares, keyed by name, carried as written so that a job written back keeps them. The loader
+    /// judges them on the job's text, before any interpolation, by the one rule of <c>DtPipe.Jobs</c>'s <c>ParameterValues</c>.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, object?>>? Parameters { get; init; }
 }
 

@@ -75,6 +75,7 @@ public static partial class JobFileParser
         {
             YamlDuplicateKeyGuard.Check(content);
             var jobs = Deserialize(content, secretsManager, interpolate);
+            RefuseParameters(content);
 
             // Reported here because this is the last place that still holds the job as written: the
             // cursor:// token is replaced during deserialization, so afterwards there is no way to
@@ -127,6 +128,25 @@ public static partial class JobFileParser
             }
         }
         return branches;
+    }
+
+    /// <summary>
+    /// Refuses, by its name, the first branch whose parameters <see cref="DtPipe.Jobs.ParameterValues.Read"/> refuses. It reads the
+    /// text as written, since the deserializer has already interpolated every scalar: a <c>${{…}}</c> inside a declaration, and
+    /// every <c>${{param://…}}</c> token, are judged before any resolver sees them.
+    /// </summary>
+    private static void RefuseParameters(string content)
+    {
+        var stream = new YamlDotNet.RepresentationModel.YamlStream();
+        using (var reader = new StringReader(content)) stream.Load(reader);
+        if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlDotNet.RepresentationModel.YamlMappingNode root) return;
+        foreach (var (key, value) in root.Children)
+        {
+            if (key is YamlDotNet.RepresentationModel.YamlScalarNode { Value: { } alias }
+                && value is YamlDotNet.RepresentationModel.YamlMappingNode branch
+                && DtPipe.Jobs.ParameterValues.Read(alias, branch).Refusal is { } refusal)
+                throw new InvalidOperationException(refusal);
+        }
     }
 
     /// <summary>

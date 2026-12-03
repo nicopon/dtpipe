@@ -4,8 +4,10 @@ using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Security;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Options;
+using DtPipe.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
+using YamlDotNet.RepresentationModel;
 
 namespace DtPipe.Tests.Unit.Cli;
 
@@ -112,6 +114,29 @@ public sealed class CommandLineJobTests
         {
             File.Delete(file);
             Environment.SetEnvironmentVariable("COMMAND_LINE_JOB_DIR", null);
+        }
+    }
+
+    [Fact]
+    public void A_job_file_keeps_the_parameters_a_branch_declares()
+    {
+        // A camelCase name and a quoted date: written back by the job model, each reads as the owner wrote it.
+        var file = Path.Combine(Path.GetTempPath(), $"command-line-job-{Guid.NewGuid():N}.yaml");
+        File.WriteAllText(file,
+            "landing:\n  input: csv:in.csv\n  output: az://lake/orders/${{param://loadDate}}/part.parquet\n" +
+            "  parameters:\n    loadDate: { type: date, default: \"2024-01-01\" }\n");
+        try
+        {
+            using var services = Services();
+            var yaml = CommandLineJob.Export(services, ["--job", file]);
+
+            var (declarations, refusal) = ParameterValues.Read("landing", (YamlMappingNode)JobYaml.Parse(yaml)["landing"]);
+            Assert.Null(refusal);
+            Assert.Equal(new ParameterDeclaration("loadDate", ParameterValues.Date, [], "2024-01-01"), Assert.Single(declarations));
+        }
+        finally
+        {
+            File.Delete(file);
         }
     }
 }

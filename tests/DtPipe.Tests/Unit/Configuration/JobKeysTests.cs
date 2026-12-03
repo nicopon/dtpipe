@@ -16,6 +16,7 @@ public class JobKeysTests
     [InlineData(nameof(JobDefinition.From), JobKeys.From)]
     [InlineData(nameof(JobDefinition.Ref), JobKeys.Ref)]
     [InlineData(nameof(JobDefinition.ProviderOptions), JobKeys.ProviderOptions)]
+    [InlineData(nameof(JobDefinition.Parameters), JobKeys.Parameters)]
     public void AKeyOfTheFamily_IsTheNameTheJobModelSerializesUnder(string property, string key)
     {
         typeof(JobDefinition).GetProperty(property).Should().NotBeNull();
