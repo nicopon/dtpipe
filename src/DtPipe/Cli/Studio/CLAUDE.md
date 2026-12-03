@@ -70,8 +70,14 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   refuses a keyring alias there), and `LaunchParameters` hands it to `ParameterOverride.Arm` beside `LaunchValues.Arm`, at each action
   that arms the variables. **A value never enters the `LaunchValues` dictionary**: the resolver ahead of `ParameterInterpolator` would
   give it without its type having judged it. A parameter with neither a chosen text nor a default refuses the action by its name
-  before anything is read, written or created, and a text its type refuses does the same. A brick's branch declares on its node:
-  a sample reads a brick through its defaults. `[CI: StudioServerTests, StudioVariablesTests]`
+  before anything is read, written or created, and a text its type refuses does the same. A brick's branch declares on its node,
+  so the studio takes its declaration from the catalog: `CatalogBrick.Parameters` is what the coordinator's catalog route
+  carries from the node's announcement, `BrickSampling.DeclaredBy` keeps it for the bricks a job places (none without a catalog,
+  for a brick the catalog lacks or whose node is offline), and `StudioVariables` joins it to the text branches' declarations in the
+  one `ParameterValues.Union`, so two bricks declaring a name two ways refuse by their keys. **A brick's value is judged, never armed**:
+  a sample asks the node for the brick's rows with the brick's defaults (the node channel carries no value) and the job run here holds
+  no declaration for the engine to hand a value to, so `LaunchParameters` returns only the names a text branch declares and the page
+  says beside the value that the brick reads its default. `[CI: StudioServerTests, StudioVariablesTests, StudioBrickTests]`
   `[CI: StudioServerTests, StudioSampleTests — the values reach every branch of a DAG]` The
   launch file holds an alias or a typed text, never a keyring value; the page sees names and
   aliases only. The keyring is opened only for a job that needs it, and its alias list is kept for the session

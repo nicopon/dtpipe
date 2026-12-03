@@ -17,8 +17,17 @@ public sealed record StudioOverride(string? Keyring = null, string? Value = null
 public sealed record StudioVariable(
     string Expression, string Kind, string Name, bool Defined, StudioOverride? Override, bool Ready, StudioParameter? Parameter = null);
 
-/// <summary>A parameter as the page shows it: what its declaration says, for the page to offer and never to judge.</summary>
-public sealed record StudioParameter(string Type, IReadOnlyList<string> Values, string? Default);
+/// <summary>
+/// A parameter as the page shows it: what its declaration says, for the page to offer and never to judge. <see cref="Bricks"/>
+/// are the keys of the bricks of the catalog that declare it, null when none does: a brick reads its parameters on its node.
+/// </summary>
+public sealed record StudioParameter(string Type, IReadOnlyList<string> Values, string? Default, IReadOnlyList<string>? Bricks = null);
+
+/// <summary>
+/// The parameters a brick of the catalog declares on its node (<see cref="BrickSampling.DeclaredBy"/>), keyed by <c>node/brick</c>:
+/// a branch that references a brick declares none of its own, so the job's union adds these to those of its text branches.
+/// </summary>
+public sealed record BrickParameters(string Key, IReadOnlyList<ParameterDeclaration> Declarations);
 
 /// <summary>
 /// The variables of a job, read with the run's own grammar (<see cref="VariableTokens"/>),
@@ -47,7 +56,10 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
         catch (Exception) { return []; }
     }
 
-    public IReadOnlyList<StudioVariable> Of(string? job, string yaml)
+    /// <param name="job">The job's path, for the values chosen for it.</param>
+    /// <param name="yaml">The job's text, whose branches declare their own parameters.</param>
+    /// <param name="bricks">What the catalog says of the bricks the job references, null for none.</param>
+    public IReadOnlyList<StudioVariable> Of(string? job, string yaml, IReadOnlyList<BrickParameters>? bricks = null)
     {
         var overrides = job is null ? new Dictionary<string, StudioOverride>() : local.ReadLaunch(job);
         // The keyring is opened only for a job that names it, once per session: on some systems opening it asks the person.
@@ -61,19 +73,25 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
             return Aliases(refresh: true).Contains(alias, StringComparer.OrdinalIgnoreCase);
         }
         var variables = new List<StudioVariable>();
-        var parameters = Union(yaml);
+        var parameters = Union(yaml, bricks);
+        var listed = new HashSet<string>(StringComparer.Ordinal);
+        StudioVariable Parameter(string name)
+        {
+            parameters.TryGetValue(name, out var declared);
+            var given = overrides.GetValueOrDefault(ParameterValues.Scheme + name)?.Value;
+            var ready = declared is not null && ParameterValues.Resolve(declared, given).Refusal is null;
+            var declaring = (bricks ?? []).Where(b => b.Declarations.Any(d => d.Name == name)).Select(b => b.Key).ToList();
+            return new StudioVariable(ParameterValues.Scheme + name, "param", name, declared?.Default is not null,
+                given is null ? null : new StudioOverride(Value: given), ready,
+                declared is null ? null : new StudioParameter(declared.Type, declared.Values, declared.Default, declaring.Count == 0 ? null : declaring));
+        }
         foreach (var expression in VariableTokens.Expressions(yaml))
         {
             if (VariableTokens.Refusal(expression) is { } refusal) throw new StudioRefusal(422, refusal);
             if (expression.StartsWith(ParameterValues.Scheme, StringComparison.OrdinalIgnoreCase))
             {
                 var name = expression[ParameterValues.Scheme.Length..].Trim();
-                parameters.TryGetValue(name, out var declared);
-                var given = overrides.GetValueOrDefault(ParameterValues.Scheme + name)?.Value;
-                var ready = declared is not null && ParameterValues.Resolve(declared, given).Refusal is null;
-                variables.Add(new StudioVariable(ParameterValues.Scheme + name, "param", name, declared?.Default is not null,
-                    given is null ? null : new StudioOverride(Value: given), ready,
-                    declared is null ? null : new StudioParameter(declared.Type, declared.Values, declared.Default)));
+                if (listed.Add(name)) variables.Add(Parameter(name));
                 continue;
             }
             if (expression.StartsWith(KeyringPrefix, StringComparison.OrdinalIgnoreCase))
@@ -98,6 +116,8 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
                 variables.Add(new StudioVariable(expression, "env", expression, defined, chosen, ready));
             }
         }
+        // A brick's parameter is cited by no token of the job's text: the brick's own branch cites it, on its node.
+        foreach (var name in parameters.Keys.Where(listed.Add).Order(StringComparer.Ordinal)) variables.Add(Parameter(name));
         return variables;
     }
 
@@ -154,11 +174,14 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
     /// The values an action of <paramref name="yaml"/> gives its parameters, by name: only the texts the person chose, for
     /// <see cref="ParameterOverride.Arm"/>, since a parameter without one takes its default when the job is read. Refuses, before
     /// anything is read, written or created, a job whose parameters cannot all take a value, by the rule of
-    /// <see cref="ParameterValues.ResolveAll"/>. A text kept for a parameter the job no longer declares is not given.
+    /// <see cref="ParameterValues.ResolveAll"/>, those of its <paramref name="bricks"/> included. A text kept for a parameter
+    /// the job no longer declares is not given, nor one that only a brick declares: the action reads that brick's rows from its
+    /// node as its node reads them with the defaults, and the job it runs here holds no declaration for the engine to hand the
+    /// text to.
     /// </summary>
-    public IReadOnlyDictionary<string, string> LaunchParameters(string? job, string yaml)
+    public IReadOnlyDictionary<string, string> LaunchParameters(string? job, string yaml, IReadOnlyList<BrickParameters>? bricks = null)
     {
-        var union = Union(yaml);
+        var union = Union(yaml, bricks);
         var given = new Dictionary<string, string>(StringComparer.Ordinal);
         if (union.Count == 0) return given;
         var overrides = job is null ? new Dictionary<string, StudioOverride>() : local.ReadLaunch(job);
@@ -166,15 +189,16 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
             if (overrides.GetValueOrDefault(ParameterValues.Scheme + name)?.Value is { } text) given[name] = text;
         if (ParameterValues.ResolveAll(union, given, "The job").Refusal is { } refusal)
             throw new StudioRefusal(422, $"A parameter has no usable value: {refusal} Choose it in the Variables tab.");
-        return given;
+        var branches = bricks is { Count: > 0 } ? Union(yaml, null) : union;
+        return given.Where(g => branches.ContainsKey(g.Key)).ToDictionary(g => g.Key, g => g.Value, StringComparer.Ordinal);
     }
 
     /// <summary>
-    /// The parameters the branches of <paramref name="yaml"/> declare, joined by <see cref="ParameterValues.Union"/>; a refused
-    /// declaration or a name declared two ways is a refusal naming it. A text that is not YAML declares none: the composition
-    /// says what is wrong with it.
+    /// The parameters the branches of <paramref name="yaml"/> declare and those the catalog says its <paramref name="bricks"/>
+    /// declare, joined by <see cref="ParameterValues.Union"/>; a refused declaration or a name declared two ways is a refusal naming
+    /// it. A text that is not YAML declares none: the composition says what is wrong with it.
     /// </summary>
-    private static IReadOnlyDictionary<string, ParameterDeclaration> Union(string yaml)
+    private static IReadOnlyDictionary<string, ParameterDeclaration> Union(string yaml, IReadOnlyList<BrickParameters>? bricks)
     {
         YamlMappingNode job;
         try { job = JobYaml.Parse(yaml); }
@@ -186,6 +210,7 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
             if (refusal is not null) throw new StudioRefusal(422, refusal);
             owners.Add((alias, declarations));
         }
+        owners.AddRange((bricks ?? []).Select(b => (b.Key, b.Declarations)));
         var (union, conflict) = ParameterValues.Union(owners);
         return conflict is null ? union : throw new StudioRefusal(422, conflict);
     }

@@ -48,7 +48,8 @@ public sealed class BrickCatalogTests
     {
         Assert.Empty(_catalog.List());
 
-        Announce("c1", Brick("src", BrickKind.Source, Source), Brick("dst", BrickKind.Sink, Sink));
+        Announce("c1", Brick("src", BrickKind.Source, Source) with { Parameters = [new ParameterInfo("region", "enum", ["EU", "US"], "EU")] },
+            Brick("dst", BrickKind.Sink, Sink));
 
         var listed = _catalog.List();
         Assert.Equal(["node-x/dst", "node-x/src"], listed.Select(b => b.Key).Order(StringComparer.Ordinal));
@@ -57,6 +58,9 @@ public sealed class BrickCatalogTests
         var catalogued = Assert.Single(_catalog.Catalog(), c => c.Id == "src");
         Assert.Equal("node-x/src", catalogued.Key);
         Assert.Equal("source", catalogued.Kind);
+        // The studio reads a brick's parameters here: its branch, a reference, declares none.
+        Assert.Equal([new ParameterDeclaration("region", "enum", ["EU", "US"], "EU")], catalogued.Parameters);
+        Assert.Null(Assert.Single(_catalog.Catalog(), c => c.Id == "dst").Parameters);
         Assert.Equal("input: brick:node-x/src\n", JobYaml.Serialize(_catalog.BranchOf(_catalog.Find("node-x/src")!)));
     }
 

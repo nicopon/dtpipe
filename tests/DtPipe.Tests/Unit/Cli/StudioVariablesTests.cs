@@ -2,6 +2,7 @@ using Xunit;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Tests.Unit.Cli;
 
@@ -103,5 +104,63 @@ public sealed class StudioVariablesTests : IDisposable
         Assert.Contains("no default", missing.Message);
         Choose(("param://since", "2024-06-01"), ("param://region", "ASIA"));
         Assert.Contains("'region'", Assert.Throws<StudioRefusal>(() => variables.LaunchParameters("a.yaml", Pipeline)).Message);
+    }
+
+    private const string BrickJob = "customers:\n  input: brick:n1/customers-by-country\nload:\n  from: customers\n  output: brick:n2/customers-by-country\n";
+
+    private static readonly ParameterDeclaration Country = new("country", "enum", ["BE", "FR"], "FR");
+
+    private static BrickCatalogView Catalog(bool online = true, ParameterDeclaration? sink = null) => new([], [
+        new CatalogBrick("n1/customers-by-country", "n1", "customers-by-country", StepKinds.Source, "Customers", "", "aaaaaaaaaaaa", online, [Country]),
+        new CatalogBrick("n2/customers-by-country", "n2", "customers-by-country", StepKinds.Sink, "Customers", "", "bbbbbbbbbbbb", online, sink is null ? null : [sink])]);
+
+    private static IReadOnlyList<SampledBrick> Placed => [new("customers", "n1/customers-by-country"), new("load", "n2/customers-by-country")];
+
+    [Fact]
+    public void A_brick_of_the_catalog_gives_its_parameter_a_line_judged_but_never_handed_to_a_job_that_has_no_declaration_for_it()
+    {
+        var variables = Variables();
+        var declared = BrickSampling.DeclaredBy(Placed, Catalog());
+
+        // No token of the text cites it: the brick declares it on its node, and the line says which brick.
+        var line = Assert.Single(variables.Of("a.yaml", BrickJob, declared));
+        Assert.Equal(("param", "param://country", true), (line.Kind, line.Expression, line.Ready));
+        Assert.Equal(("enum", "FR"), (line.Parameter!.Type, line.Parameter.Default));
+        Assert.Equal(["BE", "FR"], line.Parameter.Values);
+        Assert.Equal(["n1/customers-by-country"], line.Parameter.Bricks);
+
+        // A value is judged by its type and refuses by name; one that fits is not armed, since the job run here holds no declaration of it.
+        Choose(("param://country", "CH"));
+        Assert.False(variables.Of("a.yaml", BrickJob, declared).Single().Ready);
+        Assert.Contains("'country'", Assert.Throws<StudioRefusal>(() => variables.LaunchParameters("a.yaml", BrickJob, declared)).Message);
+        Choose(("param://country", "BE"));
+        Assert.Empty(variables.LaunchParameters("a.yaml", BrickJob, declared));
+
+        // A brick that declares what a branch of the text declares alike adds no second line, and the value goes to the branch.
+        var both = variables.Of("a.yaml", "a:\n  input: \"csv:a-${{param://country}}.csv\"\n  parameters:\n    country: { type: enum, values: [BE, FR], default: FR }\n", declared);
+        Assert.Equal(["n1/customers-by-country"], Assert.Single(both).Parameter!.Bricks);
+        Assert.Equal("BE", variables.LaunchParameters("a.yaml", "a:\n  input: \"csv:a-${{param://country}}.csv\"\n  parameters:\n    country: { type: enum, values: [BE, FR], default: FR }\n", declared)["country"]);
+    }
+
+    [Fact]
+    public void Two_bricks_declaring_a_name_two_ways_refuse_the_job_naming_both()
+    {
+        var declared = BrickSampling.DeclaredBy(Placed, Catalog(sink: Country with { Default = "BE" }));
+
+        var refusal = Assert.Throws<StudioRefusal>(() => Variables().Of(null, BrickJob, declared));
+        Assert.Equal(422, refusal.Status);
+        Assert.Contains("'n1/customers-by-country'", refusal.Message);
+        Assert.Contains("'n2/customers-by-country'", refusal.Message);
+        Assert.Throws<StudioRefusal>(() => Variables().LaunchParameters(null, BrickJob, declared));
+    }
+
+    [Fact]
+    public void Without_a_catalog_or_for_a_brick_offline_or_unknown_no_parameter_is_invented()
+    {
+        Assert.Empty(BrickSampling.DeclaredBy(Placed, null));
+        Assert.Empty(BrickSampling.DeclaredBy(Placed, Catalog(online: false)));
+        Assert.Empty(BrickSampling.DeclaredBy([new("customers", "n9/other")], Catalog()));
+        Assert.Empty(Variables().Of(null, BrickJob, BrickSampling.DeclaredBy(Placed, null)));
+        Assert.Empty(Variables().LaunchParameters(null, BrickJob, []));
     }
 }

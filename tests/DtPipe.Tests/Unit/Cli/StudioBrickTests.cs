@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using DtPipe.Cli.Expressions;
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
@@ -189,6 +190,41 @@ public sealed class StudioBrickTests : IAsyncLifetime
         var src = report.GetProperty("branches").EnumerateArray().First(b => b.GetProperty("branch").GetString() == "src");
         Assert.Equal(3, src.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
         Assert.Equal(CoordinatorApi.MaxSampleRows, _fakes.SampleRows);
+    }
+
+    [Fact]
+    public async Task A_bricks_parameter_is_listed_from_the_catalog_and_a_value_chosen_for_it_is_judged_while_the_sample_reads_the_brick_with_its_defaults()
+    {
+        _fakes.OrdersParameters = [new ParameterDeclaration("country", "enum", ["BE", "FR"], "FR")];
+        await SignInAsync();
+        var armed = "unset";
+        var ran = 0;
+        _sampler = (_, _, _, _) => { ran++; armed = ParameterOverride.Get("country"); return Task.FromResult("{}"); };
+        async Task<(HttpStatusCode Status, JsonElement Body)> Variables() => await CallAsync(HttpMethod.Post, "/api/variables", new { yaml = BrickJob, path = "a.yaml", bricks = Bricks });
+        async Task<(HttpStatusCode Status, JsonElement Body)> Sample() => await CallAsync(HttpMethod.Post, "/api/sample", new { yaml = BrickJob, rows = 3, path = "a.yaml", bricks = Bricks });
+        async Task Choose(string value) => await CallAsync(HttpMethod.Put, "/api/launch", new { path = "a.yaml", overrides = new Dictionary<string, object> { ["param://country"] = new { value } } });
+
+        // The job's text declares nothing and cites nothing: the line comes from what the catalog says of the brick.
+        var (_, listed) = await Variables();
+        var line = Assert.Single(listed.GetProperty("variables").EnumerateArray());
+        Assert.Equal("param", line.GetProperty("kind").GetString());
+        Assert.Equal("param://country", line.GetProperty("expression").GetString());
+        Assert.Equal("FR", line.GetProperty("parameter").GetProperty("default").GetString());
+        Assert.Equal(["BE", "FR"], line.GetProperty("parameter").GetProperty("values").EnumerateArray().Select(v => v.GetString()));
+        Assert.Equal([StudioFakes.SourceKey], line.GetProperty("parameter").GetProperty("bricks").EnumerateArray().Select(v => v.GetString()));
+
+        // A fitting value is no input of the sample: the node gives the brick's rows with its defaults, and the job run here declares nothing to take it.
+        await Choose("BE");
+        Assert.Equal(HttpStatusCode.OK, (await Sample()).Status);
+        Assert.Null(armed);
+        Assert.Equal(3, _fakes.SampleRows);
+
+        // A value its type refuses stops the sample unread, naming the parameter.
+        await Choose("CH");
+        var (status, body) = await Sample();
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        Assert.Contains("'country'", body.GetProperty("error").GetString());
+        Assert.Equal(1, ran);
     }
 
     [Fact]

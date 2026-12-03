@@ -69,10 +69,13 @@ internal sealed class StudioFakes : IAsyncDisposable
 
     public const string SourceKey = "n1/orders", SinkKey = "n1/archive";
 
+    /// <summary>What the catalog says the source brick declares; none unless a test sets it before signing in.</summary>
+    public IReadOnlyList<ParameterDeclaration>? OrdersParameters;
+
     public BrickCatalogView Catalog => new(
         [new CatalogNode("n1", true, "data", "1.0.0+node")],
         [
-            new CatalogBrick(SourceKey, "n1", "orders", StepKinds.Source, "Orders", "", "aaaaaaaaaaaa", true),
+            new CatalogBrick(SourceKey, "n1", "orders", StepKinds.Source, "Orders", "", "aaaaaaaaaaaa", true, OrdersParameters),
             new CatalogBrick(SinkKey, "n1", "archive", StepKinds.Sink, "Archive", "", "bbbbbbbbbbbb", true),
         ]);
 

@@ -118,7 +118,7 @@ internal sealed class RunRoutes(
             throw new StudioRefusal(409, $"{path} is not the job saved last: save it, then run.");
         var sampling = design.RunnableHere(job.Text, asked.Bricks, "run");
         var launch = ws.Variables.LaunchEnvironment(path, sampling.Yaml);
-        var parameters = ws.Variables.LaunchParameters(path, sampling.Yaml);
+        var parameters = ws.Variables.LaunchParameters(path, sampling.Yaml, sampling.Declared);
         var staged = asked.Debug == true || asked.Review == true;
         // A suspended run has its rows; any run but its continuation would write the job again and leave them to be written twice.
         if (!staged && debug.LoadDebug(debug.DebugKey(path, null)).Real)

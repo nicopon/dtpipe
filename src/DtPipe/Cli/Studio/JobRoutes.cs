@@ -68,7 +68,8 @@ internal sealed class JobRoutes(
     {
         var asked = await StudioHttp.BodyAsync<VariablesRequest>(context);
         // A brick's branch runs on its node, which resolves its variables: they are none of this machine's.
-        var variables = CurrentWorkspace.Variables.Of(design.JobPath(asked.Path), design.WithoutBricks(asked.Yaml ?? "", asked.Bricks));
+        // So are its parameters, which the catalog says.
+        var variables = CurrentWorkspace.Variables.Of(design.JobPath(asked.Path), design.WithoutBricks(asked.Yaml ?? "", asked.Bricks), design.DeclaredBy(asked.Bricks));
         // The keyring's aliases are listed only for a job with a variable to launch.
         var aliases = variables.Any(v => v.Kind == "env") ? CurrentWorkspace.Variables.Aliases() : [];
         await StudioHttp.JsonAsync(context, new { variables, aliases });

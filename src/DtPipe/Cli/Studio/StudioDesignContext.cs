@@ -136,6 +136,12 @@ internal sealed class StudioDesignContext(
     public BrickCatalogView? SignedInCatalog() =>
         Coordinator is { } link && link.Status().State == CoordinatorLink.SignedIn ? link.Catalog : null;
 
+    /// <summary>
+    /// The parameters the catalog read last says <paramref name="bricks"/> declare on their nodes (<see cref="BrickSampling.DeclaredBy"/>):
+    /// none without a catalog, for a brick it does not hold or whose node is offline.
+    /// </summary>
+    public IReadOnlyList<BrickParameters> DeclaredBy(List<SampledBrick>? bricks) => BrickSampling.DeclaredBy(bricks, Coordinator?.Catalog);
+
     /// <summary>The job with each brick's branch replaced as a sample replaces it; as it is when that cannot be done.</summary>
     public string WithoutBricks(string yaml, List<SampledBrick>? bricks)
     {
@@ -177,7 +183,7 @@ internal sealed class StudioDesignContext(
         // Every variable resolves before anything runs, and is named when it would not.
         var ws = CurrentWorkspace;
         var launch = ws.Variables.LaunchEnvironment(JobPath(path), sampling.Yaml);
-        var parameters = ws.Variables.LaunchParameters(JobPath(path), sampling.Yaml);
+        var parameters = ws.Variables.LaunchParameters(JobPath(path), sampling.Yaml, sampling.Declared);
 
         using var lease = engineSlot.Take("A sample");
         var files = new List<string>();

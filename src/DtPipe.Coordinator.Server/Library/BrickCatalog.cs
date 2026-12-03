@@ -26,9 +26,10 @@ public sealed class BrickCatalog(NodeInventory inventory)
 
     public IReadOnlyList<BrickView> List() => Resolve().Select(r => r.View).ToList();
 
-    /// <summary>Every brick as <c>dtpipe studio</c> reads it: what it is called and its version, never its text.</summary>
+    /// <summary>Every brick as <c>dtpipe studio</c> reads it: what it is called, its version and the parameters it declares, never its text.</summary>
     public IReadOnlyList<CatalogBrick> Catalog() => Resolve().Select(r => new CatalogBrick(
-        r.View.Key, r.View.Node, r.View.Id, KindOf(r.View.Kind), r.View.Title, r.View.Description, r.View.Version, r.View.Online)).ToList();
+        r.View.Key, r.View.Node, r.View.Id, KindOf(r.View.Kind), r.View.Title, r.View.Description, r.View.Version, r.View.Online,
+        r.View.Parameters?.Select(p => p.ToDeclaration()).ToList())).ToList();
 
     public static string KindOf(BrickKind kind) => kind == BrickKind.Sink ? StepKinds.Sink : StepKinds.Source;
 

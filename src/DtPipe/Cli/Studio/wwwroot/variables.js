@@ -54,7 +54,9 @@ function describe(v) {
     if (!p) return "no branch of the job declares this parameter";
     const shape = p.type === "enum" ? `one of ${p.values.join(", ")}` : p.type;
     const chosen = v.override ? `launched with ${v.override.value}` : p.default !== null && p.default !== undefined ? `default ${p.default}` : "no default: choose a value";
-    return `${shape}; ${chosen}`;
+    // A brick reads its parameters on its node, and a sample asks the node for its rows with the defaults: say so beside the value.
+    const bricks = p.bricks?.length ? `; ${p.bricks.join(", ")} reads ${p.default !== null && p.default !== undefined ? `its default (${p.default})` : "its default"} in a sample, whatever is chosen here` : "";
+    return `${shape}; ${chosen}${bricks}`;
   }
   if (v.kind === "keyring") return v.defined ? "in the keyring" : `not in the keyring: dtpipe secret set ${v.name}`;
   if (v.kind === "cursor") return "a cursor's state file: the run resolves it";

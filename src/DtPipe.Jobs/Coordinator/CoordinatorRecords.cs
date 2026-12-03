@@ -41,9 +41,12 @@ public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 /// a job makes to the brick follows from its node, id and kind (<see cref="BrickRef.Branch"/>), and the catalog never holds the
 /// text its node declares, nor a schema, which depends on the rows a source reads: <see cref="CoordinatorApi.Preview"/> reads them
 /// when a person looks at the brick. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
+/// <see cref="Parameters"/> is the declaration its node announced, null for a brick that declares none: a branch that references
+/// the brick declares nothing, so the studio reads its parameters here, and a coordinator that sends none gives it none.
 /// </summary>
 public sealed record CatalogBrick(
-    string Key, string Node, string Id, string Kind, string Title, string Description, string Version, bool Online);
+    string Key, string Node, string Id, string Kind, string Title, string Description, string Version, bool Online,
+    IReadOnlyList<ParameterDeclaration>? Parameters = null);
 
 /// <summary>
 /// The first rows of a brick, read by its node when a person looks at it: <see cref="Csv"/> holds them and
