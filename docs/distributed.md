@@ -92,6 +92,53 @@ each reference, chosen on the pipeline's library page, says what a later change 
 For a sink, `contract` and `compatible` are one check: the run goes ahead if the brick still
 accepts what the pipeline sends.
 
+## Bricks that take a value at launch
+
+A brick declares the values a run may choose, and its text cites them. On the node `shop`:
+
+```yaml
+orders-by-region:
+  input: "pg:Host=db;Database=shop"
+  provider-options:
+    pg:
+      query: SELECT * FROM orders WHERE region = '${{param://region}}'
+  parameters:
+    region: { type: enum, values: [EU, US, APAC], default: EU }
+```
+
+On the node `lake`, a value can name the file a brick writes:
+
+```yaml
+landing:
+  output: az://ws/item/Files/LandingZone/orders/${{param://region}}/part.parquet
+  parameters:
+    region: { type: enum, values: [EU, US, APAC], default: EU }
+```
+
+A pipeline that reads `brick:shop/orders-by-region` and writes `brick:lake/landing` takes
+`region` once, whatever the number of bricks that declare it. Its library page lists the
+parameters with their default and, for a choice, the values on offer. Give a value from there, or
+from a service:
+
+```bash
+curl -X POST "$COORDINATOR/service/runs" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"pipelineId": "orders", "parameters": {"region": "US"}}'
+```
+
+A run that is given no value uses the default. A value the brick does not admit, or a name no
+brick declares, ends the run `refused` and its page says which.
+
+- A cursor is kept under the values it was loaded with: a run given another value is refused until
+  you reset the cursor.
+- A value is public: the pages show it and the run keeps it. A secret stays a `${{NAME}}` variable
+  of the node or a `keyring://` reference.
+- A brick is checked with its defaults when a pipeline is published or deployed, not with the
+  value of a run. A `region` that picks a table checks the table of `EU` alone.
+
+The declaration and the flag for a job run by hand:
+[REFERENCE.md](../REFERENCE.md#parameters-of-a-branch).
+
 ## The studio
 
 `dtpipe studio ./jobs` opens a local visual editor over YAML jobs, with live engine previews that

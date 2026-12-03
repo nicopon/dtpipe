@@ -106,6 +106,8 @@ depend on the context.
    - `${{keyring://alias}}` — substitute an inline keyring secret
    - `${{cursor://path|default}}` — substitute a cursor value from a state file (with optional
      default value if the state file does not exist)
+   - `${{param://name}}` — substitute a parameter the branch declares, from `--params` or its
+     default (job files only: [Parameters of a branch](#parameters-of-a-branch))
 
 Steps are composable: a keyring block can itself contain `${{ENV_VAR}}` placeholders that are
 resolved afterwards.
@@ -114,14 +116,14 @@ resolved afterwards.
 
 Not all mechanisms are available in every context:
 
-| Context | `@file` | `keyring://` | `${{ENV_VAR}}` | `${{keyring://…}}` | `${{cursor://…}}` |
-|:---|:---:|:---:|:---:|:---:|:---:|
-| Connection strings (`-i`, `-o`) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `--duck-init` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `--query` | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `--pre-exec`, `--post-exec`, etc. | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `--compute`, `--expand`, `--filter` scripts| ✅ | ✅ | ✅ | ✅ | ✅ |
-| YAML job files (text values) | — | — | ✅ | ✅ | ✅ |
+| Context | `@file` | `keyring://` | `${{ENV_VAR}}` | `${{keyring://…}}` | `${{cursor://…}}` | `${{param://…}}` |
+|:---|:---:|:---:|:---:|:---:|:---:|:---:|
+| Connection strings (`-i`, `-o`) | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `--duck-init` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `--query` | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `--pre-exec`, `--post-exec`, etc. | ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| `--compute`, `--expand`, `--filter` scripts| ✅ | ✅ | ✅ | ✅ | ✅ | — |
+| YAML job files (text values) | — | — | ✅ | ✅ | ✅ | ✅ |
 
 > [!IMPORTANT]
 > **YAML Interpolation**: In YAML job files, `${{ENV_VAR}}`, `${{keyring://...}}` and
@@ -135,6 +137,46 @@ Not all mechanisms are available in every context:
 > and transformer scripts).
 >
 > `--export-job` writes the reference, never the value it resolves to — on both entry points.
+
+### Parameters of a branch
+
+A branch of a job file declares the values a run may choose under `parameters:` and cites each as
+`${{param://name}}`:
+
+```yaml
+orders:
+  input: "pg:Host=db;Database=shop"
+  provider-options:
+    pg:
+      query: SELECT * FROM orders WHERE region = '${{param://region}}' AND created_at >= '${{param://since}}'
+  output: csv:orders-${{param://region}}.csv
+  parameters:
+    region: { type: enum, values: [EU, US, APAC], default: EU }
+    since: { type: date, default: "2024-01-01" }
+```
+
+```bash
+dtpipe --job orders.yaml --params region=US,since=2024-06-01
+```
+
+- `--params` takes `name=value` pairs separated by commas, or `@file` with one pair per line. It
+  is a global flag and is given once. A parameter given no value takes its default.
+- A declaration is `{ type, values, default }`. A `values` list belongs to an `enum` alone; a
+  declaration of another type lists none. A type that is not one of those admitted is refused, and
+  the refusal lists them.
+- A value is refused, naming its parameter and before anything is read, written or created, when
+  its type does not admit it, when it has no default and none was given, and when no branch declares
+  its name.
+- A type other than `enum` admits no quote, separator or path character, so a value never leaves
+  the place of its token. Where the token stands is the author's choice, as with a literal.
+- A branch cites only its own parameters, and declares only parameters it cites. Branches that
+  declare one name declare it alike, and a run gives that name one value. A branch that references
+  a brick declares none: the brick declares its own on its node.
+- A command line without `--job` declares none: `${{param://…}}` is refused there.
+- A value is public: the pages show it and the run's log keeps it. A secret stays `${{NAME}}` or
+  `keyring://`, and a declaration holds no `${{…}}`.
+- The studio's **Variables** tab lists the parameters of the job, offers an `enum`'s values, and
+  runs a sample with the value chosen there, else the default.
 
 ### Examples
 
@@ -1302,7 +1344,7 @@ run, preview, or agent turn is active or the open job has unsaved changes.
 | **▶ Preview** | Runs the job as `--dry-run` does, over the rows you ask for (up to 100 000 per source; a step shows up to 1 000). Each step then shows its rows, columns and types, and a badge with its state |
 | **Save** / **Save as…** | Writes the job composed from the steps (**Save as…** creates a copy under a new path). A job written by hand loses its inner comments and key order, and the page says so. Refuses a file changed on disk since it was opened, never creates a folder, and never overwrites another file |
 | **Workspace** (`+ New ▾`, file `⋯`) | Lists the folder's jobs grouped by subfolder with live search, sync badges, **Rename…**, and **Delete…**. **+ New ▾** starts a **Blank job…**, converts a multi-line command line (**From CLI command…**, as `--export-job`, refusing `--bind-input`/`--bind-output`), or imports an external file (**Import YAML file…**) |
-| **Variables** | Lists every `${{…}}` the job reads. For a preview, give each a keyring alias or a value; a preview with an unresolved variable is refused |
+| **Variables** | Lists every `${{…}}` the job reads. For a preview, give each a keyring alias or a value; a preview with an unresolved variable is refused. A parameter takes a value (a choice, for an `enum`), never a keyring alias, and left empty takes its default |
 | **Run for real…** | Opens a dialog that lists what the saved job writes; untick an output to leave it out (the job runs without it and what only it needs). **Write N outputs** runs the job for real, as `dtpipe --job`, and writes only the outputs ticked. **Stop** ends it with code 130 |
 | **Review before writing** | An option of **Run for real…**: the run stops before every writing branch it was asked to write and holds the rows; **Write** on an output step opens the same dialog for the held outputs, ticks that one and writes what you confirm, and the others stay held; **Abandon** forgets every row still held (what was already written stays written). A run stopped or failed before every output held its rows can only be abandoned |
 | **▶** on a step | Runs the job up to that step |
@@ -1455,10 +1497,15 @@ pinned runs the check and writes the pin.
 
 `dtpipe node` is a data node whose bricks are branches of the [pipeline grammar](#dag-syntax): a
 branch that only reads (`-i`) is a source, one that only writes (`-o`) is a sink, and its `--alias`
-is the brick's id. A command line holds any number of sources, or one sink; `--job FILE` holds
-both. A branch that reads another, transforms, or reads and writes is refused: that work belongs on
-a runner. `${{NAME}}`, `keyring://` and `${{cursor://|default}}` stay in the brick's text and are
-resolved only when the fragment runs. `dtpipe node --runner` hosts no data and runs any fragment.
+is the brick's id. A command line holds any number of sources, or one sink; `--job FILE` holds both.
+A branch that reads another, transforms, or reads and writes is refused: that work belongs on a
+runner. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and `${{param://name}}` stay in the
+brick's text and are resolved only when the fragment runs. A brick declares its `parameters:` in its
+branch of a `--job` file (see [Parameters of a branch](#parameters-of-a-branch)), each with a
+default: a brick whose parameter has none is not offered. The node announces the declarations, an
+`enum`'s values included, to the coordinator, and gives its child the values of a launch as
+`DTPIPE_PARAMETERS`, a JSON object of name to value. A runner takes no value. `dtpipe node --runner`
+hosts no data and runs any fragment.
 
 | Option | Description |
 |---|---|
@@ -1532,6 +1579,9 @@ only the new orders on each run.
 - **At the verdict** of a run that succeeded as a whole, it keeps the value each sink reported. A
   failed or cancelled run, or one that lost a replica, advances nothing; so does a value out of the
   rule below or a store that refuses the write, which the run's page says by name.
+- **Values**: the cursor is kept with the values of the parameters of its source and sink bricks. A
+  launch given other values is refused by name until a reset or a set value, after which the next
+  run keeps the values it is given.
 - **Refused by name**: a launch while a run of the pipeline is queued or in flight, once a cursor
   exists (409, not queued); a brick whose version changed since the value was kept; a cursor whose
   sink or source is no longer in the plan; two cursors under one source; a sink fed by several
@@ -1576,7 +1626,7 @@ may do.
 |---|---|---|
 | `GET /healthz` | anyone | The server serves |
 | `GET /health/pipelines` | monitor | Whether each armed pipeline can be launched, and why not |
-| `POST /service/runs` | launcher | Start a run: `{"pipelineId": "…"}`; an optional `Idempotency-Key` header makes a repeat answer the same run. 409 if the pipeline is not armed |
+| `POST /service/runs` | launcher | Start a run: `{"pipelineId": "…"}`, and `"parameters": {"region": "US"}` to give the values of the parameters its bricks declare; an optional `Idempotency-Key` header makes a repeat answer the same run, and a repeat with other values is refused (409). 409 if the pipeline is not armed. A name no brick declares, a value its type refuses and a parameter with neither value nor default end the run `refused`, naming it |
 | `GET /service/runs/{id}` | launcher | The run's `state` and whether its sinks may be partial |
 | `POST /service/runs/{id}/cancel` | launcher | Cancel a run the same launcher started |
 
