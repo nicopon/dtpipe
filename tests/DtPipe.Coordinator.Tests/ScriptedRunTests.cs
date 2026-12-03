@@ -164,6 +164,28 @@ public class ScriptedRunTests
         Assert.Equal(harness.Transfers.Opened.ToArray(), harness.Transfers.Terminated.ToArray());
     }
 
+    /// <summary>The values a fragment carries go to its replica with its launch, and a fragment that carries none sends none.</summary>
+    [Fact]
+    public async Task AFragmentsParameterValues_AreSentWithItsLaunch_AndOnlyWithIt()
+    {
+        var harness = await new Harness().WithNodesAsync("p", "c");
+        harness.Link.OnCancel = fragment =>
+        {
+            _ = Task.Run(() => harness.Link.ExitAsync(fragment, 1, "Remote"));
+            return Task.FromResult(true);
+        };
+        var pair = Harness.Pair();
+        var spec = pair with { Fragments = [pair.Fragments[0] with { Parameters = new Dictionary<string, string> { ["region"] = "EU" } }, pair.Fragments[1]] };
+        using var cancel = new CancellationTokenSource();
+        var run = harness.Orchestrator.RunAsync(spec, cancel.Token);
+        await harness.UntilAsync(() => harness.Link.Launches.Count == 2, "both fragments to be launched");
+
+        Assert.Equal(new Dictionary<string, string> { ["region"] = "EU" }, harness.Link.Launches.Single(l => l.Spec.Fragment == "p").Parameters);
+        Assert.Null(harness.Link.Launches.Single(l => l.Spec.Fragment == "c").Parameters);
+        cancel.Cancel();
+        await run.WaitAsync(Wait);
+    }
+
     /// <summary>The replica answers that it knows no such edge: the edge is the cause, as a message, and nobody is named unresponsive.</summary>
     [Fact]
     public async Task AReplicaThatKnowsNoSuchEdge_MakesTheEdgeTheCause()

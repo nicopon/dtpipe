@@ -42,4 +42,20 @@ public class LaunchTokenWireTests
         Assert.Equal("t", read!.LaunchToken);
         Assert.Contains("\"launchToken\":\"t\"", JsonSerializer.Serialize(launch, Hub));
     }
+
+    [Fact]
+    public void ParameterValuesAndDeclarationsCrossTheWire_AndAnOlderMessageReadsWithNone()
+    {
+        var launch = new LaunchRequest("r", new FragmentSpec("f", "v", []), "t", Parameters: new Dictionary<string, string> { ["region"] = "EU" });
+        var brick = new BrickInfo("b", BrickKind.Source, "B", "", "v1", [new ParameterInfo("region", "enum", ["EU", "US"], "EU")]);
+
+        var readLaunch = JsonSerializer.Deserialize<LaunchRequest>(JsonSerializer.Serialize(launch, Hub), Hub)!;
+        var readBrick = JsonSerializer.Deserialize<BrickInfo>(JsonSerializer.Serialize(brick, Hub), Hub)!;
+        var older = JsonSerializer.Deserialize<BrickInfo>("""{"id":"b","kind":0,"title":"B","description":"","version":"v1"}""", Hub)!;
+
+        Assert.Equal("EU", readLaunch.Parameters!["region"]);
+        var declared = Assert.Single(readBrick.Parameters!);
+        Assert.Equal(("region", "enum", "EU,US", "EU"), (declared.Name, declared.Type, string.Join(',', declared.Values!), declared.Default));
+        Assert.Null(older.Parameters);
+    }
 }
