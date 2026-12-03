@@ -192,6 +192,7 @@ public sealed partial class DesignService(IBrickLookup bricks, IEndpointRules? e
         var branchOf = infos.ToDictionary(i => i.Alias, i => i.Alias, StringComparer.Ordinal);
         var ordered = Join(TopologicalOrder(branches, infos, errors), joinable, branchOf);
         infos = infos.Select(i => i with { Branch = branchOf[i.Alias] }).ToList();
+        JudgeParameters(ordered, errors);
 
         var text = new StringBuilder(JobYaml.FormatComments(model.Header));
         foreach (var (alias, branch, comment) in ordered)
@@ -205,6 +206,25 @@ public sealed partial class DesignService(IBrickLookup bricks, IEndpointRules? e
             text.Append(block);
         }
         return new DesignResult(model, text.ToString(), infos, errors.Distinct().ToList(), warnings);
+    }
+
+    /// <summary>
+    /// Judges the parameters of the branches as composed, once joined (a declaration and the token that cites it can come from two
+    /// cards that became one branch), by the one rule every reader of a job applies: <see cref="ParameterValues.Read"/> for each
+    /// branch, then <see cref="ParameterValues.Union"/> for a name two branches declare differently. A declaration is written in
+    /// a card's own YAML, so a branch that declares one opens as a <see cref="StepKinds.Branch"/> card, and no card holds
+    /// parameters beside its YAML.
+    /// </summary>
+    private static void JudgeParameters(List<(string Alias, YamlMappingNode Branch, string? Comment)> ordered, List<string> errors)
+    {
+        var declared = new List<(string Owner, IReadOnlyList<ParameterDeclaration> Declarations)>();
+        foreach (var (alias, branch, _) in ordered)
+        {
+            var (declarations, refusal) = ParameterValues.Read(alias, branch);
+            if (refusal is not null) errors.Add(refusal);
+            else declared.Add((alias, declarations));
+        }
+        if (ParameterValues.Union(declared).Refusal is { } conflict) errors.Add(conflict);
     }
 
     /// <summary>

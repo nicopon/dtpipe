@@ -54,7 +54,8 @@ internal sealed class RunRoutes(
 
     private sealed record RunPlan(
         string Path, BrickSampling Sampling, IReadOnlyDictionary<string, string> Launch, IReadOnlyList<RunWrite> Writes, string Digest,
-        bool Sample, StagedRun? Staged = null, DebugCut? Subset = null, IReadOnlyList<string>? Targets = null)
+        bool Sample, StagedRun? Staged = null, DebugCut? Subset = null, IReadOnlyList<string>? Targets = null,
+        IReadOnlyDictionary<string, string>? Parameters = null)
     {
         /// <summary>The job's text as the run reads it: the cut when the run is staged or chosen targets only, else the job whole.</summary>
         public DebugCut? Cut => Staged?.Cut ?? Subset;
@@ -117,6 +118,7 @@ internal sealed class RunRoutes(
             throw new StudioRefusal(409, $"{path} is not the job saved last: save it, then run.");
         var sampling = design.RunnableHere(job.Text, asked.Bricks, "run");
         var launch = ws.Variables.LaunchEnvironment(path, sampling.Yaml);
+        var parameters = ws.Variables.LaunchParameters(path, sampling.Yaml);
         var staged = asked.Debug == true || asked.Review == true;
         // A suspended run has its rows; any run but its continuation would write the job again and leave them to be written twice.
         if (!staged && debug.LoadDebug(debug.DebugKey(path, null)).Real)
@@ -145,17 +147,18 @@ internal sealed class RunRoutes(
                 + "Write them from a job that reads a source of its own, or make them sink bricks.");
 
         var only = ChosenTargets(asked.Targets, writes, sample);
-        var stagedRun = staged ? Stage(asked, path, job.Text, sampling, launch, sample, only) : null;
+        var stagedRun = staged ? Stage(asked, path, job.Text, sampling, launch, parameters, sample, only) : null;
         var subset = only is not null && stagedRun is null ? SubsetCut(sampling.Yaml, only, writes) : null;
 
         var material = new StringBuilder(job.Text).Append('\0');
         foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
+        foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
         foreach (var (alias, brick) in sampling.Sources.OrderBy(s => s.Alias, StringComparer.Ordinal)) material.Append("source-brick:").Append(alias).Append('=').Append(brick.Key).Append('\0');
         foreach (var alias in sampling.Sinks.Order(StringComparer.Ordinal)) material.Append("throwaway:").Append(alias).Append('\0');
         if (stagedRun is not null) material.Append("staged:").Append(stagedRun.Signature).Append('\0');
         if (only is not null) material.Append("targets:").Append(string.Join(',', only.Order(StringComparer.OrdinalIgnoreCase))).Append('\0');
         var digest = Convert.ToHexStringLower(HMACSHA256.HashData(token, Encoding.UTF8.GetBytes(material.ToString())));
-        return new RunPlan(path, sampling, launch, writes, digest, sample, stagedRun, subset, only?.Order(StringComparer.OrdinalIgnoreCase).ToList());
+        return new RunPlan(path, sampling, launch, writes, digest, sample, stagedRun, subset, only?.Order(StringComparer.OrdinalIgnoreCase).ToList(), parameters);
     }
 
     /// <summary>
@@ -163,7 +166,7 @@ internal sealed class RunRoutes(
     /// run with, and the stages that would run, told before anything does. Pure: nothing leaves the session until
     /// the run starts. The levels of a real run are keyed to every row, never to a sample's bound.
     /// </summary>
-    private StagedRun Stage(RunRequest asked, string path, string text, BrickSampling sampling, IReadOnlyDictionary<string, string> launch, bool sample, IReadOnlySet<string>? only = null)
+    private StagedRun Stage(RunRequest asked, string path, string text, BrickSampling sampling, IReadOnlyDictionary<string, string> launch, IReadOnlyDictionary<string, string> parameters, bool sample, IReadOnlySet<string>? only = null)
     {
         var cutter = engine.Cutter;
         var key = debug.DebugKey(path, null);
@@ -171,7 +174,7 @@ internal sealed class RunRoutes(
         var review = asked.Review == true;
         var plan = sample
             ? DebugRoutes.PlanOf(cutter, text, CoordinatorApi.MaxSampleRows, debug.SampleSalt(path, text))
-            : DebugRoutes.PlanOf(cutter, text, 0, RealSalt(text, launch));
+            : DebugRoutes.PlanOf(cutter, text, 0, RealSalt(text, launch, parameters));
         var state = debug.LoadDebug(key);
         if (state.Real && review)
             throw new StudioRefusal(409, "A real run is suspended before its outputs are written: write it or abandon it before reviewing another.");
@@ -215,11 +218,12 @@ internal sealed class RunRoutes(
         return new StagedRun(plan, state, review, holds, watch, keep, drop, cut, stages, held, state.Levels.Count - keep.Count, signature, sample, only);
     }
 
-    /// <summary>What a held level was read with, hashed under the session's token: the launch values and the state files a cursor reads.</summary>
-    private string RealSalt(string text, IReadOnlyDictionary<string, string> launch)
+    /// <summary>What a held level was read with, hashed under the session's token: the launch values, the parameter values and the state files a cursor reads.</summary>
+    private string RealSalt(string text, IReadOnlyDictionary<string, string> launch, IReadOnlyDictionary<string, string> parameters)
     {
         var material = new StringBuilder();
         foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
+        foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
         var states = Regex.Matches(text, @"cursor://([^|}\s""']+)").Select(m => m.Groups[1].Value)
             .Concat(Regex.Matches(text, @"^\s*state:\s*[""']?([^\s""']+)", RegexOptions.Multiline).Select(m => m.Groups[1].Value))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
@@ -400,6 +404,7 @@ internal sealed class RunRoutes(
         {
             // Armed inside the task, for this run's call chain alone; the environment is never written.
             using var armed = LaunchValues.Arm(plan.Launch);
+            using var parametersArmed = ParameterOverride.Arm(plan.Parameters);
             using var quiet = NonInteractiveGuard.Suppress();
             var outcome = await engine.RunAsync(plan.Cut?.Yaml ?? plan.Sampling.Yaml, bindings, state.Cts.Token);
             code = outcome.ExitCode;

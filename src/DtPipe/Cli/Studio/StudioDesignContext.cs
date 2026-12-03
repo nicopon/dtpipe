@@ -177,6 +177,7 @@ internal sealed class StudioDesignContext(
         // Every variable resolves before anything runs, and is named when it would not.
         var ws = CurrentWorkspace;
         var launch = ws.Variables.LaunchEnvironment(JobPath(path), sampling.Yaml);
+        var parameters = ws.Variables.LaunchParameters(JobPath(path), sampling.Yaml);
 
         using var lease = engineSlot.Take("A sample");
         var files = new List<string>();
@@ -207,6 +208,8 @@ internal sealed class StudioDesignContext(
             // The run reads ${{NAME}} through its own resolver, which asks the launch values first: each chosen
             // value is this action's alone, and the process environment is never written.
             using var armed = LaunchValues.Arm(launch);
+            // A parameter's value is judged by its type when the job is read, never handed to the resolver above.
+            using var parametersArmed = ParameterOverride.Arm(parameters);
             // Nobody watches the terminal for a prompt: a run that would ask one fails instead.
             using var _ = NonInteractiveGuard.Suppress();
             return await sampler(yamlToRun, rows, bindings, ct);

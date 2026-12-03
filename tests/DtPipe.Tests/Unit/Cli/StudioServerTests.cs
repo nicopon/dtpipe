@@ -619,6 +619,45 @@ public sealed class StudioServerTests : IAsyncLifetime
         Assert.Contains(how == "keyring" ? "\"pass\"" : "typed by hand", file);
     }
 
+    private const string ParameterJob = "main:\n  input: \"csv:in-${{param://region}}.csv\"\n  parameters:\n    region: { type: enum, values: [EU, US], default: EU }\n";
+
+    [Fact]
+    public async Task A_parameter_value_reaches_the_sample_through_its_own_scope_and_a_value_none_fits_refuses_it_unread()
+    {
+        string? given = "unset", asVariable = "unset";
+        var ran = false;
+        _sampler = (_, _, _, _) =>
+        {
+            ran = true;
+            given = ParameterOverride.Get("region");
+            asVariable = LaunchValues.Get("param://region") ?? LaunchValues.Get("region");
+            return Task.FromResult("{\"success\": true}");
+        };
+        async Task<(HttpStatusCode Status, JsonElement Body)> Sample() => await SendAsync(Request(HttpMethod.Post, "/api/sample", body: new { yaml = ParameterJob, rows = 3, path = "a.yaml" }));
+        async Task Choose(object chosen) => await SendAsync(Request(HttpMethod.Put, "/api/launch",
+            body: new { path = "a.yaml", overrides = new Dictionary<string, object> { ["param://region"] = chosen } }));
+
+        // The default stands when nothing is chosen; the chosen text is armed for the call and never as a variable.
+        Assert.Equal(HttpStatusCode.OK, (await Sample()).Status);
+        Assert.Null(given);
+        await Choose(new { value = "US" });
+        Assert.Equal(HttpStatusCode.OK, (await Sample()).Status);
+        Assert.Equal("US", given);
+        Assert.Null(asVariable);
+        Assert.Null(ParameterOverride.Get("region"));
+
+        // A parameter's value is never a secret: a keyring alias is refused, and a value its type refuses stops the sample unread.
+        var (refusedKeyring, _) = await SendAsync(Request(HttpMethod.Put, "/api/launch",
+            body: new { path = "a.yaml", overrides = new Dictionary<string, object> { ["param://region"] = new { keyring = "pass" } } }));
+        Assert.Equal(HttpStatusCode.BadRequest, refusedKeyring);
+        ran = false;
+        await Choose(new { value = "ASIA" });
+        var (status, body) = await Sample();
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, status);
+        Assert.Contains("'region'", body.GetProperty("error").GetString());
+        Assert.False(ran);
+    }
+
     [Fact]
     public async Task A_value_armed_for_one_action_is_not_seen_by_a_request_beside_it()
     {

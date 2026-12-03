@@ -16,6 +16,10 @@ The page is the designer: `DesignService` (`DtPipe.Jobs`, the coordinator's own 
 cards and takes a job apart, never the page. `ComponentEndpointRules` gives it dtpipe's readers and
 writers through `JobCutter.OwnersOf`, so a source or sink card holds the blocks a cut would put on
 that side, and `BranchSides` names the keys of each side for both.
+A branch declares its `parameters:` in a card's own YAML and opens as a raw branch card, since no typed card holds
+the key: `Compose` judges the composed branches (after `Join`) with `ParameterValues.Read` and `Union`, so a declaration
+on a `brick:` branch, an undeclared token or two declarations of one name are errors of the composition, and no card
+carries a second form of a declaration. `[CI: DesignServiceTests]`
 
 The page runs dtpipe with the person's access, so the server is guarded like a shell:
 - **No cookie.** The token rides in the URL fragment, the page keeps it in `sessionStorage` and sends
@@ -60,6 +64,14 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   `LaunchValueInterpolator` gives the real resolver ahead of the environment, in the one chain
   `CompositeStringContentResolver.Standard` builds for the DI and for `JobFileParser`. Nothing writes the process environment, so a request beside the action never
   resolves its values; the Variables tab reads the real environment only.
+  **A `${{param://name}}` is a variable of its own kind (`param`), never one of those**: its branch declares it,
+  `StudioVariables.Of` reads the job's union with `ParameterValues` and shows the declaration (type, an `enum`'s values, the
+  default), the text a person chose is kept under `param://name` and only as text (a value is never a secret, so the launch route
+  refuses a keyring alias there), and `LaunchParameters` hands it to `ParameterOverride.Arm` beside `LaunchValues.Arm`, at each action
+  that arms the variables. **A value never enters the `LaunchValues` dictionary**: the resolver ahead of `ParameterInterpolator` would
+  give it without its type having judged it. A parameter with neither a chosen text nor a default refuses the action by its name
+  before anything is read, written or created, and a text its type refuses does the same. A brick's branch declares on its node:
+  a sample reads a brick through its defaults. `[CI: StudioServerTests, StudioVariablesTests]`
   `[CI: StudioServerTests, StudioSampleTests — the values reach every branch of a DAG]` The
   launch file holds an alias or a typed text, never a keyring value; the page sees names and
   aliases only. The keyring is opened only for a job that needs it, and its alias list is kept for the session

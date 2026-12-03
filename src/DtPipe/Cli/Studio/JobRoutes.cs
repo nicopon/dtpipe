@@ -185,8 +185,8 @@ internal sealed class JobRoutes(
     }
 
     /// <summary>
-    /// Keeps what each variable of a job is launched with: a keyring alias or a typed text. A value
-    /// from the keyring is never stored, only its alias.
+    /// Keeps what each variable of a job is launched with: a keyring alias or a typed text, a parameter's under its token
+    /// (<c>param://name</c>) and as a text only. A value from the keyring is never stored, only its alias.
     /// </summary>
     private async Task LaunchAsync(HttpContext context)
     {
@@ -197,6 +197,8 @@ internal sealed class JobRoutes(
         {
             if (chosen is null || chosen.Keyring is null == chosen.Value is null)
                 throw new StudioRefusal(400, $"'{name}' is launched with either a keyring alias or a text.");
+            if (name.StartsWith(ParameterValues.Scheme, StringComparison.OrdinalIgnoreCase) && chosen.Keyring is not null)
+                throw new StudioRefusal(400, $"'{name}' is launched with a text: a parameter's value is never a secret, so it takes no keyring alias.");
             if (chosen.Value is { Length: > 65_536 })
                 throw new StudioRefusal(413, $"The text for '{name}' is too long.");
             overrides[name] = chosen;

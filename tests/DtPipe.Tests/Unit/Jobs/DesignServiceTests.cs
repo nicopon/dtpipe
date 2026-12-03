@@ -162,6 +162,51 @@ public sealed class DesignServiceTests
     }
 
     [Fact]
+    public void A_Branch_That_Declares_Parameters_Opens_As_One_Raw_Card_And_Composes_Back_As_Written()
+    {
+        const string job = """
+            orders:
+              input: pg:Host=db
+              provider-options:
+                pg:
+                  query: SELECT * FROM orders WHERE region = '${{param://region}}'
+              output: csv:orders.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """;
+
+        var result = NoBricks.Decompose(job);
+
+        Assert.Empty(result.Errors);
+        var card = Assert.Single(result.Model.Steps);
+        Assert.Equal(StepKinds.Branch, card.Kind);
+        Assert.Contains("parameters:", card.Yaml);
+        Assert.Equal(JobYaml.Serialize(JobYaml.Parse(job)), result.Yaml);
+    }
+
+    [Fact]
+    public void Parameters_Are_Judged_By_The_One_Rule_When_Cards_Compose()
+    {
+        DesignStep Raw(string alias, string yaml) => new(alias, StepKinds.Branch, Yaml: yaml);
+        const string Declares = "output: csv:a-${{param://region}}.csv\ninput: csv:a.csv\nparameters:\n  region: { type: enum, values: [EU, US], default: EU }\n";
+
+        // A branch that references a brick declares nothing: its node does.
+        var brick = WithBricks.Compose(new DesignModel(null, [Raw("people", "input: brick:a/people\nparameters:\n  n: { type: integer, default: \"1\" }\n"), new DesignStep("archive", StepKinds.Sink, "b/archive", From: ["people"])]));
+        Assert.Contains(brick.Errors, e => e == ParameterValues.BrickReferenceRefusal("people"));
+
+        // A token its branch does not declare, and a name two branches declare two ways, are refused by name.
+        var undeclared = NoBricks.Compose(new DesignModel(null, [Raw("a", "input: csv:a.csv\noutput: csv:${{param://region}}.csv\n")]));
+        Assert.Contains(undeclared.Errors, e => e.Contains("'a'") && e.Contains("declares no parameter 'region'"));
+        var conflict = NoBricks.Compose(new DesignModel(null, [Raw("a", Declares), Raw("b", Declares.Replace("US]", "US, APAC]"))]));
+        Assert.Contains(conflict.Errors, e => e.Contains("'region'") && e.Contains("'a'") && e.Contains("'b'"));
+
+        // The same declaration in two branches is one parameter, and the text keeps both as written.
+        var alike = NoBricks.Compose(new DesignModel(null, [Raw("a", Declares), Raw("b", Declares)]));
+        Assert.Empty(alike.Errors);
+        Assert.Equal(2, alike.Yaml.Split("parameters:").Length - 1);
+    }
+
+    [Fact]
     public void A_Brick_Key_Without_Bricks_Is_An_Error_Not_A_Guess()
     {
         var result = NoBricks.Compose(Masking());

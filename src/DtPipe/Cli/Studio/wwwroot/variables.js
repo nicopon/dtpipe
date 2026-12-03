@@ -28,7 +28,8 @@ export async function loadVariables(result) {
 /** How many variables the job cannot run without. */
 export const unreadyCount = () => state.vars.variables.filter((v) => !v.ready).length;
 
-const launchOf = () => Object.fromEntries(state.vars.variables.filter((v) => v.kind === "env" && v.override).map((v) => [v.name, v.override]));
+// A launch value is kept under the variable's expression: the name of an environment variable, `param://name` for a parameter.
+const launchOf = () => Object.fromEntries(state.vars.variables.filter((v) => (v.kind === "env" || v.kind === "param") && v.override).map((v) => [v.expression, v.override]));
 
 /** What follows a change of launch values: the rows held depend on them, so the places are asked again. @type {() => void} */
 let afterLaunch = () => {};
@@ -48,6 +49,13 @@ async function launch(name, chosen) {
 }
 
 function describe(v) {
+  if (v.kind === "param") {
+    const p = v.parameter;
+    if (!p) return "no branch of the job declares this parameter";
+    const shape = p.type === "enum" ? `one of ${p.values.join(", ")}` : p.type;
+    const chosen = v.override ? `launched with ${v.override.value}` : p.default !== null && p.default !== undefined ? `default ${p.default}` : "no default: choose a value";
+    return `${shape}; ${chosen}`;
+  }
   if (v.kind === "keyring") return v.defined ? "in the keyring" : `not in the keyring: dtpipe secret set ${v.name}`;
   if (v.kind === "cursor") return "a cursor's state file: the run resolves it";
   if (v.override?.keyring) return `launched with the keyring alias ${v.override.keyring}${v.ready ? "" : " (missing)"}`;
@@ -73,6 +81,22 @@ function variableRow(v) {
     text.addEventListener("change", () => launch(v.name, { value: text.value }));
     reveal.addEventListener("click", () => { text.type = text.type === "password" ? "text" : "password"; reveal.textContent = text.type === "password" ? "show" : "hide"; });
     control.push(select, text, reveal);
+  }
+  if (v.kind === "param" && v.parameter) {
+    const p = v.parameter;
+    const given = v.override?.value ?? "";
+    // The server judges the value when the job runs; the page offers the declared choices and sends what was typed.
+    if (p.type === "enum") {
+      const select = el("select", { "aria-label": `Value of ${v.name}` },
+        el("option", { value: "", selected: given === "" }, p.default ? `the default (${p.default})` : "nothing yet"),
+        p.values.map((x) => el("option", { value: x, selected: given === x }, x)));
+      select.addEventListener("change", () => launch(v.expression, select.value ? { value: select.value } : null));
+      control.push(select);
+    } else {
+      const text = el("input", { type: "text", class: "mono", value: given, placeholder: p.default ?? p.type, "aria-label": `Value of ${v.name}` });
+      text.addEventListener("change", () => launch(v.expression, text.value ? { value: text.value } : null));
+      control.push(text);
+    }
   }
   return el("tr", {},
     el("td", {}, el("span", { class: `dot ${state_}` }), " ", el("code", {}, `\${{${v.expression}}}`)),
