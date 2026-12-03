@@ -17,6 +17,12 @@ namespace DtPipe.Cli.Incremental;
 /// run and appends it again — measured at 50 rows, then 100, on the shape a model writes when it
 /// reads the two keys and nothing tells it about the third.
 /// </para>
+/// <para>
+/// A branch whose rows arrive, through <c>from</c> and <c>ref</c>, over a fragment link
+/// (<see cref="DtPipe.Cli.Split.JobCutter.Link"/>) reads a source another job holds, and the filter
+/// is in that job: a distributed pipeline's sink fragment keeps the cursor its source fragment
+/// filters by. Reporting it would warn about every such sink.
+/// </para>
 /// </summary>
 public static class CursorAdvisory
 {
@@ -47,13 +53,28 @@ public static class CursorAdvisory
         if (FileReference.IsMatch(jobText)) return Array.Empty<string>();
 
         return jobs
-            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Cursor))
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Cursor) && !ReadsOverALink(jobs, kv.Key))
             .Select(kv =>
                 $"Branch '{kv.Key}' sets 'cursor: {kv.Value.Cursor}', but no '${{{{{Token}...}}}}' appears in the job. "
                 + "Those keys only track the highest value seen; what filters is the interpolation — in the "
                 + "reader's query for a source that takes one, otherwise in a filter expression. Without it "
                 + "every run re-reads the whole source.")
             .ToList();
+    }
+
+    /// <summary>Whether a branch upstream of <paramref name="alias"/>, itself included, reads a fragment link.</summary>
+    private static bool ReadsOverALink(IReadOnlyDictionary<string, JobDefinition> jobs, string alias)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<string>([alias]);
+        while (pending.TryPop(out var current))
+        {
+            if (!seen.Add(current) || !jobs.TryGetValue(current, out var job)) continue;
+            if (job.Input == DtPipe.Cli.Split.JobCutter.Link) return true;
+            foreach (var upstream in (job.From?.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) ?? []).Concat(job.Ref))
+                pending.Push(upstream);
+        }
+        return false;
     }
 
     /// <summary>

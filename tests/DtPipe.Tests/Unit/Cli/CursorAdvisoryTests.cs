@@ -93,6 +93,19 @@ public class CursorAdvisoryTests
         Assert.Equal(reported, advisories.Count == 1);
     }
 
+    /// <summary>
+    /// A distributed pipeline's sink fragment keeps the cursor its source fragment filters by: its rows arrive over a fragment
+    /// link, directly or through a branch of its own. A file read with the same adapter is a source of this job, still reported.
+    /// </summary>
+    [Theory]
+    [InlineData("edge:\n  input: arrow:-\nload:\n  from: edge\n  output: \"sqlite:Data Source=out.db\"\n  cursor: order_id\n", false)]
+    [InlineData("load:\n  input: arrow:-\n  output: \"sqlite:Data Source=out.db\"\n  cursor: order_id\n", false)]
+    [InlineData("load:\n  input: arrow:orders.arrow\n  output: \"sqlite:Data Source=out.db\"\n  cursor: order_id\n", true)]
+    public void A_Cursor_Fed_Over_A_Fragment_Link_Is_Filtered_Where_The_Source_Is(string yaml, bool reported)
+    {
+        Assert.Equal(reported, CursorAdvisory.Advise(Parse(yaml), yaml).Count == 1);
+    }
+
     [Fact]
     public void A_Command_Line_Without_A_Cursor_Is_Not_Reported()
     {
