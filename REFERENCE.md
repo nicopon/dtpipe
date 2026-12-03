@@ -176,7 +176,9 @@ dtpipe --job orders.yaml --params region=US,since=2024-06-01
 - A value is public: the pages show it and the run's log keeps it. A secret stays `${{NAME}}` or
   `keyring://`, and a declaration holds no `${{…}}`.
 - The studio's **Variables** tab lists the parameters of the job, offers an `enum`'s values, and
-  runs a sample with the value chosen there, else the default.
+  runs a sample with the value chosen there, else the default. A brick of the coordinator's
+  catalog gives its own parameters to the list; a sample reads that brick on its node with
+  the brick's defaults, and the tab says so beside the value.
 
 ### Examples
 
