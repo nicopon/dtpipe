@@ -97,6 +97,22 @@
           }
         }
       }
+    },
+    {
+      "id": "customers-by-country",
+      "kind": "sink",
+      "title": "customers_by_country, upserted on customer_id, cursor on customer_id",
+      "branch": {
+        "output": "duck:${{LAB_WAREHOUSE_DB}}",
+        "cursor": "customer_id",
+        "provider-options": {
+          "duck-writer": {
+            "table": "customers_by_country",
+            "strategy": "Upsert",
+            "key": "customer_id"
+          }
+        }
+      }
     }
   ]
 }

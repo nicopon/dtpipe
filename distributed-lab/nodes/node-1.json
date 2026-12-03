@@ -26,6 +26,33 @@
       }
     },
     {
+      "id": "customers-by-country",
+      "kind": "source",
+      "title": "Customers of one country, read past the cursor",
+      "description": "Takes a country at the launch (the default is FR) and reads the customers of that country past customer_id. Personal data included.",
+      "branch": {
+        "input": "sqlite:${{LAB_CRM_DB}}",
+        "provider-options": {
+          "sqlite-reader": {
+            "query": "SELECT customer_id, first_name, last_name, email, city, country, signup_date FROM customers WHERE country = '${{param://country}}' AND customer_id > ${{cursor://|0}} ORDER BY customer_id"
+          }
+        },
+        "parameters": {
+          "country": {
+            "type": "enum",
+            "values": [
+              "BE",
+              "CA",
+              "CH",
+              "FR",
+              "LU"
+            ],
+            "default": "FR"
+          }
+        }
+      }
+    },
+    {
       "id": "customer-countries",
       "kind": "source",
       "title": "Customer countries",

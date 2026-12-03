@@ -238,6 +238,8 @@ def library_pass(ctx):
             continue
         try:
             doc = call(f"/api/library/{pid}")
+            if check_of(doc["yaml"]) == "none":
+                continue  # `# lab-check: none`: a witness cannot run an incremental job, which needs the file that holds its cursor
             check = ctx.witness("library-" + pid, doc["yaml"])
             # Arming checks and pins the bricks a seed references; the plan a launch makes is read once they are pinned.
             call(f"/api/library/{pid}/deploy", {})

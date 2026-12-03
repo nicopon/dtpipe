@@ -1,0 +1,8 @@
+# Customers of one country, loaded incrementally
+# The CRM's customers of the country given at the launch, read past the cursor, upserted into the warehouse.
+# lab-check: none
+customers:
+  input: brick:node-1/customers-by-country
+load:
+  from: customers
+  output: brick:node-4/customers-by-country
