@@ -105,21 +105,27 @@ public sealed class ArrowSourceReadTests : IDisposable
     [Fact]
     public async Task A_reader_that_stops_early_stops_the_producer()
     {
-        var produced = 0;
+        // The producer never ends by itself, so it stops only if the server stops enumerating once the reader has left: how long the
+        // reader takes to leave (a loaded machine) cannot decide the verdict.
         var stopped = new TaskCompletionSource();
-        var server = await ServeAsync((_, ct) => Stopping(ct));
+        var server = await ServeAsync((_, ct) => Endless(ct));
 
         var result = await ReadAsync(server.Path, "--limit", "5");
-        await stopped.Task.WaitAsync(Limit);
 
         Assert.True(result is { Code: 0, Rows: 5 }, $"exit {result.Code}, rows {result.Rows}/5: {result.Stderr}");
-        Assert.True(Volatile.Read(ref produced) < Batches, $"{produced}/{Batches} pages were produced after the reader left");
+        await stopped.Task.WaitAsync(Limit);
 
-        async IAsyncEnumerable<RecordBatch> Stopping([EnumeratorCancellation] CancellationToken ct)
+        async IAsyncEnumerable<RecordBatch> Endless([EnumeratorCancellation] CancellationToken ct)
         {
             try
             {
-                await foreach (var batch in Pages(int.MaxValue, () => Interlocked.Increment(ref produced), ct)) yield return batch;
+                for (var page = 0; ; page++)
+                {
+                    await Task.Delay(20, ct);
+                    var numbers = new Int64Array.Builder();
+                    for (var i = 0; i < RowsPerBatch; i++) numbers.Append(page * RowsPerBatch + i);
+                    yield return new RecordBatch(Numbers, [numbers.Build()], RowsPerBatch);
+                }
             }
             finally
             {
