@@ -129,7 +129,7 @@ public sealed record RunView(
 /// ends, so a restart finds what it interrupted: those runs are ended then (<see cref="RestartedRefusal"/>), and the ones that had
 /// started are labelled <see cref="RunView.SinkMayBePartial"/> and leave their fragments <see cref="Owed"/>: their children may still run, and the abandonment is kept in the store until
 /// a replica gives them up, so a second restart before the replicas announce forgets nothing. History (<see cref="List"/>, <see cref="Find"/>) holds the runs
-/// that are over and keeps the latest <see cref="KeptPerPipeline"/> of each pipeline, in memory as in the store: the journal decides, and
+/// that are over and keeps the latest <see cref="CoordinatorServerOptions.RunsKeptPerPipeline"/> of each pipeline, in memory as in the store: the journal decides, and
 /// names the runs it drops for the store to erase in the write that ends the run that pushed them out, or at start; the runs of no pipeline
 /// share one bucket of that size, and the runs of a pipeline no longer in the library are kept like the others. A run in flight is in the store
 /// only. A run not yet over that cannot be written throws <see cref="StoreUnavailableException"/>, so none starts without its
@@ -139,9 +139,6 @@ public sealed record RunView(
 /// </summary>
 public sealed class RunJournal
 {
-    /// <summary>How many runs that are over the journal keeps of each pipeline.</summary>
-    public const int KeptPerPipeline = 10;
-
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() },
@@ -149,15 +146,22 @@ public sealed class RunJournal
 
     private readonly IRunStore _store;
     private readonly ILogger<RunJournal> _logger;
+    private readonly int _keptPerPipeline;
     private readonly object _lock = new();
     private readonly List<RunView> _runs = [];
 
     /// <summary>The refusal of a run a restart interrupted.</summary>
     public const string RestartedRefusal = "The coordinator restarted before this run ended.";
 
-    public RunJournal(IRunStore store, ILogger<RunJournal> logger)
+    /// <summary>
+    /// <paramref name="keptPerPipeline"/> is how many runs that are over the journal keeps of each pipeline
+    /// (<see cref="CoordinatorServerOptions.RunsKeptPerPipeline"/>), at least 1: the start applies it to what the store holds, and
+    /// <see cref="Record"/> to each run that ends.
+    /// </summary>
+    public RunJournal(IRunStore store, ILogger<RunJournal> logger, int keptPerPipeline = CoordinatorServerOptions.DefaultRunsKeptPerPipeline)
     {
-        (_store, _logger) = (store, logger);
+        ArgumentOutOfRangeException.ThrowIfLessThan(keptPerPipeline, 1);
+        (_store, _logger, _keptPerPipeline) = (store, logger, keptPerPipeline);
         var stored = store.Load();
         var loaded = new Dictionary<string, RunView>(StringComparer.Ordinal);
         foreach (var document in stored.History.Concat(stored.InFlight))
@@ -199,7 +203,7 @@ public sealed class RunJournal
         }
         catch (StoreUnavailableException ex)
         {
-            logger.LogWarning("{Count} runs beyond the {Kept} kept of their pipeline stay in the store until the next start: {Error}", forgotten.Count, KeptPerPipeline, ex.Message);
+            logger.LogWarning("{Count} runs beyond the {Kept} kept of their pipeline stay in the store until the next start: {Error}", forgotten.Count, keptPerPipeline, ex.Message);
         }
     }
 
@@ -223,7 +227,7 @@ public sealed class RunJournal
 
     /// <summary>
     /// Writes the run, whatever its state; one that is over also enters the history, and pushes out of its pipeline's bucket the runs
-    /// beyond <see cref="KeptPerPipeline"/>, whose documents the same write erases.
+    /// beyond <see cref="CoordinatorServerOptions.RunsKeptPerPipeline"/>, whose documents the same write erases.
     /// </summary>
     public void Record(RunView run)
     {
@@ -290,12 +294,12 @@ public sealed class RunJournal
     }
 
     /// <summary>
-    /// Removes from the history, newest first, every run beyond <see cref="KeptPerPipeline"/> of its pipeline and returns their ids;
+    /// Removes from the history, newest first, every run beyond <see cref="CoordinatorServerOptions.RunsKeptPerPipeline"/> of its pipeline and returns their ids;
     /// the runs of no pipeline are one bucket. Under the lock, or before the journal is shared.
     /// </summary>
     private List<string> Cut()
     {
-        var beyond = _runs.GroupBy(r => r.PipelineId).SelectMany(g => g.Skip(KeptPerPipeline)).Select(r => r.RunId).ToHashSet();
+        var beyond = _runs.GroupBy(r => r.PipelineId).SelectMany(g => g.Skip(_keptPerPipeline)).Select(r => r.RunId).ToHashSet();
         _runs.RemoveAll(r => beyond.Contains(r.RunId));
         return [.. beyond];
     }

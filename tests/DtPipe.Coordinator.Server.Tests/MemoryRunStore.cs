@@ -25,7 +25,7 @@ public sealed class MemoryRunStore : IRunStore
     public static MemoryRunStore At(string name) => Stores.GetOrAdd(name, _ => new MemoryRunStore());
 
     /// <summary>A journal over the store of <paramref name="options"/>' state directory.</summary>
-    public static RunJournal Journal(CoordinatorServerOptions options) => new(At(options.StateDir), NullLogger<RunJournal>.Instance);
+    public static RunJournal Journal(CoordinatorServerOptions options) => new(At(options.StateDir), NullLogger<RunJournal>.Instance, options.RunsKeptPerPipeline);
 
     /// <summary>The document kept for a run, or null.</summary>
     public string? Document(string runId)

@@ -1469,6 +1469,7 @@ in environment variables or `@path` files.
 | `RightsSeed` / `LibrarySeed` | Initial rights JSON file / folder of `.yaml` (and `.bindings.json`) seeds for a new store |
 | `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
+| `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
 | `DataPlane__RequiredProtection` | Minimum node data-plane level (`none`, `encrypted`, `encrypted-psk`). Replicas below it are marked and never scheduled |
 
 - Storage, backups, and standby setup:

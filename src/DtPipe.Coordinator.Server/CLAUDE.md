@@ -536,8 +536,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   key for another pipeline is a conflict, so is one with other parameter values than the first request gave (`RunView.Parameters`, the
   values as sent, compared by name with none and empty alike; the union is not needed, so the check precedes the deployment lookup), and
   a request with no key is never a repeat. The key lives as long as its run is
-  journaled, which is among the latest ten that are over of its pipeline (`RunJournal.KeptPerPipeline`, applied at start as when
-  recording): ten later runs of that pipeline end it. A run in flight when the server stops is ended at the next
+  journaled, which is among the latest runs that are over of its pipeline, as many as `Coordinator:Health:RunsKeptPerPipeline` says (10 by
+  default, applied at start as when recording): that many later runs of that pipeline end it. A run in flight when the server stops is ended at the next
   start (`RunJournal.RestartedRefusal`) and answers its key as that run. `RunJournal.Find` scans every kept run, `List`'s limit being a page.
   `[CI: RunQueueTests, RunJournalTests, ServiceRoutesTests] [local: the lab's smoke.py bricks - a service launches a run]`
 - **A state is written as a lowercase word, by the converter on the property that carries it.** `RunView.State` and
@@ -551,8 +551,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `SqlRunStore`: the `runs` table (a document per run, whether it is over, its instant), the `owed` table and the `counters` table that draws ids. `RunQueue` draws the id and writes the run when it is queued (under the ledger's lock, before
   the ticket is visible), when it starts and when it ends. History (`List`, `Find`, `PipelineHealth`) holds the runs that are over and
   is read from memory, loaded at start: one coordinator writes the store, so the history in memory is the store's, and a key's
-  lookup `(LaunchedBy, key)` costs no call to the store under the ledger's lock. **The history keeps the latest ten runs that are over
-  of each pipeline** (`RunJournal.KeptPerPipeline`, a constant): the journal decides and names the runs it drops, and the store erases
+  lookup `(LaunchedBy, key)` costs no call to the store under the ledger's lock. **The history keeps the latest runs that are over
+  of each pipeline**, as many as `CoordinatorServerOptions.RunsKeptPerPipeline` (`Coordinator:Health:RunsKeptPerPipeline`, 10 by default, 1 to
+  1000, a value outside that stops the start; the journal is built with it and holds no count of its own): the journal decides and names the runs it drops, and the store erases
   them by id, in the write that ends the run that pushed them out (`IRunStore.Put`) and, for what `Load` returned, at start
   (`IRunStore.Forget`), so a database that holds more shrinks. The runs of no pipeline share one bucket, and the runs of a pipeline
   that left the library are kept like any other. A store that cannot erase leaves the documents until the next start cuts them. The

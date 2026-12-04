@@ -73,6 +73,19 @@ Coordinator__ConnectionString=@/secrets/state.connection
 - **Backups:** Use `pg_dump` or SQL Server backups online, plus your Git remote for the library.
 - **Kubernetes updates:** Use `strategy.type: Recreate` unless running a passive standby.
 
+## Run history
+
+The coordinator keeps the latest runs that are over of each pipeline, 10 by default, and erases the
+older ones from the store as each new run ends and again at start. Set
+`Coordinator__Health__RunsKeptPerPipeline` (1 to 1000) to keep more or fewer; a value outside that
+range stops the start. Runs of no pipeline share one bucket of that size.
+
+- **Size:** A kept run is a JSON document of about 3.5 KB (three fragments, a plan and the reports
+  of its edges), and about 10 KB in memory, since the history is read once at start and served from
+  memory. At 1000 runs, a pipeline takes about 3.5 MB of the store and 10 MB of memory.
+- **Idempotency keys:** A service's key lives as long as its run is in the history, so a larger
+  count lengthens how long a repeated request finds its first run.
+
 ## Passive standby
 
 Run a second coordinator against the same PostgreSQL or SQL Server database with:

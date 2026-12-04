@@ -70,6 +70,23 @@ public sealed class CoordinatorServerOptions
     /// </summary>
     public TimeSpan HealthMaxAge { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>What <see cref="RunsKeptPerPipeline"/> is when the setting is unset.</summary>
+    public const int DefaultRunsKeptPerPipeline = 10;
+
+    /// <summary>
+    /// The most <see cref="RunsKeptPerPipeline"/> accepts. A kept run is a JSON document of a few kilobytes (about 3.5 KB with three
+    /// fragments, a plan and the reports of its edges) held in memory as objects (about 10 KB), so a thousand runs of a pipeline
+    /// weigh some 3.5 MB in the store and 10 MB in memory, each pipeline's own.
+    /// </summary>
+    public const int MaxRunsKeptPerPipeline = 1000;
+
+    /// <summary>
+    /// How many runs that are over the journal keeps of each pipeline, in memory and in the store
+    /// (<c>Coordinator:Health:RunsKeptPerPipeline</c>, from 1 to <see cref="MaxRunsKeptPerPipeline"/>); the runs of no pipeline share
+    /// one bucket of that size. A value outside that range stops the start.
+    /// </summary>
+    public int RunsKeptPerPipeline { get; init; } = DefaultRunsKeptPerPipeline;
+
     /// <summary>
     /// Where the state lives beyond the process (<c>Coordinator:Store</c>: <c>sqlite</c>, <c>postgresql</c> or <c>sqlserver</c>); SQLite
     /// when unset.
@@ -282,6 +299,11 @@ public sealed class CoordinatorServerOptions
         var personLifetime = section.GetValue<TimeSpan?>("Auth:PersonTokenLifetime") ?? TimeSpan.FromHours(1);
         if (personLifetime < MinServiceTokenLifetime)
             throw new InvalidOperationException($"Coordinator:Auth:PersonTokenLifetime must be {MinServiceTokenLifetime.TotalMinutes} minutes at least: the studio asks for its next token two minutes before its token ends.");
+        var runsKept = DefaultRunsKeptPerPipeline;
+        if (section["Health:RunsKeptPerPipeline"] is { Length: > 0 } kept
+            && (!int.TryParse(kept, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out runsKept)
+                || runsKept is < 1 or > MaxRunsKeptPerPipeline))
+            throw new InvalidOperationException($"Coordinator:Health:RunsKeptPerPipeline must be a whole number from 1 to {MaxRunsKeptPerPipeline}: how many runs that are over the history keeps of each pipeline.");
         var required = section["DataPlane:RequiredProtection"] is { Length: > 0 } word
             ? ProtectionPolicy.Read(word) ?? throw new InvalidOperationException(
                 $"Coordinator:DataPlane:RequiredProtection must be {Quoted(ProtectionPolicy.Words)}.")
@@ -314,6 +336,7 @@ public sealed class CoordinatorServerOptions
             SqliteDirectory = PathOf("Sqlite:Directory"),
             LibraryRemote = libraryRemote,
             HealthMaxAge = section.GetValue<TimeSpan?>("Health:MaxAge") is { } age && age > TimeSpan.Zero ? age : TimeSpan.FromMinutes(5),
+            RunsKeptPerPipeline = runsKept,
             RequiredProtection = required,
         };
         // The first administrator of a server with no provider signs in with the key the deployment gave it: the server makes none.

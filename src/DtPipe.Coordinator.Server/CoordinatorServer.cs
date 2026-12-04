@@ -104,7 +104,10 @@ public static class CoordinatorServer
             services.GetRequiredService<ILoggerFactory>().CreateLogger<PipelineLibrary>()));
         builder.Services.AddSingleton<IJobSource>(services => services.GetRequiredService<PipelineLibrary>());
         builder.Services.AddSingleton<ILibraryHeads>(services => services.GetRequiredService<PipelineLibrary>());
-        builder.Services.AddSingleton<RunJournal>();
+        builder.Services.AddSingleton(services => new RunJournal(
+            services.GetRequiredService<IRunStore>(),
+            services.GetRequiredService<ILogger<RunJournal>>(),
+            services.GetRequiredService<CoordinatorServerOptions>().RunsKeptPerPipeline));
         builder.Services.AddSingleton<OrphanRuns>();
         builder.Services.AddSingleton<DeploymentManager>();
         builder.Services.AddSingleton<LibraryArming>();

@@ -126,30 +126,74 @@ public sealed class RunJournalTests
         RunView Over(int i, string pipeline, RunState state = RunState.Succeeded) =>
             new($"run-{i}", "plan", state, start.AddSeconds(i), start.AddSeconds(i), null, null, null, pipeline, start);
         // One pipeline runs often and another seldom: the first pushes out its own history and leaves the second's whole.
-        for (var i = 1; i <= RunJournal.KeptPerPipeline + 2; i++) journal.Record(Over(i, "busy"));
+        for (var i = 1; i <= CoordinatorServerOptions.DefaultRunsKeptPerPipeline + 2; i++) journal.Record(Over(i, "busy"));
         for (var i = 13; i <= 14; i++) journal.Record(Over(i, "quiet"));
         journal.Record(Over(15, "quiet", RunState.Failed));
 
         var again = Open();
 
-        Assert.Equal(RunJournal.KeptPerPipeline, journal.List("busy", 1000).Count);
+        Assert.Equal(CoordinatorServerOptions.DefaultRunsKeptPerPipeline, journal.List("busy", 1000).Count);
         Assert.Equal(3, journal.List("quiet", 1000).Count);
-        Assert.Equal(RunJournal.KeptPerPipeline, again.List("busy", 1000).Count);
+        Assert.Equal(CoordinatorServerOptions.DefaultRunsKeptPerPipeline, again.List("busy", 1000).Count);
         Assert.Equal(3, again.List("quiet", 1000).Count);
         Assert.Null(again.Find(r => r.RunId == "run-2"));
         Assert.Equal("run-12", again.List("busy", 1).Single().RunId);
         Assert.Equal(["quiet", "busy"], again.Latest().Select(r => r.PipelineId));
         // A page and its total are one pass: the total counts what the pipeline and the state match, before the limit cuts the page.
         var (succeeded, succeededTotal) = again.Page(null, 1, RunState.Succeeded);
-        Assert.Equal(("run-14", RunJournal.KeptPerPipeline + 2), (Assert.Single(succeeded).RunId, succeededTotal));
+        Assert.Equal(("run-14", CoordinatorServerOptions.DefaultRunsKeptPerPipeline + 2), (Assert.Single(succeeded).RunId, succeededTotal));
         var (failed, failedTotal) = again.Page("quiet", 1000, RunState.Failed);
         Assert.Equal(("run-15", 1), (Assert.Single(failed).RunId, failedTotal));
         Assert.Equal(0, again.Page("busy", 1000, RunState.Failed).Total);
-        Assert.Equal(RunJournal.KeptPerPipeline + 3, again.Page(null, 1).Total);
+        Assert.Equal(CoordinatorServerOptions.DefaultRunsKeptPerPipeline + 3, again.Page(null, 1).Total);
         Assert.Equal("run-16", again.NextRunId());
         // The store drops the documents with the runs the journal let go.
         Assert.Null(MemoryRunStore.At(_dir).Document("run-2"));
         Assert.NotNull(MemoryRunStore.At(_dir).Document("run-3"));
+    }
+
+    [Fact]
+    public void A_Kept_Count_Other_Than_The_Default_Is_Honored_At_Start_And_When_A_Run_Ends()
+    {
+        RunJournal Open(int kept) => MemoryRunStore.Journal(new CoordinatorServerOptions
+        {
+            StateDir = _dir, Authority = "http://idp", Audience = "test", UiClientId = "ui", UiClientSecret = "secret", RunsKeptPerPipeline = kept,
+        });
+        var start = DateTimeOffset.UtcNow;
+        RunView Over(int i) => new($"run-{i}", "plan", RunState.Succeeded, start.AddSeconds(i), start.AddSeconds(i), null, null, null, "p", start);
+        var wide = Open(20);
+        for (var i = 1; i <= 15; i++) wide.Record(Over(i));
+
+        var narrow = Open(3);
+
+        Assert.Equal(15, wide.List("p", 1000).Count);
+        Assert.Equal(["run-15", "run-14", "run-13"], narrow.List("p", 1000).Select(r => r.RunId));
+        Assert.Null(MemoryRunStore.At(_dir).Document("run-12"));
+        narrow.Record(Over(16));
+        Assert.Equal(["run-16", "run-15", "run-14"], narrow.List("p", 1000).Select(r => r.RunId));
+        Assert.Null(MemoryRunStore.At(_dir).Document("run-13"));
+        Assert.NotNull(MemoryRunStore.At(_dir).Document("run-14"));
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("1001")]
+    [InlineData("many")]
+    [InlineData("2.5")]
+    public void A_Kept_Count_Out_Of_Bounds_Or_Unreadable_Stops_The_Start_Naming_The_Setting_And_The_Range(string given)
+    {
+        static CoordinatorServerOptions Read(string? kept) => CoordinatorServerOptions.FromConfiguration(
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Coordinator:Authority"] = "http://idp", ["Coordinator:Ui:ClientSecret"] = "x", ["Coordinator:Health:RunsKeptPerPipeline"] = kept,
+            }).Build());
+
+        var failure = Assert.Throws<InvalidOperationException>(() => Read(given));
+
+        Assert.Contains("Coordinator:Health:RunsKeptPerPipeline must be a whole number from 1 to 1000", failure.Message);
+        Assert.Equal(1000, Read("1000").RunsKeptPerPipeline);
+        Assert.Equal(10, Read(null).RunsKeptPerPipeline);
     }
 
     [Fact]
@@ -160,7 +204,7 @@ public sealed class RunJournalTests
         var start = DateTimeOffset.UtcNow;
         // The highest id started first: it is the oldest by start time, and the one its pipeline's history drops.
         journal.Record(new RunView("run-999", "plan", RunState.Succeeded, start, start, null, null, null, "p", start));
-        for (var i = 1; i <= RunJournal.KeptPerPipeline; i++)
+        for (var i = 1; i <= CoordinatorServerOptions.DefaultRunsKeptPerPipeline; i++)
             journal.Record(new RunView($"run-{i}", "plan", RunState.Succeeded, start.AddSeconds(i), start.AddSeconds(i), null, null, null, "p", start));
 
         var again = Open();
