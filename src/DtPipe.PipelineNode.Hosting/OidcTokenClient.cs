@@ -75,7 +75,13 @@ internal sealed class OidcTokenClient(NodeOidcOptions options, string nodeName, 
 
     private sealed record CachedToken(string Value, DateTimeOffset Expires);
 
-    private readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    private readonly HttpClient _http = new(NewHandler()) { Timeout = TimeSpan.FromSeconds(15) };
+
+    /// <summary>
+    /// The system's proxy, answered with the credentials its address carries, else with the process's identity on a Negotiate or
+    /// NTLM challenge, as TransportR's client and the control channel (<see cref="ProcessProxy"/>) answer it.
+    /// </summary>
+    internal static SocketsHttpHandler NewHandler() => new() { DefaultProxyCredentials = System.Net.CredentialCache.DefaultCredentials };
     private readonly SemaphoreSlim _gate = new(1, 1);
     private string? _tokenEndpoint;
     private volatile CachedToken? _cached;

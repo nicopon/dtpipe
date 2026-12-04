@@ -1504,6 +1504,13 @@ in environment variables or `@path` files.
 | `ReadChunkBytes` | Stdio pipe buffer size in bytes. Default: `262144` |
 | `Variables__<NAME>` | Node-local variable exposed as `${{NAME}}` to its fragments |
 
+A node reaches its coordinator, for its channel and its tokens, through the proxy .NET resolves:
+`HTTPS_PROXY` and its kin, else the platform's settings. It answers a Negotiate or NTLM challenge
+with the process's identity and never a Basic one. Credentials in the proxy's address are used
+instead: `HTTPS_PROXY=http://DOMAIN%5Cuser:password@proxy:8080`, each part percent-encoded. The data
+plane's own connections go through the same proxy but do not answer its challenge: behind a proxy
+that authenticates, only an address with credentials works for them.
+
 A **brick** is a read or a write the node's owner declared on the node's own data. A pipeline names
 it by reference: `input: brick:<node>/<brick>` reads a source, `output: brick:<node>/<brick>` with
 `from` writes a sink. `<id>.bindings.json`, beside its YAML in the library, keeps for each reference

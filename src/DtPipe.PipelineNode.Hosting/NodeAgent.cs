@@ -109,6 +109,7 @@ internal sealed class NodeAgent : BackgroundService
             {
                 o.AccessTokenProvider = async () => await TokenAsync(_tokens);
                 o.HttpMessageHandlerFactory = inner => new InvalidateOnUnauthorizedHandler(inner, _tokens);
+                o.Proxy = ProcessProxy.Instance;
             })
             .WithAutomaticReconnect(new KeepRetrying())
             .Build();
