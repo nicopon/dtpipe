@@ -37,13 +37,28 @@ internal static class HealthEndpoints
             var (runs, total) = deployments.RunPage(pipeline, Math.Clamp(limit ?? DefaultRunsPage, 1, MaxRunsPage), only);
             http.Response.Headers["X-Total-Count"] = total.ToString(CultureInfo.InvariantCulture);
             return Results.Ok(runs.Select(MonitorRun.Of).ToList());
-        });
+        }).AddEndpointFilter(RunReadsLimited);
         monitor.MapGet("/runs/{id}", (string id, DeploymentManager deployments) =>
             deployments.FindRun(id) is { } run
                 ? Results.Ok(MonitorRun.Of(run))
-                : Results.NotFound(new { error = $"'{id}' is no run the coordinator keeps." }));
+                : Results.NotFound(new { error = $"'{id}' is no run the coordinator keeps." })).AddEndpointFilter(RunReadsLimited);
 
         api.MapGet("/health", async (PipelineHealth health, CancellationToken ct) => await health.ReadAsync(ct));
+    }
+
+    // Every request the policy admitted to a run route counts for its caller (MonitorRunLimits); /health/pipelines has no such filter.
+    // The group's no-store filter has already run, so the refusal is never kept either.
+    private static async ValueTask<object?> RunReadsLimited(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        var limits = http.RequestServices.GetRequiredService<MonitorRunLimits>();
+        if (limits.Admit(TrustedIdp.SubjectOf(http.User) ?? "") is not { } wait) return await next(context);
+        var seconds = (int)Math.Ceiling(wait.TotalSeconds);
+        http.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+        return Results.Json(new
+        {
+            error = $"Too many requests to /health/runs: a monitor is admitted {limits.PerMinute} a minute (Coordinator:Health:MonitorRunsPerMinute); try again in {seconds} seconds.",
+        }, statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     // A supervisor reads the state now: no intermediary keeps an answer for it.

@@ -381,6 +381,16 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   that answers `pipeline` and `state` before `limit` cuts them (50 by default, 100 at most; `/api/runs` keeps 500).
   `[CI: MonitorRunsRoutesTests, TrustedIdpTests, RouteTableTests]` `[local: the lab's smoke.py bricks - health]`
   `[unchecked: that a field added to RunView stays out of MonitorRun, which is written field by field]`
+- **A monitor's reads of the runs are counted per identity, and nothing else is.** `MonitorRunLimits` counts every request the
+  `monitor` policy admits to `GET /health/runs` and `GET /health/runs/{id}` (an answer of 400 or 404 included) under the caller's
+  `TrustedIdp.SubjectOf`, in a fixed window of a minute that opens at the identity's first request, with no queue:
+  `Coordinator:Health:MonitorRunsPerMinute` (30 by default, 1 to 6000, a value outside that stops the start) are admitted and the next
+  is answered 429 with `Retry-After` (the seconds left), `no-store` (the group's filter) and an `{error}` that names the limit and the
+  setting, never an identity. It is an endpoint filter on those two routes only: `/health/pipelines`, `/api`, `/service` and the node
+  channel are not counted, the first being protected by `PipelineHealth`'s kept read. It is never keyed by address, since the server
+  reads no forwarded header and behind a proxy every caller would share one. `KeyExchangeLimits` stays another class with its own
+  windows: it counts refused keys only, and its answers follow the token endpoint's rules. The clock is a `TimeProvider` the limiter
+  takes, so a test moves a window without waiting. `[CI: MonitorRunLimitsTests]`
 - **A new state starts from the seeds, or empty.** `Coordinator:LibrarySeed` (one
   `.yaml` per pipeline, for a library that has no history, here or at its remote) and `Coordinator:RightsSeed` (for rights the store does not hold); with neither, the library has no pipeline
   and the rights no identity and an empty matrix: nobody may send anything until an administrator

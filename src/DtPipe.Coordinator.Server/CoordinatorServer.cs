@@ -108,6 +108,7 @@ public static class CoordinatorServer
             services.GetRequiredService<IRunStore>(),
             services.GetRequiredService<ILogger<RunJournal>>(),
             services.GetRequiredService<CoordinatorServerOptions>().RunsKeptPerPipeline));
+        builder.Services.AddSingleton(services => new MonitorRunLimits(services.GetRequiredService<CoordinatorServerOptions>().MonitorRunsPerMinute));
         builder.Services.AddSingleton<OrphanRuns>();
         builder.Services.AddSingleton<DeploymentManager>();
         builder.Services.AddSingleton<LibraryArming>();

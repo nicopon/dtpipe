@@ -22,10 +22,12 @@ namespace DtPipe.Coordinator.Server.Tests;
 /// directory is a fresh temporary one. <c>check</c> stands for the designer's check, which needs a runner and
 /// the bricks' nodes; without it the real one runs. <c>publicUrl</c> is the address the server is told people reach it at, and the issuer of the
 /// tokens of a key. <c>state</c> names a state directory, and the stores in memory behind it, that another host used: a restart.
-/// <c>settings</c> are further <c>Coordinator</c> settings, by their key under that section.
+/// <c>settings</c> are further <c>Coordinator</c> settings, by their key under that section. <c>replace</c> replaces registrations after
+/// the host's own, as a test that supplies a clock does.
 /// </summary>
 public sealed class CoordinatorHost(string? studioClientId = CoordinatorHost.StudioClient, Func<string, DesignCheck>? check = null,
-    string? publicUrl = null, string? state = null, IReadOnlyDictionary<string, string>? settings = null)
+    string? publicUrl = null, string? state = null, IReadOnlyDictionary<string, string>? settings = null,
+    Action<IServiceCollection>? replace = null)
     : WebApplicationFactory<Program>
 {
     /// <summary>The bindings the stand-in check was last asked to judge, as the route merged them.</summary>
@@ -97,6 +99,7 @@ public sealed class CoordinatorHost(string? studioClientId = CoordinatorHost.Stu
             foreach (var scheme in new[] { TrustedIdp.IdpServiceScheme, TrustedIdp.IdpPersonScheme })
                 services.Configure<JwtBearerOptions>(scheme, o => o.Configuration = configuration);
             services.ConfigureAll<OpenIdConnectOptions>(o => o.Configuration = configuration);
+            replace?.Invoke(services);
         });
     }
 

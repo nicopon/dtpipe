@@ -1470,6 +1470,7 @@ in environment variables or `@path` files.
 | `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
 | `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
+| `Health__MonitorRunsPerMinute` | Requests to `/health/runs` and `/health/runs/{id}` that one monitor identity is admitted per minute; the next one is refused 429 with `Retry-After`. Whole number from 1 to 6000, otherwise the start stops. Default: `30` |
 | `DataPlane__RequiredProtection` | Minimum node data-plane level (`none`, `encrypted`, `encrypted-psk`). Replicas below it are marked and never scheduled |
 
 - Storage, backups, and standby setup:
@@ -1651,6 +1652,12 @@ its version and each binding with the brick version it met and its mode's verdic
 has no launcher, key, parameter value, cursor, replica or total of rows, and no message from the
 database or the engine: `firstFault` holds what the coordinator and the transport say, such as
 `child dtpipe exited 1`.
+
+A monitor is admitted `Health__MonitorRunsPerMinute` requests a minute to `/health/runs` and
+`/health/runs/{id}` together, counted per identity in windows of a minute; the next is refused
+`429` with a `Retry-After` in seconds. `/health/pipelines` is not counted. A portal that shows
+these runs to many users reads with one identity: put a cache of a few seconds in front of the
+route, and raise the setting only if that is not enough.
 
 ---
 

@@ -87,6 +87,23 @@ public sealed class CoordinatorServerOptions
     /// </summary>
     public int RunsKeptPerPipeline { get; init; } = DefaultRunsKeptPerPipeline;
 
+    /// <summary>What <see cref="MonitorRunsPerMinute"/> is when the setting is unset.</summary>
+    public const int DefaultMonitorRunsPerMinute = 30;
+
+    /// <summary>
+    /// The most <see cref="MonitorRunsPerMinute"/> accepts: 100 reads a second, from one identity. A read of the list is a page of at
+    /// most a hundred runs taken from the queue and the journal and written out whole, so a bound above that stops limiting anything
+    /// before it protects the server.
+    /// </summary>
+    public const int MaxMonitorRunsPerMinute = 6000;
+
+    /// <summary>
+    /// How many requests to <c>/health/runs</c> and <c>/health/runs/{id}</c> one monitor identity is admitted per minute
+    /// (<c>Coordinator:Health:MonitorRunsPerMinute</c>, from 1 to <see cref="MaxMonitorRunsPerMinute"/>); <see cref="MonitorRunLimits"/>
+    /// counts them. A value outside that range stops the start.
+    /// </summary>
+    public int MonitorRunsPerMinute { get; init; } = DefaultMonitorRunsPerMinute;
+
     /// <summary>
     /// Where the state lives beyond the process (<c>Coordinator:Store</c>: <c>sqlite</c>, <c>postgresql</c> or <c>sqlserver</c>); SQLite
     /// when unset.
@@ -304,6 +321,11 @@ public sealed class CoordinatorServerOptions
             && (!int.TryParse(kept, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out runsKept)
                 || runsKept is < 1 or > MaxRunsKeptPerPipeline))
             throw new InvalidOperationException($"Coordinator:Health:RunsKeptPerPipeline must be a whole number from 1 to {MaxRunsKeptPerPipeline}: how many runs that are over the history keeps of each pipeline.");
+        var monitorRuns = DefaultMonitorRunsPerMinute;
+        if (section["Health:MonitorRunsPerMinute"] is { Length: > 0 } perMinute
+            && (!int.TryParse(perMinute, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out monitorRuns)
+                || monitorRuns is < 1 or > MaxMonitorRunsPerMinute))
+            throw new InvalidOperationException($"Coordinator:Health:MonitorRunsPerMinute must be a whole number from 1 to {MaxMonitorRunsPerMinute}: how many requests to /health/runs one monitor is admitted per minute.");
         var required = section["DataPlane:RequiredProtection"] is { Length: > 0 } word
             ? ProtectionPolicy.Read(word) ?? throw new InvalidOperationException(
                 $"Coordinator:DataPlane:RequiredProtection must be {Quoted(ProtectionPolicy.Words)}.")
@@ -337,6 +359,7 @@ public sealed class CoordinatorServerOptions
             LibraryRemote = libraryRemote,
             HealthMaxAge = section.GetValue<TimeSpan?>("Health:MaxAge") is { } age && age > TimeSpan.Zero ? age : TimeSpan.FromMinutes(5),
             RunsKeptPerPipeline = runsKept,
+            MonitorRunsPerMinute = monitorRuns,
             RequiredProtection = required,
         };
         // The first administrator of a server with no provider signs in with the key the deployment gave it: the server makes none.
