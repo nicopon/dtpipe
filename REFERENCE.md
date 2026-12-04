@@ -1511,6 +1511,10 @@ instead: `HTTPS_PROXY=http://DOMAIN%5Cuser:password@proxy:8080`, each part perce
 plane's own connections go through the same proxy but do not answer its challenge: behind a proxy
 that authenticates, only an address with credentials works for them.
 
+`DTPIPE_NET_TRACE=FILE` makes `dtpipe node` write its HTTP, TLS and proxy events to `FILE`, up to
+256 MB, with tokens, authorization blobs and an address's password redacted. .NET's own error
+messages, in the node's log, still print a proxy address with its password.
+
 A **brick** is a read or a write the node's owner declared on the node's own data. A pipeline names
 it by reference: `input: brick:<node>/<brick>` reads a source, `output: brick:<node>/<brick>` with
 `from` writes a sink. `<id>.bindings.json`, beside its YAML in the library, keeps for each reference

@@ -7,6 +7,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="DtPipe.PipelineNode.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The one assembly of the CLI that carries a node host and, through it, TransportR: `dtpipe node` is the only
          caller, and the runtime loads this assembly when that command runs, not when dtpipe starts. -->
     <ProjectReference Include="..\DtPipe.PipelineNode.Hosting\DtPipe.PipelineNode.Hosting.csproj" />
