@@ -1061,17 +1061,25 @@ def bricks_pass():
         return "a save pins each brick's contract from the node's own read; no mode keeps the mode; tolerant and strict keep the version"
 
     def health():
-        # A supervisor reads /health with a service token whose identity the rights grant the kind monitor, and nothing else. The
-        # identity is added here when the rights predate the seed (a stack keeps its rights across restarts); the IdP client is in
-        # idp-clients.json. The pipeline is armed for the check and undone after it.
-        if not any(i["clientId"] == "monitor-1" for i in call("/api/rights")["identities"]):
+        # A supervisor reads /health with a service token whose identity the rights grant the kind monitor, and nothing else: the
+        # health of the pipelines and the runs, among them one the launcher of the case starts. The identities are added here when the
+        # rights predate the seed (a stack keeps its rights across restarts); the IdP clients are in idp-clients.json. The pipeline is
+        # armed for the check and undone after it.
+        pid = "customers-mirror"
+        identities = call("/api/rights")["identities"]
+        if not any(i["clientId"] == "monitor-1" for i in identities):
             call("/api/rights/identities", {"clientId": "monitor-1", "description": "Supervisor", "kind": "monitor"})
+        mine = next((i for i in identities if i["clientId"] == "launcher-1"), None)
+        if mine is None:
+            call("/api/rights/identities", {"clientId": "launcher-1", "description": "Scheduler", "kind": "launcher", "pipelines": [pid]})
+        elif pid not in mine["pipelines"]:
+            call("/api/rights/identities/launcher-1", {"pipelines": [*mine["pipelines"], pid]}, "PUT")
         issuer = call("/api/rights")["idp"]["issuer"]
         status, monitor = sec.token_for(issuer, "monitor-1", "monitor-1-lab-secret")
         status_node, node = sec.token_for(issuer, "node-1", "node-1-lab-secret")
-        if status != 200 or status_node != 200:
-            raise RuntimeError(f"the IdP gave no token: monitor {status}, node {status_node}")
-        pid = "customers-mirror"
+        status_launcher, launcher = sec.token_for(issuer, "launcher-1", "launcher-1-lab-secret")
+        if status != 200 or status_node != 200 or status_launcher != 200:
+            raise RuntimeError(f"the IdP gave no token: monitor {status}, node {status_node}, launcher {status_launcher}")
 
         def read(path, token=monitor):
             code, body, _ = bearer(token, path, csrf=False)
@@ -1089,11 +1097,33 @@ def bricks_pass():
             pages = call("/api/health")
             if next(p for p in pages["pipelines"] if p["id"] == pid)["status"] != "ok":
                 raise RuntimeError(f"/api/health disagrees with /health: {pages}")
-            tokens = {"monitor": monitor, "node": node, "forged": "not-a-token"}
-            expected = {("/api/me", "monitor"): 401, ("/api/health", "monitor"): 401, ("/health/pipelines", "node"): 403, ("/health/pipelines", "forged"): 401}
+            # The launcher starts a run and the monitor reads it, on the list and by its id, as a projection that names the run's
+            # parts and none of the launcher's, the key's, the values' or the replicas'.
+            code_start, raw_start, _ = bearer(launcher, "/service/runs", {"pipelineId": pid}, "POST", csrf=False)
+            if code_start != 202:
+                raise RuntimeError(f"the launcher started no run: {code_start} {raw_start[:200]!r}")
+            run_id = json.loads(raw_start)["runId"]
+            final = until(lambda: (lambda r: r[1] if r[0] == 200 and r[1]["state"] in ("succeeded", "failed", "refused", "error", "cancelled") else None)(
+                read(f"/health/runs/{run_id}")), RUN_TIMEOUT, f"{run_id} to finish on /health/runs")
+            forbidden = {"launchedBy", "idempotencyKey", "parameters", "cursors", "replicas", "result"}
+            edges = final.get("edgeCounts") or []
+            if final["state"] != "succeeded" or forbidden & set(final) or len(final["plan"]["fragments"]) < 2 or not edges \
+                    or any(e["sent"] is None or e["sent"] != e["received"] for e in edges) or any(r["exitCode"] != 0 for r in final["reports"]):
+                raise RuntimeError(f"/health/runs/{run_id}: {final}")
+            code_list, raw_list, headers = bearer(monitor, f"/health/runs?pipeline={pid}", csrf=False)
+            listed = json.loads(raw_list) if code_list == 200 else []
+            if code_list != 200 or run_id not in [r["runId"] for r in listed] or int(headers.get("X-Total-Count", -1)) < len(listed):
+                raise RuntimeError(f"/health/runs?pipeline={pid}: {code_list} {raw_list[:200]!r} total {headers.get('X-Total-Count')}")
+            tokens = {"monitor": monitor, "node": node, "launcher": launcher, "forged": "not-a-token"}
+            expected = {
+                ("/api/me", "monitor"): 401, ("/api/health", "monitor"): 401, ("/api/runs", "monitor"): 401,
+                ("/health/pipelines", "node"): 403, ("/health/pipelines", "forged"): 401,
+                ("/health/runs", "node"): 403, ("/health/runs", "launcher"): 403, ("/health/runs", "forged"): 401,
+                (f"/health/runs/{run_id}", "launcher"): 403, ("/health/runs?state=paused", "monitor"): 400,
+            }
             got = {k: bearer(tokens[k[1]], k[0], csrf=False)[0] for k in expected}
             if got != expected:
-                raise RuntimeError(f"a monitor reaches /api, a node /health or a forgery /health: {got}")
+                raise RuntimeError(f"a monitor reaches /api, a node or a launcher /health, a forgery /health: {got}")
         finally:
             try:
                 call(f"/api/deployments/{pid}", None, "DELETE")
@@ -1103,7 +1133,7 @@ def bricks_pass():
         cause = gone["pipelines"][0]["causes"][0]["code"] if code_gone == 200 else None
         if code_gone != 200 or gone["status"] != "critical" or cause != "not-armed":
             raise RuntimeError(f"a pipeline no longer armed: {code_gone} {gone}")
-        return f"armed {pid}: ok, {len(one['pipelines'][0]['fragments'])} fragments; the monitor reaches /health alone; undeployed: critical, not armed"
+        return f"armed {pid}: ok, {len(one['pipelines'][0]['fragments'])} fragments; the monitor reaches /health alone and reads {run_id}, started by launcher-1, without its launcher, key or values; undeployed: critical, not armed"
 
     def launch():
         # A scheduler starts a run with a service token whose identity the rights grant the kind launcher, for the pipelines the
