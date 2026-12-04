@@ -24,6 +24,9 @@ dtpipe -i "pg:Host=prod;Database=app;Username=app" \
 `--cursor` and `--state` go together, and the query needs the `${{cursor://…}}` filter. Without
 it, every run reads the whole source; dtpipe accepts it and warns.
 
+Each run prints the value the filter read and where it came from (`Cursor read: 4 (kept in
+state/orders.json)`), then the value it saves, or that it wrote no row and saved none.
+
 The value is saved only when the run succeeds, so a failed run is read again next time. With
 `Append`, the rows the failed run already wrote are written again: use `Upsert` to avoid
 duplicates (see [Writing to a database](write-strategies.md)).

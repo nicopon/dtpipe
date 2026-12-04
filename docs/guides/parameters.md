@@ -23,7 +23,8 @@ dtpipe --job orders.yaml --params @values.txt      # one name=value per line
 
 A branch declares under `parameters:` the values a run may choose, and cites each one as
 `${{param://name}}` in any text value. A run gives values with `--params`; a parameter given none
-takes its `default`, and one without a default must be given.
+takes its `default`, and one without a default must be given. The run prints the values it takes,
+a default marked: given `since` alone, `Parameters: region=EU (default), since=2026-01-01`.
 
 ## Types
 

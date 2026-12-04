@@ -163,6 +163,7 @@ public static partial class JobFileParser
     /// <see cref="DtPipe.Cli.Expressions.ParameterScope"/> arms while the job is read. Refused before the job reads, writes or
     /// creates anything: two branches that declare a name differently, then what <see cref="DtPipe.Jobs.ParameterValues.ResolveAll"/>
     /// refuses of the values the run is given (a name no branch declares, a value missing with no default or refused by its type).
+    /// The values are noted for the run's output (<see cref="DtPipe.Cli.Expressions.RunInputs"/>), a default marked as such.
     /// </summary>
     private static (IReadOnlyDictionary<string, DtPipe.Jobs.ParameterDeclaration> Union, IReadOnlyDictionary<string, string> Values) RunParameters(
         IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared)
@@ -173,6 +174,10 @@ public static partial class JobFileParser
         if (refusal is not null)
             throw new InvalidOperationException(
                 $"The job cannot run: {refusal} A run gives its values with --params name=VALUE, or {DtPipe.Jobs.ParameterValues.Variable}.");
+        var given = DtPipe.Cli.Expressions.ParameterOverride.Values;
+        if (values.Count > 0)
+            DtPipe.Cli.Expressions.RunInputs.Note("Parameters: " + string.Join(", ", values.OrderBy(p => p.Key, StringComparer.Ordinal)
+                .Select(p => given.ContainsKey(p.Key) ? $"{p.Key}={p.Value}" : $"{p.Key}={p.Value} (default)")));
         return (union, values);
     }
 

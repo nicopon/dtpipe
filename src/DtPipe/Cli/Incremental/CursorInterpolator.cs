@@ -22,7 +22,7 @@ public sealed class CursorInterpolator : IStringInterpolator
     {
         // 1. A value given for the run
         if (CursorOverride.Value is { } given)
-            return given;
+            return Read(given, $"given by {CursorOverride.Origin}");
 
         // 2. Parse path|default
         string path = expressionBody;
@@ -36,7 +36,7 @@ public sealed class CursorInterpolator : IStringInterpolator
         }
 
         if (string.IsNullOrWhiteSpace(path))
-            return defaultValue ?? "";
+            return Read(defaultValue ?? "", "the token's default");
         if (EdgesOnlyScope.IsArmed)
             throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
 
@@ -50,10 +50,17 @@ public sealed class CursorInterpolator : IStringInterpolator
                 throw new InvalidOperationException(
                     $"The cursor of '{path}' was kept with {ParameterSets.Show(kept)}, and this run takes {ParameterSets.Show(ParameterScope.Values)}: "
                     + "give --cursor-from VALUE to start from a value, or delete the file to start from the default.");
-            return cursorValue.Value;
+            return Read(cursorValue.Value, $"kept in {path}");
         }
 
         // 4. Return default if file not found
-        return defaultValue ?? "";
+        return Read(defaultValue ?? "", $"the token's default: {path} keeps none");
+    }
+
+    /// <summary><paramref name="value"/>, noted with where it came from for the run's output (<see cref="RunInputs"/>).</summary>
+    private static string Read(string value, string origin)
+    {
+        RunInputs.Note($"Cursor read: {(value.Length == 0 ? "(empty)" : value)} ({origin})");
+        return value;
     }
 }

@@ -16,6 +16,11 @@ internal sealed partial class ExportRunState
 {
     internal async Task PrepareWriterAsync(CancellationToken ct)
     {
+        // What the run took from outside its text: its parameters, and the value each cursor token read and where from. The reader
+        // is open, so a command line's tokens are resolved too; the first branch here shows them, once.
+        foreach (var input in DtPipe.Cli.Expressions.RunInputs.Take())
+            if (!SilenceInternal) Observer.LogMessage($"   {input}", MessageTone.Detail);
+
         var exportableSchema = CurrentSchema ?? throw new InvalidOperationException("Exportable schema is null.");
         // Constructing a writer does not touch its target — DryRunSafeWriterTests holds that
         // invariant for the catalogue — so a sample run can build the real writer and inspect it.
@@ -57,12 +62,6 @@ internal sealed partial class ExportRunState
                 CursorTracker = rowDecorator;
                 EffectiveWriter = rowDecorator;
             }
-
-            var currentCursor = DtPipe.Adapters.Shared.Cursor.CursorStateStore.Read(Options.State);
-            if (currentCursor != null && !SilenceInternal)
-                Observer.LogMessage($"   Cursor loaded: {currentCursor.Column} = {currentCursor.Value} (from {Options.State})", MessageTone.Detail);
-            else if (!SilenceInternal)
-                Observer.LogMessage($"   No active cursor state found at {Options.State}", MessageTone.Detail);
         }
 
         // Read hook settings from writer options
@@ -379,6 +378,8 @@ internal sealed partial class ExportRunState
                 if (!SilenceInternal)
                     Observer.LogMessage($"   Cursor saved: {Options.Cursor} = {CursorTracker.TrackedMaxValue.Value} → {Options.State}", MessageTone.Detail);
             }
+            else if (CursorTracker is not null && !SilenceInternal)
+                Observer.LogMessage($"   Cursor unchanged: no row written, {Options.State} keeps its value", MessageTone.Detail);
 
             Progress.Complete();
 

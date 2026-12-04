@@ -26,6 +26,9 @@ public static class CursorOverride
 
     internal static string? Value => Armed.Value ?? FromProcess;
 
+    /// <summary>Where <see cref="Value"/> comes from, as a run's output names it: the flag or the variable; null when none is given.</summary>
+    internal static string? Origin => Armed.Value is not null ? "--cursor-from" : FromProcess is not null ? Variable : null;
+
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private sealed class Restorer(string? previous) : IDisposable

@@ -101,6 +101,7 @@ class Program
             var parsedPipeline = lexer.Parse(args);
             // Armed before the conversion, which reads and resolves a --job file, and held to the end of the run.
             using var cursorFrom = DtPipe.Cli.Incremental.CursorOverride.Arm(parsedPipeline.Globals.CursorFrom);
+            using var runInputs = DtPipe.Cli.Expressions.RunInputs.Arm();
             var parameterValues = DtPipe.Cli.Expressions.ParameterOverride.Parse(parsedPipeline.Globals.Params);
             if (parameterValues is { Count: > 0 } && string.IsNullOrEmpty(parsedPipeline.Globals.JobFile))
                 throw new InvalidOperationException("--params gives values to the parameters of a job file (--job): a command line declares none.");

@@ -176,4 +176,8 @@ a default or refused by its type; it never answers `null`, which would leave a l
 arms them beside the union and sets them on every branch (`JobDefinition.ResolvedParameters`), and a
 `${{cursor://path|…}}` that reads a file kept with other values throws, naming both; `--cursor-from`
 starts the run anew. A value kept under another region would skip what that region selects.
-`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests, CursorStateStoreTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.
+**A run shows what it took from outside its text**: the loader notes the parameters' values (a default
+marked) and each cursor token the value it read and where from (`RunInputs`, armed by `Program`), and the
+first branch to prepare its writer shows them once. The line describes the token, never the `state:`
+file of the branch that writes: the two differ under `--cursor-from` and in a sink fragment.
+`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests, CursorStateStoreTests, RunInputsTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.
