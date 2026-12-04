@@ -64,7 +64,7 @@ A version published to the library runs only once it is deployed.
   an identity provider. A host the rights do not know waits there until an administrator accepts
   it.
 - **Kinds.** A node identity is a data node, or a runner when it is marked **Runner**. A
-  **launcher** starts the pipelines it lists, and a **monitor** reads their health.
+  **launcher** starts the pipelines it lists, and a **monitor** reads their health and their runs.
 - **Groups and the flow matrix.** Each node identity holds groups. The **flow matrix** says which
   group may send rows to which, and an edge opens only if every group of its sender may send to
   every group of its receiver.

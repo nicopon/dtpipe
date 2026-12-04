@@ -84,6 +84,8 @@ public sealed class RouteTableTests
         "GET /api/state [reader]",
         "GET /health/pipelines [monitor]",
         "GET /health/pipelines/{id} [monitor]",
+        "GET /health/runs [monitor]",
+        "GET /health/runs/{id} [monitor]",
         "GET /healthz [none]",
         "GET /livez [none]",
         "GET /service/runs/{id} [launcher]",

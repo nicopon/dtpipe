@@ -193,6 +193,9 @@ public sealed class TrustedIdpTests : IDisposable
     [InlineData("/api/me")]
     [InlineData("/api/health")]
     [InlineData("/api/nodes")]
+    [InlineData("/api/runs")]
+    [InlineData("/api/runs/run-1")]
+    [InlineData("/api/runs/queue")]
     public async Task A_Monitor_Never_Reaches_Api(string path)
     {
         Provision();
@@ -201,16 +204,18 @@ public sealed class TrustedIdpTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Node_A_Stranger_And_A_Disabled_Monitor_Never_Reach_Health()
+    public async Task A_Node_A_Launcher_A_Stranger_And_A_Disabled_Monitor_Never_Reach_Health()
     {
         Provision();
         Rights.AddIdentity(new Identity("off", "", "", [], false, IdentityKinds.Monitor));
+        Rights.AddIdentity(new Identity("cron", "", "", [], Kind: IdentityKinds.Launcher, Pipelines: ["sales"]));
 
-        foreach (var subject in new[] { "node-1", "stranger", "off" })
-        {
-            using var response = await _host.Bearer(CoordinatorHost.Service(subject)).GetAsync("/health/pipelines", Ct);
-            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        }
+        foreach (var subject in new[] { "node-1", "cron", "stranger", "off" })
+            foreach (var path in new[] { "/health/pipelines", "/health/runs", "/health/runs/run-1" })
+            {
+                using var response = await _host.Bearer(CoordinatorHost.Service(subject)).GetAsync(path, Ct);
+                Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{subject} read {path}: {(int)response.StatusCode}");
+            }
         Assert.Empty(_host.Services.GetRequiredService<EnrollmentQueue>().List());
     }
 
@@ -218,10 +223,12 @@ public sealed class TrustedIdpTests : IDisposable
     public async Task A_Person_And_An_Anonymous_Caller_Never_Reach_Health()
     {
         Provision();
-        using (var person = await _host.Bearer(CoordinatorHost.Person(CoordinatorHost.Admin)).GetAsync("/health/pipelines", Ct))
-            Assert.Equal(HttpStatusCode.Unauthorized, person.StatusCode);
-        using (var anonymous = await _host.Anonymous().GetAsync("/health/pipelines", Ct))
-            Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        foreach (var path in new[] { "/health/pipelines", "/health/runs", "/health/runs/run-1" })
+        {
+            using var person = await _host.Bearer(CoordinatorHost.Person(CoordinatorHost.Admin)).GetAsync(path, Ct);
+            using var anonymous = await _host.Anonymous().GetAsync(path, Ct);
+            Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (person.StatusCode, anonymous.StatusCode));
+        }
     }
 
     [Fact]

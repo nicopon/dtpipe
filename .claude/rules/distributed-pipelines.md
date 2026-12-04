@@ -149,8 +149,8 @@ the control plane, over each replica's node channel; TransportR carries the data
   the studio's), each scheme failing the other's tokens. `dtpipe
   studio` reaches `/api` with a person's token, through the routes and records of
   `DtPipe.Jobs/Coordinator`, whose contract number both sides check. A service has a kind the rights
-  give it: a node announces on the node channel, a **monitor** (a supervisor) reads `/health` and nothing
-  else, a **launcher** (a scheduler) starts the runs of the pipelines its identity lists and reads them, on
+  give it: a node announces on the node channel, a **monitor** (a supervisor) reads `/health` (the health of
+  the pipelines, and the runs through a read-only projection) and nothing else, a **launcher** (a scheduler) starts the runs of the pipelines its identity lists and reads them, on
   `/service` and nowhere else; the last two have no group and no node, so a valid token of theirs is refused at
   the announcement and on `/api`, and neither reaches the other's route. A designer still reads rows: a brick's sample
   and preview, of any brick whatever the flow matrix says of its node, through the control plane and logged by caller,

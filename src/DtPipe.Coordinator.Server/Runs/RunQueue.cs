@@ -50,6 +50,25 @@ internal sealed class RunQueue
         get { lock (_ledger.Lock) return _ledger.Active().Select(t => t.View).ToList(); }
     }
 
+    /// <summary>
+    /// The newest <paramref name="limit"/> runs of <paramref name="pipelineId"/> (every pipeline when it is null) in <paramref name="state"/>
+    /// (any when it is null), and how many runs answer those two filters before the limit cuts them: the runs waiting or in flight,
+    /// newest queued first, then the runs that are over, newest end first. The ledger's lock is held for the one snapshot, which
+    /// is why a run that finishes meanwhile is counted once, and released before anything is written: a run is an immutable record.
+    /// </summary>
+    public (IReadOnlyList<RunView> Runs, int Total) Page(string? pipelineId, int limit, RunState? state)
+    {
+        lock (_ledger.Lock)
+        {
+            var active = _ledger.Active().Select(t => t.View)
+                .Where(r => (pipelineId is null || r.PipelineId == pipelineId) && (state is null || r.State == state))
+                .OrderByDescending(r => r.QueuedAt ?? r.StartedAt).ToList();
+            var taken = active.Take(limit).ToList();
+            var (journaled, journaledTotal) = _journal.Page(pipelineId, limit - taken.Count, state);
+            return ([.. taken, .. journaled], active.Count + journaledTotal);
+        }
+    }
+
     /// <summary>The run <paramref name="runId"/>: in flight or waiting, else journaled.</summary>
     public RunView? Find(string runId)
     {

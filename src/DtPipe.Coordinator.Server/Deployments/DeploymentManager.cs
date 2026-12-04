@@ -106,6 +106,9 @@ public sealed class DeploymentManager
     /// <summary>Queues a run for a caller that may ask twice (see <see cref="RunQueue.Launch"/>).</summary>
     public LaunchedRun Launch(string pipelineId, string by, string? idempotencyKey, IReadOnlyDictionary<string, string>? parameters = null) =>
         _runs.Launch(pipelineId, by, idempotencyKey, parameters);
+    /// <summary>A page of the runs waiting, in flight and over, and how many answer the filters (see <see cref="RunQueue.Page"/>).</summary>
+    public (IReadOnlyList<RunView> Runs, int Total) RunPage(string? pipelineId, int limit, RunState? state) => _runs.Page(pipelineId, limit, state);
+
     /// <summary>The run <paramref name="runId"/>, in flight, waiting or journaled, or null.</summary>
     public RunView? FindRun(string runId) => _runs.Find(runId);
 

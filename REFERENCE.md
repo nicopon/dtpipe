@@ -1621,8 +1621,9 @@ may do.
   Through a runner, the origin groups carry over: an edge leaving a runner needs each upstream
   source group to be allowed to reach the destination. A branch carries the origins of the branches
   it reads, and no others. Branches that read each other in a cycle are refused.
-- An identity's kind is `node` (the default), `monitor` (reads `/health/pipelines` only) or
-  `launcher` (starts and reads the runs of the pipelines it lists, on `/service`).
+- An identity's kind is `node` (the default), `monitor` (reads `/health/pipelines` and
+  `/health/runs`, nothing else) or `launcher` (starts and reads the runs of the pipelines it lists,
+  on `/service`).
 - A host the rights do not know waits in **Access** until an administrator accepts it.
 
 ### Routes for services
@@ -1631,12 +1632,25 @@ may do.
 |---|---|---|
 | `GET /healthz` | anyone | The server serves |
 | `GET /health/pipelines` | monitor | Whether each armed pipeline can be launched, and why not |
+| `GET /health/runs` | monitor | The runs queued, in flight and over, newest first. `?pipeline=`, `?state=` (`queued`, `running`, `succeeded`, `failed`, `cancelled`, `refused`, `error`) and `?limit=` (50 by default, 100 at most) choose them; `X-Total-Count` counts every run that answers the filters before `limit` cuts them |
+| `GET /health/runs/{id}` | monitor | One run, queued, in flight or still kept (404 once the history dropped it) |
 | `POST /service/runs` | launcher | Start a run: `{"pipelineId": "…"}`, and `"parameters": {"region": "US"}` to give the values of the parameters its bricks declare; an optional `Idempotency-Key` header makes a repeat answer the same run, and a repeat with other values is refused (409). 409 if the pipeline is not armed. A name no brick declares, a value its type refuses and a parameter with neither value nor default end the run `refused`, naming it |
 | `GET /service/runs/{id}` | launcher | The run's `state` and whether its sinks may be partial |
 | `POST /service/runs/{id}/cancel` | launcher | Cancel a run the same launcher started |
 
 A service sends a bearer token from the provider's client-credentials flow; a person's token never
 reaches `/service`, and a service's never reaches `/api`.
+
+A run read on `/health/runs` carries its id, its pipeline and plan, its `state`, `queuedAt`,
+`startedAt` (none while queued) and `finishedAt`, the `reason` and `refusal` of a run that did not
+succeed, and `sinkMayBePartial`. A run that is over also carries what each fragment reported (exit
+code, `local` or `remote` for where its fault began, rows counted per edge alias and `firstFault`,
+cut to 1000 characters) and the rows sent and received on each edge with the protection each end
+applied. A run in flight carries its plan and no count. The plan names the runner, each fragment at
+its version and each binding with the brick version it met and its mode's verdict. A run read there
+has no launcher, key, parameter value, cursor, replica or total of rows, and no message from the
+database or the engine: `firstFault` holds what the coordinator and the transport say, such as
+`child dtpipe exited 1`.
 
 ---
 

@@ -85,8 +85,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   empty `Studio:ClientId` lets no bearer reach `/api`. **Limit, fail-closed**: a provider whose
   service tokens carry a `sub` other than their `client_id` has its services refused here.
   A supervisor is the third caller and a service's token like a node's: the `monitor` policy
-  (`/health` only) takes the service scheme and then asks the rights whether the subject is an enabled
-  `monitor`, so a node, a stranger and a disabled monitor are refused 403 with a valid token, and a
+  (`/health` only: the health of the pipelines and the runs) takes the service scheme and then asks the rights whether the subject is an enabled
+  `monitor`, so a node, a launcher, a stranger and a disabled monitor are refused 403 with a valid token, and a
   person's or an anonymous request 401. A monitor reaches `/api` never (the person scheme fails its token)
   and the node channel only to be refused at the announcement.
   A scheduler is the fourth: the `launcher` policy (`/service` only) is the same check under the same scheme (`ServiceKindHandler`
@@ -124,7 +124,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   designer and admin groups of `/api` (their roles, and the CSRF filter they inherit) are built once there. `NodeEndpoints`,
   `LibraryEndpoints`, `RightsEndpoints` and `RunEndpoints` each map their domain on the reader group they extend and on
   the designer or admin group they receive, as a host maps its own routes on the groups returned (`CoordinatorApiGroups`); `HealthEndpoints`
-  maps `/health` on its own group, outside `/api`, for a monitor, and `/api/health` on the reader group; `ServiceEndpoints` maps `/service`
+  maps `/health` (pipeline health and runs) on its own group, outside `/api`, for a monitor, and `/api/health` on the reader group; `ServiceEndpoints` maps `/service`
   on its own group, outside `/api`, for a launcher, with no CSRF filter since a service's token is bearer only; `CoordinatorServer` keeps
   the `account` group, `/healthz`, `/livez`, the metadata document, `/account/*` and the hubs. `[CI: RouteTableTests]`
 - **Every rights change names its author** (`AuditEntry.By`, by `TrustedIdp.CallerOf`: the signed-in email, or the identity's
@@ -365,6 +365,22 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   plan that holds and a replica that could run each fragment, not that the run will succeed: the replicas' `Check` and `CheckSink`
   stay at arming and launching. `[CI: ArmedDeploymentTests (Health), TrustedIdpTests, RouteTableTests] [local: the lab's smoke.py bricks - health, ui_check.py]`
   `[unchecked: that a status is right for a state no test builds]`
+- **A monitor reads a run through `MonitorRun`, never through `RunView`.** `GET /health/runs` lists the runs waiting, in flight and over,
+  and `GET /health/runs/{id}` gives one (404 `'{id}' is no run the coordinator keeps.`), both read only on the `/health` group (`no-store`,
+  the `monitor` policy). `MonitorRun.Of` names every field it writes: the run's identity, its three instants (a queued run has no start),
+  `reason`, `refusal`, `sinkMayBePartial`, the edge counts with each end's protection word, what each fragment reported (exit code, the
+  word of the fault's origin, row counts, `firstFault`) and the plan (runner, each fragment at its version, each binding with the brick
+  version it met and its mode's verdict). A field it does not name is never read by a monitor: `LaunchedBy`, `IdempotencyKey`,
+  `Parameters` (a run's and a fragment's), `Cursors`, the replicas and their `Origin`, the result's cause and consequences, and any total
+  of rows per run (a row crosses several edges). A run in flight has its plan and no report or count: both come from `Exited`.
+  **`firstFault` is cut to 1000 characters where the projection is written, never in the journal**, and it holds only what the
+  coordinator and the transport say (`child dtpipe exited N`, `outbound edge 'x': …`): the engine's message reaches the journal of the
+  node and no coordinator, and bringing it here is a new channel with its redaction, never a field added to the projection. The list is
+  one snapshot of the queue and the journal (`RunQueue.Page`: the ledger's lock, then the journal's, released before anything is
+  written), the runs waiting or in flight newest queued first, then the runs over newest end first; `X-Total-Count` counts every run
+  that answers `pipeline` and `state` before `limit` cuts them (50 by default, 100 at most; `/api/runs` keeps 500).
+  `[CI: MonitorRunsRoutesTests, TrustedIdpTests, RouteTableTests]` `[local: the lab's smoke.py bricks - health]`
+  `[unchecked: that a field added to RunView stays out of MonitorRun, which is written field by field]`
 - **A new state starts from the seeds, or empty.** `Coordinator:LibrarySeed` (one
   `.yaml` per pipeline, for a library that has no history, here or at its remote) and `Coordinator:RightsSeed` (for rights the store does not hold); with neither, the library has no pipeline
   and the rights no identity and an empty matrix: nobody may send anything until an administrator
