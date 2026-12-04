@@ -24,9 +24,16 @@ public sealed class FragmentRun : IAsyncDisposable
     /// <summary>How long the relays get to fail on their own once the child has died, before the fragment reports without them.</summary>
     private const int RelayDrainAfterChildFailureMs = 1000;
 
+    /// <summary>How many of the child's last non-empty stderr lines a non-zero exit logs, and how long it waits for them.</summary>
+    private const int StderrTailLines = 5;
+    private const int StderrTailWaitMs = 2000;
+
     private readonly FragmentLaunch _options;
     private readonly ILogger _logger;
     private Process _child = null!;
+
+    /// <summary>The child's last non-empty stderr lines, complete once its stderr ends.</summary>
+    private Task<IReadOnlyList<string>> _stderrTail = Task.FromResult<IReadOnlyList<string>>([]);
 
     /// <summary>
     /// One server pipe per excess edge (the second-and-later edge of a direction), keyed by
@@ -98,7 +105,7 @@ public sealed class FragmentRun : IAsyncDisposable
     /// <summary>Spawns the child and watches it.</summary>
     internal void Launch()
     {
-        (_child, _pipes) = LaunchChild(_options, _logger);
+        (_child, _pipes, _stderrTail) = LaunchChild(_options, _logger);
         ObserveChildExit();
         WatchChild();
     }
@@ -166,7 +173,7 @@ public sealed class FragmentRun : IAsyncDisposable
         return OperatingSystem.IsWindows() ? name : Path.Combine(Path.GetTempPath(), "dtpipe-" + name);
     }
 
-    private static (Process Child, Dictionary<string, NamedPipeServerStream> Pipes) LaunchChild(
+    private static (Process Child, Dictionary<string, NamedPipeServerStream> Pipes, Task<IReadOnlyList<string>> StderrTail) LaunchChild(
         FragmentLaunch options, ILogger logger)
     {
         var inbound = options.Edges.Where(e => e.Direction == EdgeDirection.Inbound).ToList();
@@ -248,7 +255,7 @@ public sealed class FragmentRun : IAsyncDisposable
             RemoveRunDirectory(options);
             throw;
         }
-        _ = DrainStderrAsync(process, logger);
+        var stderrTail = DrainStderrAsync(process, logger);
 
         // An edge-less direction still has to be a live pipe (never the node's own stdio), but
         // nothing ever wires it: close it, or drain it, so the child cannot block writing to or
@@ -258,7 +265,7 @@ public sealed class FragmentRun : IAsyncDisposable
         if (outbound.Count == 0)
             _ = DrainAsync(process.StandardOutput.BaseStream, logger, "stdout");
 
-        return (process, pipes);
+        return (process, pipes, stderrTail);
     }
 
     /// <summary>
@@ -278,21 +285,26 @@ public sealed class FragmentRun : IAsyncDisposable
         return pipe;
     }
 
-    private static async Task DrainStderrAsync(Process process, ILogger logger)
+    /// <summary>
+    /// Logs every line of the child's stderr at Debug and keeps its last non-empty lines, which <see cref="WatchChild"/> logs when the
+    /// child exits non-zero: a child's cause is at the end of what it prints, after its topology.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> DrainStderrAsync(Process process, ILogger logger)
     {
-        string? firstLine = null;
+        var tail = new Queue<string>(StderrTailLines);
         string? line;
         try
         {
             while ((line = await process.StandardError.ReadLineAsync()) is not null)
             {
-                firstLine ??= line;
                 logger.LogDebug("child stderr: {Line}", line);
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (tail.Count == StderrTailLines) tail.Dequeue();
+                tail.Enqueue(line.Trim());
             }
         }
         catch (ObjectDisposedException) { /* process/stream torn down concurrently — nothing left to drain */ }
-        if (firstLine is not null)
-            logger.LogInformation("child's first stderr line: {Line}", firstLine);
+        return [.. tail];
     }
 
     private static async Task DrainAsync(Stream stream, ILogger logger, string label)
@@ -486,6 +498,12 @@ public sealed class FragmentRun : IAsyncDisposable
                 if (code == 0) return;
                 Fault(FaultOrigin.Local, $"child dtpipe exited {code}");
                 _childFailed.TrySetResult();
+                // The exit code alone says nothing of the cause, which the child printed last; its stderr ends with it.
+                IReadOnlyList<string> tail;
+                try { tail = await _stderrTail.WaitAsync(TimeSpan.FromMilliseconds(StderrTailWaitMs)); }
+                catch (TimeoutException) { tail = []; }
+                _logger.LogWarning("child dtpipe exited {Code}; the end of its stderr:{Tail}", code,
+                    tail.Count == 0 ? " nothing" : string.Concat(tail.Select(l => Environment.NewLine + "  " + l)));
             }
             catch (Exception) { /* disposed with the node: nothing left to watch */ }
         });

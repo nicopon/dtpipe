@@ -72,8 +72,10 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   (`FaultOrigin.Local`) the moment the child exits non-zero: a relay only notices a dead child on its
   next read or write, which a fragment waiting on a silent peer never makes. `RunToCompletionAsync`
   then gives the relays `RelayDrainAfterChildFailureMs` to fail on their own and reports without a
-  relay still waiting on its peer; the coordinator's teardown ends that transfer.
-  `[CI: FaultVerdictTests]`
+  relay still waiting on its peer; the coordinator's teardown ends that transfer. The child's stderr is
+  logged line by line at Debug; a non-zero exit is logged at Warning with its last non-empty lines, where the
+  cause is, since its output opens with its topology and the fault names only the code.
+  `[CI: FaultVerdictTests, ChildFailureLogTests]`
 - **One task owns the child's end and reads its exit code once.** `ObserveChildExit` waits through
   `WaitForChildExitAsync`, reads `Process.ExitCode` once and publishes it; `WatchChild`,
   `RunToCompletionAsync` and the outbound relay take that value and read no code themselves. The runtime
