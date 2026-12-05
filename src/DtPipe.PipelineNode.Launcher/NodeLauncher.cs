@@ -49,6 +49,8 @@ public static class NodeLauncher
     /// </summary>
     public static async Task<int> RunAsync(LaunchSettings settings, IReadOnlyList<LaunchedBrick> bricks, CancellationToken ct)
     {
+        // Started before anything reaches the network, so the trace holds the first token request and the first proxy challenge.
+        using var trace = NetTrace.FromEnvironment();
         foreach (var brick in bricks)
         {
             if (BrickRules.DeclaredRefusal(brick.Id, JobYaml.ParseBranch(brick.Yaml)) is { } refusal)

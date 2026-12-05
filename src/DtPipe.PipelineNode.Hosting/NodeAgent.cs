@@ -104,11 +104,18 @@ internal sealed class NodeAgent : BackgroundService
             _logger.LogInformation("Node {Name} data plane protection: {Protection}, key id {KeyId}", _options.Name, _endToEnd.Protection, keyId);
         else
             _logger.LogInformation("Node {Name} data plane protection: {Protection}", _options.Name, _endToEnd.Protection);
+        // The route a proxy decides and the identity it is answered with: what to read first when a node behind a proxy cannot
+        // reach its coordinator. The token issuer is named apart only when it is not the coordinator.
+        if (Uri.TryCreate(_options.CoordinatorUrl, UriKind.Absolute, out var coordinator))
+            _logger.LogInformation("Node {Name} runs as {Identity} and reaches its coordinator {Route}", _options.Name, ProxyRoute.Identity, ProxyRoute.Describe(coordinator));
+        if (Uri.TryCreate(_options.Oidc.Authority, UriKind.Absolute, out var issuer) && !OidcTokenClient.SameAddress(issuer.ToString(), _options.CoordinatorUrl))
+            _logger.LogInformation("Node {Name} reaches its token issuer {Route}", _options.Name, ProxyRoute.Describe(issuer));
         var hub = _hub = new HubConnectionBuilder()
             .WithUrl(_options.CoordinatorUrl.TrimEnd('/') + NodeChannel.Path, o =>
             {
                 o.AccessTokenProvider = async () => await TokenAsync(_tokens);
                 o.HttpMessageHandlerFactory = inner => new InvalidateOnUnauthorizedHandler(inner, _tokens);
+                o.Proxy = ProcessProxy.Instance;
             })
             .WithAutomaticReconnect(new KeepRetrying())
             .Build();

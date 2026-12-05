@@ -50,8 +50,9 @@ class Program
             return 0;
         }
 
-        // Ensure cursor is restored on Ctrl+C
-        Console.CancelKeyPress += (_, _) => Console.CursorVisible = true;
+        // Ctrl+C can stop a display that hid the cursor. Output redirected to a file has no cursor, and on Windows setting
+        // it there throws, which would turn every Ctrl+C of a logged run into an unhandled exception.
+        Console.CancelKeyPress += (_, _) => { if (!Console.IsOutputRedirected) Console.CursorVisible = true; };
 
         var isSuggest = args.Length > 0 && args[0] == "[suggest]";
         var isSubcommand = args.Length > 0 && JobService.IsSubcommandName(args[0]);
