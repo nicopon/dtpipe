@@ -243,6 +243,17 @@ The agentic CI (`.github/workflows/agentic-ci.yml`, `tests/agentic/run-all.sh --
 integration check driven by a real model, not a regression gate: a red run does not tell a
 regression from a bad sample. The unit suite is the authoritative signal for F1–F7.
 
+`dtpipe mcp --coordinator <url> --key <reference>` reads a coordinator. `McpCommand` reads the two flags through
+`CoordinatorFlags` (the studio's reading: the key a reference, read once), signs in with the key and reads the catalog before
+any hosted service starts, so a coordinator that does not answer or a refused key ends the start with exit 1 and nothing on
+stdout, which is the protocol's. It hands the link to `McpCoordinator` (`Serve`), a singleton the tools resolve at each call,
+and closes it at the stop. The coordinator's read tools are `DtPipeMcpTools` methods over `CoordinatorReads`, the
+implementation the studio answers through too; `McpCoordinator` is this host's `ICoordinatorReadHost`, and with no link
+signed in each refuses with `McpCoordinator.NoCoordinator`, which tells the model the person restarts the server with both
+flags. `validate-yaml-job` and `dry-run` bind a job's bricks only while `McpCoordinator` serves (`BindsBricks`): the studio
+binds them before it calls a tool, so a job reaches them there as it bound it. A library job that holds a credential as a
+value is withheld here: nobody watches the server to agree to send it. `[CI: McpCoordinatorTests, StudioAgentTests]`
+
 Hardening invariants — fail-closed, non-negotiable:
 - **F1 No writing tool is offered** — `McpToolProvider` leaves out every tool marked
   `[WritesToTarget]`. The set is reflected off the attribute, never listed. `dry-run` stays
@@ -273,7 +284,8 @@ Hardening invariants — fail-closed, non-negotiable:
 Mandatory MCP directives:
 1. Reflect help from `[Description]` / `[ComponentHelp]`; never hardcode it. `[unchecked — nothing
    tests GetGeneralHelp]`
-2. Execute in memory via `JobFileParser` + `JobRunner`; no temp files or shell proxies.
+2. Execute in memory via `JobFileParser` + `JobRunner`; no temp files or shell proxies. A brick's sample is
+   bound to throwaway files (`BrickSampling.RunBoundAsync`, in a folder of the process), as every sample of one is.
    `[unchecked]`
 3. Discover tables on `inspect` without a query; give actionable hints on validation errors.
    `[unchecked]`
