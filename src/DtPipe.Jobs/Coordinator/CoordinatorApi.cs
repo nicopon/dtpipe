@@ -66,6 +66,13 @@ public static partial class CoordinatorApi
     /// <summary>What an identity key the coordinator makes begins with: <c>dtp_{client id}_{secret}</c>.</summary>
     public const string KeyPrefix = "dtp_";
 
+    /// <summary>
+    /// The pattern that finds an identity key anywhere in a text, built from <see cref="KeyPrefix"/>: the prefix and every
+    /// base64url character after it, so a key of any client id and any secret length is taken whole. It carries no anchor on the
+    /// left, so a key stuck to a word is found too. The one form a trace or a log reads a key by: a copy would drift from the format.
+    /// </summary>
+    public const string KeyShape = KeyPrefix + "[A-Za-z0-9_-]+";
+
     /// <summary>The length of a key's secret: 256 random bits as base64url, so the client id reads from the end although base64url holds '_'.</summary>
     public const int KeySecretLength = 43;
 

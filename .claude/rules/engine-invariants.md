@@ -157,8 +157,9 @@ masks every key not on the safe list (fail-closed). Use `Sanitize` only for pros
 (best-effort). **No site sits on the other side of that line.** **Never anchor the sensitive-key
 pattern on `\b`**: it finds no boundary at `_` or a capital, so `SecretAccessKey` passes. A
 coordinator's identity key (`dtp_…`) is a secret by its shape: both entry points mask it under any key
-or none, and `CarriesLiteralSecret` refuses a text that holds one.
-`[CI: ConnectionStringSanitizerTests, validate_secret_redaction.sh]` Detail:
+or none, and `CarriesLiteralSecret` refuses a text that holds one. The network trace
+(`NetTrace.Redact`) reads that shape from `CoordinatorApi.KeyShape` and judges a parameter's name whole, as the sanitizer does.
+`[CI: ConnectionStringSanitizerTests, IdentityKeyShapeTests, PipelineNode.Tests NetTraceTests, validate_secret_redaction.sh]` Detail:
 `src/DtPipe.Core/CLAUDE.md`.
 
 ## A parameter value is confined by its type

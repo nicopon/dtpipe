@@ -16,6 +16,10 @@ public sealed class NetTraceTests
 
     private const string Jwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJub2RlIn0.c2lnbmF0dXJl";
 
+    private const string KeySecret = "yMnKy8zNzs_Q0dLT1NXW19jZ2tvc3d7f4OHi4-Tl5uc";
+
+    private const string IdentityKey = "dtp_node-a_" + KeySecret;
+
     [Theory]
     [InlineData("Authorization: Bearer " + Jwt, "Authorization: <redacted>")]
     [InlineData("header=Proxy-Authorization: NTLM TlRMTVNTUAADAAAAGAAYAGgAAAA=", "header=Proxy-Authorization: <redacted>")]
@@ -32,6 +36,30 @@ public sealed class NetTraceTests
         "pathAndQuery=/transportr/api/client/75093645-177b-4382-b434-d394ef8afcad/presence/9f1c2e4b7a8d4c6e9b0a1f2e3d4c5b6a")]
     public void Redact_Removes_Every_Credential_And_Keeps_A_Challenges_Schemes(string line, string redacted) =>
         Assert.Equal(redacted, NetTrace.Redact(line));
+
+    [Theory]
+    [InlineData("db_password=s3cr3t&x=1", "s3cr3t")]
+    [InlineData("X_Client_Secret=s3cr3t", "s3cr3t")]
+    [InlineData("proxyPassword=s3cr3t", "s3cr3t")]
+    [InlineData("s3_secret_access_key=s3cr3t", "s3cr3t")]
+    [InlineData("SharedAccessSignature=s3cr3t", "s3cr3t")]
+    [InlineData("token=" + IdentityKey, KeySecret)]
+    [InlineData("keydtp_node-a_" + KeySecret, KeySecret)]
+    [InlineData("x_" + IdentityKey + "_y", KeySecret)]
+    [InlineData("xAuthorization: Bearer s3cr3tvalue", "s3cr3tvalue")]
+    [InlineData("xBearer s3cr3tvalue", "s3cr3tvalue")]
+    [InlineData("xTlRMTVNTUAABAAAAB4IIog==", "TlRMTVNTUAABAAAAB4IIog")]
+    [InlineData("xYIIGhgYGKwYBBQUCoIIGejCCBnag", "YIIGhgYGKwYBBQUCoIIGejCCBnag")]
+    [InlineData("x" + Jwt, "c2lnbmF0dXJl")]
+    [InlineData("xhttp://CORP:S3cret@proxy.corp:8080/", "S3cret")]
+    public void Redact_Hides_A_Credential_Whatever_Stands_Before_It(string line, string secret) =>
+        Assert.DoesNotContain(secret, NetTrace.Redact(line));
+
+    [Theory]
+    [InlineData("count=5&user=bob&path=/a_b")]
+    [InlineData("host=proxy.corp port=8080 realm=corp")]
+    public void Redact_Keeps_A_Parameter_Whose_Name_Is_Not_Sensitive(string line) =>
+        Assert.Equal(line, NetTrace.Redact(line));
 
     [Fact]
     public async Task A_Proxied_Request_Leaves_Its_Challenge_In_The_Trace_And_None_Of_Its_Credentials()

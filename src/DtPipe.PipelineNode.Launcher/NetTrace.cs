@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
+using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.PipelineNode.Launcher;
 
@@ -26,6 +27,14 @@ internal sealed partial class NetTrace : EventListener
 
     // The internal sources' default keyword: their informational lines, without buffer dumps (Debug) or entry and exit.
     private const EventKeywords InternalDefault = (EventKeywords)1;
+
+    private static readonly string[] SensitiveFragments =
+    [
+        "password", "pwd", "passwd", "passphrase", "secret", "token", "credential",
+        "accountkey", "accesskey", "apikey", "authkey", "privatekey", "signature", "sharedaccess",
+    ];
+
+    private static readonly HashSet<string> SensitiveNames = ["pass", "key", "auth", "sas", "sig", "authorization"];
 
     private static readonly string[] PublicSources = ["System.Net.Http", "System.Net.Security", "System.Net.NameResolution", "System.Net.Sockets"];
     private static readonly string[] InternalSources = ["Private.InternalDiagnostics.System.Net.Http", "Private.InternalDiagnostics.System.Net.Security"];
@@ -74,8 +83,19 @@ internal sealed partial class NetTrace : EventListener
         line = Jwt().Replace(line, "<jwt>");
         line = CoordinatorKey().Replace(line, "dtp_<redacted>");
         line = UserInfo().Replace(line, "$1<userinfo>@");
-        line = SecretParameter().Replace(line, "$1=<redacted>");
+        line = SecretParameter().Replace(line, m => IsSensitiveName(m.Groups["name"].Value) ? m.Groups["name"].Value + "=<redacted>" : m.Value);
         return LongBase64().Replace(line, "<base64>");
+    }
+
+    /// <summary>
+    /// Whether a parameter's name marks its value a secret, judged on the name whole, lower-cased with its separators dropped:
+    /// a fragment anywhere in it counts, so <c>db_password</c>, <c>X_Client_Secret</c> and <c>proxyPassword</c> are taken. A
+    /// word boundary finds none at '_' or before a capital. A name that is too short to match as a fragment must be the whole name.
+    /// </summary>
+    private static bool IsSensitiveName(string name)
+    {
+        var normalized = new string(name.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        return SensitiveFragments.Any(normalized.Contains) || SensitiveNames.Contains(normalized);
     }
 
     public override void Dispose()
@@ -135,25 +155,25 @@ internal sealed partial class NetTrace : EventListener
         }
     }
 
-    [GeneratedRegex(@"(?i)\b(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n|]+")]
+    [GeneratedRegex(@"(?i)(Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*[^\r\n|]+")]
     private static partial Regex HeaderValue();
 
-    [GeneratedRegex(@"(?i)\b(Bearer|Basic|Negotiate|NTLM|Kerberos|Digest)\s+[A-Za-z0-9+/=._~\-]{8,}")]
+    [GeneratedRegex(@"(?i)(Bearer|Basic|Negotiate|NTLM|Kerberos|Digest)\s+[A-Za-z0-9+/=._~\-]{8,}")]
     private static partial Regex SchemeValue();
 
-    [GeneratedRegex(@"\b(TlRMTVNT|YII)[A-Za-z0-9+/=]{12,}")]
+    [GeneratedRegex(@"(TlRMTVNT|YII)[A-Za-z0-9+/=]{12,}")]
     private static partial Regex AuthBlob();
 
-    [GeneratedRegex(@"\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*")]
+    [GeneratedRegex(@"eyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*")]
     private static partial Regex Jwt();
 
-    [GeneratedRegex(@"\bdtp_[A-Za-z0-9_\-]+")]
+    [GeneratedRegex(CoordinatorApi.KeyShape)]
     private static partial Regex CoordinatorKey();
 
-    [GeneratedRegex(@"(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s@|]+@")]
+    [GeneratedRegex(@"(?i)([a-z][a-z0-9+.\-]*://)[^/\s@|]+@")]
     private static partial Regex UserInfo();
 
-    [GeneratedRegex(@"(?i)\b(access_token|id_token|refresh_token|client_secret|password|pwd)=([^&\s|]+)")]
+    [GeneratedRegex(@"(?<name>[A-Za-z0-9_.\-]*[A-Za-z0-9_.\-])=[^&\s|]+")]
     private static partial Regex SecretParameter();
 
     // Anchored to the start of a run, so each run's three look-aheads scan it once.
