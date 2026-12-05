@@ -161,14 +161,15 @@ public sealed class ReplicaRegistry
     }
 
     /// <summary>
-    /// The connection a read of <paramref name="node"/> goes to: of its connected replicas, the one with the fewest runs,
-    /// then the most recent. Null when none is connected.
+    /// The replica a read of <paramref name="node"/> goes to: of its connected replicas, the one with the fewest runs,
+    /// then the most recent. Null when none is connected. Its announcement says which requests it answers, since two
+    /// replicas of one node may run different releases during a rolling update.
     /// </summary>
-    public string? ConnectionForRead(string node)
+    public ReplicaView? ReplicaForRead(string node)
     {
         lock (_lock)
             return _replicas.Values.Where(r => r.Key.Node == node && r.ConnectionId is not null)
-                .OrderBy(r => r.Leases.Count).ThenByDescending(r => r.FirstAnnouncedAt).FirstOrDefault()?.ConnectionId;
+                .OrderBy(r => r.Leases.Count).ThenByDescending(r => r.FirstAnnouncedAt).Select(ViewOf).FirstOrDefault();
     }
 
     /// <summary>The connection of every connected replica of <paramref name="node"/>, oldest first: what a message to the whole node goes to.</summary>

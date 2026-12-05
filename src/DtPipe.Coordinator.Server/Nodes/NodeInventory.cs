@@ -130,9 +130,9 @@ public sealed class NodeInventory(ReplicaRegistry registry, AdmissionOptions? ad
     public string? ClientIdOf(string name) =>
         SubjectNamed(name) is { } subject && registry.Replicas(subject).Any(r => r.Connected) ? subject : null;
 
-    /// <summary>The connection a read of the node goes to: one of its connected replicas, the one with the fewest runs. Null when none is connected.</summary>
-    public string? ConnectionForRead(string name) =>
-        SubjectNamed(name) is { } subject ? registry.ConnectionForRead(subject) : null;
+    /// <summary>The replica a read of the node goes to: one of its connected replicas, the one with the fewest runs. Null when none is connected.</summary>
+    public ReplicaView? ReplicaForRead(string name) =>
+        SubjectNamed(name) is { } subject ? registry.ReplicaForRead(subject) : null;
 
     /// <summary>The key and connection of every connected replica of the node, oldest first: what a message to the whole node goes to.</summary>
     public IReadOnlyList<(ReplicaKey Key, string ConnectionId)> ReplicasOf(string name) =>

@@ -303,10 +303,10 @@ public class ReplicaRegistryTests
         registry.Disconnected("c2");
 
         // c2 is in grace, c3 is busy: c1 is idle.
-        Assert.Equal("c1", registry.ConnectionForRead("n"));
+        Assert.Equal("c1", registry.ReplicaForRead("n")?.ConnectionId);
         registry.Release("run");
         // Idle both: the one that arrived last.
-        Assert.Equal("c3", registry.ConnectionForRead("n"));
+        Assert.Equal("c3", registry.ReplicaForRead("n")?.ConnectionId);
     }
 
     [Fact]

@@ -278,9 +278,12 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   person looks at a brick and kept nowhere. Both are the designer's right over every brick, whatever groups the flow matrix gives
   its node: the rows reach the person through the control plane, never a transfer, and each read is logged under
   `NodeEndpoints.ReadsLog`, naming the caller (`CallerOf`), the node, the brick and the bound. Both take the values chosen for the
-  brick's parameters as an optional body (`BrickReadRequest`) and pass them as the last argument of `PreviewBrick` and `SampleBrick`: the
-  coordinator judges none and the brick's node does, while `DesignValidator`'s `SampleBrick` and a brick's health send none and read the defaults.
-  `[CI: CoordinatorContractTests, StudioRoutesTests, LaunchRoutesTests (the judgment of a job text), RouteTableTests] [local: the lab's smoke.py bricks — the studio's routes]`
+  brick's parameters as an optional body (`BrickReadRequest`). With none, the read is `PreviewBrick` or `SampleBrick`, which every host
+  answers whatever its release; with values, it is their extension (`NodeChannel.WithValues`), asked only of a replica that names it in its
+  announcement, and a replica that does not is refused by name, never read with its defaults (`NodeRequests.ReadBrickAsync`). The
+  coordinator judges no value and the brick's node does; `DesignValidator`'s `SampleBrick` and a brick's health send none and read the defaults.
+  `[CI: CoordinatorContractTests, StudioRoutesTests, LaunchRoutesTests (the judgment of a job text), RouteTableTests; Hosting.Tests
+  BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests] [local: the lab's smoke.py bricks — the studio's routes]`
   `[unchecked: the log of a read]`
 - **Every save into the library is checked first, and a refused one writes nothing.** The handler of
   `PUT /api/library/{id}` passes the text as received to `DesignValidator`, after the rights and the

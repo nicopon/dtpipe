@@ -141,6 +141,12 @@ the control plane, over each replica's node channel; TransportR carries the data
   a runner belongs to runners alone (refused on every write and every load) and a host that announces data under such an identity
   is refused. A runner not flagged keeps its explicit rows. `[CI: Server.Tests RunnerFlowTests, NodeChannelHubTests,
   MatrixEdgesTests]` `[unchecked: the page's checkbox; the lab's runner is not flagged, so its explicit rows stay replayed]`
+- **A request of the node channel keeps its arguments for as long as a host may answer it.** SignalR refuses a call whose arguments
+  are not the ones the handler takes, and a coordinator meets hosts of another release during a rolling update and through a host
+  built on an older package. A new argument makes a new request, which a host names in `NodeAnnouncement.Capabilities` and the
+  coordinator asks only of a replica that names it; a request that cannot fall back to the older one is refused by the node's name,
+  never answered by it with other rows. `[CI: Hosting.Tests BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests]`
+  `[unchecked: a request changed in place]`
 - **A node host decides what it runs**: its `FragmentPolicy` comes from its own configuration, never
   from a message the coordinator sends. So does whether it ends a run's child (`FaultInjection`): a host
   that did not enable it answers the coordinator's `Kill` with `0` and logs why.

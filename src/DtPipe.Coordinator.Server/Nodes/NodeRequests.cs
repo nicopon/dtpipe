@@ -33,9 +33,36 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
     /// </summary>
     public async Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct)
     {
-        var connection = inventory.ConnectionForRead(node) ?? throw new ConflictException($"{node} is offline.");
+        var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
+        return await AskAsync<T>(replica, method, args, bound, ct);
+    }
+
+    /// <summary>
+    /// The read <paramref name="read"/> of the brick <paramref name="id"/> on <paramref name="node"/>, up to <paramref name="rows"/> rows:
+    /// with no value, the request every host answers, which reads the brick's defaults; with values, its extension
+    /// (<see cref="NodeChannel.WithValues"/>), asked only of a replica that names it among its capabilities. A replica that does not
+    /// is refused by name and asked nothing: it runs an earlier release, whose bricks declare no parameter, and reading its defaults
+    /// in place of the values chosen would show other rows than the ones asked for. Throws <see cref="ConflictException"/> as
+    /// <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken)"/> does.
+    /// </summary>
+    public async Task<T> ReadBrickAsync<T>(
+        string node, string read, string id, int rows, IReadOnlyDictionary<string, string>? values, TimeSpan bound, CancellationToken ct)
+    {
+        var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
+        if (values is not { Count: > 0 }) return await AskAsync<T>(replica, read, [id, rows], bound, ct);
+        var withValues = NodeChannel.WithValues(read);
+        if (!replica.Announcement.Offers(withValues))
+            throw new ConflictException(
+                $"{node} cannot read the brick '{id}' with the values chosen for its parameters: the replica {replica.Key.Short} runs "
+                + $"{(replica.Announcement.DtpipeVersion is { } version ? $"dtpipe {version}" : "a dtpipe that names no version")}, "
+                + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
+        return await AskAsync<T>(replica, withValues, [id, rows, values], bound, ct);
+    }
+
+    private async Task<T> AskAsync<T>(ReplicaView replica, string method, object?[] args, TimeSpan bound, CancellationToken ct)
+    {
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(bound);
-        return await hub.Clients.Client(connection).InvokeCoreAsync<T>(method, args, bounded.Token);
+        return await hub.Clients.Client(replica.ConnectionId!).InvokeCoreAsync<T>(method, args, bounded.Token);
     }
 }

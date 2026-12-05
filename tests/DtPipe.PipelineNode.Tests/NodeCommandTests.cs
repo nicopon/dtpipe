@@ -12,6 +12,7 @@ using DtPipe.PipelineNode.Launcher;
 using DtPipe.Coordinator.Tests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -89,6 +90,56 @@ public sealed class NodeCommandTests
             Assert.DoesNotContain(Secret, log.ToString(), StringComparison.Ordinal);
             // The encryption is off by default, and a node that does not ask for it says nothing of it.
             Assert.DoesNotContain("[WARN]", log.ToString(), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_Node_Answers_A_Brick_Read_As_A_Coordinator_Of_An_Earlier_Release_Asks_It_And_Names_The_Reads_That_Extend_It()
+    {
+        var received = new ConcurrentBag<string>();
+        await using var idp = await StartIdpAsync(received);
+        await using var coordinator = await CoordinatorTestHost.StartAsync(_ => { });
+        var dir = Directory.CreateTempSubdirectory("node-command-").FullName;
+        var job = Path.Combine(dir, "bricks.yaml");
+        await File.WriteAllTextAsync(job, "numbers:\n  input: generate:5\n", Ct);
+
+        var psi = new ProcessStartInfo(DtPipeExecutableLocator.Path) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "node", "--job", job, "--name", "node-cmd", "--coordinator", coordinator.Url, "--client-secret", "${{NODE_COMMAND_SECRET}}" })
+            psi.ArgumentList.Add(arg);
+        psi.Environment["NODE_COMMAND_SECRET"] = Secret;
+        psi.Environment["DtPipeNode__Oidc__Authority"] = idp.Url;
+        psi.Environment["DtPipeNode__StateDirectory"] = dir;
+
+        using var process = Process.Start(psi)!;
+        process.OutputDataReceived += (_, _) => { };
+        process.ErrorDataReceived += (_, _) => { };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        try
+        {
+            var registry = coordinator.Host.Services.GetRequiredService<ReplicaRegistry>();
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (registry.Replicas("node-cmd").Count == 0 && DateTime.UtcNow < deadline && !process.HasExited)
+                await Task.Delay(100, Ct);
+            var replica = Assert.Single(registry.Replicas("node-cmd"));
+            Assert.True(replica.Announcement.Offers(NodeChannel.PreviewBrickWithValues));
+            Assert.True(replica.Announcement.Offers(NodeChannel.SampleBrickWithValues));
+
+            var node = coordinator.Host.Services.GetRequiredService<IHubContext<TestNodeHub>>().Clients.Client(replica.ConnectionId!);
+            var earlier = await node.InvokeCoreAsync<BrickPreview>(NodeChannel.PreviewBrick, ["numbers", 5], Ct);
+            var extended = await node.InvokeCoreAsync<BrickPreview>(NodeChannel.PreviewBrickWithValues, ["numbers", 5, null], Ct);
+            var sample = await node.InvokeCoreAsync<BrickSample>(NodeChannel.SampleBrick, ["numbers", 1], Ct);
+
+            Assert.Null(earlier.Error);
+            Assert.False(string.IsNullOrEmpty(earlier.Csv));
+            Assert.Equal(earlier.Csv, extended.Csv);
+            Assert.Null(sample.Error);
+            Assert.NotEmpty(sample.Arrow!);
+        }
+        finally
+        {
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(Ct);
         }
     }
 

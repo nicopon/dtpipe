@@ -43,7 +43,8 @@ internal static class NodeEndpoints
         });
 
         // The values a person chose for the brick's parameters ride along, judged by none of the coordinator's code: the node that owns the
-        // brick judges them against its own declaration and reads nothing when one is refused. A check of a save never sends any.
+        // brick judges them against its own declaration and reads nothing when one is refused. A check of a save never sends any. Without
+        // values the read is the request every host answers, whatever its release (NodeRequests.ReadBrickAsync).
         // A brick is read by the node that owns it, never by the coordinator. Reading the rows of any brick is the designer's
         // right, whatever groups the flow matrix gives its node: rows reach the person through the control plane, never a
         // transfer, and each read is logged under the caller's name.
@@ -54,7 +55,7 @@ internal static class NodeEndpoints
             Logged(loggers, http, "a sample", node, id, limit);
             try
             {
-                var sample = await nodes.AskAsync<BrickSample>(node, NodeChannel.SampleBrick, [id, limit, read?.Parameters], bound, ct);
+                var sample = await nodes.ReadBrickAsync<BrickSample>(node, NodeChannel.SampleBrick, id, limit, read?.Parameters, bound, ct);
                 return sample.Arrow is { } arrow ? Results.Bytes(arrow, "application/vnd.apache.arrow.stream") : Results.BadRequest(new { error = sample.Error });
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -65,7 +66,7 @@ internal static class NodeEndpoints
         designer.MapPost(CoordinatorApi.PreviewRoute, async (string node, string id, BrickReadRequest? read, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
         {
             Logged(loggers, http, "a preview", node, id, PreviewRows);
-            var preview = await nodes.AskAsync<BrickPreview>(node, NodeChannel.PreviewBrick, [id, PreviewRows, read?.Parameters], TimeSpan.FromSeconds(40), ct);
+            var preview = await nodes.ReadBrickAsync<BrickPreview>(node, NodeChannel.PreviewBrick, id, PreviewRows, read?.Parameters, TimeSpan.FromSeconds(40), ct);
             return preview.Error is null
                 ? Results.Ok(new BrickPreviewView(preview.Csv, preview.Columns?.Select(c => new CatalogColumn(c.Name, c.Type, c.IsNullable)).ToList()))
                 : Results.BadRequest(new { error = preview.Error });

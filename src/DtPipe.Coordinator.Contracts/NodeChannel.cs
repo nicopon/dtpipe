@@ -10,6 +10,12 @@ namespace DtPipe.Coordinator.Contracts;
 /// host answers, never a push: the client handles pushes one after the other, so a push that takes
 /// time delays the next. A handler answers as soon as it has received the message and never waits for
 /// a run or for a transfer.
+/// <para>
+/// A request keeps its arguments for as long as a host may answer it: SignalR refuses a call whose arguments are not the ones its
+/// handler takes, and a coordinator meets hosts of another release during a rolling update and through a host built on an older
+/// package. A new argument makes a new request, which a host names in <see cref="NodeAnnouncement.Capabilities"/> and the
+/// coordinator asks only of a replica that names it; the request it extends stays answered, both ways.
+/// </para>
 /// </summary>
 public static class NodeChannel
 {
@@ -32,13 +38,17 @@ public static class NodeChannel
     public const string Check = nameof(Check);
     public const string Kill = nameof(Kill);
 
-    // Coordinator -> node host, answered: a few rows of a brick, read by the node that owns it.
+    // Coordinator -> node host, answered: a few rows of a brick, read by the node that owns it with the brick's defaults
+    // (id, rows). PreviewBrickWithValues reads it with the values chosen for its parameters (id, rows, values).
     public const string PreviewBrick = nameof(PreviewBrick);
+    public const string PreviewBrickWithValues = nameof(PreviewBrickWithValues);
 
     // Coordinator -> node host, answered: what checking a designer's job needs from a node, which
     // never lets the coordinator open its database. A source brick's first rows as its fragment would
-    // send them; a sink brick's verdict on the schema that would reach it.
+    // send them, with the brick's defaults (SampleBrick: id, rows) or the values chosen for its parameters
+    // (SampleBrickWithValues: id, rows, values); a sink brick's verdict on the schema that would reach it.
     public const string SampleBrick = nameof(SampleBrick);
+    public const string SampleBrickWithValues = nameof(SampleBrickWithValues);
     public const string CheckSink = nameof(CheckSink);
 
     // Coordinator -> node host, answered: whether a source brick still produces what a binding was checked against. The
@@ -49,6 +59,14 @@ public static class NodeChannel
     // save's job checked over one-row samples with its writers neutralised. Only a host that runs any
     // fragment answers it.
     public const string ValidateJob = nameof(ValidateJob);
+
+    /// <summary>The request that reads a brick as <paramref name="read"/> does, with the values chosen for its parameters as a third argument.</summary>
+    public static string WithValues(string read) => read switch
+    {
+        PreviewBrick => PreviewBrickWithValues,
+        SampleBrick => SampleBrickWithValues,
+        _ => throw new ArgumentException($"'{read}' is no read of a brick.", nameof(read)),
+    };
 }
 
 /// <summary>
@@ -64,7 +82,8 @@ public enum NodeRole { Data, Runner }
 /// What a node host says of itself. <see cref="Name"/> and <see cref="Description"/> are proposals: the
 /// coordinator names the node from its rights, and a host its rights do not know only waits for
 /// approval. <see cref="Capabilities"/> are what the host offers: <see cref="RawFragments"/> when its own
-/// configuration lets it run a fragment that is no brick, and the name of each request it answers. Admission reads
+/// configuration lets it run a fragment that is no brick, and the name of each request it answers that extends an older one
+/// (<see cref="NodeChannel"/>), which a host of an earlier release does not name. Admission reads
 /// <see cref="RawFragments"/> to tell the replicas that can run a fragment from the others. The coordinator shows them
 /// and never sets them; the host enforces what it offers.
 /// <see cref="DtpipeVersion"/> is what the host's dtpipe binary says of itself (<c>--version</c>), null

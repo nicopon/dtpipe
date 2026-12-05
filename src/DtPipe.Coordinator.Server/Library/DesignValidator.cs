@@ -75,9 +75,10 @@ public class DesignValidator(BrickCatalog bricks, NodeRequests nodes)
         }
         if (refusals.Count > 0) return new DesignCheck(false, string.Join('\n', refusals));
 
-        // No values: the check judges the bricks as they read with their defaults, whatever a person chose to preview.
+        // No values, so the request every host answers whatever its release: the check judges the bricks as they read with their
+        // defaults, whatever a person chose to preview.
         var samples = await Task.WhenAll(sources.Select(async s =>
-            (s, Answer: await Ask<BrickSample>(s.Brick, NodeChannel.SampleBrick, [s.Brick.Id, 1, null], e => new BrickSample(null, e), ct))));
+            (s, Answer: await Ask<BrickSample>(s.Brick, NodeChannel.SampleBrick, [s.Brick.Id, 1], e => new BrickSample(null, e), ct))));
         var unread = samples.Where(x => x.Answer.Arrow is null)
             .Select(x => $"'{x.s.Alias}': {x.s.Brick.Key} sent no sample: {x.Answer.Error}").ToList();
         if (unread.Count > 0) return new DesignCheck(false, string.Join('\n', unread));

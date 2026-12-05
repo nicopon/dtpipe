@@ -120,8 +120,12 @@ internal sealed class NodeAgent : BackgroundService
             .WithAutomaticReconnect(new KeepRetrying())
             .Build();
 
-        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickPreview>(NodeChannel.PreviewBrick, (id, rows, values) => _bricks.PreviewAsync(id, rows, values));
-        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrick, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
+        // A read keeps the arguments a coordinator of an earlier release sends; the values chosen for a brick's parameters come by the
+        // requests that extend it, which the announcement names.
+        hub.On<string, int, BrickPreview>(NodeChannel.PreviewBrick, (id, rows) => _bricks.PreviewAsync(id, rows));
+        hub.On<string, int, BrickSample>(NodeChannel.SampleBrick, (id, rows) => _bricks.SampleAsync(id, rows));
+        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickPreview>(NodeChannel.PreviewBrickWithValues, (id, rows, values) => _bricks.PreviewAsync(id, rows, values));
+        hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrickWithValues, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
         hub.On<string, string, string, SourceCheck>(NodeChannel.CheckSource, (id, contract, mode) => _bricks.CheckSourceAsync(id, contract, mode));
         hub.On<string, string, SinkCheck>(NodeChannel.CheckSink, (id, contract) => _bricks.CheckSinkAsync(id, contract));
         hub.On<JobCheck, JobCheckResult>(NodeChannel.ValidateJob, check => _jobs.ValidateAsync(check));
@@ -372,6 +376,9 @@ internal sealed class NodeAgent : BackgroundService
 
     private static readonly TimeSpan DataPlaneWatchInterval = TimeSpan.FromSeconds(3);
 
+    /// <summary>The requests this host answers that extend an older one, named in its announcement so that a coordinator asks them of it alone.</summary>
+    internal static readonly string[] ExtendedRequests = [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues];
+
     private async Task AnnounceAsync()
     {
         // Bounded: a connection the coordinator aborts as it refuses the announcement may never answer it.
@@ -380,7 +387,7 @@ internal sealed class NodeAgent : BackgroundService
         {
             await _hub!.InvokeAsync(NodeChannel.Announce,
                 new NodeAnnouncement(_options.Name, _options.Description, _datasets, Role, _bricks.Bricks,
-                    Capabilities: [.. _gate is null ? [] : new[] { NodeAnnouncement.RawFragments }],
+                    Capabilities: [.. _gate is null ? [] : new[] { NodeAnnouncement.RawFragments }, .. ExtendedRequests],
                     DtpipeVersion: _dtpipeVersion, InstanceId: _instanceId, Origin: $"{Environment.MachineName}:{Environment.ProcessId}",
                     DataPlaneClientId: _node?.ClientId, DataPlaneProtection: _endToEnd.Protection, KeyId: _endToEnd.KeyId), bounded.Token);
         }

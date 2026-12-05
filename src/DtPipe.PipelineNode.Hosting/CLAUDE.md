@@ -42,9 +42,11 @@ none. One node per process, which is one replica of its node's identity; a secon
   not apply. A source brick's preview is that sample (`PreviewSourceAsync`): its types come from
   `dtpipe inspect` on the sample's own bytes and its values from the same file, never from a schema read
   from the input and query alone: a node announces none. A sink's preview
-  reads its table. A read takes the values chosen for the brick's parameters (the last argument of `PreviewBrick` and `SampleBrick`):
-  `BrickHost` judges them against its own declaration (`FragmentParameters.Refusal`: a name it does not declare or a value its type
-  refuses starts no child), gives a source's child `DTPIPE_PARAMETERS` in the child's own environment (`childEnvironment` of
+  reads its table. A read takes the values chosen for the brick's parameters (the last argument of `PreviewBrickWithValues` and
+  `SampleBrickWithValues`; `PreviewBrick` and `SampleBrick` keep the two arguments a coordinator of an earlier release sends, and
+  `NodeAgent.ExtendedRequests` names the extensions in the announcement, so that a coordinator asks them of this host alone):
+  `BrickHost` judges them against its own declaration (`FragmentParameters.Refusal`: a name it does not declare or a value its
+  type refuses starts no child), gives a source's child `DTPIPE_PARAMETERS` in the child's own environment (`childEnvironment` of
   `DtPipeCommand.RunAsync`, never the node's) and substitutes them into a sink's text (`ParameterValues.Substitute`); `CheckSourceAsync`
   passes none, so a binding's verdict is of the defaults. It refuses by name a sample over `MaxSampleBytes` before
   sending, so an answer stays under the coordinator's channel message limit.
@@ -54,7 +56,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   directory, which concurrent runs share). `CheckSourceAsync` is a binding's verdict on a source: that sample's contract against the
   pinned one, by hash for `contract`, by `dtpipe contract diff --json` for `compatible`, read from the JSON and never from the exit
   code (a command that fails exits as one that finds a break); a sample or a comparison that fails is `unread`, never `breaking`.
-  `[CI: Hosting.Tests BrickPreviewTests, BrickCheckTests] [local: the lab's smoke.py bricks — a library save's check, a brick's preview]`
+  `[CI: Hosting.Tests BrickPreviewTests, BrickCheckTests, BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests] [local: the lab's smoke.py bricks — a library save's check, a brick's preview]`
 - **A node announces its dtpipe's version**, what `dtpipe --version` says once at start
   (`DtPipeCommand.VersionAsync`), or none when the binary does not answer: a version is shown beside
   a studio's, never a reason to stop the host. `[CI: Hosting.Tests DtPipeVersionTests] [local: the lab's
