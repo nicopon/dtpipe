@@ -60,8 +60,9 @@ public record JobDefinition
     public Dictionary<string, Dictionary<string, object?>>? Parameters { get; init; }
 
     /// <summary>
-    /// The value each parameter of the job takes in this run, given or its default: set by the loader on every branch of a job read
-    /// to run, never read from a job file nor written to one. A branch that keeps a cursor writes them beside it.
+    /// The value each parameter declared by the branches linked to this one (through <c>from</c>, <c>ref</c> or a cursor token that
+    /// reads a state file one of them keeps, either way) takes in this run, given or its default: set by the loader on each branch
+    /// of a job read to run, never read from a job file nor written to one. A branch that keeps a cursor writes them beside it.
     /// </summary>
     public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
 }

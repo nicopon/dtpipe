@@ -99,6 +99,12 @@ public static class PipelineToJobConverter
                      jobs, parsed.Branches.SelectMany(b => b.RawArgs)))
             Console.Error.WriteLine($"[dtpipe] Warning: {advisory}");
 
+        // A line declares no parameter, so a cursor its tokens read is judged against no values, before the run reads or writes:
+        // the tokens resolve only when a component opens. An export runs nothing and reads no cursor.
+        if (interpolate && string.IsNullOrEmpty(parsed.Globals.ExportJobFile))
+            DtPipe.Cli.Incremental.CursorInterpolator.Judge(
+                jobs, DtPipe.Cli.Incremental.CursorInterpolator.KeptFor(parsed.Branches.SelectMany(b => b.RawArgs)));
+
         var dag = new JobDagDefinition { Branches = branches };
         return (jobs, dag, contexts);
     }
@@ -119,13 +125,16 @@ public static class PipelineToJobConverter
         // scalar was resolved, so an env var and a keyring alias that RESOLVED were both written
         // out in clear, in a -rw-r--r-- file. An alias that did not resolve survived, which is
         // what made the leak look like it was not there.
+        var flags = parsed.Globals.AllFlags;
+        // The loader sets --state on every branch itself: it judges a cursor its tokens read against
+        // the branch that keeps the file, before anything reads or writes.
         var jobs = JobFileParser.Parse(
             parsed.Globals.JobFile!,
             secretsManager,
-            interpolate: interpolate && string.IsNullOrEmpty(parsed.Globals.ExportJobFile));
-        var flags = parsed.Globals.AllFlags;
+            interpolate: interpolate && string.IsNullOrEmpty(parsed.Globals.ExportJobFile),
+            state: GetString(flags, "--state"));
 
-        // Apply the engine controls of the line to every loaded job. The lexer lets a flag of a branch
+        // Apply the other engine controls of the line to every loaded job. The lexer lets a flag of a branch
         // through beside --job only if EngineOverrideFlags.All lists it, so a control read here is listed
         // there: a value is applied only when it is above zero or not empty.
         int? limitOverride = GetInt(flags, "--limit");
@@ -134,7 +143,6 @@ public static class PipelineToJobConverter
         string? metricsOverride = GetString(flags, "--metrics-path");
         string? prefixOverride = GetString(flags, "--prefix", "-p");
         string? cursorOverride = GetString(flags, "--cursor");
-        string? stateOverride = GetString(flags, "--state");
         double? samplingRateOverride = GetDouble(flags, "--sampling-rate", "--sample-rate");
         int? samplingSeedOverride = GetNullableInt(flags, "--sampling-seed", "--sample-seed");
 
@@ -148,7 +156,6 @@ public static class PipelineToJobConverter
             if (!string.IsNullOrEmpty(metricsOverride)) job = job with { MetricsPath = metricsOverride };
             if (!string.IsNullOrEmpty(prefixOverride)) job = job with { Prefix = prefixOverride };
             if (!string.IsNullOrEmpty(cursorOverride)) job = job with { Cursor = cursorOverride };
-            if (!string.IsNullOrEmpty(stateOverride)) job = job with { State = stateOverride };
             if (!string.IsNullOrEmpty(parsed.Globals.Session)) job = job with { Session = parsed.Globals.Session };
             if (samplingRateOverride is > 0) job = job with { SamplingRate = samplingRateOverride.Value };
             if (samplingSeedOverride.HasValue) job = job with { SamplingSeed = samplingSeedOverride.Value };

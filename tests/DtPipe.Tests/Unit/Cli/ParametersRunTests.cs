@@ -114,6 +114,456 @@ public sealed class ParametersRunTests : IDisposable
     }
 
     [Fact]
+    public async Task A_Value_Another_Branch_Takes_Never_Refuses_A_Cursor()
+    {
+        var job = Path.Combine(_dir, "beside.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id) WHERE id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/load.csv
+              cursor: id
+              state: {{{state}}}
+            landing:
+              input: generate:1
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.True(code == 0, error);
+        Assert.Equal(["out-EU.csv", "out-US.csv"], Written);
+    }
+
+    [Fact]
+    public async Task A_Value_The_Branch_That_Filters_Takes_Refuses_The_Cursor_The_Branch_Below_Keeps()
+    {
+        var job = Path.Combine(_dir, "split.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            orders:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            load:
+              from: orders
+              output: csv:{{{_dir}}}/out-load.csv
+              cursor: id
+              state: {{{state}}}
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, _) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.Equal(1, code);
+    }
+
+    [Fact]
+    public async Task A_Value_Two_Branches_Above_The_Cursor_Takes_Refuses_It_Through_The_Branch_That_Carries_The_Token()
+    {
+        var job = Path.Combine(_dir, "chain.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            orders:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE region = '${{param://region}}'
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            fresh:
+              from: orders
+              provider-options:
+                sql:
+                  query: SELECT * FROM orders WHERE id > ${{cursor://{{{state}}}|-1}}
+            load:
+              from: fresh
+              output: csv:{{{_dir}}}/out-load.csv
+              cursor: id
+              state: {{{state}}}
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.Equal(1, code);
+        Assert.Contains("kept with region=EU, and this run takes region=US", error);
+    }
+
+    [Fact]
+    public async Task A_Parameter_Added_To_The_Branch_That_Keeps_The_Cursor_Refuses_It()
+    {
+        var job = Path.Combine(_dir, "added.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        string Load(string output, string declaration) => $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id) WHERE id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/{{{output}}}
+              cursor: id
+              state: {{{state}}}
+            {{{declaration}}}
+            """;
+        File.WriteAllText(job, Load("out-load.csv", ""));
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+
+        File.WriteAllText(job, Load("out-${{param://region}}.csv", """
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """));
+        var (code, error) = await RunAsync("--job", job);
+
+        Assert.Equal(1, code);
+        Assert.Contains("kept with no values, and this run takes region=EU", error);
+    }
+
+    [Fact]
+    public async Task The_State_File_Keeps_The_Values_The_Branches_Linked_To_Its_Own_Declare()
+    {
+        var job = Path.Combine(_dir, "kept.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            orders:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id) WHERE '${{param://region}}' <> '' AND id > ${{cursor://{{{state}}}|-1}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            load:
+              from: orders
+              output: csv:{{{_dir}}}/out-load-${{param://since}}.csv
+              cursor: id
+              state: {{{state}}}
+              parameters:
+                since: { type: date, default: 2026-01-01 }
+            tiered:
+              from: orders
+              provider-options:
+                sql:
+                  query: SELECT * FROM orders
+              output: csv:{{{_dir}}}/out-${{param://tier}}.csv
+              parameters:
+                tier: { type: enum, values: [gold, silver], default: gold }
+            peek:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT ${{cursor://{{{state}}}|-1}} AS last
+              output: csv:{{{_dir}}}/out-peek-${{param://zone}}.csv
+              parameters:
+                zone: { type: enum, values: [north, south], default: north }
+            landing:
+              input: generate:1
+              output: csv:{{{_dir}}}/out-${{param://batch}}.csv
+              parameters:
+                batch: { type: integer, default: 7 }
+            """);
+
+        var (code, error) = await RunAsync("--job", job);
+
+        Assert.True(code == 0, error);
+        var kept = DtPipe.Adapters.Shared.Cursor.CursorStateStore.ReadParameters(state);
+        Assert.Equal(["region=EU", "since=2026-01-01", "tier=gold", "zone=north"], kept!.Select(p => $"{p.Key}={p.Value}").Order());
+    }
+
+    [Fact]
+    public async Task A_State_File_No_Token_Reads_Is_Never_Judged()
+    {
+        var job = Path.Combine(_dir, "tracks.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id)
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              cursor: id
+              state: {{{state}}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.True(code == 0, error);
+        Assert.Equal(["out-EU.csv", "out-US.csv"], Written);
+    }
+
+    [Fact]
+    public async Task A_Token_That_Cites_A_File_No_Branch_Keeps_Is_Never_Judged()
+    {
+        var job = Path.Combine(_dir, "foreign.yaml");
+        var other = Path.Combine(_dir, "other.json");
+        Keep(other, "2", new Dictionary<string, string> { ["region"] = "EU" });
+        File.WriteAllText(job, $$$"""
+            regional:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM range(5) t(id) WHERE id > ${{cursor://{{{other}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.True(code == 0, error);
+        Assert.Equal(["out-US.csv"], Written);
+    }
+
+    [Fact]
+    public async Task A_Command_Line_Refuses_A_Cursor_Kept_With_Values_Before_It_Writes()
+    {
+        var state = Path.Combine(_dir, "state.json");
+        Keep(state, "2", new Dictionary<string, string> { ["region"] = "EU" });
+
+        var (code, error) = await RunAsync(
+            "-i", "duck::memory:", "--query", $"SELECT id FROM range(5) t(id) WHERE id > ${{{{cursor://{state}|-1}}}}",
+            "-o", "csv:" + Path.Combine(_dir, "out-line.csv"), "--cursor", "id", "--state", state);
+
+        Assert.Equal(1, code);
+        Assert.Contains("kept with region=EU, and this run takes no values", error);
+        Assert.Empty(Written);
+    }
+
+    [Fact]
+    public async Task Under_Edges_Only_A_Command_Line_Reads_No_State_File_To_Judge_It()
+    {
+        var state = Path.Combine(_dir, "state.json");
+        Keep(state, "2", new Dictionary<string, string> { ["region"] = "EU" });
+
+        var (code, error) = await RunAsync(
+            "--edges-only", "-i", "arrow:-", "--filter", $"row.id > ${{{{cursor://{state}|-1}}}}",
+            "-o", "arrow:-", "--cursor", "id", "--state", state);
+
+        Assert.Equal(1, code);
+        Assert.DoesNotContain("kept with", error);
+    }
+
+    [Fact]
+    public async Task A_Value_A_Branch_Below_The_Cursor_Filters_By_Refuses_It()
+    {
+        var job = Path.Combine(_dir, "below.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            orders:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE id > ${{cursor://{{{state}}}|-1}}
+              cursor: id
+              state: {{{state}}}
+            regional:
+              from: orders
+              provider-options:
+                sql:
+                  query: SELECT * FROM orders WHERE region = '${{param://region}}'
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, _) = await RunAsync("--job", job, "--params", "region=US");
+
+        var us = Path.Combine(_dir, "out-US.csv");
+        Assert.True(code == 1, $"exit {code}; out-US.csv: [{(File.Exists(us) ? File.ReadAllText(us).ReplaceLineEndings("|") : "absent")}]");
+    }
+
+    [Fact]
+    public async Task A_State_Given_Beside_The_Job_Refuses_A_Value_Its_Cursor_Was_Not_Kept_With()
+    {
+        var job = Path.Combine(_dir, "beside-state.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              cursor: id
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job, "--state", state)).Code);
+        var (code, _) = await RunAsync("--job", job, "--state", state, "--params", "region=US");
+
+        var us = Path.Combine(_dir, "out-US.csv");
+        Assert.True(code == 1, $"exit {code}; out-US.csv: [{(File.Exists(us) ? File.ReadAllText(us).ReplaceLineEndings("|") : "absent")}]");
+    }
+
+    [Fact]
+    public async Task A_Value_A_Branch_That_Reads_The_Cursor_Through_Its_Token_Alone_Filters_By_Refuses_It()
+    {
+        var job = Path.Combine(_dir, "token.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            regional:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM (VALUES (1), (2), (3), (4), (5)) t(id)
+              output: csv:{{{_dir}}}/load.csv
+              cursor: id
+              state: {{{state}}}
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        var us = Path.Combine(_dir, "out-US.csv");
+        Assert.True(code == 1, $"exit {code}; out-US.csv: [{(File.Exists(us) ? File.ReadAllText(us).ReplaceLineEndings("|") : "absent")}]");
+        Assert.Contains("kept with region=EU, and this run takes region=US", error);
+
+        // A start given for the run reads no file, and the token still links its branch: the run keeps its region.
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=US", "--cursor-from", "0")).Code);
+        var kept = DtPipe.Adapters.Shared.Cursor.CursorStateStore.ReadParameters(state);
+        Assert.Equal(["region=US"], kept!.Select(p => $"{p.Key}={p.Value}"));
+    }
+
+    [Fact]
+    public async Task A_Value_A_Second_Sink_Of_The_Source_Filters_By_Refuses_The_Cursor_The_First_Keeps()
+    {
+        var job = Path.Combine(_dir, "two-sinks.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            orders:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE id > ${{cursor://{{{state}}}|-1}}
+            load:
+              from: orders
+              output: csv:{{{_dir}}}/load.csv
+              cursor: id
+              state: {{{state}}}
+            regional:
+              from: orders
+              provider-options:
+                sql:
+                  query: SELECT * FROM orders WHERE region = '${{param://region}}'
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        var us = Path.Combine(_dir, "out-US.csv");
+        Assert.True(code == 1, $"exit {code}; out-US.csv: [{(File.Exists(us) ? File.ReadAllText(us).ReplaceLineEndings("|") : "absent")}]");
+        Assert.Contains("kept with region=EU, and this run takes region=US", error);
+    }
+
+    [Fact]
+    public async Task A_Branch_That_Takes_The_Token_Through_An_Anchor_Is_Linked_To_The_Cursor()
+    {
+        var job = Path.Combine(_dir, "anchor.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM (VALUES (1), (2), (3), (4), (5)) t(id)
+              output: csv:{{{_dir}}}/load.csv
+              cursor: id
+              state: {{{state}}}
+            fresh:
+              input: "duck::memory:"
+              provider-options: &fresh
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/fresh.csv
+            regional:
+              input: "duck::memory:"
+              provider-options: *fresh
+              transformers:
+                - type: filter
+                  mappings:
+                    "row.region == '${{param://region}}'": ""
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.Equal(1, code);
+        Assert.Contains("kept with region=EU, and this run takes region=US", error);
+        Assert.Equal(["out-EU.csv"], Written);
+    }
+
+    [Fact]
+    public async Task A_Branch_Whose_Query_File_Holds_The_Token_Is_Linked_To_The_Cursor()
+    {
+        var job = Path.Combine(_dir, "file.yaml");
+        var state = Path.Combine(_dir, "state.json");
+        var query = Path.Combine(_dir, "regional.sql");
+        File.WriteAllText(query,
+            "SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) "
+            + $"WHERE region = '${{{{param://region}}}}' AND id > ${{{{cursor://{state}|-1}}}}");
+        File.WriteAllText(job, $$$"""
+            regional:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: "@{{{query}}}"
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU }
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id FROM (VALUES (1), (2), (3), (4), (5)) t(id)
+              output: csv:{{{_dir}}}/load.csv
+              cursor: id
+              state: {{{state}}}
+            """);
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "region=US");
+
+        Assert.Equal(1, code);
+        Assert.Contains("kept with region=EU, and this run takes region=US", error);
+        Assert.Equal(["out-EU.csv"], Written);
+    }
+
+    private static void Keep(string path, string value, IReadOnlyDictionary<string, string> parameters) =>
+        DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(
+            path,
+            new DtPipe.Core.Cursor.CursorValue("id", value, DtPipe.Core.Cursor.CursorType.Integer),
+            new DtPipe.Core.Cursor.CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 1, "success"),
+            parameters);
+
+    [Fact]
     public async Task Two_Branches_That_Declare_A_Name_Differently_Are_Refused_Naming_Both()
     {
         var job = Path.Combine(_dir, "two.yaml");

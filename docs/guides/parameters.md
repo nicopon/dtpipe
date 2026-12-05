@@ -64,8 +64,8 @@ A brick declares its parameters on its node, and the coordinator asks for the va
 - **A branch cites only its own parameters.** Two branches that need one value both declare it,
   alike.
 - **No `--job`, no parameters**: a command line declares none and refuses `--params`.
-- **A cursor keeps the values of its run.** A run with other values is refused: see
-  [Incremental loading](incremental.md#pitfalls).
+- **A cursor keeps the values of the branches linked to its own.** A run with other values is
+  refused: see [Incremental loading](incremental.md#pitfalls).
 
 ---
 

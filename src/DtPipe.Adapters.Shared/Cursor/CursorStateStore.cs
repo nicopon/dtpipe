@@ -84,8 +84,8 @@ public static class CursorStateStore
     }
 
     /// <summary>
-    /// The values of the job's parameters the file's cursor was kept with; none for a file that keeps none, does not exist or is
-    /// invalid, as a run without parameters keeps none.
+    /// The parameter values the file's cursor was kept with, as its writer gave them; none for a file that keeps none, does not
+    /// exist or is invalid, as a run that gives none keeps none.
     /// </summary>
     public static IReadOnlyDictionary<string, string>? ReadParameters(string statePath) => Load(statePath)?.Parameters;
 
@@ -107,7 +107,7 @@ public static class CursorStateStore
     }
 
     /// <summary>
-    /// Writes the cursor value and run metadata to a state file, with the values of the job's parameters the run took
+    /// Writes the cursor value and run metadata to a state file, with the parameter values the cursor is kept with
     /// (<paramref name="parameters"/>; none are written when there are none). Creates or overwrites.
     /// </summary>
     public static void Save(string statePath, CursorValue cursor, CursorRunMetadata metadata, IReadOnlyDictionary<string, string>? parameters = null)

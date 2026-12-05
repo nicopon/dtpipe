@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DtPipe.Core.Pipelines;
+using DtPipe.Core.Pipelines.Dag;
 using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 using YamlDotNet.Core;
@@ -26,8 +27,9 @@ public static partial class JobFileParser
     /// False loads the job as written, leaving every <c>${{…}}</c> token in place. A caller that is
     /// going to WRITE the job back out passes false; one that is going to RUN it does not.
     /// </param>
+    /// <param name="state">The state file a command line gives beside the job, as <see cref="ParseContent"/> takes it.</param>
     /// <returns>Dictionary of JobDefinitions keyed by branch alias.</returns>
-    public static Dictionary<string, DtPipe.Core.Models.JobDefinition> Parse(string filePath, DtPipe.Cli.Security.ISecretsManager? secretsManager = null, bool interpolate = true)
+    public static Dictionary<string, DtPipe.Core.Models.JobDefinition> Parse(string filePath, DtPipe.Cli.Security.ISecretsManager? secretsManager = null, bool interpolate = true, string? state = null)
     {
         string content;
 
@@ -57,13 +59,17 @@ public static partial class JobFileParser
             content = File.ReadAllText(filePath);
         }
 
-        return ParseContent(content, secretsManager, interpolate);
+        return ParseContent(content, secretsManager, interpolate, state);
     }
 
     /// <summary>
     /// Parses a YAML job content string into a dictionary of JobDefinitions (DAG).
     /// </summary>
-    public static Dictionary<string, DtPipe.Core.Models.JobDefinition> ParseContent(string content, DtPipe.Cli.Security.ISecretsManager? secretsManager = null, bool interpolate = true)
+    /// <param name="state">
+    /// The state file a command line gives beside the job (<c>--state</c>), which every branch keeps in place of its own. It is set
+    /// here, before a cursor is judged, so that a token reading the file is judged against the branch it is given to.
+    /// </param>
+    public static Dictionary<string, DtPipe.Core.Models.JobDefinition> ParseContent(string content, DtPipe.Cli.Security.ISecretsManager? secretsManager = null, bool interpolate = true, string? state = null)
     {
         // YamlDotNet wraps the real cause — the property it could not match — in a YamlException
         // whose own Message is the useless "Exception during deserialization". The unwrap belongs
@@ -76,15 +82,26 @@ public static partial class JobFileParser
             YamlDuplicateKeyGuard.Check(content);
             // Read before anything is deserialized: a declaration is judged as written, and each token is held to a parameter its
             // own branch declares, so the union of the branches resolves every token as its own branch would.
-            var declared = ReadParameters(content);
+            var branches = Branches(content);
+            var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
             using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;
-            var jobs = Deserialize(content, secretsManager, interpolate);
-            // Every branch carries the run's values: a branch that keeps a cursor writes them beside it, and the cursor token held
-            // the state file to them while the job was read.
-            if (interpolate)
+            // Each scalar is resolved with its place in the text noted, so a cursor token is known by the branches that carry it.
+            using var cursors = interpolate ? DtPipe.Cli.Incremental.CursorInterpolator.Record() : null;
+            var jobs = Deserialize(content, secretsManager, interpolate, cursors is null ? null : at => cursors.At = at);
+            if (!string.IsNullOrEmpty(state))
                 foreach (var alias in jobs.Keys.ToList())
-                    jobs[alias] = jobs[alias] with { ResolvedParameters = run.Values };
+                    jobs[alias] = jobs[alias] with { State = state };
+            if (interpolate)
+            {
+                // Each branch carries the values of the parameters the branches linked to it declare: a branch that keeps a cursor
+                // writes them beside it. A token read its state file while the job was read; it is judged against the branch that
+                // keeps the file now that each branch carries its values, before anything reads or writes.
+                var links = Links(jobs, Carried(branches, cursors!.Cited));
+                foreach (var alias in jobs.Keys.ToList())
+                    jobs[alias] = jobs[alias] with { ResolvedParameters = ValuesOf(alias, links, declared, run.Values) };
+                DtPipe.Cli.Incremental.CursorInterpolator.Judge(jobs, cursors.Kept);
+            }
 
             // Reported here because this is the last place that still holds the job as written: the
             // cursor:// token is replaced during deserialization, so afterwards there is no way to
@@ -100,7 +117,8 @@ public static partial class JobFileParser
         }
     }
 
-    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate)
+    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(
+        string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, Action<long>? at = null)
     {
         // A key this loader does not know is refused, not dropped. Three defects of one shape have
         // been found this way — 'columns:' on a project transformer, an 'options:' block that built
@@ -109,7 +127,7 @@ public static partial class JobFileParser
         // ToolError then quotes back to the caller.
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(HyphenatedNamingConvention.Instance)
-            .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate), s => s.OnTop())
+            .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate, at), s => s.OnTop())
             .WithAttributeOverride(typeof(DtPipe.Core.Models.JobDefinition), nameof(DtPipe.Core.Models.JobDefinition.ResolvedParameters), new YamlIgnoreAttribute())
             .Build();
 
@@ -141,19 +159,45 @@ public static partial class JobFileParser
     }
 
     /// <summary>
-    /// The parameters each branch of the text declares, by <see cref="DtPipe.Jobs.ParameterValues.Declared"/>; the first branch it
-    /// refuses is refused by its name. It reads the text as written, since the deserializer interpolates every scalar: a
-    /// <c>${{…}}</c> inside a declaration, and every <c>${{param://…}}</c> token, are judged before any resolver sees them. A text
-    /// that is no mapping of branches declares none: the deserializer says what is wrong with it.
+    /// The branches of the text as written. A text that is no mapping of branches has none: the deserializer says what is wrong
+    /// with it.
     /// </summary>
-    private static IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> ReadParameters(string content)
+    private static IReadOnlyList<(string Alias, YamlDotNet.RepresentationModel.YamlMappingNode Branch)> Branches(string content)
     {
         var stream = new YamlDotNet.RepresentationModel.YamlStream();
         using (var reader = new StringReader(content)) stream.Load(reader);
         if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlDotNet.RepresentationModel.YamlMappingNode root) return [];
-        var branches = root.Children
+        return root.Children
             .Where(entry => entry.Key is YamlDotNet.RepresentationModel.YamlScalarNode { Value: not null } && entry.Value is YamlDotNet.RepresentationModel.YamlMappingNode)
-            .Select(entry => (((YamlDotNet.RepresentationModel.YamlScalarNode)entry.Key).Value!, (YamlDotNet.RepresentationModel.YamlMappingNode)entry.Value));
+            .Select(entry => (((YamlDotNet.RepresentationModel.YamlScalarNode)entry.Key).Value!, (YamlDotNet.RepresentationModel.YamlMappingNode)entry.Value))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The file each cursor token of a branch cites. A token is noted at the place of the text it was resolved at
+    /// (<paramref name="cited"/>), and every branch whose value holds that place carries it: a value an alias (<c>*name</c>) repeats
+    /// is resolved once, at its anchor, and is held by each branch that names it.
+    /// </summary>
+    private static IEnumerable<(string Owner, string Path)> Carried(
+        IReadOnlyList<(string Alias, YamlDotNet.RepresentationModel.YamlMappingNode Branch)> branches, IReadOnlyList<(long At, string Path)> cited)
+    {
+        foreach (var (alias, branch) in branches)
+        {
+            var places = branch.AllNodes.OfType<YamlDotNet.RepresentationModel.YamlScalarNode>().Select(scalar => scalar.Start.Index).ToHashSet();
+            foreach (var (at, path) in cited)
+                if (places.Contains(at))
+                    yield return (alias, path);
+        }
+    }
+
+    /// <summary>
+    /// The parameters each branch of the text declares, by <see cref="DtPipe.Jobs.ParameterValues.Declared"/>; the first branch it
+    /// refuses is refused by its name. It reads the text as written, since the deserializer interpolates every scalar: a
+    /// <c>${{…}}</c> inside a declaration, and every <c>${{param://…}}</c> token, are judged before any resolver sees them.
+    /// </summary>
+    private static IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> ReadParameters(
+        IReadOnlyList<(string Alias, YamlDotNet.RepresentationModel.YamlMappingNode Branch)> branches)
+    {
         var (declared, refusal) = DtPipe.Jobs.ParameterValues.Declared(branches);
         return refusal is null ? declared : throw new InvalidOperationException(refusal);
     }
@@ -179,6 +223,56 @@ public static partial class JobFileParser
             DtPipe.Cli.Expressions.RunInputs.Note("Parameters: " + string.Join(", ", values.OrderBy(p => p.Key, StringComparer.Ordinal)
                 .Select(p => given.ContainsKey(p.Key) ? $"{p.Key}={p.Value}" : $"{p.Key}={p.Value} (default)")));
         return (union, values);
+    }
+
+    /// <summary>
+    /// The branches each branch of <paramref name="jobs"/> is linked to: through <c>from</c> and <c>ref</c>, and through a
+    /// <c>${{cursor://…}}</c> that cites the state file another keeps, each link either way. They are read off the job's keys and off
+    /// the tokens the loader resolved (<see cref="Carried"/>), never off a query.
+    /// </summary>
+    private static Dictionary<string, HashSet<string>> Links(
+        IReadOnlyDictionary<string, DtPipe.Core.Models.JobDefinition> jobs, IEnumerable<(string Owner, string Path)> cited)
+    {
+        var links = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        void Link(string one, string other)
+        {
+            foreach (var (a, b) in new[] { (one, other), (other, one) })
+            {
+                if (!links.TryGetValue(a, out var linked)) links[a] = linked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                linked.Add(b);
+            }
+        }
+
+        foreach (var (alias, job) in jobs)
+        {
+            var branch = BranchDefinition.FromJob(alias, job);
+            foreach (var read in branch.StreamingAliases.Concat(branch.RefAliases))
+                Link(alias, read);
+        }
+        foreach (var (owner, path) in cited)
+            foreach (var keeper in jobs.Where(j => DtPipe.Cli.Incremental.CursorInterpolator.SameFile(j.Value.State, path)))
+                Link(owner, keeper.Key);
+        return links;
+    }
+
+    /// <summary>
+    /// The values of the parameters declared by the branches linked to <paramref name="alias"/> (<see cref="Links"/>), itself
+    /// included, transitively: what its state file keeps beside a cursor, as the coordinator keeps those of a cursor's sink and
+    /// source. A branch linked either way can select the rows a kept value skips.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string> ValuesOf(
+        string alias,
+        IReadOnlyDictionary<string, HashSet<string>> links,
+        IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared,
+        IReadOnlyDictionary<string, string> values)
+    {
+        var linked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var pending = new Stack<string>([alias]);
+        while (pending.TryPop(out var current))
+            if (linked.Add(current) && links.TryGetValue(current, out var next))
+                foreach (var other in next) pending.Push(other);
+        var names = declared.Where(d => linked.Contains(d.Owner)).SelectMany(d => d.Declarations).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+        return values.Where(p => names.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -246,18 +340,28 @@ public static partial class JobFileParser
     {
         private readonly DtPipe.Cli.Security.ISecretsManager? _secretsManager;
         private readonly bool _interpolate;
+        private readonly Action<long>? _at;
 
-        public InterpolatingNodeDeserializer(DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate)
+        /// <param name="at">Told where each scalar it resolves stands in the text, before the scalar is resolved.</param>
+        public InterpolatingNodeDeserializer(DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, Action<long>? at)
         {
             _secretsManager = secretsManager;
             _interpolate = interpolate;
+            _at = at;
+        }
+
+        private string Interpolate(YamlDotNet.Core.Events.Scalar scalar)
+        {
+            if (!_interpolate) return scalar.Value;
+            _at?.Invoke(scalar.Start.Index);
+            return InterpolateVariables(scalar.Value, _secretsManager);
         }
 
         public bool Deserialize(YamlDotNet.Core.IParser parser, Type expectedType, Func<YamlDotNet.Core.IParser, Type, object?> nestedObjectDeserializer, out object? value, YamlDotNet.Serialization.ObjectDeserializer rootDeserializer)
         {
             if (expectedType == typeof(string) && parser.TryConsume<YamlDotNet.Core.Events.Scalar>(out var scalar))
             {
-                value = _interpolate ? InterpolateVariables(scalar.Value, _secretsManager) : scalar.Value;
+                value = Interpolate(scalar);
                 return true;
             }
 
@@ -265,7 +369,7 @@ public static partial class JobFileParser
             // normally reads scalars as strings. We want to intercept those too, but ONLY if the next event is a scalar.
             if (expectedType == typeof(object) && parser.TryConsume<YamlDotNet.Core.Events.Scalar>(out var objScalar))
             {
-                value = _interpolate ? InterpolateVariables(objScalar.Value, _secretsManager) : objScalar.Value;
+                value = Interpolate(objScalar);
                 return true;
             }
 

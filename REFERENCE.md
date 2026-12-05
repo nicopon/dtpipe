@@ -1150,10 +1150,12 @@ The state file is stored as a simple, human-readable JSON file:
 }
 ```
 
-`parameters` holds the values of the job's [parameters](#parameters-of-a-branch) the cursor was
-kept with, and is absent for a job that declares none. A `${{cursor://…}}` that reads a file kept
-with other values stops the run, naming both: give `--cursor-from` to start this run from a value,
-or delete the file to start from the token's default.
+`parameters` holds the values the cursor was kept with: those of the
+[parameters](#parameters-of-a-branch) declared by the branch that keeps the file and by the branches
+linked to it, by `from`, `ref` or a `${{cursor://…}}` that reads the file. It is absent when they
+declare none. A `${{cursor://…}}` that reads a file kept with other values stops the run before it
+reads or writes, naming both: give `--cursor-from` to start this run from a value, or delete the
+file to start from the token's default.
 
 ### DAG Validation
 

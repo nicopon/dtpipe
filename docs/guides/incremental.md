@@ -73,8 +73,10 @@ main:
 - **One state file per writing branch.** Two branches sharing one are refused.
 - **Prefer an id to a timestamp** when both exist: an increasing id is immune to clock skew and to
   rows inserted with an older timestamp.
-- **A cursor keeps the values of the job's [parameters](parameters.md).** A run given other values
-  is refused: give `--cursor-from` to start it from a value, or delete the state file.
+- **A cursor keeps the values of the [parameters](parameters.md) of the branches linked to its
+  own**, by `from`, `ref` or a token that reads its state file. A run given other values is refused:
+  give `--cursor-from` to start it from a value, or delete the state file.
+- **A token that reads a state file no branch of the job keeps is not judged** by those values.
 
 ## In a distributed pipeline
 

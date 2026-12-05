@@ -173,10 +173,16 @@ job's text before anything is resolved otherwise, and branches that declare one 
 `ParameterInterpolator` throws, naming the parameter, for a name not declared, a value missing without
 a default or refused by its type; it never answers `null`, which would leave a literal token to be written. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
-**A cursor's state file keeps the values of its run**, as the coordinator keeps a cursor's: the loader
-arms them beside the union and sets them on every branch (`JobDefinition.ResolvedParameters`), and a
-`${{cursor://path|…}}` that reads a file kept with other values throws, naming both; `--cursor-from`
-starts the run anew. A value kept under another region would skip what that region selects.
+**A cursor's state file keeps the values of the parameters declared by the branches linked to its
+own, by `from`, `ref` or a token that reads it**, either way and transitively, as the coordinator keeps
+those of a cursor's sink and source; a branch outside that group never refuses it. The loader sets them
+on each branch (`JobDefinition.ResolvedParameters`), knowing a token by the place of the text it was
+resolved at (an anchored value is each aliasing branch's too), and once the job is read, before
+anything reads or writes, refuses a `${{cursor://path|…}}` that read a file kept with other values than
+the branch keeping it takes, naming both. It sets `--state` given beside a job before it judges; a
+command line is judged against no values (`PipelineToJobConverter.Convert`). A file no branch keeps is
+not judged, and `--cursor-from` starts the run anew. A value kept under another region would skip what
+that region selects.
 **A run shows what it took from outside its text**: the loader notes the parameters' values (a default
 marked) and each cursor token the value it read and where from (`RunInputs`, armed by `Program`), and the
 first branch to prepare its writer shows them once. The line describes the token, never the `state:`
