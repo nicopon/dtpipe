@@ -38,12 +38,15 @@ for paths and managing recent models.
 |:---|:---|
 | Reads sources, adapter/transformer help, and workspace jobs | No |
 | Validates and previews (`dry-run`) without writing | No |
+| Reads the connected coordinator: its bricks, a brick's first rows, its library, a job's edges | No (read only, and only while you are signed in) |
 | Updates the open job's steps in memory | No (unsaved) |
 | Saves a job (`save-job`) | **Yes** (shows composed YAML) |
 | Writes to a real target | Never (use **Run for real…**) |
 
 Clicking **Refuse** cancels the save cleanly. Click **Stop** to interrupt a running turn. Publishing
-and coordinator actions stay manual.
+stays manual: the agent reads the coordinator and never writes to it, and it never signs in itself.
+With no coordinator connected, or nobody signed in, its coordinator tools refuse and say so
+([the reference](../../REFERENCE.md#the-agent) lists them).
 
 ## The open job
 
@@ -56,8 +59,10 @@ use `${{NAME}}` or `keyring://alias` instead ([Secrets](secrets.md)).
 
 ## Where your data goes
 
-Schemas, sample rows, and the open job are sent to the configured model URL; use local Ollama to
-keep everything on your machine.
+Schemas, sample rows (a coordinator brick's first rows included), the open job, the coordinator's
+catalog and the library jobs it reads are sent to the configured model URL; use local Ollama to
+keep everything on your machine. A library job that holds a credential value waits behind the same
+card as the open job.
 
 ```bash
 # Remote model (key via reference)

@@ -395,6 +395,15 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   panel's width is the `agent` pane, resized and kept as the designer's (`bindSplit`, `applySizes`).
   `[CI: StudioAgentTests]` `[local: page_smoke.mjs agent, agent-edit — a scripted endpoint that speaks Ollama's API]`
   `[unchecked: Quit and Ctrl+C during a turn]`
+- **The agent reads the coordinator and never writes to it.** `StudioAgentTools` offers its reads of the link (catalog, a brick's
+  preview, the library's list and a job, the judgment of a candidate job's edges) whether or not a coordinator is connected, since the
+  role prompt is a constant and the connection changes during a session; each is one `CoordinatorLink` call the page already makes,
+  so the contract number is untouched. `AgentRoutes.ReadCoordinatorAsync` is the one way in: it reads the link from `CoordinatorSlot.Hold()`
+  for the whole exchange, never from a field, and refuses before any request when no coordinator is connected (`StudioHttp.NoCoordinator`)
+  or nobody is signed in, in words the model relays. A library job is held to the card of `read-job` (`MaySendAsync`), and the link is
+  released before that card, which waits for the person as long as it takes; a candidate job that holds a credential as a value is not sent
+  (`SecretsRefusal`). None of them takes the engine slot or is a `[RunsPipeline]` tool, and none publishes, deploys or starts a run: a
+  new one writes nothing to the coordinator. `[CI: StudioAgentTests]`
 - **The page connects the agent; a key stays bound to its address and no answer holds one.** At start the agent is the one
   `--llm-provider` names (its key a reference, read once, kept in the client) or, with no flag, the connection remembered in
   `studio.json` (`StudioSettings`, under `UserStatePaths.Root()`, never `~/.dtpipe`: a `.dtpipe/` is a project's store); a flag
