@@ -85,6 +85,20 @@ public class RemoteFailureGraceTests
         }
     }
 
+    /// <summary>
+    /// Returns once the receiver's client holds bytes of the transfer: a fixed delay alone can end the transfer before a producer
+    /// slow to start has written anything, and that producer, waiting on its child, never touches the transfer to fail.
+    /// </summary>
+    private static async Task WaitForData(TestNode receiver, string transferId)
+    {
+        var deadline = DateTime.UtcNow + Bound;
+        while (!receiver.Node.Transfers.Any(t => t.TransferId == transferId && t.BytesTransferred > 0))
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("no data reached the receiver");
+            await Task.Delay(20);
+        }
+    }
+
     // Throttled on purpose: these tests only need data in flight, and a producer running flat out takes the CPU
     // from every timing-sensitive test running beside them.
     private const string Producer =
@@ -118,7 +132,8 @@ public class RemoteFailureGraceTests
             var runTask = orchestrator.RunAsync(PairSpec("run-silent-peer", a, b));
             await WaitLaunched(a, b);
             var transferId = await WaitForTheTransfer(host);
-            await Task.Delay(1500); // data flowing, the consumer's sink blocked
+            await WaitForData(b, transferId);
+            await Task.Delay(1500); // the consumer's sink blocked
 
             var sw = Stopwatch.StartNew();
             await host.Host.Services.GetRequiredService<ITransferTerminator>().TerminateAsync(transferId);
@@ -167,6 +182,7 @@ public class RemoteFailureGraceTests
             var runTask = orchestrator.RunAsync(PairSpec("run-prompt-peers", a, b));
             await WaitLaunched(a, b);
             var transferId = await WaitForTheTransfer(host);
+            await WaitForData(b, transferId);
             await Task.Delay(1500);
 
             var sw = Stopwatch.StartNew();
