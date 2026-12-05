@@ -164,8 +164,9 @@ or none, and `CarriesLiteralSecret` refuses a text that holds one. The network t
 
 ## A parameter value is confined by its type
 **A value is confined by its type, never by where its token stands.** A type other than `enum`
-admits no character that structures a SQL text, a URI or a path, and no end that forms `--` or `/*`
-with a neighbouring literal; an `enum` lists the author's own literals. **The position of a
+admits no quote, no statement separator and no end that forms a comment (`--`, `/*`); an `instant`
+admits `:`, `+` and a space, so it belongs in a quoted literal, never in a path or a URI: a path takes
+a `date`. An `enum` lists the author's own literals. **The position of a
 `${{param://…}}` is never judged**: where the author writes it is the author's choice, as with a
 literal. **A `${{param://…}}` cites its own branch's declaration**: `ParameterValues.Read` refuses the
 job's text before anything is resolved otherwise, and branches that declare one name declare it alike

@@ -94,6 +94,38 @@ public sealed class ParameterValuesTests
         }
     }
 
+    // The exact characters a value of each type other than enum may hold. An instant holds ':', '+' and a space, so it belongs in a
+    // quoted literal and never in a path or a URI; a path takes a date.
+    private static readonly Dictionary<string, string> Characters = new()
+    {
+        [ParameterValues.Integer] = "0123456789",
+        [ParameterValues.Date] = "0123456789-",
+        [ParameterValues.Instant] = "0123456789-T :.Z+",
+    };
+
+    [Fact]
+    public void A_Type_Admits_Exactly_The_Characters_The_Rule_Names()
+    {
+        foreach (var type in ParameterValues.Types.Where(t => t != ParameterValues.Enum))
+        {
+            Assert.True(Characters.TryGetValue(type, out var named), $"the type '{type}' is not covered by this test: add its characters.");
+            Assert.True(Admitted.TryGetValue(type, out var samples), $"the type '{type}' is not covered by this test: add its admitted values.");
+            var declaration = Declared(type);
+            var seen = new HashSet<char>();
+            foreach (var sample in samples!)
+            {
+                foreach (var value in Neighbours(sample).Where(m => ParameterValues.Refusal(declaration, m) is null))
+                    seen.UnionWith(value);
+            }
+            var message = $"the type '{type}' admits {{0}}: the rule 'A parameter value is confined by its type' in .claude/rules/engine-invariants.md, " +
+                          "the guide docs/guides/parameters.md and the summary of ParameterValues name these characters, so read them before changing this set.";
+            var added = new string(seen.Except(named!).Order().ToArray());
+            var missing = new string(named!.Except(seen).Order().ToArray());
+            Assert.True(added.Length == 0, string.Format(message, $"'{added}' beyond '{named}'"));
+            Assert.True(missing.Length == 0, string.Format(message, $"no longer '{missing}' of '{named}'"));
+        }
+    }
+
     [Fact]
     public void A_Token_Its_Branch_Does_Not_Declare_Is_Refused_By_Name()
     {

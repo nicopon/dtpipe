@@ -22,9 +22,10 @@ public sealed record ParameterDeclaration(string Name, string Type, IReadOnlyLis
 /// The one rule of a branch's parameters, shared by the CLI's loader, a node's bricks, the coordinator and the studio: what a
 /// declaration may say, which values a parameter admits, which declaration each <c>${{param://name}}</c> of a branch cites, and
 /// the union of the declarations of several branches. A value is substituted as text by whoever launches a run, not by whoever
-/// wrote the branch, so what it may be is decided by its type alone: a type other than <see cref="Enum"/> admits no character
-/// that structures a SQL text, a URI or a path, so a value never leaves the place of its token, whatever quotes the author put
-/// around it. Where the token stands is the author's choice and is never judged: a token written where it composes a table, a
+/// wrote the branch, so what it may be is decided by its type alone: a type other than <see cref="Enum"/> admits no quote, no
+/// statement separator and no end that forms a comment, so a value never leaves a quoted literal, whatever quotes the author put
+/// around it. An <c>instant</c> does admit <c>:</c>, <c>+</c> and a space, so it belongs in a quoted literal and never in a path or a
+/// URI: a path takes a <c>date</c>. Where the token stands is the author's choice and is never judged: a token written where it composes a table, a
 /// bucket or a server delegates that choice to whoever launches the run, as a literal there would. An adapter never sees a
 /// parameter, only the text once substituted.
 /// </summary>

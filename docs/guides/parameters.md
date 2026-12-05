@@ -35,8 +35,9 @@ a default marked: given `since` alone, `Parameters: region=EU (default), since=2
 | `date` | `YYYY-MM-DD` |
 | `instant` | `YYYY-MM-DDThh:mm:ss`, with an optional fraction and zone |
 
-No type admits a quote, a separator or a path character, so a value stays where its token stands.
-The exact rules: [REFERENCE.md](../../REFERENCE.md#parameters-of-a-branch).
+No type admits a quote, a statement separator or a comment, but an `instant` admits `:`, `+` and a
+space: put it in a quoted literal, never in a path or a URI, and give a path a `date`. The exact
+rules: [REFERENCE.md](../../REFERENCE.md#parameters-of-a-branch).
 
 ## What stops a run
 
