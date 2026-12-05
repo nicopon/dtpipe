@@ -1705,8 +1705,11 @@ A job that references a brick is checked and previewed through that coordinator,
 agent does it: a source brick's rows come from its node and reach the model, and a sink brick's go
 to a throwaway file deleted after the call. Without a coordinator, `validate-yaml-job` and `dry-run`
 refuse such a job and name the brick, and the coordinator tools refuse too. Each answer tells the
-model that the person restarts the server with both options. A library job that holds a credential
-as a value is withheld, since nobody can agree to send it.
+model that the person restarts the server with both options. A brick a node announces after the
+start is found: the server reads the catalog again when it lacks one. `execute-yaml-job` refuses a
+job that references a brick, with or without a coordinator: a distributed job runs from its
+coordinator once published. A library job that holds a credential as a value is withheld, since
+nobody can agree to send it.
 
 ### Exposed MCP Tools
 

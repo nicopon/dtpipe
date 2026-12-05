@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using DtPipe.Cli.Agent;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Split;
 using DtPipe.Core.Security;
@@ -281,6 +282,11 @@ public sealed class StudioServer : IAsyncDisposable
             context.Response.StatusCode = refusal.Status;
             await StudioHttp.JsonAsync(context, new { error = ConnectionStringSanitizer.Sanitize(refusal.Message) });
         }
+        catch (CoordinatorRefusal refusal)
+        {
+            context.Response.StatusCode = StudioHttp.StatusOf(refusal.Kind);
+            await StudioHttp.JsonAsync(context, new { error = ConnectionStringSanitizer.Sanitize(refusal.Message) });
+        }
         catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
@@ -294,11 +300,11 @@ public sealed class StudioServer : IAsyncDisposable
 
     internal static string ForRecognition(string yaml) => StudioDesignContext.ForRecognition(yaml);
 
-    internal static string? SecretsRefusal(string yaml) => StudioDesignContext.SecretsRefusal(yaml);
+    internal static string? SecretsRefusal(string yaml) => CoordinatorLink.SecretsRefusal(yaml);
 
-    internal static void RefuseMisusedReferences(string yaml) => StudioDesignContext.RefuseMisusedReferences(yaml);
+    internal static void RefuseMisusedReferences(string yaml) => BrickSampling.RefuseMisusedReferences(yaml);
 
-    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => StudioDesignContext.RefuseReferences(yaml, signedIn);
+    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => BrickSampling.RefuseReferences(yaml, signedIn);
 
     /// <summary>Refuses a request this session's page could not have sent.</summary>
     private void Admit(HttpRequest request)

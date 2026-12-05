@@ -1,3 +1,4 @@
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Expressions;
 using DtPipe.Cli.Node;
 using DtPipe.Cli.Security;
@@ -69,21 +70,8 @@ internal sealed class StudioDesignContext(
     /// binds. The engine has no <c>brick:</c>, and what is left of it fails there before the branch can give a reason. The
     /// composition the page shows asks it too (<see cref="WithRunHere"/>), so Problems says it before a run does.
     /// </summary>
-    public BrickSampling RunnableHere(string yaml, List<SampledBrick>? bricks, string gesture) => RunnableHere(yaml, bricks, gesture, Coordinator);
-
-    /// <summary>
-    /// <see cref="RunnableHere(string, List{SampledBrick}?, string)"/> over <paramref name="link"/>, the coordinator of the host that
-    /// binds the job, read once for the whole judgment.
-    /// </summary>
-    public static BrickSampling RunnableHere(string yaml, IReadOnlyList<SampledBrick>? bricks, string gesture, CoordinatorLink? link)
-    {
-        var sampling = BrickSampling.Of(yaml, bricks, link?.Catalog);
-        if (sampling.Sources.Count > 0 && link?.Status().State != CoordinatorLink.SignedIn)
-            throw new StudioRefusal(409, $"This job reads a node's brick: sign in to the coordinator to {gesture} it.");
-        RefuseMisusedReferences(sampling.Yaml);
-        RefuseReferences(sampling.Yaml, SignedInCatalog(link));
-        return sampling;
-    }
+    public BrickSampling RunnableHere(string yaml, List<SampledBrick>? bricks, string gesture) =>
+        BrickSampling.RunnableHere(yaml, bricks, gesture, Coordinator);
 
     /// <summary>
     /// The composition of the page's cards, with the refusal a sample or a run here would give among its warnings: the job
@@ -100,49 +88,12 @@ internal sealed class StudioDesignContext(
             RunnableHere(composed.Yaml, bricks, "run");
             return composed;
         }
-        catch (StudioRefusal refusal) { return composed with { Warnings = [.. composed.Warnings, refusal.Message] }; }
+        catch (CoordinatorRefusal refusal) { return composed with { Warnings = [.. composed.Warnings, refusal.Message] }; }
         catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return composed; }
     }
 
-    /// <summary>
-    /// Refuses a job in which a branch uses the brick scheme as no reference does (<see cref="BrickRef.Misuse"/>): one that
-    /// reads a brick and says more, a malformed reference. No card binds such a branch, here or on a node.
-    /// </summary>
-    public static void RefuseMisusedReferences(string yaml)
-    {
-        List<string> misuses;
-        try { misuses = JobYaml.Branches(JobYaml.Parse(yaml)).Select(b => BrickRef.Misuse(b.Alias, b.Branch)).OfType<string>().ToList(); }
-        catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return; }
-        if (misuses.Count > 0) throw new StudioRefusal(409, string.Join(" ", misuses));
-    }
-
-    /// <summary>
-    /// Refuses a job in which a branch still references a brick: the engine has no <c>brick:</c>, so what a sample or a run
-    /// does not bind to a throwaway file or a node's rows must not reach it. A job that is not readable is the engine's to report.
-    /// With <paramref name="signedIn"/>, the catalog read last while a person is signed in: a reference it does not hold is
-    /// named as no node's brick, not as a sign-in to make. Without it, the refusal asks for a sign-in.
-    /// </summary>
-    public static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null)
-    {
-        IReadOnlyDictionary<string, BrickReference> left;
-        try { left = BrickRef.In(JobYaml.Parse(yaml)); }
-        catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return; }
-        if (left.Count == 0) return;
-        var unknown = signedIn is null ? new List<BrickReference>() : left.Values.Where(r => signedIn.Bricks.All(b => b.Key != r.Key)).ToList();
-        if (unknown.Count > 0)
-            throw new StudioRefusal(409, "No node offers the brick a branch references: "
-                + string.Join(", ", unknown.Select(r => $"'{r.Alias}' ({r.Key})"))
-                + ". Choose a brick of the palette, or write the branch's own endpoint.");
-        throw new StudioRefusal(409, "A branch references a brick, which only its node reads: "
-            + string.Join(", ", left.Values.Select(r => $"'{r.Alias}' ({r.Key})"))
-            + ". Sign in to the coordinator to sample it.");
-    }
-
     /// <summary>The catalog read from the coordinator while a person is signed in to it, or null.</summary>
-    public BrickCatalogView? SignedInCatalog() => SignedInCatalog(Coordinator);
-
-    private static BrickCatalogView? SignedInCatalog(CoordinatorLink? link) =>
-        link is not null && link.Status().State == CoordinatorLink.SignedIn ? link.Catalog : null;
+    public BrickCatalogView? SignedInCatalog() => BrickSampling.SignedInCatalog(Coordinator);
 
     /// <summary>
     /// The parameters the catalog read last says <paramref name="bricks"/> declare on their nodes (<see cref="BrickSampling.DeclaredBy"/>):
@@ -154,27 +105,8 @@ internal sealed class StudioDesignContext(
     public string WithoutBricks(string yaml, List<SampledBrick>? bricks)
     {
         try { return BrickSampling.Of(yaml, bricks, Coordinator?.Catalog).Yaml; }
-        catch (Exception ex) when (ex is StudioRefusal or FormatException or YamlDotNet.Core.YamlException) { return yaml; }
+        catch (Exception ex) when (ex is CoordinatorRefusal or FormatException or YamlDotNet.Core.YamlException) { return yaml; }
     }
-
-    /// <summary>
-    /// What a library keeps for good is no place for a credential: the places of the job that spell one out as a value, never the
-    /// value, and what to write instead. Judged by <see cref="JobSecrets"/>, best-effort in both directions, as a brick's own refusal
-    /// is. Null when the job holds none.
-    /// </summary>
-    public static string? SecretsRefusal(string yaml)
-    {
-        var at = JobSecrets.Literals(yaml);
-        if (at.Count == 0) return null;
-        const int Named = 8;
-        var places = string.Join(", ", at.Take(Named)) + (at.Count > Named ? $" and {at.Count - Named} more" : "");
-        return $"{places}: a library is shared and its history is kept, so a credential published there cannot be taken back. {NodeBricks.UseAReference}";
-    }
-
-    /// <summary>A location a binding can carry: its pairs are separated by commas.</summary>
-    public static string Bindable(string path) => path.Contains(',')
-        ? throw new StudioRefusal(400, "The folder's path holds a comma, which a binding cannot carry: open the studio on another folder to sample a brick.")
-        : path;
 
     /// <summary>
     /// The sample of <paramref name="yaml"/> through the studio's one sample path, with its bricks bound as a
@@ -200,7 +132,7 @@ internal sealed class StudioDesignContext(
         return await sampling.RunBoundAsync(Coordinator, rows,
             brick => ws.Variables.BrickValues(JobPath(path), sampling.Declared?.FirstOrDefault(d => d.Key == brick.Key)),
             ws.Local.SampleFile, rewrite,
-            async (yamlToRun, bindings) =>
+            async (yamlToRun, bound) =>
             {
                 // The run reads ${{NAME}} through its own resolver, which asks the launch values first: each chosen
                 // value is this action's alone, and the process environment is never written.
@@ -209,7 +141,7 @@ internal sealed class StudioDesignContext(
                 using var parametersArmed = ParameterOverride.Arm(parameters);
                 // Nobody watches the terminal for a prompt: a run that would ask one fails instead.
                 using var _ = NonInteractiveGuard.Suppress();
-                return await sampler(yamlToRun, rows, bindings, ct);
+                return await sampler(yamlToRun, rows, new StudioBindings(bound.Input, bound.Output), ct);
             }, ct);
     }
 }

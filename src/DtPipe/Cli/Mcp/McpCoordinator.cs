@@ -1,16 +1,18 @@
+using System.Diagnostics;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
-using DtPipe.Cli.Studio;
 using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Mcp;
 
 /// <summary>
 /// The coordinator <c>dtpipe mcp</c> was started with: the link <c>--coordinator</c> and <c>--key</c> opened and signed in before the
-/// server answered anything, held until it stops. The model reads through it and never opens one: with no link, or one no longer
-/// signed in, every call that needs it is refused in <see cref="NoCoordinator"/>, which says the person restarts the server. The key
-/// and the tokens stay in the link; nothing here answers with either.
+/// server answered anything, handed here by the command (<see cref="Serve"/>) and closed by it at the stop; none without them. The
+/// model reads through it and never opens one: with no link, or one no longer signed in, every call that needs it is refused in
+/// <see cref="NoCoordinator"/>, which says the person restarts the server. It is this host's <see cref="ICoordinatorReadHost"/> and
+/// <see cref="IBrickJobHost"/>; the key and the tokens stay in the link, and nothing here answers with either.
 /// </summary>
-internal sealed class McpCoordinator : ICoordinatorReadHost, IDisposable
+internal sealed class McpCoordinator(JobAnalysis analysis) : ICoordinatorReadHost, IBrickJobHost
 {
     /// <summary>
     /// The refusal of everything distributed while no coordinator is signed in: the coordinator's read tools say it, and
@@ -22,25 +24,17 @@ internal sealed class McpCoordinator : ICoordinatorReadHost, IDisposable
         + "'dtpipe mcp --coordinator <address> --key <reference>', the key given as a reference (${{NAME}}, keyring://alias or "
         + "@file), never its value. You cannot connect it yourself.";
 
-    private readonly object _gate = new();
-    private DirectoryInfo? _samples;
-    private bool _disposed;
+    /// <summary>
+    /// The prefix of a sample's folder in the temporary directory, before the id of the process that made it: a folder whose process
+    /// is gone is a server's that stopped short, which <see cref="PurgeSamples"/> removes.
+    /// </summary>
+    internal const string SamplesPrefix = "dtpipe-mcp-";
 
     /// <summary>The link the server was started with; null without <c>--coordinator</c>.</summary>
     public CoordinatorLink? Link { get; private set; }
 
-    /// <summary>
-    /// Whether <c>dtpipe mcp</c> serves: only then do its tools bind a job's bricks themselves. A host that binds them before it
-    /// calls a tool (the studio) never serves, and a job reaches the tools there as that host bound it.
-    /// </summary>
-    public bool Serving { get; private set; }
-
-    /// <summary>Serves, holding <paramref name="link"/> (signed in by the command, closed by it) for the server's life.</summary>
-    public void Serve(CoordinatorLink? link)
-    {
-        Link = link;
-        Serving = true;
-    }
+    /// <summary>Holds <paramref name="link"/>, signed in by the command, which closes it when the server stops.</summary>
+    public void Serve(CoordinatorLink link) => Link = link;
 
     /// <summary>The link while someone is signed in to it, or null.</summary>
     public CoordinatorLink? SignedIn => Link is { } link && link.Status().State == CoordinatorLink.SignedIn ? link : null;
@@ -49,22 +43,28 @@ internal sealed class McpCoordinator : ICoordinatorReadHost, IDisposable
     /// <see cref="NoCoordinator"/> after the bricks <paramref name="yaml"/> references, each by the branch that holds it; the misuse
     /// of the scheme instead when the job references none, which no coordinator would bind either.
     /// </summary>
-    public static string RefusalOf(string yaml)
+    public static string RefusalOf(string yaml) => ReferencesOf(yaml) + " " + NoCoordinator;
+
+    /// <summary>
+    /// The bricks <paramref name="yaml"/> references, each by the branch that holds it, as one sentence; a
+    /// <see cref="CoordinatorRefusal"/> naming the misuse of the scheme when it references none.
+    /// </summary>
+    public static string ReferencesOf(string yaml)
     {
         var references = BrickRef.In(JobYaml.Parse(yaml)).Values.ToList();
         if (references.Count == 0)
         {
-            StudioDesignContext.RefuseMisusedReferences(yaml);
-            return NoCoordinator;
+            BrickSampling.RefuseMisusedReferences(yaml);
+            return "A branch uses the brick scheme.";
         }
-        return "A branch references a brick: " + string.Join(", ", references.Select(r => $"'{r.Alias}' ({r.Key})")) + ". " + NoCoordinator;
+        return "A branch references a brick: " + string.Join(", ", references.Select(r => $"'{r.Alias}' ({r.Key})")) + ".";
     }
 
     public async Task<T> ReadAsync<T>(Func<CoordinatorLink, CancellationToken, Task<T>> read, CancellationToken ct)
     {
-        var link = SignedIn ?? throw new StudioRefusal(409, NoCoordinator);
+        var link = SignedIn ?? throw new CoordinatorRefusal(RefusalKind.Conflict, NoCoordinator);
         try { return await read(link, ct); }
-        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new StudioRefusal(502, ex.Message); }
+        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new CoordinatorRefusal(RefusalKind.Unreachable, ex.Message); }
     }
 
     /// <summary>
@@ -79,31 +79,77 @@ internal sealed class McpCoordinator : ICoordinatorReadHost, IDisposable
             : $"The text of the library's '{id}' was not sent to you: it holds a credential as a value ({string.Join(", ", at)}), and nobody here can agree to send it. Ask the person what you need to know of it.");
     }
 
+    async Task<string> IBrickJobHost.BindAsync(string yaml, CancellationToken ct) => (await BoundAsync(yaml, "validate", ct)).Sampling.Yaml;
+
     /// <summary>
-    /// A throwaway file for a brick's sample (<see cref="BrickSampling.RunBoundAsync"/>): the studio's own sample files, in a
-    /// folder of this process's alone, made on the first sample and deleted when the server stops.
+    /// The sample of a job whose bricks this server binds, as a sample binds them (<see cref="BrickSampling.RunBoundAsync"/>): a
+    /// source brick's rows read from its node, a sink brick's written to a throwaway file in a folder of this call's own, deleted
+    /// with it once the sample ends; the brick's defaults, since nobody here chose a value.
     /// </summary>
-    public string SampleFile(byte[]? bytes)
+    public async Task<string> SampleForModelAsync(string yaml, int rows, CancellationToken ct)
     {
-        StudioLocalFiles files;
-        lock (_gate)
+        var (link, sampling) = await BoundAsync(yaml, "sample", ct);
+        var directory = Directory.CreateTempSubdirectory($"{SamplesPrefix}{Environment.ProcessId}-").FullName;
+        try
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            _samples ??= Directory.CreateTempSubdirectory("dtpipe-mcp-");
-            files = new StudioLocalFiles(new StudioFolder(_samples.FullName));
+            return await sampling.RunBoundAsync(link, rows, _ => null, bytes => BrickSampling.NewSampleFile(directory, bytes), rewrite: null,
+                (bound, bindings) => DtPipeMcpTools.SampleForModel(analysis, bound, rows, bindings.Input, bindings.Output, ct), ct);
         }
-        return files.SampleFile(bytes);
+        finally
+        {
+            Remove(directory);
+        }
     }
 
-    public void Dispose()
+    /// <summary>
+    /// The job bound over the link signed in, judged as the studio judges a sample of it, with the catalog read again when it
+    /// lacks a brick the job references: the server lives long, and a node announces bricks meanwhile.
+    /// </summary>
+    private async Task<(CoordinatorLink Link, BrickSampling Sampling)> BoundAsync(string yaml, string gesture, CancellationToken ct)
     {
-        lock (_gate)
+        var link = SignedIn ?? throw new CoordinatorRefusal(RefusalKind.Conflict, RefusalOf(yaml));
+        var bricks = BrickSampling.BricksOf(yaml);
+        try { await link.CatalogHoldingAsync(bricks.Select(b => b.Key), ct); }
+        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new CoordinatorRefusal(RefusalKind.Unreachable, ex.Message); }
+        return (link, BrickSampling.RunnableHere(yaml, bricks, gesture, link));
+    }
+
+    /// <summary>
+    /// Removes the sample folders of a server that stopped short, a client that kills its server included: those whose process is
+    /// gone. A folder of a live process, a link, or one this user may not remove is left as it is.
+    /// </summary>
+    public static void PurgeSamples(string? temporary = null)
+    {
+        IEnumerable<string> folders;
+        try { folders = Directory.EnumerateDirectories(temporary ?? Path.GetTempPath(), SamplesPrefix + "*").ToList(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+        foreach (var folder in folders)
         {
-            if (_disposed) return;
-            _disposed = true;
-            try { _samples?.Delete(recursive: true); }
-            catch (IOException) { /* a file still open is the system's to reclaim */ }
-            catch (UnauthorizedAccessException) { }
+            var name = Path.GetFileName(folder)[SamplesPrefix.Length..];
+            var dash = name.IndexOf('-');
+            if (dash <= 0 || !int.TryParse(name[..dash], out var process) || IsRunning(process)) continue;
+            try
+            {
+                if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) == 0) Remove(folder);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
+    }
+
+    private static bool IsRunning(int process)
+    {
+        try
+        {
+            using var running = Process.GetProcessById(process);
+            return !running.HasExited;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return false; }
+    }
+
+    private static void Remove(string directory)
+    {
+        try { Directory.Delete(directory, recursive: true); }
+        catch (IOException) { /* a file still open is the system's to reclaim */ }
+        catch (UnauthorizedAccessException) { }
     }
 }

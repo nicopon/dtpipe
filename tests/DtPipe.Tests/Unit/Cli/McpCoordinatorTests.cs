@@ -1,9 +1,11 @@
 using System.CommandLine;
 using System.Text.Json;
 using DtPipe.Cli.Commands;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
+using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
@@ -25,6 +27,7 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
     private readonly string _dir = Directory.CreateTempSubdirectory("mcp-coordinator-").FullName;
     private readonly StudioFakes _fakes = new() { Key = Key, Auth = [PersonAuth.Idp, PersonAuth.Key] };
     private readonly List<ServiceProvider> _services = [];
+    private readonly List<CoordinatorLink> _links = [];
     private string KeyFile => Path.Combine(_dir, "key");
 
     public async ValueTask InitializeAsync()
@@ -35,6 +38,7 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
+        foreach (var link in _links) link.Dispose();
         foreach (var services in _services) await services.DisposeAsync();
         await _fakes.DisposeAsync();
         Directory.Delete(_dir, recursive: true);
@@ -53,7 +57,7 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
         }));
         var services = collection.BuildServiceProvider();
         _services.Add(services);
-        services.GetRequiredService<McpCoordinator>().Serve(link);
+        if (link is not null) services.GetRequiredService<McpCoordinator>().Serve(link);
         return services.GetRequiredService<DtPipeMcpTools>();
     }
 
@@ -62,7 +66,7 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
     [
         await mcp.ListBricks(Ct), await mcp.PreviewBrick(StudioFakes.SourceKey, Ct), await mcp.ListLibrary(Ct),
         await mcp.ReadLibraryJob("nightly", Ct), await mcp.CheckEdges(BrickJob, Ct),
-        mcp.ValidateYamlJob(BrickJob), await mcp.DryRun(BrickJob, ct: Ct),
+        await mcp.ValidateYamlJobAsync(BrickJob, Ct), await mcp.DryRun(BrickJob, ct: Ct),
     ];
 
     private static async Task<(int Exit, string Error, string Output)> StartAsync(params string[] args)
@@ -124,6 +128,10 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
 
         Assert.Contains("Signed in to", error.ToString());
         Assert.True(JsonDocument.Parse(answers[5]).RootElement.GetProperty("success").GetBoolean(), answers[5]);
+        var sample = JsonDocument.Parse(answers[6]).RootElement;
+        Assert.True(sample.GetProperty("success").GetBoolean(), answers[6]);
+        Assert.False(sample.GetProperty("applied").GetBoolean());
+        Assert.Empty(SampleFolders());
         Assert.Contains("could not sign in", refused);
         Assert.NotNull(_fakes.ValidAccess);
         foreach (var text in answers.Append(error.ToString()).Append(refused!).Append(captured.ToString()))
@@ -156,5 +164,78 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
         Assert.Contains("could not sign in to http://127.0.0.1:1", error);
         Assert.Contains("does not answer", error);
         Assert.Empty(output);
+    }
+
+    /// <summary>This process's sample folders: each brick sample makes one and deletes it when it ends.</summary>
+    private static string[] SampleFolders() =>
+        Directory.GetDirectories(Path.GetTempPath(), $"{McpCoordinator.SamplesPrefix}{Environment.ProcessId}-*");
+
+    /// <summary>The server's tools signed in to the fake coordinator, with the link closed when the test ends.</summary>
+    private async Task<DtPipeMcpTools> SignedInAsync()
+    {
+        var (link, refusal) = await McpCommand.SignInAsync(_fakes.CoordinatorUrl, "@" + KeyFile, new InMemorySecretsManager(), new StringWriter(), Ct);
+        Assert.Null(refusal);
+        _links.Add(link!);
+        return Serving(link);
+    }
+
+    [Fact]
+    public async Task A_library_job_that_holds_a_credential_as_a_value_is_withheld_and_named_where()
+    {
+        _fakes.Library["nightly"] = ("main:\n  input: \"pg:Host=db;Password=s3cret\"\n  output: \"csv:out.csv\"\n", "c1");
+        var mcp = await SignedInAsync();
+
+        var answer = await mcp.ReadLibraryJob("nightly", Ct);
+
+        var withheld = JsonDocument.Parse(answer).RootElement.GetProperty("withheld").GetString();
+        Assert.Contains("main.input", withheld);
+        Assert.DoesNotContain("s3cret", answer);
+    }
+
+    [Fact]
+    public async Task A_brick_a_node_announced_after_the_start_is_found_by_reading_the_catalog_again()
+    {
+        var mcp = await SignedInAsync();
+        _fakes.Announced.Add(new CatalogBrick("n1/late", "n1", "late", StepKinds.Source, "Late", "", "cccccccccccc", true));
+        const string late = "src:\n  input: brick:n1/late\nout:\n  from: src\n  output: brick:n1/archive\n";
+
+        var verdict = JsonDocument.Parse(await mcp.ValidateYamlJobAsync(late, Ct)).RootElement;
+
+        Assert.True(verdict.GetProperty("success").GetBoolean(), verdict.ToString());
+    }
+
+    [Fact]
+    public async Task Execute_yaml_job_refuses_a_job_that_references_a_brick_by_name_and_runs_nothing()
+    {
+        var mcp = await SignedInAsync();
+
+        var answer = JsonDocument.Parse(await mcp.ExecuteYamlJob(BrickJob, apply: true, ct: Ct)).RootElement;
+
+        Assert.False(answer.GetProperty("success").GetBoolean());
+        var reason = answer.GetProperty("errors")[0].GetString()!;
+        Assert.Contains($"'src' ({StudioFakes.SourceKey})", reason);
+        Assert.Contains("runs no distributed job", reason);
+        Assert.Equal(0, _fakes.SampleRows);
+    }
+
+    [Fact]
+    public void A_sample_folder_whose_process_is_gone_is_purged_and_a_live_one_is_kept()
+    {
+        var temporary = Directory.CreateTempSubdirectory("mcp-purge-").FullName;
+        try
+        {
+            // No system gives a process this id.
+            var stale = Directory.CreateDirectory(Path.Combine(temporary, $"{McpCoordinator.SamplesPrefix}{int.MaxValue}-a")).FullName;
+            File.WriteAllText(Path.Combine(stale, "rows.arrows"), "rows");
+            var live = Directory.CreateDirectory(Path.Combine(temporary, $"{McpCoordinator.SamplesPrefix}{Environment.ProcessId}-b")).FullName;
+            var other = Directory.CreateDirectory(Path.Combine(temporary, $"{McpCoordinator.SamplesPrefix}studio")).FullName;
+
+            McpCoordinator.PurgeSamples(temporary);
+
+            Assert.False(Directory.Exists(stale));
+            Assert.True(Directory.Exists(live));
+            Assert.True(Directory.Exists(other));
+        }
+        finally { Directory.Delete(temporary, recursive: true); }
     }
 }

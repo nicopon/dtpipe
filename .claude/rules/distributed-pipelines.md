@@ -146,9 +146,9 @@ the control plane, over each replica's node channel; TransportR carries the data
   that did not enable it answers the coordinator's `Kill` with `0` and logs why.
 - **A person never reaches the data plane, a service never `/api`**: told apart by the claims of a
   token the issuer made from the identity's kind, whichever issuer (a service's `sub` is its `client_id`, a person's `client_id`
-  the studio's), each scheme failing the other's tokens. `dtpipe
-  studio` reaches `/api` with a person's token, through the routes and records of
-  `DtPipe.Jobs/Coordinator`, whose contract number both sides check. A service has a kind the rights
+  the studio's), each scheme failing the other's tokens. `dtpipe studio` and `dtpipe mcp --coordinator`
+  reach `/api` with a person's token, both as the studio's client, so the coordinator tells neither from the other (its log
+  names the person), through the routes and records of `DtPipe.Jobs/Coordinator`, whose contract number both sides check. A service has a kind the rights
   give it: a node announces on the node channel, a **monitor** (a supervisor) reads `/health` (the health of
   the pipelines, and the runs through a read-only projection) and nothing else, a **launcher** (a scheduler) starts the runs of the pipelines its identity lists and reads them, on
   `/service` and nowhere else; the last two have no group and no node, so a valid token of theirs is refused at
@@ -243,8 +243,8 @@ the control plane, over each replica's node channel; TransportR carries the data
   `arrow:`; `dtpipe node` is a node whose bricks are the branches of the pipeline grammar (`src/DtPipe/CLAUDE.md`). The
   ordinary CLI references no TransportR assembly: only `DtPipe.PipelineNode.Launcher` carries it, and `Cli/Node/NodeHostEntry.cs`
   is the one file that names it, so the runtime loads it when `dtpipe node` runs and for no other command. The CLI references no
-  other project of the family, maps no SignalR hub, and `dtpipe studio` is a client of the coordinator's `/api`, only when it is
-  given `--coordinator`. A node started by the CLI takes no setting from a message and no secret from an argument: the client
+  other project of the family, maps no SignalR hub, and `dtpipe studio` and `dtpipe mcp` are clients of the coordinator's `/api`
+  (`Cli/Coordinator/`), only once a person names a coordinator. A node started by the CLI takes no setting from a message and no secret from an argument: the client
   secret is a reference (`keyring://`, `${{NAME}}`, `@file`) read once at start, or the value in the environment.
   `[CI: validate_distributed_boundary.sh — names and references, one file naming the Launcher, no SignalR hub under src/DtPipe;
   NodeCommandTests in DtPipe.Tests — no TransportR loaded after --version, --help or node --help]`

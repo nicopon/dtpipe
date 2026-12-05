@@ -247,12 +247,23 @@ regression from a bad sample. The unit suite is the authoritative signal for F1�
 `CoordinatorFlags` (the studio's reading: the key a reference, read once), signs in with the key and reads the catalog before
 any hosted service starts, so a coordinator that does not answer or a refused key ends the start with exit 1 and nothing on
 stdout, which is the protocol's. It hands the link to `McpCoordinator` (`Serve`), a singleton the tools resolve at each call,
-and closes it at the stop. The coordinator's read tools are `DtPipeMcpTools` methods over `CoordinatorReads`, the
-implementation the studio answers through too; `McpCoordinator` is this host's `ICoordinatorReadHost`, and with no link
-signed in each refuses with `McpCoordinator.NoCoordinator`, which tells the model the person restarts the server with both
-flags. `validate-yaml-job` and `dry-run` bind a job's bricks only while `McpCoordinator` serves (`BindsBricks`): the studio
-binds them before it calls a tool, so a job reaches them there as it bound it. A library job that holds a credential as a
-value is withheld here: nobody watches the server to agree to send it. `[CI: McpCoordinatorTests, StudioAgentTests]`
+and closes it at the stop. `McpCoordinator` is this host's `ICoordinatorReadHost` and `IBrickJobHost`; with no link signed in
+each call that needs one refuses with `McpCoordinator.NoCoordinator`, which tells the model the person restarts the server with
+both flags. A job in which a branch references a brick reaches `validate-yaml-job` and `dry-run` through
+`DtPipeMcpTools.ValidateBoundAsync` and `SampleBoundAsync`, which the studio's agent calls with its own host: one wording of a
+refusal, one floor of rows. The server lives long, so a catalog that lacks a brick a job or a preview names is read again
+(`CoordinatorLink.CatalogHoldingAsync`). A sample's sink brick writes to a folder of its call
+(`dtpipe-mcp-<process>-…`, owner-only, deleted when it ends); `McpCoordinator.PurgeSamples` removes at start the folders of a
+process that is gone. `execute-yaml-job` refuses such a job by name before anything runs: it runs no distributed job. A
+library job that holds a credential as a value is withheld here: nobody watches the server to agree to send it.
+`[CI: McpCoordinatorTests, StudioAgentTests]`
+
+**`Cli/Coordinator/` is the coordinator's client, and names neither host.** `CoordinatorLink`, `CoordinatorFlags`,
+`CoordinatorReads` (the five read tools, one table both hosts answer through) and `BrickSampling` (a brick job's judgment and
+binding) serve `dtpipe studio` and `dtpipe mcp` alike; each host implements `ICoordinatorReadHost` and `IBrickJobHost`. Their
+refusals are `CoordinatorRefusal`, a kind and no HTTP status: the studio maps the kind (`StudioHttp.StatusOf`), MCP answers the
+message. The studio may name `Cli/Mcp/` (it hosts the agent over its tools); `Cli/Mcp/` never names `Cli/Studio/`. The link's own
+rules are in `src/DtPipe/Cli/Studio/CLAUDE.md`. `[CI: validate_coordinator_client_boundary.sh]`
 
 Hardening invariants — fail-closed, non-negotiable:
 - **F1 No writing tool is offered** — `McpToolProvider` leaves out every tool marked
@@ -285,8 +296,8 @@ Mandatory MCP directives:
 1. Reflect help from `[Description]` / `[ComponentHelp]`; never hardcode it. `[unchecked — nothing
    tests GetGeneralHelp]`
 2. Execute in memory via `JobFileParser` + `JobRunner`; no temp files or shell proxies. A brick's sample is
-   bound to throwaway files (`BrickSampling.RunBoundAsync`, in a folder of the process), as every sample of one is.
-   `[unchecked]`
+   bound to throwaway files (`BrickSampling.RunBoundAsync`, in a folder of the call), as every sample of one is.
+   `[CI: McpCoordinatorTests — the folder is gone after a sample, a dead process's is purged]` `[unchecked: the rest]`
 3. Discover tables on `inspect` without a query; give actionable hints on validation errors.
    `[unchecked]`
 4. Fail closed: default `apply=false`, reject on ambiguity. `[CI: ExecuteYamlJobGuardrailTests]`

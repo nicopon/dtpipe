@@ -3,6 +3,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using DtPipe.Cli.Agent;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
 using DtPipe.Cli.Expressions;
@@ -213,7 +214,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
 
         Assert.Contains("save-job", llm.Tools);
         // The coordinator's reads are offered whether or not a coordinator is connected: the connection changes during a session.
-        foreach (var read in CoordinatorReads) Assert.Contains(read, llm.Tools);
+        foreach (var read in CoordinatorReads.Tools) Assert.Contains(read, llm.Tools);
         Assert.DoesNotContain("run-job", llm.Tools);
         Assert.Contains("dry-run", llm.Tools);
         Assert.DoesNotContain("execute-yaml-job", llm.Tools);
@@ -457,14 +458,9 @@ public sealed class StudioAgentTests : IAsyncLifetime
         }
     }
 
-    private static readonly string[] CoordinatorReads = ["list-bricks", "preview-brick", "list-library", "read-library-job", "check-edges"];
-
+    /// <summary>A call of every read tool of the coordinator, in the order of the table both hosts dispatch through.</summary>
     private static ScriptedLlm ReadsEverything(string job) => new(
-        Calls("list-bricks", new { }),
-        Calls("preview-brick", new { brick = StudioFakes.SourceKey }),
-        Calls("list-library", new { }),
-        Calls("read-library-job", new { id = "nightly" }),
-        Calls("check-edges", new { yamlContent = job }));
+        [.. CoordinatorReads.Tools.Select(tool => Calls(tool, new { brick = StudioFakes.SourceKey, id = "nightly", yamlContent = job }))]);
 
     [Fact]
     public async Task Signed_in_the_coordinators_read_tools_answer_what_the_page_reads_and_never_a_token()
@@ -624,7 +620,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
         var answers = ToolAnswers(llm);
         Assert.Contains("'absent' is not in the library", answers[0].GetProperty("error").GetString());
         Assert.Contains("is not a pipeline id", answers[1].GetProperty("error").GetString());
-        Assert.Contains("list the bricks first", answers[2].GetProperty("error").GetString());
+        Assert.Contains("is no brick the coordinator lists: list the bricks", answers[2].GetProperty("error").GetString());
         Assert.Equal(0, _fakes!.PreviewCalls);
     }
 
@@ -660,7 +656,10 @@ public sealed class StudioAgentTests : IAsyncLifetime
             await mcp.ReadLibraryJob("nightly", Ct), await mcp.CheckEdges(BrickJob, Ct),
         ];
 
-        Assert.Equal(5, studio.Count);
+        // Every read the table holds is answered by the studio itself: one the catalogue answered would be the unserved
+        // dtpipe mcp's refusal, which tells the model to restart a server it is not talking to.
+        Assert.Equal(CoordinatorReads.Tools.Count, studio.Count);
+        Assert.All(studio, answer => Assert.DoesNotContain("dtpipe mcp --coordinator", answer.GetRawText()));
         for (var i = 0; i < answers.Length; i++)
             Assert.Equal(studio[i].GetRawText(), JsonDocument.Parse(answers[i]).RootElement.GetRawText());
     }
@@ -671,7 +670,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
         await StartSignedInAsync(new ScriptedLlm());
         var mcp = McpOver(_link!);
 
-        var verdict = JsonDocument.Parse(mcp.ValidateYamlJob(BrickJob)).RootElement;
+        var verdict = JsonDocument.Parse(await mcp.ValidateYamlJobAsync(BrickJob, Ct)).RootElement;
         Assert.True(verdict.GetProperty("success").GetBoolean(), verdict.ToString());
 
         var sample = JsonDocument.Parse(await mcp.DryRun(BrickJob, ct: Ct)).RootElement;
@@ -698,7 +697,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
 
         var offered = tools.GetToolDefinitions();
         Assert.Equal(offered.Count, offered.Select(t => McpToolReflector.Normalise(t.Name)).Distinct().Count());
-        foreach (var read in CoordinatorReads)
+        foreach (var read in CoordinatorReads.Tools)
         {
             Assert.False(tools.RunsPipeline(read), $"{read} is classified as a tool that runs a pipeline.");
             var (defined, given) = (inner.GetToolDefinitions().Single(t => t.Name == read), offered.Single(t => t.Name == read));

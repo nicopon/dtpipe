@@ -1,8 +1,7 @@
 using DtPipe.Cli.Node;
 using DtPipe.Cli.Security;
-using DtPipe.Cli.Studio;
 
-namespace DtPipe.Cli.Commands;
+namespace DtPipe.Cli.Coordinator;
 
 /// <summary>
 /// The coordinator a command line names with <c>--coordinator</c>, and the key <c>--key</c> gives as a reference, read once: the

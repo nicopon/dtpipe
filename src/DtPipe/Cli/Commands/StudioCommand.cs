@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Net.Sockets;
 using DtPipe.Cli.Agent;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Expressions;
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Node;

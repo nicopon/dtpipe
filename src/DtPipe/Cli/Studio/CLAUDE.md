@@ -156,8 +156,8 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   `.dtpipe/studio/samples/`, created owner-only, deleted when the sample ends and purged when the
   studio starts, never reached through a link; so does the directory a publication's check works in. A brick's branch is
   out of the Variables tab: its node resolves those. `BrickSampling.RunBoundAsync` is that binding, for the page's sample and
-  `dtpipe mcp`'s `dry-run` alike, and `StudioDesignContext.RunnableHere` over a link its judgment: a host passes its link, its
-  values and where its files go, never a loop of its own.
+  `dtpipe mcp`'s `dry-run` alike, and `BrickSampling.RunnableHere` over a link its judgment (`Cli/Coordinator/`, which names
+  neither host): a host passes its link, its values and where its files go, never a loop of its own.
 - **What a publication would refuse is the runner's dry run, replayed, never a rule of the studio's.**
   `POST /api/publish/check` (`PublicationCheck`) runs the command a runner runs for a library save's check (`--job`,
   `--dry-run 1`, `--edges-only`) with the binary the studio runs as, as a child process in a directory of its own, each source
@@ -368,11 +368,12 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   the card was made; it waits for `POST /api/agent/answer` (`AskAsync`), with no delay: no answer, no write, and Stop, a new
   conversation or the quit ends the wait. No tool runs a job for real: that is the page's `Run for real…`, which the role
   prompt names. A tool marked `[RunsPipeline]` waits for the engine slot (`TakeSlotAsync`), and a refusal of the slot names
-  who holds it (`TakeSlot`); a turn and a person's run refuse each other. **A job in which a branch references a brick is bound before either tool sees it** (`StudioAgentTools.InvokeBrickJobAsync`):
-  `validate-yaml-job` judges the YAML `RunnableHere` binds and gives its refusals as the tool's own failure (nobody signed in, a brick the
-  catalog lacks, a reference used as none), and `dry-run` goes through `SampleCoreAsync`, the page's one sample path, with the
-  slot the agent waited for held once (`slotHeld`: never two holders, so the model meets no 409 from its own turn) and the sample
-  worded for a model (`IStudioEngine.SampleForModelAsync`, the `dry-run` tool's own wording), never the page's. A completed turn that called `validate-yaml-job` and never `dry-run` ends with a notice (`TurnSummaryModel.Caveat`),
+  who holds it (`TakeSlot`); a turn and a person's run refuse each other. **A job in which a branch references a brick is bound before either tool sees it** (`StudioAgentTools.InvokeBrickJobAsync`,
+  through `DtPipeMcpTools.ValidateBoundAsync` and `SampleBoundAsync`, the functions `dtpipe mcp` calls, with `AgentRoutes` as the
+  `IBrickJobHost`): `validate-yaml-job` judges the YAML `RunnableHere` binds and gives its refusals as the tool's own failure
+  (nobody signed in, a brick the catalog lacks, a reference used as none), and `dry-run` goes through `SampleCoreAsync`, the page's
+  one sample path, with the slot the agent waited for held once (`slotHeld`: never two holders, so the model meets no 409 from its
+  own turn) and the sample worded for a model (`IStudioEngine.SampleForModelAsync`, the `dry-run` tool's own wording), never the page's. A completed turn that called `validate-yaml-job` and never `dry-run` ends with a notice (`TurnSummaryModel.Caveat`),
   since that check reads neither a connection string nor a column. A turn has no step bound (`AgentExecutor.Unbounded`):
   the model's answer, Stop and the loop's own guards end it. `meter` of the status gives the conversation's turn, the steps of
   the turn and the prompt tokens the provider reported for the last call, against `num_ctx` where the provider takes one.
@@ -401,10 +402,10 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   and a job, the judgment of a candidate job's edges) are dtpipe's tools (`CoordinatorReads`, reflected off `DtPipeMcpTools` as
   `dtpipe mcp` offers them), offered whether or not a coordinator is connected, since the role prompt is a constant and the
   connection changes during a session; each is one `CoordinatorLink` call the page already makes, so the contract number is
-  untouched. `StudioAgentTools` answers them itself, before the catalogue's own answer, with `AgentRoutes` as the host
-  (`ICoordinatorReadHost`): `ReadAsync` is the one way in, which reads the link from `CoordinatorSlot.Hold()`
+  untouched. `StudioAgentTools` answers them through `CoordinatorReads.Answer`, the table `dtpipe mcp`'s tools call too, before the
+  catalogue's own answer, with `AgentRoutes` as the host (`ICoordinatorReadHost`): `ReadAsync` is the one way in, which reads the link from `CoordinatorSlot.Hold()`
   for the whole exchange, never from a field, and refuses before any request when no coordinator is connected (`StudioHttp.NoCoordinator`)
-  or nobody is signed in, in words the model relays. A library job is held to the card of `read-job` (`WithheldAsync`, `MaySendAsync`), and the link is
+  or nobody is signed in, in words the model relays (a `CoordinatorRefusal`, whose kind the page's routes map to a status). A library job is held to the card of `read-job` (`WithheldAsync`, `MaySendAsync`), and the link is
   released before that card, which waits for the person as long as it takes; a candidate job that holds a credential as a value is not sent
   (`SecretsRefusal`). None of them takes the engine slot or is a `[RunsPipeline]` tool, and none publishes, deploys or starts a run: a
   new one writes nothing to the coordinator. `[CI: StudioAgentTests]`

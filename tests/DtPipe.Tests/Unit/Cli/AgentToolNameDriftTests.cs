@@ -59,7 +59,7 @@ public class AgentToolNameDriftTests
         Assert.NotEmpty(DtPipe.Cli.Studio.StudioAgentTools.Definitions);
         foreach (var tool in DtPipe.Cli.Studio.StudioAgentTools.Definitions)
             Assert.Contains($"'{tool.Name}'", AgentSystemPrompt.Studio);
-        foreach (var tool in DtPipe.Cli.Studio.CoordinatorReads.Tools)
+        foreach (var tool in DtPipe.Cli.Coordinator.CoordinatorReads.Tools)
         {
             Assert.Contains(tool, McpCatalogue.Names());
             Assert.Contains($"'{tool}'", AgentSystemPrompt.Studio);

@@ -3,7 +3,7 @@ using System.ComponentModel;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
-using DtPipe.Cli.Studio;
+using DtPipe.Cli.Coordinator;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Server;
 
@@ -14,20 +14,13 @@ namespace DtPipe.Cli.Mcp;
 /// <c>dtpipe mcp</c> was started with (<see cref="McpCoordinator"/>). The tools are offered whether or not a link is there, so the
 /// set a client lists never depends on the command line; without one each refuses in words that tell the model the person
 /// restarts the server. None writes to the coordinator, publishes, deploys or starts a run. The studio answers the same tools
-/// through its own link (<see cref="StudioAgentTools"/>): one implementation, <see cref="CoordinatorReads"/>.
+/// through its own hosts (<see cref="ICoordinatorReadHost"/>, <see cref="IBrickJobHost"/>): one implementation,
+/// <see cref="CoordinatorReads"/> and the two functions below.
 /// </summary>
 public partial class DtPipeMcpTools
 {
-    /// <summary>
-    /// The coordinator of <c>dtpipe mcp</c> once it serves (<see cref="McpCoordinator.Serve"/>); null in a host that binds a job's
-    /// bricks itself before it calls a tool.
-    /// </summary>
-    private McpCoordinator? Serving => _serviceProvider.GetService<McpCoordinator>() is { Serving: true } coordinator ? coordinator : null;
-
-    /// <summary>Whether <paramref name="yaml"/> is a distributed job this server binds itself before the engine sees it.</summary>
-    private bool BindsBricks(string yaml) => Serving is not null && BrickSampling.UsesBricks(yaml);
-
-    private static readonly McpCoordinator NoLink = new();
+    /// <summary>The coordinator of <c>dtpipe mcp</c>; null where the host registered none, which reads as no link.</summary>
+    private McpCoordinator? Coordinator => _serviceProvider.GetService<McpCoordinator>();
 
     [McpServerTool(Name = "list-bricks")]
     [Description(CoordinatorReads.ListBricks)]
@@ -57,47 +50,32 @@ public partial class DtPipeMcpTools
     /// <summary>A read's answer, or its refusal as the studio's agent is given one: <c>{"error": …}</c>, never a protocol error.</summary>
     private async Task<string> ReadCoordinatorAsync(Func<ICoordinatorReadHost, Task<string>> read)
     {
-        try { return await read(Serving ?? NoLink); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { return JsonSerializer.Serialize(new { error = ex.Message }); }
+        try { return await read(Coordinator ?? throw new CoordinatorRefusal(RefusalKind.Conflict, McpCoordinator.NoCoordinator)); }
+        catch (CoordinatorRefusal refusal) { return JsonSerializer.Serialize(new { error = refusal.Message }); }
     }
 
     /// <summary>
     /// <c>validate-yaml-job</c> of a job in which a branch references a brick: the engine has no <c>brick:</c>, so the job is judged
-    /// as it reads once bound, through the path the studio's agent takes (<see cref="StudioDesignContext.RunnableHere(string, System.Collections.Generic.IReadOnlyList{SampledBrick}?, string, CoordinatorLink?)"/>).
-    /// Without a coordinator signed in, refused with the bricks named and what the person does.
+    /// by <paramref name="validate"/> as <paramref name="host"/> binds it. The binding's refusal (nobody signed in, a brick no node
+    /// offers, a reference used as none) is the tool's own failure. Without a host, refused with the bricks named and what the
+    /// person does. Every host answers through it.
     /// </summary>
-    private string ValidateBrickJob(string yaml)
+    internal static async Task<string> ValidateBoundAsync(IBrickJobHost? host, string yaml, Func<string, Task<string>> validate, CancellationToken ct)
     {
-        try
-        {
-            var link = Serving?.SignedIn ?? throw new StudioRefusal(409, McpCoordinator.RefusalOf(yaml));
-            return ValidateYamlJob(StudioDesignContext.RunnableHere(yaml, BrickSampling.BricksOf(yaml), "validate", link).Yaml);
-        }
-        catch (StudioRefusal refusal)
-        {
-            return JsonSerializer.Serialize(new { success = false, errors = new[] { refusal.Message } });
-        }
+        string bound;
+        try { bound = await (host ?? throw new CoordinatorRefusal(RefusalKind.Conflict, McpCoordinator.RefusalOf(yaml))).BindAsync(yaml, ct); }
+        catch (CoordinatorRefusal refusal) { return JsonSerializer.Serialize(new { success = false, errors = new[] { refusal.Message } }); }
+        return await validate(bound);
     }
 
     /// <summary>
-    /// <c>dry-run</c> of a job in which a branch references a brick, bound as a sample binds it (<see cref="BrickSampling.RunBoundAsync"/>):
-    /// a source brick's rows read from its node through the coordinator, a sink brick's written to a throwaway file, and the sample
-    /// worded as this tool words every other. Without a coordinator signed in, refused as <see cref="ValidateBrickJob"/> refuses.
+    /// <c>dry-run</c> of a job in which a branch references a brick, sampled as <paramref name="host"/> binds it, over at least one
+    /// row, and worded as this tool words every other. Without a host, or when the host cannot bind it, refused as
+    /// <see cref="ValidateBoundAsync"/> refuses, at the validation stage. Every host answers through it.
     /// </summary>
-    private async Task<string> SampleBrickJobAsync(string yaml, int rows, CancellationToken ct)
+    internal static async Task<string> SampleBoundAsync(IBrickJobHost? host, string yaml, int rows, CancellationToken ct)
     {
-        try
-        {
-            var coordinator = Serving!;
-            var link = coordinator.SignedIn ?? throw new StudioRefusal(409, McpCoordinator.RefusalOf(yaml));
-            var sampling = StudioDesignContext.RunnableHere(yaml, BrickSampling.BricksOf(yaml), "sample", link);
-            rows = Math.Max(rows, 1);
-            return await sampling.RunBoundAsync(link, rows, _ => null, coordinator.SampleFile, rewrite: null,
-                (bound, bindings) => SampleForModel(_analysis, bound, rows, bindings.Input, bindings.Output, ct), ct);
-        }
-        catch (StudioRefusal refusal)
-        {
-            return JsonSerializer.Serialize(new { success = false, stage = "validation", errors = new[] { refusal.Message } });
-        }
+        try { return await (host ?? throw new CoordinatorRefusal(RefusalKind.Conflict, McpCoordinator.RefusalOf(yaml))).SampleForModelAsync(yaml, Math.Max(rows, 1), ct); }
+        catch (CoordinatorRefusal refusal) { return JsonSerializer.Serialize(new { success = false, stage = "validation", errors = new[] { refusal.Message } }); }
     }
 }

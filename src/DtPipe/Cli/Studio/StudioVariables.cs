@@ -1,3 +1,4 @@
+using DtPipe.Cli.Coordinator;
 using DtPipe.Jobs;
 using DtPipe.Cli.Security;
 using YamlDotNet.RepresentationModel;
@@ -22,12 +23,6 @@ public sealed record StudioVariable(
 /// are the keys of the bricks of the catalog that declare it, null when none does: a brick reads its parameters on its node.
 /// </summary>
 public sealed record StudioParameter(string Type, IReadOnlyList<string> Values, string? Default, IReadOnlyList<string>? Bricks = null);
-
-/// <summary>
-/// The parameters a brick of the catalog declares on its node (<see cref="BrickSampling.DeclaredBy"/>), keyed by <c>node/brick</c>:
-/// a branch that references a brick declares none of its own, so the job's union adds these to those of its text branches.
-/// </summary>
-public sealed record BrickParameters(string Key, IReadOnlyList<ParameterDeclaration> Declarations);
 
 /// <summary>
 /// The variables of a job, read with the run's own grammar (<see cref="VariableTokens"/>),

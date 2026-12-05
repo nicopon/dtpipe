@@ -1,7 +1,7 @@
 using System.Text.Json;
 using DtPipe.Jobs.Coordinator;
 
-namespace DtPipe.Cli.Studio;
+namespace DtPipe.Cli.Coordinator;
 
 /// <summary>
 /// What a host adds to the coordinator's read tools: how it reaches the link the person connected, and what it answers for a
@@ -11,7 +11,7 @@ namespace DtPipe.Cli.Studio;
 internal interface ICoordinatorReadHost
 {
     /// <summary>
-    /// <paramref name="read"/> over the link, held for the whole exchange. A <see cref="StudioRefusal"/> in the host's own words when no
+    /// <paramref name="read"/> over the link, held for the whole exchange. A <see cref="CoordinatorRefusal"/> in the host's own words when no
     /// link is there or nobody is signed in to it, before anything reaches the coordinator, and when the coordinator does not answer.
     /// </summary>
     Task<T> ReadAsync<T>(Func<CoordinatorLink, CancellationToken, Task<T>> read, CancellationToken ct);
@@ -31,10 +31,38 @@ internal interface ICoordinatorReadHost
 internal static class CoordinatorReads
 {
     /// <summary>
+    /// Each tool by its name, answered from the arguments of its call: the one table every host dispatches through, so a tool the
+    /// catalogue offers is answered by the host that offers it, never by another's. A plan's text is read from <c>yamlContent</c>
+    /// alone (F6).
+    /// </summary>
+    private static readonly Dictionary<string, Func<ICoordinatorReadHost, Func<string, string?>, CancellationToken, Task<string>>> Answers = new()
+    {
+        ["list-bricks"] = (host, _, ct) => BricksAsync(host, ct),
+        ["preview-brick"] = (host, argument, ct) => PreviewBrickAsync(host, argument("brick"), ct),
+        ["list-library"] = (host, _, ct) => LibraryAsync(host, ct),
+        ["read-library-job"] = (host, argument, ct) => ReadLibraryJobAsync(host, argument("id"), ct),
+        ["check-edges"] = (host, argument, ct) => EdgeProtectionsAsync(host, argument("yamlContent"), ct),
+    };
+
+    /// <summary>
     /// The tools' names, as the catalogue offers them: <c>AgentToolNameDriftTests</c> holds them against it, and the studio's role
     /// prompt must brief the model on each.
     /// </summary>
-    internal static readonly string[] Tools = ["list-bricks", "preview-brick", "list-library", "read-library-job", "check-edges"];
+    internal static IReadOnlyCollection<string> Tools => Answers.Keys;
+
+    /// <summary>
+    /// The answer of the read tool <paramref name="toolName"/> names, as <paramref name="normalise"/> compares tool names, its
+    /// arguments read through <paramref name="argument"/>; null when it names no read of the coordinator.
+    /// </summary>
+    public static Task<string>? Answer(
+        ICoordinatorReadHost host, string toolName, Func<string, string> normalise, Func<string, string?> argument, CancellationToken ct)
+    {
+        var asked = normalise(toolName);
+        return Answers.FirstOrDefault(a => normalise(a.Key) == asked).Value?.Invoke(host, argument, ct);
+    }
+
+    /// <summary>The refusal of an id that names no pipeline, as the coordinator's library spells its ids.</summary>
+    public static string NotAPipelineId(string? id) => $"'{id}' is not a pipeline id: lowercase letters, digits and '-'.";
 
     public const string ListBricks =
         "List what the connected coordinator offers: its nodes and the bricks they expose, each with its kind, version, parameters and key. Needs the person to be signed in to a coordinator.";
@@ -61,22 +89,25 @@ internal static class CoordinatorReads
     public static async Task<string> BricksAsync(ICoordinatorReadHost host, CancellationToken ct)
     {
         var catalog = await host.ReadAsync(async (link, token) => await link.RefreshCatalogAsync(token), ct);
-        return Answer(new { nodes = catalog?.Nodes ?? [], bricks = catalog?.Bricks ?? [] });
+        return Json(new { nodes = catalog?.Nodes ?? [], bricks = catalog?.Bricks ?? [] });
     }
 
-    /// <summary>A brick's first rows and their types, read by its node with the brick's defaults, as the page's card reads them.</summary>
+    /// <summary>
+    /// A brick's first rows and their types, read by its node with the brick's defaults, as the page's card reads them. A key the
+    /// catalog read last lacks reads the catalog again first, so a brick announced since is found.
+    /// </summary>
     public static async Task<string> PreviewBrickAsync(ICoordinatorReadHost host, string? key, CancellationToken ct) =>
-        Answer(await host.ReadAsync(async (link, token) =>
+        Json(await host.ReadAsync(async (link, token) =>
         {
-            if (string.IsNullOrWhiteSpace(key)) throw new StudioRefusal(400, "preview-brick needs the brick's 'brick' key, as list-bricks gives it.");
-            var brick = link.Catalog?.Bricks.FirstOrDefault(b => b.Key == key)
-                ?? throw new StudioRefusal(409, $"'{key}' is no brick of the catalog read last: list the bricks first.");
+            if (string.IsNullOrWhiteSpace(key)) throw new CoordinatorRefusal(RefusalKind.Invalid, "preview-brick needs the brick's 'brick' key, as list-bricks gives it.");
+            var brick = (await link.CatalogHoldingAsync([key], token))?.Bricks.FirstOrDefault(b => b.Key == key)
+                ?? throw new CoordinatorRefusal(RefusalKind.NotFound, $"'{key}' is no brick the coordinator lists: list the bricks for their keys.");
             return await link.PreviewAsync(brick.Node, brick.Id, token);
         }, ct));
 
     /// <summary>The pipelines of the coordinator's library, each with the version of its job.</summary>
     public static async Task<string> LibraryAsync(ICoordinatorReadHost host, CancellationToken ct) =>
-        Answer(new { pipelines = await host.ReadAsync(async (link, token) => await link.LibraryAsync(token), ct) });
+        Json(new { pipelines = await host.ReadAsync(async (link, token) => await link.LibraryAsync(token), ct) });
 
     /// <summary>
     /// A library pipeline's job for the model, unless the host withholds it: it holds a credential as a value. The link is held for
@@ -84,11 +115,11 @@ internal static class CoordinatorReads
     /// </summary>
     public static async Task<string> ReadLibraryJobAsync(ICoordinatorReadHost host, string? id, CancellationToken ct)
     {
-        if (!CoordinatorApi.IsPipelineId(id)) throw new StudioRefusal(400, StudioHttp.NotAPipelineId(id));
+        if (!CoordinatorApi.IsPipelineId(id)) throw new CoordinatorRefusal(RefusalKind.Invalid, NotAPipelineId(id));
         var job = await host.ReadAsync(async (link, token) => await link.LibraryJobAsync(id!, token), ct)
-            ?? throw new StudioRefusal(404, $"'{id}' is not in the library.");
-        if (await host.WithheldAsync(job.Id, job.Yaml, ct) is { } withheld) return Answer(new { withheld });
-        return Answer(new { id = job.Id, yaml = job.Yaml, commit = job.Commit });
+            ?? throw new CoordinatorRefusal(RefusalKind.NotFound, $"'{id}' is not in the library.");
+        if (await host.WithheldAsync(job.Id, job.Yaml, ct) is { } withheld) return Json(new { withheld });
+        return Json(new { id = job.Id, yaml = job.Yaml, commit = job.Commit });
     }
 
     /// <summary>
@@ -97,12 +128,12 @@ internal static class CoordinatorReads
     /// </summary>
     public static async Task<string> EdgeProtectionsAsync(ICoordinatorReadHost host, string? yaml, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(yaml)) throw new StudioRefusal(400, "check-edges needs the job's text as 'yamlContent'.");
-        return Answer(await host.ReadAsync(async (link, token) =>
-            StudioDesignContext.SecretsRefusal(yaml) is { } secrets
+        if (string.IsNullOrWhiteSpace(yaml)) throw new CoordinatorRefusal(RefusalKind.Invalid, "check-edges needs the job's text as 'yamlContent'.");
+        return Json(await host.ReadAsync(async (link, token) =>
+            CoordinatorLink.SecretsRefusal(yaml) is { } secrets
                 ? new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", [])
                 : await link.EdgeProtectionsAsync(yaml, token), ct));
     }
 
-    private static string Answer(object value) => JsonSerializer.Serialize(value, StudioHttp.Json);
+    private static string Json(object value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
 }

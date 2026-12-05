@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Expressions;
 using DtPipe.Cli.Split;
 using DtPipe.Configuration;
@@ -369,7 +370,7 @@ internal sealed class RunRoutes(
                 try { arrow = await (coordinator.Current ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, CoordinatorApi.MaxSampleRows, context.RequestAborted, BrickValues(CurrentWorkspace, plan.Path, plan.Sampling, brick)); }
                 catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, $"'{alias}': {ex.Message}"); }
                 files.Add(local.SampleFile(arrow));
-                inputs.Add($"{alias}={StudioDesignContext.Bindable(files[^1])}");
+                inputs.Add($"{alias}={BrickSampling.Bindable(files[^1])}");
             }
             var outputs = new List<string>();
             foreach (var alias in plan.Sampling.Sinks)
@@ -378,7 +379,7 @@ internal sealed class RunRoutes(
                 // A review ends every branch before its writer: the sink's output is gone from the cut, so nothing is left to bind.
                 if (plan.Staged?.Review == true) continue;
                 files.Add(local.SampleFile(null));
-                outputs.Add($"{alias}={StudioDesignContext.Bindable(files[^1])}");
+                outputs.Add($"{alias}={BrickSampling.Bindable(files[^1])}");
             }
             var bindings = new StudioBindings(inputs.Count > 0 ? string.Join(',', inputs) : null, outputs.Count > 0 ? string.Join(',', outputs) : null);
             if (plan.Staged is { } staged)

@@ -2,9 +2,9 @@ using System;
 using System.CommandLine;
 using System.IO;
 using System.Threading.Tasks;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Security;
-using DtPipe.Cli.Studio;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using ModelContextProtocol;
@@ -67,15 +67,15 @@ public class McpCommand : Command
         }
 
         using var _ = link;
-        using var served = serviceProvider.GetService<McpCoordinator>();
-        served?.Serve(link);
+        if (link is not null) serviceProvider.GetRequiredService<McpCoordinator>().Serve(link);
+        McpCoordinator.PurgeSamples();
         return await RunAsync(serviceProvider, ct);
     }
 
     /// <summary>
     /// The link <paramref name="coordinator"/> names, read through the studio's own reading of the two flags, signed in with its
-    /// key and its catalog read, or the line that says why not. Neither: no coordinator was named. A sign-in needs a key: no
-    /// browser answers over STDIO.
+    /// key and its catalog read, or the line that says why not. Neither: no coordinator was named. A sign-in needs a key: nobody
+    /// watches a server its client starts to finish a sign-in in a browser.
     /// </summary>
     internal static async Task<(CoordinatorLink? Link, string? Refusal)> SignInAsync(
         string? coordinator, string? keyReference, ISecretsManager secrets, TextWriter error, CancellationToken ct)
@@ -87,7 +87,7 @@ public class McpCommand : Command
         try
         {
             var who = await link.SignInWithKeyAsync(ct);
-            // Read once here, as the page reads it when it opens: binding a brick and previewing one name the catalog read last.
+            // Read once here, as the page reads it when it opens; a brick the catalog lacks later reads it again.
             await link.RefreshCatalogAsync(ct);
             error.WriteLine($"Signed in to {link.Origin.GetLeftPart(UriPartial.Authority)} as {who}.");
             return (link, null);

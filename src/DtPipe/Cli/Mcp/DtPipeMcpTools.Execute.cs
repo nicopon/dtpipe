@@ -19,6 +19,7 @@ using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Security;
 using DtPipe.Core.Security;
 using ModelContextProtocol.Server;
+using DtPipe.Cli.Coordinator;
 namespace DtPipe.Cli.Mcp;
 
 public partial class DtPipeMcpTools
@@ -74,13 +75,21 @@ public partial class DtPipeMcpTools
 
     [McpServerTool(Name = "validate-yaml-job")]
     [System.ComponentModel.Description("Validate a pipeline configuration specified directly as YAML. Checks for syntax errors and schema validation issues without executing.")]
-    public string ValidateYamlJob(
-        [System.ComponentModel.Description("The complete YAML configuration string representing the pipeline")] string yamlContent)
+    public async Task<string> ValidateYamlJobAsync(
+        [System.ComponentModel.Description("The complete YAML configuration string representing the pipeline")] string yamlContent,
+        CancellationToken ct = default) =>
+        BrickSampling.UsesBricks(yamlContent)
+            ? await ValidateBoundAsync(Coordinator, yamlContent, bound => Task.FromResult(ValidateYamlJob(bound)), ct)
+            : ValidateYamlJob(yamlContent);
+
+    /// <summary>
+    /// The verdict of <c>validate-yaml-job</c> on a job the engine reads as written: a job in which a branch references a brick
+    /// reaches it only once bound (<see cref="ValidateYamlJobAsync"/>).
+    /// </summary>
+    public string ValidateYamlJob(string yamlContent)
     {
         if (string.IsNullOrWhiteSpace(yamlContent))
             return JsonSerializer.Serialize(new { success = false, error = "YAML job content cannot be empty." });
-        if (BindsBricks(yamlContent))
-            return ValidateBrickJob(yamlContent);
 
         try
         {
@@ -141,6 +150,8 @@ public partial class DtPipeMcpTools
     {
         if (string.IsNullOrWhiteSpace(yamlContent))
             return JsonSerializer.Serialize(new { success = false, error = "YAML job content cannot be empty." });
+        if (BrickSampling.UsesBricks(yamlContent))
+            return JsonSerializer.Serialize(new { success = false, stage = "validation", errors = new[] { DistributedRunRefusal(yamlContent) } });
 
         try
         {
@@ -356,4 +367,16 @@ public partial class DtPipeMcpTools
             ? " Call 'get-anonymization-help' for every dataset and method at once."
             : $" Call 'get-transformer-help' with '{transformerType}' for its options and examples.";
 
+    /// <summary>
+    /// Why <c>execute-yaml-job</c> takes no job in which a branch references a brick: such a branch is read or written on its node,
+    /// so the job runs once published, from its coordinator, and a reference never reaches the engine.
+    /// </summary>
+    private static string DistributedRunRefusal(string yaml)
+    {
+        string named;
+        try { named = McpCoordinator.ReferencesOf(yaml); }
+        catch (CoordinatorRefusal misuse) { return misuse.Message; }
+        return named + " This tool runs no distributed job: check it with 'validate-yaml-job' and 'dry-run', and it runs once "
+            + "published, from its coordinator.";
+    }
 }

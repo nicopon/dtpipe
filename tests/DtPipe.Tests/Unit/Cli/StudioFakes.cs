@@ -77,11 +77,15 @@ internal sealed class StudioFakes : IAsyncDisposable
     /// <summary>What the catalog says the source brick declares; none unless a test sets it before signing in.</summary>
     public IReadOnlyList<ParameterDeclaration>? OrdersParameters;
 
+    /// <summary>Bricks a node announces beside the two above, from the moment a test adds them: a catalog read before misses them.</summary>
+    public readonly List<CatalogBrick> Announced = [];
+
     public BrickCatalogView Catalog => new(
         [new CatalogNode("n1", true, "data", "1.0.0+node")],
         [
             new CatalogBrick(SourceKey, "n1", "orders", StepKinds.Source, "Orders", "", "aaaaaaaaaaaa", true, OrdersParameters),
             new CatalogBrick(SinkKey, "n1", "archive", StepKinds.Sink, "Archive", "", "bbbbbbbbbbbb", true),
+            .. Announced,
         ]);
 
     /// <summary>Rows <c>id</c> 1..n, as an Arrow IPC stream written by Apache.Arrow.</summary>
