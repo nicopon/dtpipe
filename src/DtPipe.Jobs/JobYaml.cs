@@ -72,14 +72,22 @@ public static class JobYaml
         }
     }
 
-    public static string Serialize(YamlMappingNode root)
+    public static string Serialize(YamlMappingNode root) => Serialize(root, "\n");
+
+    /// <summary>
+    /// <paramref name="newLine"/> is what the emitter breaks lines with: its settings decide, never the writer's, and the platform's
+    /// is the default. A job is written with LF whatever the host so its end marker is found and its text, and the version hashed
+    /// from it, are the same on every host; a caller passes another only to test that the marker is found under it.
+    /// </summary>
+    internal static string Serialize(YamlMappingNode root, string newLine)
     {
         var stream = new YamlStream(new YamlDocument(root));
-        using var writer = new StringWriter { NewLine = "\n" };
-        stream.Save(writer, assignAnchors: false);
+        using var writer = new StringWriter { NewLine = newLine };
+        stream.Save(new Emitter(writer, EmitterSettings.Default.WithNewLine(newLine)), assignAnchors: false);
         var text = writer.ToString();
         // YamlStream closes every document with an explicit end marker; a job file has one document.
-        return text.EndsWith("...\n", StringComparison.Ordinal) ? text[..^4] : text;
+        var marker = "..." + newLine;
+        return text.EndsWith(marker, StringComparison.Ordinal) ? text[..^marker.Length] : text;
     }
 
     public static YamlMappingNode CloneBranch(YamlMappingNode branch)

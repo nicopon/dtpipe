@@ -29,6 +29,20 @@ public sealed class DesignServiceTests
         ]);
 
     [Fact]
+    public void A_Composed_Job_Is_One_Document_With_No_End_Marker_Whatever_The_Host()
+    {
+        var result = WithBricks.Compose(Masking());
+        var lines = result.Yaml.Split('\n');
+
+        Assert.DoesNotContain("...", lines);
+        Assert.DoesNotContain("\r", result.Yaml);
+        var stream = new YamlStream();
+        stream.Load(new StringReader(result.Yaml));
+        Assert.Single(stream.Documents);
+        Assert.Equal(3, ((YamlMappingNode)stream.Documents[0].RootNode).Children.Count);
+    }
+
+    [Fact]
     public void Cards_Compose_Into_A_Job_That_References_Its_Bricks()
     {
         var result = WithBricks.Compose(Masking());
