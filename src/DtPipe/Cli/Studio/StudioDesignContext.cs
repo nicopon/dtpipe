@@ -171,11 +171,14 @@ internal sealed class StudioDesignContext(
     /// <summary>
     /// The sample of <paramref name="yaml"/> through the studio's one sample path, with its bricks bound as a
     /// sample binds them, its variables armed for this call alone and the engine slot held. <paramref name="rewrite"/>
-    /// gives the job to run from the one the bricks left: the debug run's cut.
+    /// gives the job to run from the one the bricks left: the debug run's cut. With <paramref name="slotHeld"/> the caller holds the
+    /// engine slot already (the agent waits for it) and the sample takes none: one holder, never two, so the agent never meets the
+    /// 409 a page's sample gets from a slot that is taken.
     /// </summary>
     public async Task<string> SampleCoreAsync(string yaml, int rows, string? path, List<SampledBrick>? bricks,
         Func<string, int, StudioBindings, CancellationToken, Task<string>> sampler,
-        Func<string, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite, CancellationToken ct)
+        Func<string, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite, CancellationToken ct,
+        bool slotHeld = false)
     {
         // Each brick's branch is read or written on its node: here, its rows come from the coordinator.
         var sampling = RunnableHere(yaml, bricks, "sample");
@@ -185,7 +188,7 @@ internal sealed class StudioDesignContext(
         var launch = ws.Variables.LaunchEnvironment(JobPath(path), sampling.Yaml);
         var parameters = ws.Variables.LaunchParameters(JobPath(path), sampling.Yaml, sampling.Declared);
 
-        using var lease = engineSlot.Take("A sample");
+        using var lease = slotHeld ? null : engineSlot.Take("A sample");
         var files = new List<string>();
         try
         {

@@ -366,7 +366,11 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   the card was made; it waits for `POST /api/agent/answer` (`AskAsync`), with no delay: no answer, no write, and Stop, a new
   conversation or the quit ends the wait. No tool runs a job for real: that is the page's `Run for real…`, which the role
   prompt names. A tool marked `[RunsPipeline]` waits for the engine slot (`TakeSlotAsync`), and a refusal of the slot names
-  who holds it (`TakeSlot`); a turn and a person's run refuse each other. A completed turn that called `validate-yaml-job` and never `dry-run` ends with a notice (`TurnSummaryModel.Caveat`),
+  who holds it (`TakeSlot`); a turn and a person's run refuse each other. **A job in which a branch references a brick is bound before either tool sees it** (`StudioAgentTools.InvokeBrickJobAsync`):
+  `validate-yaml-job` judges the YAML `RunnableHere` binds and gives its refusals as the tool's own failure (nobody signed in, a brick the
+  catalog lacks, a reference used as none), and `dry-run` goes through `SampleCoreAsync`, the page's one sample path, with the
+  slot the agent waited for held once (`slotHeld`: never two holders, so the model meets no 409 from its own turn) and the sample
+  worded for a model (`IStudioEngine.SampleForModelAsync`, the `dry-run` tool's own wording), never the page's. A completed turn that called `validate-yaml-job` and never `dry-run` ends with a notice (`TurnSummaryModel.Caveat`),
   since that check reads neither a connection string nor a column. A turn has no step bound (`AgentExecutor.Unbounded`):
   the model's answer, Stop and the loop's own guards end it. `meter` of the status gives the conversation's turn, the steps of
   the turn and the prompt tokens the provider reported for the last call, against `num_ctx` where the provider takes one.

@@ -5,9 +5,12 @@ using System.Text.Json;
 using DtPipe.Cli.Agent;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
+using DtPipe.Cli.Expressions;
+using DtPipe.Cli.Mcp;
 using DtPipe.Jobs;
 using DtPipe.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using Spectre.Console;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Cli;
@@ -25,7 +28,11 @@ public sealed class StudioAgentTests : IAsyncLifetime
     private readonly string _dir = Directory.CreateTempSubdirectory("studio-agent-").FullName;
     private readonly string _cwd = Directory.GetCurrentDirectory();
     private readonly HttpClient _http = new();
+    private readonly HttpClient _browser = new(new HttpClientHandler { AllowAutoRedirect = false });
     private StudioServer? _server;
+    private StudioFakes? _fakes;
+    private CoordinatorLink? _link;
+    private ServiceProvider? _services;
 
     public ValueTask InitializeAsync()
     {
@@ -37,8 +44,12 @@ public sealed class StudioAgentTests : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         if (_server is not null) await _server.DisposeAsync();
+        _link?.Dispose();
+        if (_fakes is not null) await _fakes.DisposeAsync();
+        if (_services is not null) await _services.DisposeAsync();
         Directory.SetCurrentDirectory(_cwd);
         _http.Dispose();
+        _browser.Dispose();
         Directory.Delete(_dir, recursive: true);
     }
 
@@ -77,11 +88,39 @@ public sealed class StudioAgentTests : IAsyncLifetime
     {
         var services = new ServiceCollection();
         Program.ConfigureServices(services);
+        _services = services.BuildServiceProvider();
         _server = await StudioServer.StartAsync(new StudioFolder(_dir), 0, new StudioTools(
-            StudioEngines.Real(services.BuildServiceProvider()), new DesignService(IBrickLookup.None), [], [], new InMemorySecretsManager())
+            StudioEngines.Real(_services), new DesignService(IBrickLookup.None), [], [], new InMemorySecretsManager())
         {
-            Agent = llm is null ? null : new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(McpCatalogue.Tools()), trace),
+            Agent = llm is null ? null : new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(_services.GetRequiredService<DtPipeMcpTools>()), trace),
         }, Ct);
+    }
+
+    /// <summary>The studio over a coordinator that offers one source brick and one sink brick, with the person signed in to it.</summary>
+    private async Task StartSignedInAsync(ScriptedLlm llm)
+    {
+        _fakes = new StudioFakes();
+        await _fakes.StartAsync();
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services);
+        services.AddSingleton<IAnsiConsole>(AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(new StringWriter()), Ansi = AnsiSupport.No, Interactive = InteractionSupport.No,
+        }));
+        _services = services.BuildServiceProvider();
+        _link = new CoordinatorLink(new Uri(_fakes.CoordinatorUrl), new ManualTime());
+        _server = await StudioServer.StartAsync(new StudioFolder(_dir), 0, new StudioTools(
+            StudioEngines.Real(_services), new DesignService(IBrickLookup.None), [], [], new InMemorySecretsManager(), _link, lookup => new DesignService(lookup))
+        {
+            Agent = new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(_services.GetRequiredService<DtPipeMcpTools>())),
+        }, Ct);
+
+        var (_, login) = await CallAsync(HttpMethod.Post, "/api/coordinator/login", new { });
+        using var authorize = await _browser.GetAsync(login.GetProperty("url").GetString(), Ct);
+        using var callback = await _browser.GetAsync(authorize.Headers.Location, Ct);
+        Assert.Equal(HttpStatusCode.OK, callback.StatusCode);
+        // The catalog is read once the person is in.
+        Assert.Equal(2, (await CallAsync(HttpMethod.Get, "/api/bricks")).Body.GetProperty("bricks").GetArrayLength());
     }
 
     private async Task<(HttpStatusCode Status, JsonElement Body)> CallAsync(HttpMethod method, string path, object? body = null)
@@ -362,5 +401,52 @@ public sealed class StudioAgentTests : IAsyncLifetime
         await TurnAsync("again");
         meter = (await UntilAsync(Idle)).GetProperty("meter");
         Assert.Equal(2, meter.GetProperty("turn").GetInt32());
+    }
+
+    private const string BrickJob = "src:\n  input: brick:n1/orders\nout:\n  from: src\n  output: brick:n1/archive\n";
+
+    /// <summary>What the tool answered at each call of the turn, in the order the model made them.</summary>
+    private static List<JsonElement> ToolAnswers(ScriptedLlm llm) =>
+        [.. llm.Calls[^1].Where(m => m.Role == "tool").Select(m => JsonDocument.Parse(m.Content ?? "").RootElement.Clone())];
+
+    [Fact]
+    public async Task A_job_that_references_bricks_is_validated_and_sampled_through_the_studios_binding_once_signed_in()
+    {
+        var llm = new ScriptedLlm(Calls("validate-yaml-job", new { yamlContent = BrickJob }), Calls("dry-run", new { yamlContent = BrickJob }));
+        await StartSignedInAsync(llm);
+
+        await TurnAsync("check it");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.True(answers[0].GetProperty("success").GetBoolean(), answers[0].ToString());
+        var sample = answers[1];
+        Assert.True(sample.GetProperty("success").GetBoolean(), sample.ToString());
+        Assert.False(sample.GetProperty("applied").GetBoolean());
+        // The model is answered as the dry-run tool answers it: its pointer to what comes next, and the rows of the node.
+        Assert.Contains("nothing was written", sample.GetProperty("nextStep").GetString());
+        var src = sample.GetProperty("branches").EnumerateArray().First(b => b.GetProperty("branch").GetString() == "src");
+        Assert.Equal(3, src.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
+        Assert.Equal(10, _fakes!.SampleRows);
+    }
+
+    [Fact]
+    public async Task A_job_that_references_bricks_is_refused_by_name_while_nobody_is_signed_in()
+    {
+        var llm = new ScriptedLlm(Calls("validate-yaml-job", new { yamlContent = BrickJob }), Calls("dry-run", new { yamlContent = BrickJob }));
+        await StartAsync(llm);
+
+        await TurnAsync("check it");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.Equal(2, answers.Count);
+        foreach (var answer in answers)
+        {
+            Assert.False(answer.GetProperty("success").GetBoolean(), answer.ToString());
+            var reason = answer.GetProperty("errors")[0].GetString();
+            Assert.Contains("n1/orders", reason);
+            Assert.Contains("sign in", reason);
+        }
     }
 }

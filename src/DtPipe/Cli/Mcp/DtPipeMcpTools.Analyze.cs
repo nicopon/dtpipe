@@ -146,8 +146,19 @@ public partial class DtPipeMcpTools
     [System.ComponentModel.Description("Run a pipeline over a small sample of its source, through the real execution path, with the writer neutralised so nothing is written to the target. Returns the rows as they leave each stage, the target compatibility report, and what could actually be guaranteed about the source not being modified.")]
     public Task<string> DryRun(
         [System.ComponentModel.Description("The complete YAML configuration string representing the pipeline")] string yamlContent,
-        [System.ComponentModel.Description("Source rows to run through the pipeline (default 10, max 1000)")] int rows = 10,
-        CancellationToken ct = default) => _analysis.SampleAsync(yamlContent, rows, shownRows: 10, ct,
+        [System.ComponentModel.Description("Source rows to run through the pipeline (default 10, max 1000)")] int rows = DryRunDefaultRows,
+        CancellationToken ct = default) => SampleForModel(_analysis, yamlContent, rows, null, null, ct);
+
+    /// <summary>The rows a <c>dry-run</c> reads when the caller names no count, and the rows it shows of each stage.</summary>
+    internal const int DryRunDefaultRows = 10;
+
+    /// <summary>
+    /// The sample a model is given, whoever bound the job's <c>arrow:-</c> boundaries: the whole failure chain, the pointer to
+    /// what comes next and the hints of this server. The <c>dry-run</c> tool answers with it and so does the studio's agent for a job
+    /// whose bricks the studio bound (<paramref name="bindInput"/>, <paramref name="bindOutput"/>), one wording for both.
+    /// </summary>
+    internal static Task<string> SampleForModel(JobAnalysis analysis, string yamlContent, int rows, string? bindInput, string? bindOutput, CancellationToken ct) =>
+        analysis.SampleAsync(yamlContent, rows, shownRows: DryRunDefaultRows, ct, bindInput, bindOutput,
             // Not a pointer to 'execute-yaml-job': the agent is never offered that tool and its role
             // prompt forbids it, so naming it here sends the reader after something it cannot
             // reach.

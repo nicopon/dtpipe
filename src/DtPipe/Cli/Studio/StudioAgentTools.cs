@@ -59,9 +59,49 @@ internal sealed class StudioAgentTools : IAgentToolProvider
                     return ToolResult.FromJson(await _host.AgentSaveJobAsync(Arg(args, "path"), yaml, ct));
                 }
         }
+        if (await InvokeBrickJobAsync(toolName, args, ct) is { } bound) return bound;
         if (!_inner.RunsPipeline(toolName)) return await _inner.InvokeToolAsync(toolName, args, ct);
         using (await _host.TakeSlotAsync("The agent's dry-run", ct))
             return await _inner.InvokeToolAsync(toolName, args, ct);
+    }
+
+    /// <summary>
+    /// <c>validate-yaml-job</c> and <c>dry-run</c> of a job in which a branch references a brick: the engine has no <c>brick:</c>,
+    /// so the studio binds the job first, through the paths its page takes (<see cref="AgentRoutes.Bound"/> for the check, the one
+    /// sample path for the run), and the model is answered in the tool's own words. The refusal of that binding (no node offers the
+    /// brick, nobody is signed in, a reference used as none) comes back as the tool's own failure, as the studio words it. Null: not
+    /// a call of either tool on such a job, which keeps the path it has.
+    /// </summary>
+    private async Task<ToolResult?> InvokeBrickJobAsync(string toolName, JsonElement args, CancellationToken ct)
+    {
+        var tool = McpToolReflector.Normalise(toolName);
+        var yaml = Arg(args, "yamlContent");
+        if (tool is not ("validateyamljob" or "dryrun") || !AgentRoutes.UsesBricks(yaml)
+            || !_inner.GetToolDefinitions().Any(t => McpToolReflector.Normalise(t.Name) == tool))
+            return null;
+        try
+        {
+            if (tool == "dryrun")
+                return ToolResult.FromJson(await _host.AgentSampleBricksAsync(yaml!, Rows(args), ct));
+            var bound = _host.Bound(yaml!, "validate");
+            return await _inner.InvokeToolAsync(toolName, JsonSerializer.SerializeToElement(new { yamlContent = bound.Yaml }), ct);
+        }
+        catch (StudioRefusal refusal)
+        {
+            return ToolResult.FromJson(tool == "dryrun"
+                ? JsonSerializer.Serialize(new { success = false, stage = "validation", errors = new[] { refusal.Message } })
+                : JsonSerializer.Serialize(new { success = false, errors = new[] { refusal.Message } }));
+        }
+    }
+
+    /// <summary>The rows a call asks for, a number or the text of one, at least one; the tool's own default when it names none.</summary>
+    private static int Rows(JsonElement args)
+    {
+        if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("rows", out var value)) return DtPipeMcpTools.DryRunDefaultRows;
+        var asked = value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number
+            : value.ValueKind == JsonValueKind.String && int.TryParse(value.GetString(), out number) ? number
+            : DtPipeMcpTools.DryRunDefaultRows;
+        return Math.Max(asked, 1);
     }
 
     /// <summary>

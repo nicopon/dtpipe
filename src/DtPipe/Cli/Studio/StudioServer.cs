@@ -62,6 +62,12 @@ public interface IStudioEngine
     Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct);
 
     /// <summary>
+    /// The same sample worded for the agent's model, as its <c>dry-run</c> tool words it (the whole failure chain, the pointer to
+    /// what comes next): never the page's wording, which speaks to a person.
+    /// </summary>
+    Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct);
+
+    /// <summary>
     /// The sample of a cut job: each source read for up to <see cref="StudioServer.DebugMaxRows"/> rows, and
     /// <see cref="StudioServer.MaxRows"/> of them shown per stage.
     /// </summary>
@@ -170,7 +176,7 @@ public sealed class StudioServer : IAsyncDisposable
         var jobs = new JobRoutes(_workspace, _coordinator, tools, design, debug, _runRoutes);
         _coordinatorRoutes = new CoordinatorRoutes(_workspace, _coordinator, design, () => Port);
         var coordinatorConnection = new CoordinatorConnectionRoutes(_coordinator, _engineSlot, tools.Settings);
-        var agent = new AgentRoutes(_workspace, _agentSlot, _engineSlot, design, () => _runRoutes.RunInProgress);
+        var agent = new AgentRoutes(_workspace, _agentSlot, _engineSlot, tools.Engine, design, () => _runRoutes.RunInProgress);
         StudioAgent CreateAgent(StudioAgentSetup setup) => new(setup, new StudioAgentTools(setup.Tools, agent));
         if (tools.Agent is { } initialAgent)
             _agentSlot.SetInitial(CreateAgent(initialAgent));

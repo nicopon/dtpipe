@@ -300,6 +300,8 @@ internal sealed class FakeStudioEngine : IStudioEngine
 
     public Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
 
+    public Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
+
     public Task<string> DebugSampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
 
     public async Task<RunOutcome> RunAsync(string yaml, StudioBindings bindings, CancellationToken ct)
@@ -320,6 +322,9 @@ internal sealed class SwitchableEngine(IStudioEngine inner, Func<Func<string, in
 
     public Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
         sample() is { } replaced ? replaced(yaml, rows, bindings, ct) : inner.SampleAsync(yaml, rows, bindings, ct);
+
+    public Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
+        inner.SampleForModelAsync(yaml, rows, bindings, ct);
 
     public Task<string> DebugSampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
         inner.DebugSampleAsync(yaml, rows, bindings, ct);
