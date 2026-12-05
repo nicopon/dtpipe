@@ -31,6 +31,7 @@ internal static class McpServerInstructions
     [
         "help", "list-providers", "inspect", "preview-data",
         "validate-yaml-job", "dry-run", "execute-yaml-job",
+        "list-bricks", "preview-brick", "list-library", "read-library-job", "check-edges",
     ];
 
     public const string Text = """
@@ -51,6 +52,14 @@ internal static class McpServerInstructions
              needs the approval gate to allow it; destructive SQL and network access are denied
              unless explicitly allowed. An answer that says nothing was written means nothing was
              written — re-read it before retrying.
+
+        A distributed job has a branch that reads or writes a node's brick; 'help' gives the form of
+        the reference. This server reaches a coordinator only when the person starts it with one:
+        `dtpipe mcp --coordinator <address> --key <reference>`. Without it, 'validate-yaml-job' and
+        'dry-run' refuse such a job, and the coordinator's read tools refuse too, each saying so; only
+        the person can restart the server, never you. With it, 'list-bricks', 'preview-brick',
+        'list-library', 'read-library-job' and 'check-edges' read the coordinator. Nothing here
+        publishes, deploys or starts a distributed run.
 
         When a call comes back wrong, say what it told you and what you will change. An unknown YAML
         key is refused, never ignored, and the refusal names the key, its line and the legal ones.

@@ -439,6 +439,8 @@ class Program
         // MCP Server integration
         services.AddSingleton<DtPipe.Cli.Mcp.IMcpHelpService, DtPipe.Cli.Mcp.McpHelpService>();
         services.AddSingleton<DtPipe.Cli.Mcp.DtPipeMcpTools>();
+        // Serves only once `dtpipe mcp` says so: the studio binds a job's bricks itself.
+        services.AddSingleton<DtPipe.Cli.Mcp.McpCoordinator>();
 
         // F2 guardrails: non-interactive default gate => writes are denied (dry-run only) unless an
         // explicit override is wired by the command. The SQL safety policy classifies/forbids

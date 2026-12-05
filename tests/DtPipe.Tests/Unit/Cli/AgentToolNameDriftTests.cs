@@ -49,8 +49,9 @@ public class AgentToolNameDriftTests
     }
 
     /// <summary>
-    /// The studio's tools are the ones the role prompt must brief the model on, read off the definitions: a tool added there
-    /// and left out of the prompt is offered to a model that was never told what it reads.
+    /// The studio's tools and the coordinator's read tools are the ones the role prompt must brief the model on, read off the
+    /// definitions: a tool added there and left out of the prompt is offered to a model that was never told what it reads. The
+    /// coordinator's are dtpipe's, so their names are held against the catalogue too.
     /// </summary>
     [Fact]
     public void The_Studio_Prompt_Names_Every_Tool_The_Studio_Adds()
@@ -58,6 +59,11 @@ public class AgentToolNameDriftTests
         Assert.NotEmpty(DtPipe.Cli.Studio.StudioAgentTools.Definitions);
         foreach (var tool in DtPipe.Cli.Studio.StudioAgentTools.Definitions)
             Assert.Contains($"'{tool.Name}'", AgentSystemPrompt.Studio);
+        foreach (var tool in DtPipe.Cli.Studio.CoordinatorReads.Tools)
+        {
+            Assert.Contains(tool, McpCatalogue.Names());
+            Assert.Contains($"'{tool}'", AgentSystemPrompt.Studio);
+        }
     }
 
     /// <summary>

@@ -97,6 +97,21 @@ public class McpServerInstructionsTests
         }
     }
 
+    /// <summary>
+    /// A model that has not tried a distributed call yet learns here that only the person opens a coordinator, by restarting the
+    /// server with both options. The form of a brick stays <c>help</c>'s, so no node or brick is named.
+    /// </summary>
+    [Fact]
+    public void The_Instructions_Say_Only_The_Person_Opens_A_Coordinator_And_Name_No_Brick()
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(McpServerInstructions.Text, @"\s+", " ");
+
+        Assert.Contains("--coordinator", text, StringComparison.Ordinal);
+        Assert.Contains("--key", text, StringComparison.Ordinal);
+        Assert.Contains("only the person can restart the server, never you", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(DtPipe.Jobs.BrickRef.Scheme, text, StringComparison.Ordinal);
+    }
+
     /// <summary>The shape of a brick reference is in <c>help</c>, written from the scheme the engine's neighbours read.</summary>
     [Fact]
     public void Help_Says_The_Form_Of_A_Brick_Reference_In_A_Source_And_A_Sink()

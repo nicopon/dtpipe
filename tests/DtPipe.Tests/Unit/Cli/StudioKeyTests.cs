@@ -165,16 +165,16 @@ public sealed class StudioKeyTests : IAsyncLifetime
         Environment.SetEnvironmentVariable(variable, Key);
         try
         {
-            Assert.Equal((Key, null), await StudioCommand.ReadKeyAsync("${{" + variable + "}}", secrets, Ct));
-            Assert.Equal((Key, null), await StudioCommand.ReadKeyAsync("@" + file, secrets, Ct));
-            Assert.Equal((Key, null), await StudioCommand.ReadKeyAsync("keyring://studio-key", secrets, Ct));
+            Assert.Equal((Key, null), await CoordinatorFlags.ReadKeyAsync("${{" + variable + "}}", secrets, Ct));
+            Assert.Equal((Key, null), await CoordinatorFlags.ReadKeyAsync("@" + file, secrets, Ct));
+            Assert.Equal((Key, null), await CoordinatorFlags.ReadKeyAsync("keyring://studio-key", secrets, Ct));
         }
         finally
         {
             Environment.SetEnvironmentVariable(variable, null);
         }
 
-        var (none, refusal) = await StudioCommand.ReadKeyAsync(Key, secrets, Ct);
+        var (none, refusal) = await CoordinatorFlags.ReadKeyAsync(Key, secrets, Ct);
         Assert.Null(none);
         Assert.Contains("never the key", refusal);
         Assert.DoesNotContain(Key, refusal);

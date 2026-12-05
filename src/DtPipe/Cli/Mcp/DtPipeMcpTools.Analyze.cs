@@ -147,7 +147,10 @@ public partial class DtPipeMcpTools
     public Task<string> DryRun(
         [System.ComponentModel.Description("The complete YAML configuration string representing the pipeline")] string yamlContent,
         [System.ComponentModel.Description("Source rows to run through the pipeline (default 10, max 1000)")] int rows = DryRunDefaultRows,
-        CancellationToken ct = default) => SampleForModel(_analysis, yamlContent, rows, null, null, ct);
+        CancellationToken ct = default) =>
+        BindsBricks(yamlContent)
+            ? SampleBrickJobAsync(yamlContent, rows, ct)
+            : SampleForModel(_analysis, yamlContent, rows, null, null, ct);
 
     /// <summary>The rows a <c>dry-run</c> reads when the caller names no count, and the rows it shows of each stage.</summary>
     internal const int DryRunDefaultRows = 10;

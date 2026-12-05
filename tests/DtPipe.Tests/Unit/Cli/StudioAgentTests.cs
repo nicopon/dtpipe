@@ -34,6 +34,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
     private StudioFakes? _fakes;
     private CoordinatorLink? _link;
     private ServiceProvider? _services;
+    private readonly List<ServiceProvider> _mcp = [];
 
     public ValueTask InitializeAsync()
     {
@@ -48,6 +49,7 @@ public sealed class StudioAgentTests : IAsyncLifetime
         _link?.Dispose();
         if (_fakes is not null) await _fakes.DisposeAsync();
         if (_services is not null) await _services.DisposeAsync();
+        foreach (var mcp in _mcp) await mcp.DisposeAsync();
         Directory.SetCurrentDirectory(_cwd);
         _http.Dispose();
         _browser.Dispose();
@@ -626,8 +628,67 @@ public sealed class StudioAgentTests : IAsyncLifetime
         Assert.Equal(0, _fakes!.PreviewCalls);
     }
 
+    /// <summary><c>dtpipe mcp</c>'s tools, serving over <paramref name="link"/> as the command serves over the link it signed in.</summary>
+    private DtPipeMcpTools McpOver(CoordinatorLink link)
+    {
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services, includeMcpServer: false);
+        services.AddSingleton<IAnsiConsole>(AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(new StringWriter()), Ansi = AnsiSupport.No, Interactive = InteractionSupport.No,
+        }));
+        var provider = services.BuildServiceProvider();
+        _mcp.Add(provider);
+        provider.GetRequiredService<McpCoordinator>().Serve(link);
+        return provider.GetRequiredService<DtPipeMcpTools>();
+    }
+
     [Fact]
-    public async Task The_coordinators_read_tools_run_no_pipeline_and_shadow_no_tool_of_the_mcp_catalogue()
+    public async Task Through_dtpipe_mcp_the_coordinators_read_tools_answer_what_the_studios_agent_is_given()
+    {
+        var llm = ReadsEverything(BrickJob);
+        await StartSignedInAsync(llm);
+        _fakes!.Library["nightly"] = (Job, "c1");
+        await TurnAsync("what does the coordinator hold?");
+        await UntilAsync(Idle);
+        var studio = ToolAnswers(llm);
+
+        var mcp = McpOver(_link!);
+        string[] answers =
+        [
+            await mcp.ListBricks(Ct), await mcp.PreviewBrick(StudioFakes.SourceKey, Ct), await mcp.ListLibrary(Ct),
+            await mcp.ReadLibraryJob("nightly", Ct), await mcp.CheckEdges(BrickJob, Ct),
+        ];
+
+        Assert.Equal(5, studio.Count);
+        for (var i = 0; i < answers.Length; i++)
+            Assert.Equal(studio[i].GetRawText(), JsonDocument.Parse(answers[i]).RootElement.GetRawText());
+    }
+
+    [Fact]
+    public async Task Through_dtpipe_mcp_a_job_that_references_bricks_is_validated_and_sampled_once_signed_in()
+    {
+        await StartSignedInAsync(new ScriptedLlm());
+        var mcp = McpOver(_link!);
+
+        var verdict = JsonDocument.Parse(mcp.ValidateYamlJob(BrickJob)).RootElement;
+        Assert.True(verdict.GetProperty("success").GetBoolean(), verdict.ToString());
+
+        var sample = JsonDocument.Parse(await mcp.DryRun(BrickJob, ct: Ct)).RootElement;
+        Assert.True(sample.GetProperty("success").GetBoolean(), sample.ToString());
+        Assert.False(sample.GetProperty("applied").GetBoolean());
+        Assert.Contains("nothing was written", sample.GetProperty("nextStep").GetString());
+        var src = sample.GetProperty("branches").EnumerateArray().First(b => b.GetProperty("branch").GetString() == "src");
+        Assert.Equal(3, src.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
+        Assert.Equal(10, _fakes!.SampleRows);
+    }
+
+    /// <summary>
+    /// The coordinator's read tools are dtpipe's: the studio offers each once, as the catalogue defines it for <c>dtpipe mcp</c>
+    /// too, and answers it itself (the tests above). None runs a pipeline, and the set offered gains no write.
+    /// </summary>
+    [Fact]
+    public async Task The_coordinators_read_tools_are_offered_once_from_the_catalogue_and_run_no_pipeline()
     {
         var services = new ServiceCollection();
         Program.ConfigureServices(services);
@@ -635,18 +696,18 @@ public sealed class StudioAgentTests : IAsyncLifetime
         var inner = new McpToolProvider(provider.GetRequiredService<DtPipeMcpTools>());
         var tools = new StudioAgentTools(inner, null!);
 
-        var catalogue = McpCatalogue.Names().Select(McpToolReflector.Normalise).ToHashSet();
+        var offered = tools.GetToolDefinitions();
+        Assert.Equal(offered.Count, offered.Select(t => McpToolReflector.Normalise(t.Name)).Distinct().Count());
         foreach (var read in CoordinatorReads)
         {
             Assert.False(tools.RunsPipeline(read), $"{read} is classified as a tool that runs a pipeline.");
-            Assert.DoesNotContain(McpToolReflector.Normalise(read), catalogue);
-            Assert.Contains(tools.GetToolDefinitions(), t => t.Name == read);
+            var (defined, given) = (inner.GetToolDefinitions().Single(t => t.Name == read), offered.Single(t => t.Name == read));
+            Assert.Equal((defined.Description, defined.ParametersSchema.GetRawText()), (given.Description, given.ParametersSchema.GetRawText()));
         }
-        Assert.Equal(StudioAgentTools.Definitions.Count, StudioAgentTools.Definitions.Select(t => McpToolReflector.Normalise(t.Name)).Distinct().Count());
 
         // The set offered still holds no write to a target and no write to the coordinator.
-        var offered = tools.GetToolDefinitions().Select(t => McpToolReflector.Normalise(t.Name)).ToList();
-        Assert.DoesNotContain("executeyamljob", offered);
-        Assert.DoesNotContain(offered, name => name.Contains("publish") || name.Contains("deploy") || name.Contains("connect"));
+        var names = offered.Select(t => McpToolReflector.Normalise(t.Name)).ToList();
+        Assert.DoesNotContain("executeyamljob", names);
+        Assert.DoesNotContain(names, name => name.Contains("publish") || name.Contains("deploy") || name.Contains("connect"));
     }
 }

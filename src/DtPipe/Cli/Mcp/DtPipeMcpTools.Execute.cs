@@ -79,6 +79,8 @@ public partial class DtPipeMcpTools
     {
         if (string.IsNullOrWhiteSpace(yamlContent))
             return JsonSerializer.Serialize(new { success = false, error = "YAML job content cannot be empty." });
+        if (BindsBricks(yamlContent))
+            return ValidateBrickJob(yamlContent);
 
         try
         {

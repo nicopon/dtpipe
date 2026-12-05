@@ -179,39 +179,13 @@ public sealed class StudioCommand : Command
     private async Task<(CoordinatorLink? Link, CoordinatorConnection? Start, bool Failed)> ResolveCoordinatorAsync(
         ParseResult parseResult, ISecretsManager secrets, StudioSettings settings, CoordinatorSettings? remembered, CancellationToken ct)
     {
-        var coordinator = parseResult.GetValue(_coordinatorOption);
-        string? key = null;
-        if (parseResult.GetValue(_keyOption) is { } reference)
+        var (named, error) = await CoordinatorFlags.ReadAsync(parseResult.GetValue(_coordinatorOption), parseResult.GetValue(_keyOption), secrets, ct);
+        if (error is not null)
         {
-            if (coordinator is not { Length: > 0 })
-            {
-                Console.Error.WriteLine("[ERROR] --key signs in to a coordinator: name it with --coordinator.");
-                return (null, null, true);
-            }
-            string? refusal;
-            (key, refusal) = await ReadKeyAsync(reference, secrets, ct);
-            if (refusal is not null)
-            {
-                Console.Error.WriteLine($"[ERROR] {refusal}");
-                return (null, null, true);
-            }
+            Console.Error.WriteLine(error);
+            return (null, null, true);
         }
-
-        if (coordinator is { Length: > 0 })
-        {
-            try
-            {
-                var uri = Uri.TryCreate(coordinator, UriKind.Absolute, out var parsed)
-                    ? parsed
-                    : throw new CoordinatorLinkException($"'{coordinator}' is no address.");
-                return (new CoordinatorLink(uri, key: key), null, false);
-            }
-            catch (CoordinatorLinkException ex)
-            {
-                Console.Error.WriteLine(ex.Message);
-                return (null, null, true);
-            }
-        }
+        if (named is not null) return (named, null, false);
 
         // Nothing named on the command line: the coordinator the person connected in the page and asked to remember.
         if (remembered is { } rememberedCoordinator)
@@ -354,13 +328,4 @@ public sealed class StudioCommand : Command
                 ? $"Port {port} is already in use: give another with --port, or leave it out to take any free port."
                 : $"This user may not listen on port {port}: give another with --port, or leave it out to take any free port."
             : $"dtpipe studio could not listen: {ShownFailure.Of(failure)}";
-
-    /// <summary>
-    /// The key <paramref name="reference"/> names, read once (<c>${{NAME}}</c>, <c>keyring://alias</c> or <c>@file</c>), or why not. A
-    /// value is refused as <c>--client-secret</c> refuses one: an argument is listed by any process of the host, and a shell keeps it.
-    /// </summary>
-    public static async Task<(string? Key, string? Refusal)> ReadKeyAsync(string reference, ISecretsManager secrets, CancellationToken ct) =>
-        NodeBricks.IsSecretReference(reference)
-            ? await NodeBricks.ReadSecretAsync(reference, "key", secrets, ct)
-            : (null, NodeBricks.NotAReference("--key", "key", "DTPIPE_KEY"));
 }
