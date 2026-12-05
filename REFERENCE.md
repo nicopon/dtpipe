@@ -1381,11 +1381,13 @@ new job when none is open. Guide: [The agent](./docs/guides/agent.md).
 
 - **A save waits for you.** The agent's `save-job` shows a card (the text the studio composed) and
   writes nothing until you answer; a file changed since the card refuses the answer. A job that
-  `validate-yaml-job` refuses never reaches a card: the model gets the refusal and corrects it.
-  A turn that checked a job without a dry-run ends with a notice saying the job is not yet known to
-  run. **No tool
-  writes an output**: to run a job for real, save it and use **Run for real…**, which shows what
-  each branch writes and asks first. A job with a brick runs from the page.
+  `validate-yaml-job` refuses never reaches a card: the model gets the refusal and corrects it. A
+  turn that checked a job without a dry-run ends with a notice saying the job is not yet known to
+  run. **No tool writes an output**: to run a job for real, save it and use **Run for real…**, which
+  shows what each branch writes and asks first. A job with a brick runs for real from the page; the
+  agent's `validate-yaml-job` and `dry-run` take it as the page's preview does, once you are signed
+  in to the coordinator (a source brick's rows come from its node, a sink brick's go to a throwaway
+  file), and refuse it, naming the brick, while you are not.
 - **A turn has no step limit**: it ends with the model's answer or with **Stop**. The panel shows
   its turn, its step and the prompt the model last read, against the window on Ollama. Its left
   edge resizes it, as the other panes' do.

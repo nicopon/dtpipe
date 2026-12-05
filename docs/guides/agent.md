@@ -83,7 +83,10 @@ feedback) for diagnostics.
 
 - Unknown credential parameter names are not flagged; columns named like credentials may trigger a
   prompt.
-- Jobs reading or writing coordinator bricks run from the page, not from the agent.
+- A job with a coordinator brick is checked and previewed by the agent only while you are signed in
+  to the coordinator: the preview is the page's own, the node's first rows reach the model like any
+  source's and a sink brick writes a throwaway file. Signed out, `validate-yaml-job` and `dry-run`
+  refuse and name the brick. Running it for real is the page's.
 - Switching folders in the header starts a new conversation and is blocked while a turn is running.
 - Small models can loop or invent YAML keys; check `dry-run` plans before saving.
 
