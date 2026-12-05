@@ -77,4 +77,35 @@ public class McpServerInstructionsTests
         Assert.False(string.IsNullOrWhiteSpace(built));
         Assert.Equal(built.TrimEnd(), built);
     }
+
+    /// <summary>
+    /// The instructions and <c>help</c> are served by <c>dtpipe mcp</c>, which has none of the studio's tools: a name of one
+    /// would send a model to a tool its host does not offer.
+    /// </summary>
+    [Fact]
+    public void No_Tool_Of_The_Studio_Is_Named_In_What_Every_Host_Serves()
+    {
+        var help = new McpHelpService([], [], [], []).GetGeneralHelp();
+        var studio = DtPipe.Cli.Studio.StudioAgentTools.Definitions.Select(t => t.Name).ToArray();
+
+        Assert.NotEmpty(studio);
+        foreach (var name in studio)
+        {
+            Assert.DoesNotContain(name, McpServerInstructions.ToolsNamed, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(name, McpServerInstructions.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(name, help, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>The shape of a brick reference is in <c>help</c>, written from the scheme the engine's neighbours read.</summary>
+    [Fact]
+    public void Help_Says_The_Form_Of_A_Brick_Reference_In_A_Source_And_A_Sink()
+    {
+        var help = new McpHelpService([], [], [], []).GetGeneralHelp();
+        var form = DtPipe.Jobs.BrickRef.Format("<node>", "<brick>");
+
+        Assert.Contains($"input: {form}", help, StringComparison.Ordinal);
+        Assert.Contains($"output: {form}", help, StringComparison.Ordinal);
+        Assert.Contains("'from'", help, StringComparison.Ordinal);
+    }
 }

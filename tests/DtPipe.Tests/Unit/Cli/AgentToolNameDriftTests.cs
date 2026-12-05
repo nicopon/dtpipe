@@ -49,6 +49,18 @@ public class AgentToolNameDriftTests
     }
 
     /// <summary>
+    /// The studio's tools are the ones the role prompt must brief the model on, read off the definitions: a tool added there
+    /// and left out of the prompt is offered to a model that was never told what it reads.
+    /// </summary>
+    [Fact]
+    public void The_Studio_Prompt_Names_Every_Tool_The_Studio_Adds()
+    {
+        Assert.NotEmpty(DtPipe.Cli.Studio.StudioAgentTools.Definitions);
+        foreach (var tool in DtPipe.Cli.Studio.StudioAgentTools.Definitions)
+            Assert.Contains($"'{tool.Name}'", AgentSystemPrompt.Studio);
+    }
+
+    /// <summary>
     /// The prompts are handed to a model verbatim, so an XML escape in one reaches it as the escape.
     /// Three of them shipped as "Discovery &amp;amp; Guidelines".
     /// </summary>

@@ -10,6 +10,7 @@ using DtPipe.Core.Attributes;
 using DtPipe.Core.Options;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;
+using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Mcp;
 
@@ -92,6 +93,10 @@ public class McpHelpService : IMcpHelpService
         sw.WriteLine("    products:        { input: \"...\" }                    # produces, writes nothing");
         sw.WriteLine("    write_products:  { from: products, output: \"...\" }   # writes it");
         sw.WriteLine("    sales:           { from: seed, ref: [products], ... } # joins on it");
+        // A brick reference is the one form of a branch the engine never sees; the scheme is read from BrickRef, and the text
+        // names no tool of a host, since this help is served by every host.
+        sw.WriteLine($"  A branch can read or write a brick that a node of a distributed pipeline exposes: a source is 'input: {BrickRef.Format("<node>", "<brick>")}' alone,");
+        sw.WriteLine($"  a sink is 'output: {BrickRef.Format("<node>", "<brick>")}' with the one branch it reads in 'from'. The node composes the rest of the branch, so it carries no other key.");
         WriteStreamProcessors(sw);
         sw.WriteLine();
         sw.WriteLine("VALUE RESOLUTION & INLINE INTERPOLATION:");
