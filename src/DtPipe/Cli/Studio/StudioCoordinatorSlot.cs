@@ -1,3 +1,5 @@
+using DtPipe.Cli.Coordinator;
+
 namespace DtPipe.Cli.Studio;
 
 /// <summary>

@@ -1,4 +1,5 @@
 using Xunit;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
 using DtPipe.Jobs;

@@ -10,6 +10,7 @@ public sealed class SubcommandReferenceTests
     [Theory]
     [InlineData("studio", "--key")]
     [InlineData("studio", "--llm-key")]
+    [InlineData("mcp", "--key")]
     [InlineData("node", "--client-secret")]
     [InlineData("inspect", "--query")]
     public void An_At_File_Value_Reaches_The_Option_As_Typed(string subcommand, string option)

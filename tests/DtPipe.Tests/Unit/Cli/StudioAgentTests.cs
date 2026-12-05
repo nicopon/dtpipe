@@ -3,11 +3,16 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using DtPipe.Cli.Agent;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
+using DtPipe.Cli.Expressions;
+using DtPipe.Cli.Mcp;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 using DtPipe.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using Spectre.Console;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Cli;
@@ -25,7 +30,12 @@ public sealed class StudioAgentTests : IAsyncLifetime
     private readonly string _dir = Directory.CreateTempSubdirectory("studio-agent-").FullName;
     private readonly string _cwd = Directory.GetCurrentDirectory();
     private readonly HttpClient _http = new();
+    private readonly HttpClient _browser = new(new HttpClientHandler { AllowAutoRedirect = false });
     private StudioServer? _server;
+    private StudioFakes? _fakes;
+    private CoordinatorLink? _link;
+    private ServiceProvider? _services;
+    private readonly List<ServiceProvider> _mcp = [];
 
     public ValueTask InitializeAsync()
     {
@@ -37,8 +47,13 @@ public sealed class StudioAgentTests : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         if (_server is not null) await _server.DisposeAsync();
+        _link?.Dispose();
+        if (_fakes is not null) await _fakes.DisposeAsync();
+        if (_services is not null) await _services.DisposeAsync();
+        foreach (var mcp in _mcp) await mcp.DisposeAsync();
         Directory.SetCurrentDirectory(_cwd);
         _http.Dispose();
+        _browser.Dispose();
         Directory.Delete(_dir, recursive: true);
     }
 
@@ -77,11 +92,41 @@ public sealed class StudioAgentTests : IAsyncLifetime
     {
         var services = new ServiceCollection();
         Program.ConfigureServices(services);
+        _services = services.BuildServiceProvider();
         _server = await StudioServer.StartAsync(new StudioFolder(_dir), 0, new StudioTools(
-            StudioEngines.Real(services.BuildServiceProvider()), new DesignService(IBrickLookup.None), [], [], new InMemorySecretsManager())
+            StudioEngines.Real(_services), new DesignService(IBrickLookup.None), [], [], new InMemorySecretsManager())
         {
-            Agent = llm is null ? null : new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(McpCatalogue.Tools()), trace),
+            Agent = llm is null ? null : new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(_services.GetRequiredService<DtPipeMcpTools>()), trace),
         }, Ct);
+    }
+
+    /// <summary>The studio over a coordinator that offers one source brick and one sink brick, with the person signed in to it.</summary>
+    private async Task StartSignedInAsync(ScriptedLlm llm)
+    {
+        _fakes = new StudioFakes();
+        await _fakes.StartAsync();
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services);
+        services.AddSingleton<IAnsiConsole>(AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(new StringWriter()), Ansi = AnsiSupport.No, Interactive = InteractionSupport.No,
+        }));
+        _services = services.BuildServiceProvider();
+        _link = new CoordinatorLink(new Uri(_fakes.CoordinatorUrl), new ManualTime());
+        var secrets = new InMemorySecretsManager();
+        _server = await StudioServer.StartAsync(new StudioFolder(_dir), 0, new StudioTools(
+            StudioEngines.Real(_services), new DesignService(IBrickLookup.None), [], [], secrets, _link, lookup => new DesignService(lookup))
+        {
+            Settings = new StudioSettings(Path.Combine(_dir, "state", "studio.json"), secrets),
+            Agent = new StudioAgentSetup(llm, "http://127.0.0.1:1", "m", new McpToolProvider(_services.GetRequiredService<DtPipeMcpTools>())),
+        }, Ct);
+
+        var (_, login) = await CallAsync(HttpMethod.Post, "/api/coordinator/login", new { });
+        using var authorize = await _browser.GetAsync(login.GetProperty("url").GetString(), Ct);
+        using var callback = await _browser.GetAsync(authorize.Headers.Location, Ct);
+        Assert.Equal(HttpStatusCode.OK, callback.StatusCode);
+        // The catalog is read once the person is in.
+        Assert.Equal(2, (await CallAsync(HttpMethod.Get, "/api/bricks")).Body.GetProperty("bricks").GetArrayLength());
     }
 
     private async Task<(HttpStatusCode Status, JsonElement Body)> CallAsync(HttpMethod method, string path, object? body = null)
@@ -168,6 +213,8 @@ public sealed class StudioAgentTests : IAsyncLifetime
         await UntilAsync(Idle);
 
         Assert.Contains("save-job", llm.Tools);
+        // The coordinator's reads are offered whether or not a coordinator is connected: the connection changes during a session.
+        foreach (var read in CoordinatorReads.Tools) Assert.Contains(read, llm.Tools);
         Assert.DoesNotContain("run-job", llm.Tools);
         Assert.Contains("dry-run", llm.Tools);
         Assert.DoesNotContain("execute-yaml-job", llm.Tools);
@@ -362,5 +409,304 @@ public sealed class StudioAgentTests : IAsyncLifetime
         await TurnAsync("again");
         meter = (await UntilAsync(Idle)).GetProperty("meter");
         Assert.Equal(2, meter.GetProperty("turn").GetInt32());
+    }
+
+    private const string BrickJob = "src:\n  input: brick:n1/orders\nout:\n  from: src\n  output: brick:n1/archive\n";
+
+    /// <summary>What the tool answered at each call of the turn, in the order the model made them.</summary>
+    private static List<JsonElement> ToolAnswers(ScriptedLlm llm) =>
+        [.. llm.Calls[^1].Where(m => m.Role == "tool").Select(m => JsonDocument.Parse(m.Content ?? "").RootElement.Clone())];
+
+    [Fact]
+    public async Task A_job_that_references_bricks_is_validated_and_sampled_through_the_studios_binding_once_signed_in()
+    {
+        var llm = new ScriptedLlm(Calls("validate-yaml-job", new { yamlContent = BrickJob }), Calls("dry-run", new { yamlContent = BrickJob }));
+        await StartSignedInAsync(llm);
+
+        await TurnAsync("check it");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.True(answers[0].GetProperty("success").GetBoolean(), answers[0].ToString());
+        var sample = answers[1];
+        Assert.True(sample.GetProperty("success").GetBoolean(), sample.ToString());
+        Assert.False(sample.GetProperty("applied").GetBoolean());
+        // The model is answered as the dry-run tool answers it: its pointer to what comes next, and the rows of the node.
+        Assert.Contains("nothing was written", sample.GetProperty("nextStep").GetString());
+        var src = sample.GetProperty("branches").EnumerateArray().First(b => b.GetProperty("branch").GetString() == "src");
+        Assert.Equal(3, src.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
+        Assert.Equal(10, _fakes!.SampleRows);
+    }
+
+    [Fact]
+    public async Task A_job_that_references_bricks_is_refused_by_name_while_nobody_is_signed_in()
+    {
+        var llm = new ScriptedLlm(Calls("validate-yaml-job", new { yamlContent = BrickJob }), Calls("dry-run", new { yamlContent = BrickJob }));
+        await StartAsync(llm);
+
+        await TurnAsync("check it");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.Equal(2, answers.Count);
+        foreach (var answer in answers)
+        {
+            Assert.False(answer.GetProperty("success").GetBoolean(), answer.ToString());
+            var reason = answer.GetProperty("errors")[0].GetString();
+            Assert.Contains("n1/orders", reason);
+            Assert.Contains("sign in", reason);
+        }
+    }
+
+    /// <summary>A call of every read tool of the coordinator, in the order of the table both hosts dispatch through.</summary>
+    private static ScriptedLlm ReadsEverything(string job) => new(
+        [.. CoordinatorReads.Tools.Select(tool => Calls(tool, new { brick = StudioFakes.SourceKey, id = "nightly", yamlContent = job }))]);
+
+    [Fact]
+    public async Task Signed_in_the_coordinators_read_tools_answer_what_the_page_reads_and_never_a_token()
+    {
+        var llm = ReadsEverything(BrickJob);
+        await StartSignedInAsync(llm);
+        _fakes!.Library["nightly"] = (Job, "c1");
+        _fakes.EdgeJudgment = new EdgeProtectionsResponse(false, "no pair of replicas joins them", [new EdgeProtectionView("src@a", "out@b", null, "edge src@a -> out@b: refused.")]);
+
+        await TurnAsync("what does the coordinator hold?");
+        await UntilAsync(Idle);
+        var answers = ToolAnswers(llm);
+        Assert.Equal(5, answers.Count);
+
+        var (_, bricks) = await CallAsync(HttpMethod.Get, "/api/bricks");
+        Assert.Equal(bricks.GetProperty("nodes").GetRawText(), answers[0].GetProperty("nodes").GetRawText());
+        Assert.Equal(bricks.GetProperty("bricks").GetRawText(), answers[0].GetProperty("bricks").GetRawText());
+
+        var (_, preview) = await CallAsync(HttpMethod.Post, "/api/bricks/preview", new { key = StudioFakes.SourceKey });
+        Assert.Equal(preview.GetRawText(), answers[1].GetRawText());
+        Assert.Equal("id\n1\n", answers[1].GetProperty("csv").GetString());
+
+        var (_, library) = await CallAsync(HttpMethod.Get, "/api/library");
+        Assert.Equal(library.GetRawText(), answers[2].GetRawText());
+
+        var (_, job) = await CallAsync(HttpMethod.Get, "/api/library/job?id=nightly");
+        Assert.Equal(job.GetRawText(), answers[3].GetRawText());
+        Assert.Equal(Job, answers[3].GetProperty("yaml").GetString());
+
+        var (_, edges) = await CallAsync(HttpMethod.Post, "/api/publish/edges", new { yaml = BrickJob });
+        Assert.Equal(edges.GetRawText(), answers[4].GetRawText());
+        Assert.False(answers[4].GetProperty("deployable").GetBoolean());
+        Assert.Equal(BrickJob, _fakes.Judged);
+
+        // Each tool read the coordinator once, and the page once more for the comparison.
+        Assert.Equal(2, _fakes.PreviewCalls);
+        Assert.Equal(2, _fakes.EdgeJudgments);
+
+        Assert.NotNull(_fakes.ValidAccess);
+        foreach (var answer in answers)
+        {
+            Assert.DoesNotContain(_fakes.ValidAccess, answer.GetRawText());
+            Assert.DoesNotContain("Bearer", answer.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    [Fact]
+    public async Task A_job_with_a_credential_written_as_a_value_is_not_sent_to_the_coordinator_to_judge_its_edges()
+    {
+        var leaky = BrickJob.Replace("brick:n1/orders", "brick:n1/orders\n  note: Password=abc");
+        var llm = new ScriptedLlm(Calls("check-edges", new { yamlContent = leaky }));
+        await StartSignedInAsync(llm);
+
+        await TurnAsync("judge it");
+        await UntilAsync(Idle);
+
+        var answer = ToolAnswers(llm).Single();
+        Assert.False(answer.GetProperty("deployable").GetBoolean());
+        Assert.Contains("was not sent", answer.GetProperty("refusal").GetString());
+        Assert.DoesNotContain("abc", answer.GetRawText());
+        Assert.Equal(0, _fakes!.EdgeJudgments);
+    }
+
+    [Theory]
+    [InlineData("list-bricks")]
+    [InlineData("preview-brick")]
+    [InlineData("list-library")]
+    [InlineData("read-library-job")]
+    [InlineData("check-edges")]
+    public async Task With_no_coordinator_connected_a_read_tool_refuses_and_says_so(string tool)
+    {
+        var llm = new ScriptedLlm(Calls(tool, new { brick = "n1/orders", id = "nightly", yamlContent = BrickJob }));
+        await StartAsync(llm);
+
+        await TurnAsync("read the coordinator");
+        await UntilAsync(Idle);
+
+        var answer = ToolAnswers(llm).Single();
+        Assert.Equal(StudioHttp.NoCoordinator, answer.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task While_nobody_is_signed_in_a_read_tool_refuses_and_names_the_sign_in_and_asks_the_coordinator_nothing()
+    {
+        var llm = ReadsEverything(BrickJob);
+        await StartSignedInAsync(llm);
+        _fakes!.Library["nightly"] = (Job, "c1");
+        Assert.Equal(HttpStatusCode.NoContent, (await CallAsync(HttpMethod.Post, "/api/coordinator/logout")).Status);
+
+        await TurnAsync("read the coordinator");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.Equal(5, answers.Count);
+        foreach (var answer in answers)
+            Assert.Contains("not signed in", answer.GetProperty("error").GetString());
+        Assert.Equal(0, _fakes.PreviewCalls);
+        Assert.Equal(0, _fakes.EdgeJudgments);
+    }
+
+    [Fact]
+    public async Task A_read_of_the_coordinator_holds_the_link_until_it_ends()
+    {
+        var llm = new ScriptedLlm(Calls("list-library", new { }));
+        await StartSignedInAsync(llm);
+        _fakes!.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await TurnAsync("list the library");
+        await _fakes.ListReached.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var (status, refusal) = await CallAsync(HttpMethod.Post, "/api/coordinator/connection/disconnect");
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("being used by another request", refusal.GetRawText());
+
+        _fakes.ListGate.SetResult();
+        await UntilAsync(Idle);
+        Assert.True(ToolAnswers(llm).Single().TryGetProperty("pipelines", out _));
+        Assert.NotEqual(HttpStatusCode.Conflict, (await CallAsync(HttpMethod.Post, "/api/coordinator/connection/disconnect")).Status);
+    }
+
+    [Fact]
+    public async Task A_library_job_that_holds_a_credential_reaches_the_model_only_after_a_card_that_names_where()
+    {
+        var llm = new ScriptedLlm(Calls("read-library-job", new { id = "leaky" }), Calls("read-library-job", new { id = "leaky" }));
+        await StartSignedInAsync(llm);
+        _fakes!.Library["leaky"] = (Job.Replace("\"generate:3\"", "\"pg:Host=h;Username=u;Password=abc\""), "c1");
+
+        await TurnAsync("read the leaky pipeline");
+        var card = (await UntilAsync(Pending)).GetProperty("pending");
+        Assert.Equal("secrets", card.GetProperty("kind").GetString());
+        Assert.Contains("main.input", card.GetProperty("body").GetProperty("at").EnumerateArray().Select(a => a.GetString()));
+        Assert.DoesNotContain("abc", card.GetRawText());
+        Assert.Equal(["send", "withhold"], card.GetProperty("choices").EnumerateArray().Select(c => c.GetString()));
+
+        Assert.Equal(HttpStatusCode.NoContent, await AnswerAsync(card, "withhold"));
+        card = (await UntilAsync(Pending)).GetProperty("pending");
+        // The first answer was a refusal: the model read no text of the library's job.
+        Assert.DoesNotContain(llm.Calls[^1], m => m.Content?.Contains("Password=abc") == true);
+        Assert.Equal(HttpStatusCode.NoContent, await AnswerAsync(card, "send"));
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.Contains("withheld", answers[0].GetRawText());
+        Assert.False(answers[0].TryGetProperty("yaml", out _));
+        Assert.Contains("Password=abc", answers[1].GetProperty("yaml").GetString());
+    }
+
+    [Fact]
+    public async Task A_library_job_that_is_not_there_or_not_an_id_is_refused_by_name()
+    {
+        var llm = new ScriptedLlm(Calls("read-library-job", new { id = "absent" }), Calls("read-library-job", new { id = "Not An Id" }), Calls("preview-brick", new { brick = "n1/none" }));
+        await StartSignedInAsync(llm);
+
+        await TurnAsync("read them");
+        await UntilAsync(Idle);
+
+        var answers = ToolAnswers(llm);
+        Assert.Contains("'absent' is not in the library", answers[0].GetProperty("error").GetString());
+        Assert.Contains("is not a pipeline id", answers[1].GetProperty("error").GetString());
+        Assert.Contains("is no brick the coordinator lists: list the bricks", answers[2].GetProperty("error").GetString());
+        Assert.Equal(0, _fakes!.PreviewCalls);
+    }
+
+    /// <summary><c>dtpipe mcp</c>'s tools, serving over <paramref name="link"/> as the command serves over the link it signed in.</summary>
+    private DtPipeMcpTools McpOver(CoordinatorLink link)
+    {
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services, includeMcpServer: false);
+        services.AddSingleton<IAnsiConsole>(AnsiConsole.Create(new AnsiConsoleSettings
+        {
+            Out = new AnsiConsoleOutput(new StringWriter()), Ansi = AnsiSupport.No, Interactive = InteractionSupport.No,
+        }));
+        var provider = services.BuildServiceProvider();
+        _mcp.Add(provider);
+        provider.GetRequiredService<McpCoordinator>().Serve(link);
+        return provider.GetRequiredService<DtPipeMcpTools>();
+    }
+
+    [Fact]
+    public async Task Through_dtpipe_mcp_the_coordinators_read_tools_answer_what_the_studios_agent_is_given()
+    {
+        var llm = ReadsEverything(BrickJob);
+        await StartSignedInAsync(llm);
+        _fakes!.Library["nightly"] = (Job, "c1");
+        await TurnAsync("what does the coordinator hold?");
+        await UntilAsync(Idle);
+        var studio = ToolAnswers(llm);
+
+        var mcp = McpOver(_link!);
+        string[] answers =
+        [
+            await mcp.ListBricks(Ct), await mcp.PreviewBrick(StudioFakes.SourceKey, Ct), await mcp.ListLibrary(Ct),
+            await mcp.ReadLibraryJob("nightly", Ct), await mcp.CheckEdges(BrickJob, Ct),
+        ];
+
+        // Every read the table holds is answered by the studio itself: one the catalogue answered would be the unserved
+        // dtpipe mcp's refusal, which tells the model to restart a server it is not talking to.
+        Assert.Equal(CoordinatorReads.Tools.Count, studio.Count);
+        Assert.All(studio, answer => Assert.DoesNotContain("dtpipe mcp --coordinator", answer.GetRawText()));
+        for (var i = 0; i < answers.Length; i++)
+            Assert.Equal(studio[i].GetRawText(), JsonDocument.Parse(answers[i]).RootElement.GetRawText());
+    }
+
+    [Fact]
+    public async Task Through_dtpipe_mcp_a_job_that_references_bricks_is_validated_and_sampled_once_signed_in()
+    {
+        await StartSignedInAsync(new ScriptedLlm());
+        var mcp = McpOver(_link!);
+
+        var verdict = JsonDocument.Parse(await mcp.ValidateYamlJobAsync(BrickJob, Ct)).RootElement;
+        Assert.True(verdict.GetProperty("success").GetBoolean(), verdict.ToString());
+
+        var sample = JsonDocument.Parse(await mcp.DryRun(BrickJob, ct: Ct)).RootElement;
+        Assert.True(sample.GetProperty("success").GetBoolean(), sample.ToString());
+        Assert.False(sample.GetProperty("applied").GetBoolean());
+        Assert.Contains("nothing was written", sample.GetProperty("nextStep").GetString());
+        var src = sample.GetProperty("branches").EnumerateArray().First(b => b.GetProperty("branch").GetString() == "src");
+        Assert.Equal(3, src.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
+        Assert.Equal(10, _fakes!.SampleRows);
+    }
+
+    /// <summary>
+    /// The coordinator's read tools are dtpipe's: the studio offers each once, as the catalogue defines it for <c>dtpipe mcp</c>
+    /// too, and answers it itself (the tests above). None runs a pipeline, and the set offered gains no write.
+    /// </summary>
+    [Fact]
+    public async Task The_coordinators_read_tools_are_offered_once_from_the_catalogue_and_run_no_pipeline()
+    {
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services);
+        await using var provider = services.BuildServiceProvider();
+        var inner = new McpToolProvider(provider.GetRequiredService<DtPipeMcpTools>());
+        var tools = new StudioAgentTools(inner, null!);
+
+        var offered = tools.GetToolDefinitions();
+        Assert.Equal(offered.Count, offered.Select(t => McpToolReflector.Normalise(t.Name)).Distinct().Count());
+        foreach (var read in CoordinatorReads.Tools)
+        {
+            Assert.False(tools.RunsPipeline(read), $"{read} is classified as a tool that runs a pipeline.");
+            var (defined, given) = (inner.GetToolDefinitions().Single(t => t.Name == read), offered.Single(t => t.Name == read));
+            Assert.Equal((defined.Description, defined.ParametersSchema.GetRawText()), (given.Description, given.ParametersSchema.GetRawText()));
+        }
+
+        // The set offered still holds no write to a target and no write to the coordinator.
+        var names = offered.Select(t => McpToolReflector.Normalise(t.Name)).ToList();
+        Assert.DoesNotContain("executeyamljob", names);
+        Assert.DoesNotContain(names, name => name.Contains("publish") || name.Contains("deploy") || name.Contains("connect"));
     }
 }

@@ -1381,11 +1381,20 @@ new job when none is open. Guide: [The agent](./docs/guides/agent.md).
 
 - **A save waits for you.** The agent's `save-job` shows a card (the text the studio composed) and
   writes nothing until you answer; a file changed since the card refuses the answer. A job that
-  `validate-yaml-job` refuses never reaches a card: the model gets the refusal and corrects it.
-  A turn that checked a job without a dry-run ends with a notice saying the job is not yet known to
-  run. **No tool
-  writes an output**: to run a job for real, save it and use **Run for real…**, which shows what
-  each branch writes and asks first. A job with a brick runs from the page.
+  `validate-yaml-job` refuses never reaches a card: the model gets the refusal and corrects it. A
+  turn that checked a job without a dry-run ends with a notice saying the job is not yet known to
+  run. **No tool writes an output**: to run a job for real, save it and use **Run for real…**, which
+  shows what each branch writes and asks first. A job with a brick runs for real from the page; the
+  agent's `validate-yaml-job` and `dry-run` take it as the page's preview does, once you are signed
+  in to the coordinator (a source brick's rows come from its node, a sink brick's go to a throwaway
+  file), and refuse it, naming the brick, while you are not.
+- **The agent reads the coordinator, never writes to it.** While you are signed in, it reads the
+  catalog, a brick's first rows, the library and what the coordinator's nodes would do with the
+  edges of a job, through `list-bricks`, `preview-brick`, `list-library`, `read-library-job` and
+  `check-edges` (see [Exposed MCP Tools](#exposed-mcp-tools)). They are always offered; with no
+  coordinator connected, or nobody signed in, each refuses and says so. The agent never signs in,
+  sees no token, and publishes nothing: **Publish** stays the page's. A library job that holds a
+  credential value waits behind the card `read-job` shows.
 - **A turn has no step limit**: it ends with the model's answer or with **Stop**. The panel shows
   its turn, its step and the prompt the model last read, against the window on Ollama. Its left
   edge resizes it, as the other panes' do.
@@ -1679,7 +1688,28 @@ can use dtpipe's tools.
 
 ```bash
 dtpipe mcp
+dtpipe mcp --coordinator https://coordinator.example --key keyring://coordinator  # reads a coordinator
 ```
+
+| Option | Description |
+|---|---|
+| `--coordinator` | A distributed pipeline's coordinator, by address: the server reads its bricks and its library. Needs `--key`. Default: none |
+| `--key` | Sign in to the coordinator with a key it made for you, as a reference (`${{NAME}}`, `keyring://alias`, `@file`), never the key itself |
+
+The server signs in before it answers anything, and stdout carries only the protocol. A coordinator
+that does not answer, a key it refuses or a key given as a value stops the start: exit 1, with the
+reason on stderr. The model never signs in and never sees the key or a token. Nothing publishes,
+deploys or starts a distributed run.
+
+A job that references a brick is checked and previewed through that coordinator, as the studio's
+agent does it: a source brick's rows come from its node and reach the model, and a sink brick's go
+to a throwaway file deleted after the call. Without a coordinator, `validate-yaml-job` and `dry-run`
+refuse such a job and name the brick, and the coordinator tools refuse too. Each answer tells the
+model that the person restarts the server with both options. A brick a node announces after the
+start is found: the server reads the catalog again when it lacks one. `execute-yaml-job` refuses a
+job that references a brick, with or without a coordinator: a distributed job runs from its
+coordinator once published. A library job that holds a credential as a value is withheld, since
+nobody can agree to send it.
 
 ### Exposed MCP Tools
 
@@ -1699,6 +1729,11 @@ dtpipe mcp
 | `get-adapter-help` | `adapterName` | Inspect connection string format, reader/writer options, and YAML examples for an adapter |
 | `get-transformer-help` | `transformerName` | Inspect options, mapping syntax, and YAML examples for a transformer |
 | `get-anonymization-help` | *(none)* | Every Bogus faker dataset and method, each with one sample value, plus the anonymization options |
+| `list-bricks` | *(none)* | The coordinator's nodes and the bricks they expose, each with its kind, version, parameters and key |
+| `preview-brick` | `brick` | A brick's first rows and column types, read by its node with the brick's defaults |
+| `list-library` | *(none)* | The pipelines of the coordinator's library, each with the version of its job |
+| `read-library-job` | `id` | The text of a job of the coordinator's library |
+| `check-edges` | `yamlContent` | What the coordinator's nodes would do now with a job's edges. Starts, writes and publishes nothing |
 
 ---
 

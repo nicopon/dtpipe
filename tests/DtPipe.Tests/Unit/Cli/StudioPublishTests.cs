@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
 using DtPipe.Jobs;

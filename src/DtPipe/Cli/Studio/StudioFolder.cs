@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Sessions;
 
 namespace DtPipe.Cli.Studio;
@@ -412,13 +413,7 @@ public sealed class StudioLocalFiles(StudioFolder folder)
         SessionStore.EnsureIgnored(DtpipeDirectory);
         Directory.CreateDirectory(SamplesDirectory);
         RefuseLinks(SamplesDirectory);
-        var path = Path.Combine(SamplesDirectory, Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)) + ".arrows");
-        if (bytes is null) return path;
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        using var stream = new FileStream(path, options);
-        stream.Write(bytes);
-        return path;
+        return BrickSampling.NewSampleFile(SamplesDirectory, bytes);
     }
 
     /// <summary>

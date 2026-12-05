@@ -216,6 +216,16 @@ public static class McpToolReflector
         return "string";
     }
 
+    /// <summary>
+    /// The integer argument <paramref name="name"/> of a call, converted as a tool's own parameter is; <paramref name="fallback"/>, the
+    /// parameter's default, when the call names none. A host that answers a tool itself reads its arguments through this.
+    /// </summary>
+    internal static int IntArgument(JsonElement args, string name, int fallback) =>
+        args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var value)
+            && value.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)
+            ? (int)ConvertJsonElement(value, typeof(int))!
+            : fallback;
+
     private static object? ConvertJsonElement(JsonElement el, Type targetType)
     {
         var underlying = Nullable.GetUnderlyingType(targetType) ?? targetType;

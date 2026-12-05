@@ -25,6 +25,6 @@ through `McpToolReflector.Normalise`) one after the other ·
 **F7** `analyze-traces.sh --gate` fails on unhandled MCP errors or a failed mission.
 
 MCP directives: reflect help from `[Description]` / `[ComponentHelp]`, never hardcode it; execute
-in memory via `JobFileParser` + `JobRunner`, no temp files; discover tables
-on `inspect`; default `apply=false`. `[CI: ExecuteYamlJobGuardrailTests — the last one]`
+in memory via `JobFileParser` + `JobRunner`, no temp files but a brick's sample (`src/DtPipe/CLAUDE.md`);
+discover tables on `inspect`; default `apply=false`. `[CI: ExecuteYamlJobGuardrailTests — the last one]`
 `[unchecked: the rest]` Detail: `src/DtPipe/CLAUDE.md`.

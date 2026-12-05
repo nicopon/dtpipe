@@ -59,6 +59,9 @@ internal sealed class StudioFakes : IAsyncDisposable
     /// <summary>Held while a library save is answered: <c>SaveReached</c> says the save arrived, <c>SaveGate</c> lets it end.</summary>
     public TaskCompletionSource? SaveGate;
     public readonly TaskCompletionSource SaveReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>Held while the library's list is answered: <c>ListReached</c> says the read arrived, <c>ListGate</c> lets it end.</summary>
+    public TaskCompletionSource? ListGate;
+    public readonly TaskCompletionSource ListReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public LibraryRefused? Refusal;
     public bool Deployed;
     public int Commits;
@@ -74,11 +77,15 @@ internal sealed class StudioFakes : IAsyncDisposable
     /// <summary>What the catalog says the source brick declares; none unless a test sets it before signing in.</summary>
     public IReadOnlyList<ParameterDeclaration>? OrdersParameters;
 
+    /// <summary>Bricks a node announces beside the two above, from the moment a test adds them: a catalog read before misses them.</summary>
+    public readonly List<CatalogBrick> Announced = [];
+
     public BrickCatalogView Catalog => new(
         [new CatalogNode("n1", true, "data", "1.0.0+node")],
         [
             new CatalogBrick(SourceKey, "n1", "orders", StepKinds.Source, "Orders", "", "aaaaaaaaaaaa", true, OrdersParameters),
             new CatalogBrick(SinkKey, "n1", "archive", StepKinds.Sink, "Archive", "", "bbbbbbbbbbbb", true),
+            .. Announced,
         ]);
 
     /// <summary>Rows <c>id</c> 1..n, as an Arrow IPC stream written by Apache.Arrow.</summary>
@@ -234,6 +241,8 @@ internal sealed class StudioFakes : IAsyncDisposable
                 await context.Response.Body.WriteAsync(Arrow(Math.Min(SampleRows, 3)));
                 break;
             case CoordinatorApi.Prefix + CoordinatorApi.LibraryListRoute:
+                ListReached.TrySetResult();
+                if (ListGate is not null) await ListGate.Task;
                 await context.Response.WriteAsJsonAsync(
                     Library.Select(p => new LibraryItem(p.Key, null, p.Value.Commit)).ToArray(), JsonSerializerOptions.Web);
                 break;
@@ -300,6 +309,8 @@ internal sealed class FakeStudioEngine : IStudioEngine
 
     public Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
 
+    public Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
+
     public Task<string> DebugSampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) => Sample(yaml, rows, bindings, ct);
 
     public async Task<RunOutcome> RunAsync(string yaml, StudioBindings bindings, CancellationToken ct)
@@ -320,6 +331,9 @@ internal sealed class SwitchableEngine(IStudioEngine inner, Func<Func<string, in
 
     public Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
         sample() is { } replaced ? replaced(yaml, rows, bindings, ct) : inner.SampleAsync(yaml, rows, bindings, ct);
+
+    public Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
+        inner.SampleForModelAsync(yaml, rows, bindings, ct);
 
     public Task<string> DebugSampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct) =>
         inner.DebugSampleAsync(yaml, rows, bindings, ct);

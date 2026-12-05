@@ -1,3 +1,4 @@
+using DtPipe.Cli.Coordinator;
 using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Http;
@@ -109,7 +110,7 @@ internal sealed class CoordinatorRoutes(
         await StudioHttp.JsonAsync(context, new
         {
             publication = published?.Coordinator == Coordinator?.Origin.ToString() ? published : null,
-            idError = proposed.Length == 0 || CoordinatorApi.IsPipelineId(proposed) ? null : StudioHttp.NotAPipelineId(proposed),
+            idError = proposed.Length == 0 || CoordinatorApi.IsPipelineId(proposed) ? null : CoordinatorReads.NotAPipelineId(proposed),
         });
     }
 
@@ -125,12 +126,12 @@ internal sealed class CoordinatorRoutes(
         var link = Coordinator ?? throw new StudioRefusal(404, StudioHttp.NoCoordinator);
         var asked = await StudioHttp.BodyAsync<PublishRequest>(context);
         var path = design.JobPath(asked.Path) ?? throw new StudioRefusal(400, "Publish a job saved in the folder: name its path.");
-        if (!CoordinatorApi.IsPipelineId(asked.Id)) throw new StudioRefusal(400, StudioHttp.NotAPipelineId(asked.Id));
+        if (!CoordinatorApi.IsPipelineId(asked.Id)) throw new StudioRefusal(400, CoordinatorReads.NotAPipelineId(asked.Id));
         var ws = CurrentWorkspace;
         var job = ws.Folder.ReadJob(path);
         if (asked.Hash is null || asked.Hash != job.Hash)
             throw new StudioRefusal(409, $"{path} is not the job saved last: save it, then publish.");
-        if (StudioDesignContext.SecretsRefusal(job.Text) is { } secrets)
+        if (CoordinatorLink.SecretsRefusal(job.Text) is { } secrets)
         {
             context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
             await StudioHttp.JsonAsync(context, new { error = "the job holds a credential as a value.", report = secrets });
@@ -194,7 +195,7 @@ internal sealed class CoordinatorRoutes(
     /// What the coordinator's nodes would do with the edges of a job, as the coordinator words it (<see cref="CoordinatorLink.EdgeProtectionsAsync"/>):
     /// the job saved in the folder or the cards' composition, as a publication's check is asked. A read: no process starts, nothing is
     /// kept, and the answer stops nothing, a publication included. The job goes to the coordinator as a publication would send it, so a
-    /// credential written as a value is refused here first, as <see cref="StudioDesignContext.SecretsRefusal"/> words it, and the answer then says the job
+    /// credential written as a value is refused here first, as <see cref="CoordinatorLink.SecretsRefusal"/> words it, and the answer then says the job
     /// cannot be judged. Only while a person is signed in.
     /// </summary>
     private async Task PublicationEdgesAsync(HttpContext context)
@@ -203,7 +204,7 @@ internal sealed class CoordinatorRoutes(
         if (link.Status().State != CoordinatorLink.SignedIn)
             throw new StudioRefusal(409, "Sign in to the coordinator: what its nodes would do with the job's edges is read from it.");
         var yaml = await JobToJudgeAsync(context);
-        if (StudioDesignContext.SecretsRefusal(yaml) is { } secrets)
+        if (CoordinatorLink.SecretsRefusal(yaml) is { } secrets)
         {
             await StudioHttp.JsonAsync(context, new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", []));
             return;
@@ -225,8 +226,8 @@ internal sealed class CoordinatorRoutes(
             .Select(r => new SampledBrick(r.Alias, r.Key)).ToList();
         if (references.Values.Any(r => catalog.Bricks.All(b => b.Key != r.Key)))
         {
-            try { StudioDesignContext.RefuseReferences(yaml, catalog); }
-            catch (StudioRefusal refusal) { return new PublicationVerdict(false, refusal.Message); }
+            try { BrickSampling.RefuseReferences(yaml, catalog); }
+            catch (CoordinatorRefusal refusal) { return new PublicationVerdict(false, refusal.Message); }
         }
         var sampling = BrickSampling.Of(yaml, bound, catalog);
 
@@ -267,7 +268,7 @@ internal sealed class CoordinatorRoutes(
         var link = SignedInLink();
         var id = context.Request.Query["id"].ToString();
         if (!CoordinatorApi.IsPipelineId(id))
-            throw new StudioRefusal(400, StudioHttp.NotAPipelineId(id));
+            throw new StudioRefusal(400, CoordinatorReads.NotAPipelineId(id));
         LibraryJob job;
         try
         {

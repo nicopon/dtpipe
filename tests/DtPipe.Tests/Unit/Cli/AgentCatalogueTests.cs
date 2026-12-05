@@ -82,6 +82,21 @@ public class AgentCatalogueTests
     }
 
     /// <summary>
+    /// Publishing is the page's gesture and the model holds no tool for it: the prompt sends the person to Publish and says the
+    /// model never signs in, so a text claiming a distributed action would be false.
+    /// </summary>
+    [Fact]
+    public void The_Prompt_Sends_Publication_To_The_Page_And_Has_The_Model_Read_The_Coordinator_Only()
+    {
+        var prompt = AgentSystemPrompt.Studio;
+
+        Assert.Contains("Publish button", prompt);
+        Assert.Contains("never sign in, publish, deploy or start", prompt);
+        Assert.Contains("never write to it", prompt);
+        Assert.DoesNotContain("publish-job", prompt);
+    }
+
+    /// <summary>
     /// The whole catalogue, not a name: a tool added with <see cref="WritesToTargetAttribute"/>
     /// is covered here without this file being edited, which is the point of reading the mark
     /// instead of keeping a list.

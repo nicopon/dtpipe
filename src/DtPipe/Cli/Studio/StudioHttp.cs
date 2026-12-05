@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Core.Security;
 using DtPipe.Jobs;
@@ -43,7 +44,14 @@ internal static class StudioHttp
     /// <summary>A failure as a person reads it: the cause alone (<see cref="ShownFailure"/>), without a secret.</summary>
     public static string Shown(Exception failure) => ConnectionStringSanitizer.Sanitize(ShownFailure.Of(failure));
 
-    public static string NotAPipelineId(string? id) => $"'{id}' is not a pipeline id: lowercase letters, digits and '-'.";
+    /// <summary>The status the page is told for a refusal of the coordinator's side.</summary>
+    public static int StatusOf(RefusalKind kind) => kind switch
+    {
+        RefusalKind.Invalid => StatusCodes.Status400BadRequest,
+        RefusalKind.NotFound => StatusCodes.Status404NotFound,
+        RefusalKind.Conflict => StatusCodes.Status409Conflict,
+        _ => StatusCodes.Status502BadGateway,
+    };
 
     public static Task JsonAsync(HttpContext context, object value)
     {

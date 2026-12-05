@@ -77,4 +77,50 @@ public class McpServerInstructionsTests
         Assert.False(string.IsNullOrWhiteSpace(built));
         Assert.Equal(built.TrimEnd(), built);
     }
+
+    /// <summary>
+    /// The instructions and <c>help</c> are served by <c>dtpipe mcp</c>, which has none of the studio's tools: a name of one
+    /// would send a model to a tool its host does not offer.
+    /// </summary>
+    [Fact]
+    public void No_Tool_Of_The_Studio_Is_Named_In_What_Every_Host_Serves()
+    {
+        var help = new McpHelpService([], [], [], []).GetGeneralHelp();
+        var studio = DtPipe.Cli.Studio.StudioAgentTools.Definitions.Select(t => t.Name).ToArray();
+
+        Assert.NotEmpty(studio);
+        foreach (var name in studio)
+        {
+            Assert.DoesNotContain(name, McpServerInstructions.ToolsNamed, StringComparer.OrdinalIgnoreCase);
+            Assert.DoesNotContain(name, McpServerInstructions.Text, StringComparison.Ordinal);
+            Assert.DoesNotContain(name, help, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A model that has not tried a distributed call yet learns here that only the person opens a coordinator, by restarting the
+    /// server with both options. The form of a brick stays <c>help</c>'s, so no node or brick is named.
+    /// </summary>
+    [Fact]
+    public void The_Instructions_Say_Only_The_Person_Opens_A_Coordinator_And_Name_No_Brick()
+    {
+        var text = System.Text.RegularExpressions.Regex.Replace(McpServerInstructions.Text, @"\s+", " ");
+
+        Assert.Contains("--coordinator", text, StringComparison.Ordinal);
+        Assert.Contains("--key", text, StringComparison.Ordinal);
+        Assert.Contains("only the person can restart the server, never you", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(DtPipe.Jobs.BrickRef.Scheme, text, StringComparison.Ordinal);
+    }
+
+    /// <summary>The shape of a brick reference is in <c>help</c>, written from the scheme the engine's neighbours read.</summary>
+    [Fact]
+    public void Help_Says_The_Form_Of_A_Brick_Reference_In_A_Source_And_A_Sink()
+    {
+        var help = new McpHelpService([], [], [], []).GetGeneralHelp();
+        var form = DtPipe.Jobs.BrickRef.Format("<node>", "<brick>");
+
+        Assert.Contains($"input: {form}", help, StringComparison.Ordinal);
+        Assert.Contains($"output: {form}", help, StringComparison.Ordinal);
+        Assert.Contains("'from'", help, StringComparison.Ordinal);
+    }
 }

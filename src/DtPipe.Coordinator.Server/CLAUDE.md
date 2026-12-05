@@ -78,7 +78,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   client credentials, so its subject is its client (`sub == client_id`, RFC 9068): the default
   policy (the node channel, TransportR's hub and streams) accepts that and nothing else. `/api`
   accepts the cookie or a person's bearer token obtained through `Coordinator:Studio:ClientId`
-  (`dtpipe studio`'s public client): that `client_id`, a `sub` that is not it. The person scheme (`PersonBearer`) reads a token's
+  (the public client of `dtpipe studio` and of `dtpipe mcp --coordinator`, which the server tells apart by nothing: both read
+  `/api` as the person): that `client_id`, a `sub` that is not it. The person scheme (`PersonBearer`) reads a token's
   `iss` without believing it, as the service scheme does, and hands it to `IdpPerson` or to `KeyPerson`, which validates it with
   the store's keys. Each scheme fails the
   other kind of token in `OnTokenValidated`, so the refusal holds whatever endpoint reads it, and an

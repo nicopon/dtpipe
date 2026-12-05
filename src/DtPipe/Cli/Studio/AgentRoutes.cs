@@ -1,5 +1,7 @@
 using System.Text.Json;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Http;
 
 namespace DtPipe.Cli.Studio;
@@ -13,9 +15,11 @@ namespace DtPipe.Cli.Studio;
 internal sealed class AgentRoutes(
     WorkspaceSlot workspace,
     AgentSlot agentSlot,
+    CoordinatorSlot coordinator,
     EngineSlot engineSlot,
+    IStudioEngine engine,
     StudioDesignContext design,
-    Func<bool> runInProgress)
+    Func<bool> runInProgress) : ICoordinatorReadHost, IBrickJobHost
 {
     private sealed record AgentJob(string? Path, bool Unsaved, DesignModel? Model);
 
@@ -97,6 +101,44 @@ internal sealed class AgentRoutes(
         return await engineSlot.WaitAsync(who, linked.Token);
     }
 
+    /// <summary>
+    /// The job as the engine reads it, each brick bound as the page's sample binds them (<see cref="StudioDesignContext.RunnableHere"/>),
+    /// or the refusal the studio gives a sample of it here: a brick no signed-in catalog holds, a reference used as none, a source
+    /// while nobody is signed in.
+    /// </summary>
+    public async Task<string> BindAsync(string yaml, CancellationToken ct)
+    {
+        var bricks = BrickSampling.BricksOf(yaml);
+        await HoldingAsync(bricks, ct);
+        return design.RunnableHere(yaml, bricks, "validate").Yaml;
+    }
+
+    /// <summary>
+    /// The dry-run of a job that references bricks: the studio's one sample path (<see cref="StudioDesignContext.SampleCoreAsync"/>),
+    /// the bricks' rows read from their nodes and their sinks bound to throwaway files, worded for the model. The agent waits for the
+    /// engine slot, as its other runs do, and holds it for the whole sample.
+    /// </summary>
+    public async Task<string> SampleForModelAsync(string yaml, int rows, CancellationToken ct)
+    {
+        using var slot = await TakeSlotAsync("The agent's dry-run", ct);
+        var bricks = BrickSampling.BricksOf(yaml);
+        await HoldingAsync(bricks, ct);
+        return await design.SampleCoreAsync(yaml, rows, null, bricks, engine.SampleForModelAsync, rewrite: null, ct, slotHeld: true);
+    }
+
+    /// <summary>
+    /// Reads the catalog again when the one read last lacks a brick of <paramref name="bricks"/>, while someone is signed in: the
+    /// page reads it when it opens, and a node announces bricks meanwhile. Nobody signed in: nothing to read, the judgment says so.
+    /// </summary>
+    private async Task HoldingAsync(List<SampledBrick> bricks, CancellationToken ct)
+    {
+        using var hold = coordinator.Hold();
+        if (hold.Value is not { } link || link.Status().State != CoordinatorLink.SignedIn) return;
+        using var linked = Linked(ct);
+        try { await link.CatalogHoldingAsync(bricks.Select(b => b.Key), linked.Token); }
+        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new CoordinatorRefusal(RefusalKind.Unreachable, ex.Message); }
+    }
+
     private CancellationTokenSource Linked(CancellationToken ct) =>
         CancellationTokenSource.CreateLinkedTokenSource(ct, Agent?.TurnStop ?? CancellationToken.None);
 
@@ -119,6 +161,35 @@ internal sealed class AgentRoutes(
         if (await Agent!.MaySendAsync(relative, job.Text, ["send", "withhold"], linked.Token) != "send")
             return Answer(new { withheld = $"The person kept the text of '{relative}' from you: it holds a credential as a value. Ask them what you need to know of it." });
         return Answer(new { path = relative, yaml = job.Text });
+    }
+
+    /// <summary>
+    /// What the coordinator offers and what its library holds are read here, never written: the studio's link, held in its slot for the
+    /// whole exchange (a replacement is refused with 409 meanwhile, so a read never finds its link closed) and never kept in a field.
+    /// The model reads the connection the person made and never makes one: with no coordinator connected, or nobody signed in to it,
+    /// the call is refused in words that say which, and nothing reaches the coordinator.
+    /// </summary>
+    public async Task<T> ReadAsync<T>(Func<CoordinatorLink, CancellationToken, Task<T>> read, CancellationToken ct)
+    {
+        using var hold = coordinator.Hold();
+        if (hold.Value is not { } link) throw new CoordinatorRefusal(RefusalKind.NotFound, StudioHttp.NoCoordinator);
+        if (link.Status().State != CoordinatorLink.SignedIn)
+            throw new CoordinatorRefusal(RefusalKind.Conflict, "The person is not signed in to the coordinator: ask them to sign in from the page, then call this again.");
+        using var linked = Linked(ct);
+        try { return await read(link, linked.Token); }
+        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new CoordinatorRefusal(RefusalKind.Unreachable, ex.Message); }
+    }
+
+    /// <summary>
+    /// A library job that holds a credential as a value reaches the model only after the person's "send" on a card that names where,
+    /// which waits for them as long as it takes and asks the coordinator nothing.
+    /// </summary>
+    public async Task<string?> WithheldAsync(string id, string yaml, CancellationToken ct)
+    {
+        using var linked = Linked(ct);
+        return await Agent!.MaySendAsync($"library: {id}", yaml, ["send", "withhold"], linked.Token) == "send"
+            ? null
+            : $"The person kept the text of the library's '{id}' from you: it holds a credential as a value. Ask them what you need to know of it.";
     }
 
     /// <summary>

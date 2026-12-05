@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using DtPipe.Cli.Agent;
+using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Split;
 using DtPipe.Core.Security;
@@ -60,6 +61,12 @@ public interface IStudioEngine
 
     /// <summary>The sample of a job over <paramref name="rows"/> source rows, as the <c>dry-run</c> tool answers it: JSON.</summary>
     Task<string> SampleAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct);
+
+    /// <summary>
+    /// The same sample worded for the agent's model, as its <c>dry-run</c> tool words it (the whole failure chain, the pointer to
+    /// what comes next): never the page's wording, which speaks to a person.
+    /// </summary>
+    Task<string> SampleForModelAsync(string yaml, int rows, StudioBindings bindings, CancellationToken ct);
 
     /// <summary>
     /// The sample of a cut job: each source read for up to <see cref="StudioServer.DebugMaxRows"/> rows, and
@@ -170,7 +177,7 @@ public sealed class StudioServer : IAsyncDisposable
         var jobs = new JobRoutes(_workspace, _coordinator, tools, design, debug, _runRoutes);
         _coordinatorRoutes = new CoordinatorRoutes(_workspace, _coordinator, design, () => Port);
         var coordinatorConnection = new CoordinatorConnectionRoutes(_coordinator, _engineSlot, tools.Settings);
-        var agent = new AgentRoutes(_workspace, _agentSlot, _engineSlot, design, () => _runRoutes.RunInProgress);
+        var agent = new AgentRoutes(_workspace, _agentSlot, _coordinator, _engineSlot, tools.Engine, design, () => _runRoutes.RunInProgress);
         StudioAgent CreateAgent(StudioAgentSetup setup) => new(setup, new StudioAgentTools(setup.Tools, agent));
         if (tools.Agent is { } initialAgent)
             _agentSlot.SetInitial(CreateAgent(initialAgent));
@@ -275,6 +282,11 @@ public sealed class StudioServer : IAsyncDisposable
             context.Response.StatusCode = refusal.Status;
             await StudioHttp.JsonAsync(context, new { error = ConnectionStringSanitizer.Sanitize(refusal.Message) });
         }
+        catch (CoordinatorRefusal refusal)
+        {
+            context.Response.StatusCode = StudioHttp.StatusOf(refusal.Kind);
+            await StudioHttp.JsonAsync(context, new { error = ConnectionStringSanitizer.Sanitize(refusal.Message) });
+        }
         catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
         {
             context.Response.StatusCode = StatusCodes.Status500InternalServerError;
@@ -288,11 +300,11 @@ public sealed class StudioServer : IAsyncDisposable
 
     internal static string ForRecognition(string yaml) => StudioDesignContext.ForRecognition(yaml);
 
-    internal static string? SecretsRefusal(string yaml) => StudioDesignContext.SecretsRefusal(yaml);
+    internal static string? SecretsRefusal(string yaml) => CoordinatorLink.SecretsRefusal(yaml);
 
-    internal static void RefuseMisusedReferences(string yaml) => StudioDesignContext.RefuseMisusedReferences(yaml);
+    internal static void RefuseMisusedReferences(string yaml) => BrickSampling.RefuseMisusedReferences(yaml);
 
-    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => StudioDesignContext.RefuseReferences(yaml, signedIn);
+    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => BrickSampling.RefuseReferences(yaml, signedIn);
 
     /// <summary>Refuses a request this session's page could not have sent.</summary>
     private void Admit(HttpRequest request)
