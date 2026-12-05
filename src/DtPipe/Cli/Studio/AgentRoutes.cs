@@ -101,26 +101,11 @@ internal sealed class AgentRoutes(
     }
 
     /// <summary>
-    /// Whether a job's branches reference a brick, or use the scheme as no reference does: a job the studio binds before the
-    /// engine sees it, which no engine reads as written. A text that is not YAML is none: the tool's own check reports it.
-    /// </summary>
-    public static bool UsesBricks(string? yaml)
-    {
-        if (string.IsNullOrWhiteSpace(yaml)) return false;
-        try { return JobYaml.Branches(JobYaml.Parse(yaml)).Any(b => BrickRef.Of(b.Alias, b.Branch) is not null || BrickRef.Misuse(b.Alias, b.Branch) is not null); }
-        catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return false; }
-    }
-
-    /// <summary>The bricks a job references, each by the branch that holds it, as the page names them to a sample.</summary>
-    private static List<SampledBrick> BricksOf(string yaml) =>
-        [.. BrickRef.In(JobYaml.Parse(yaml)).Values.Select(r => new SampledBrick(r.Alias, r.Key))];
-
-    /// <summary>
     /// The job as the engine reads it, each brick bound as a sample binds them, or the refusal the studio gives a sample or a
     /// run of it here: a brick no signed-in catalog holds, a reference used as none, a source while nobody is signed in.
     /// <paramref name="gesture"/> is the verb that refusal says.
     /// </summary>
-    public BrickSampling Bound(string yaml, string gesture) => design.RunnableHere(yaml, BricksOf(yaml), gesture);
+    public BrickSampling Bound(string yaml, string gesture) => design.RunnableHere(yaml, BrickSampling.BricksOf(yaml), gesture);
 
     /// <summary>
     /// The dry-run of a job that references bricks: the studio's one sample path (<see cref="StudioDesignContext.SampleCoreAsync"/>),
@@ -130,7 +115,7 @@ internal sealed class AgentRoutes(
     public async Task<string> AgentSampleBricksAsync(string yaml, int rows, CancellationToken ct)
     {
         using var slot = await TakeSlotAsync("The agent's dry-run", ct);
-        return await design.SampleCoreAsync(yaml, rows, null, BricksOf(yaml), engine.SampleForModelAsync, rewrite: null, ct, slotHeld: true);
+        return await design.SampleCoreAsync(yaml, rows, null, BrickSampling.BricksOf(yaml), engine.SampleForModelAsync, rewrite: null, ct, slotHeld: true);
     }
 
     private CancellationTokenSource Linked(CancellationToken ct) =>

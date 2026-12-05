@@ -19,6 +19,66 @@ public sealed record BrickSampling(
     public const string ArrowLink = "arrow:-";
 
     /// <summary>
+    /// Whether a job's branches reference a brick, or use the scheme as no reference does: a job a host binds before the
+    /// engine sees it, which no engine reads as written. A text that is not YAML is none: the tool's own check reports it.
+    /// </summary>
+    public static bool UsesBricks(string? yaml)
+    {
+        if (string.IsNullOrWhiteSpace(yaml)) return false;
+        try { return JobYaml.Branches(JobYaml.Parse(yaml)).Any(b => BrickRef.Of(b.Alias, b.Branch) is not null || BrickRef.Misuse(b.Alias, b.Branch) is not null); }
+        catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return false; }
+    }
+
+    /// <summary>The bricks a job references, each by the branch that holds it, as the page names them to a sample.</summary>
+    public static List<SampledBrick> BricksOf(string yaml) =>
+        [.. BrickRef.In(JobYaml.Parse(yaml)).Values.Select(r => new SampledBrick(r.Alias, r.Key))];
+
+    /// <summary>
+    /// Runs the job this sampling left, each source brick bound to the rows its node sends through <paramref name="link"/> (read
+    /// with the values <paramref name="valuesOf"/> gives it) and each sink brick to a throwaway file, so its target is never
+    /// reached. <paramref name="sampleFile"/> writes a file (none: an empty one for a sink), and every file is deleted once
+    /// <paramref name="run"/> ends. <paramref name="rewrite"/> gives the job to run from the one the bricks left: the debug run's
+    /// cut. The one binding of a sample, whichever host asks it.
+    /// </summary>
+    public async Task<string> RunBoundAsync(
+        CoordinatorLink? link, int rows, Func<CatalogBrick, IReadOnlyDictionary<string, string>?> valuesOf, Func<byte[]?, string> sampleFile,
+        Func<string, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite,
+        Func<string, StudioBindings, Task<string>> run, CancellationToken ct)
+    {
+        var files = new List<string>();
+        try
+        {
+            var inputs = new List<(string Alias, string Path)>();
+            foreach (var (alias, brick) in Sources)
+            {
+                byte[] arrow;
+                // The brick's node reads it with the values chosen for the job and judges them.
+                var chosen = valuesOf(brick);
+                try { arrow = await (link ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct, chosen); }
+                catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, $"'{alias}': {ex.Message}"); }
+                files.Add(sampleFile(arrow));
+                inputs.Add((alias, StudioDesignContext.Bindable(files[^1])));
+            }
+            var outputs = new List<(string Alias, string Path)>();
+            foreach (var alias in Sinks)
+            {
+                files.Add(sampleFile(null));
+                outputs.Add((alias, StudioDesignContext.Bindable(files[^1])));
+            }
+            // The job to run, and the bindings of the branches it still has.
+            var (yamlToRun, dropped, unread) = rewrite?.Invoke(Yaml) ?? (Yaml, new HashSet<string>(), new HashSet<string>());
+            // A branch read back from a checkpoint reads nothing: no input to bind.
+            string? Join(List<(string Alias, string Path)> pairs, IReadOnlySet<string> skipped) =>
+                pairs.Where(p => !dropped.Contains(p.Alias) && !skipped.Contains(p.Alias)).Select(p => $"{p.Alias}={p.Path}").ToList() is { Count: > 0 } kept ? string.Join(',', kept) : null;
+            return await run(yamlToRun, new StudioBindings(Join(inputs, unread), Join(outputs, new HashSet<string>())));
+        }
+        finally
+        {
+            foreach (var file in files) File.Delete(file);
+        }
+    }
+
+    /// <summary>
     /// What the catalog says of the parameters of the bricks <paramref name="bricks"/> name, one entry per brick that declares any:
     /// the declarations its node announced, which the branch that references it does not repeat. A brick the catalog does not hold,
     /// or whose node is offline, adds nothing, and no parameter is invented for it.

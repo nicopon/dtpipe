@@ -69,13 +69,19 @@ internal sealed class StudioDesignContext(
     /// binds. The engine has no <c>brick:</c>, and what is left of it fails there before the branch can give a reason. The
     /// composition the page shows asks it too (<see cref="WithRunHere"/>), so Problems says it before a run does.
     /// </summary>
-    public BrickSampling RunnableHere(string yaml, List<SampledBrick>? bricks, string gesture)
+    public BrickSampling RunnableHere(string yaml, List<SampledBrick>? bricks, string gesture) => RunnableHere(yaml, bricks, gesture, Coordinator);
+
+    /// <summary>
+    /// <see cref="RunnableHere(string, List{SampledBrick}?, string)"/> over <paramref name="link"/>, the coordinator of the host that
+    /// binds the job, read once for the whole judgment.
+    /// </summary>
+    public static BrickSampling RunnableHere(string yaml, IReadOnlyList<SampledBrick>? bricks, string gesture, CoordinatorLink? link)
     {
-        var sampling = BrickSampling.Of(yaml, bricks, Coordinator?.Catalog);
-        if (sampling.Sources.Count > 0 && Coordinator?.Status().State != CoordinatorLink.SignedIn)
+        var sampling = BrickSampling.Of(yaml, bricks, link?.Catalog);
+        if (sampling.Sources.Count > 0 && link?.Status().State != CoordinatorLink.SignedIn)
             throw new StudioRefusal(409, $"This job reads a node's brick: sign in to the coordinator to {gesture} it.");
         RefuseMisusedReferences(sampling.Yaml);
-        RefuseReferences(sampling.Yaml, SignedInCatalog());
+        RefuseReferences(sampling.Yaml, SignedInCatalog(link));
         return sampling;
     }
 
@@ -133,8 +139,10 @@ internal sealed class StudioDesignContext(
     }
 
     /// <summary>The catalog read from the coordinator while a person is signed in to it, or null.</summary>
-    public BrickCatalogView? SignedInCatalog() =>
-        Coordinator is { } link && link.Status().State == CoordinatorLink.SignedIn ? link.Catalog : null;
+    public BrickCatalogView? SignedInCatalog() => SignedInCatalog(Coordinator);
+
+    private static BrickCatalogView? SignedInCatalog(CoordinatorLink? link) =>
+        link is not null && link.Status().State == CoordinatorLink.SignedIn ? link.Catalog : null;
 
     /// <summary>
     /// The parameters the catalog read last says <paramref name="bricks"/> declare on their nodes (<see cref="BrickSampling.DeclaredBy"/>):
@@ -189,45 +197,19 @@ internal sealed class StudioDesignContext(
         var parameters = ws.Variables.LaunchParameters(JobPath(path), sampling.Yaml, sampling.Declared);
 
         using var lease = slotHeld ? null : engineSlot.Take("A sample");
-        var files = new List<string>();
-        try
-        {
-            var inputs = new List<(string Alias, string Path)>();
-            foreach (var (alias, brick) in sampling.Sources)
+        return await sampling.RunBoundAsync(Coordinator, rows,
+            brick => ws.Variables.BrickValues(JobPath(path), sampling.Declared?.FirstOrDefault(d => d.Key == brick.Key)),
+            ws.Local.SampleFile, rewrite,
+            async (yamlToRun, bindings) =>
             {
-                byte[] arrow;
-                // The brick's node reads it with the values chosen for the job and judges them.
-                var chosen = ws.Variables.BrickValues(JobPath(path), sampling.Declared?.FirstOrDefault(d => d.Key == brick.Key));
-                try { arrow = await (Coordinator ?? throw new StudioRefusal(409, StudioHttp.NoCoordinator)).SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct, chosen); }
-                catch (CoordinatorLinkException ex) { throw new StudioRefusal(502, $"'{alias}': {ex.Message}"); }
-                files.Add(ws.Local.SampleFile(arrow));
-                inputs.Add((alias, Bindable(files[^1])));
-            }
-            var outputs = new List<(string Alias, string Path)>();
-            foreach (var alias in sampling.Sinks)
-            {
-                files.Add(ws.Local.SampleFile(null));
-                outputs.Add((alias, Bindable(files[^1])));
-            }
-            // The job to run, and the bindings of the branches it still has.
-            var (yamlToRun, dropped, unread) = rewrite?.Invoke(sampling.Yaml) ?? (sampling.Yaml, new HashSet<string>(), new HashSet<string>());
-            // A branch read back from a checkpoint reads nothing: no input to bind.
-            string? Join(List<(string Alias, string Path)> pairs, IReadOnlySet<string> skipped) =>
-                pairs.Where(p => !dropped.Contains(p.Alias) && !skipped.Contains(p.Alias)).Select(p => $"{p.Alias}={p.Path}").ToList() is { Count: > 0 } kept ? string.Join(',', kept) : null;
-            var bindings = new StudioBindings(Join(inputs, unread), Join(outputs, new HashSet<string>()));
-
-            // The run reads ${{NAME}} through its own resolver, which asks the launch values first: each chosen
-            // value is this action's alone, and the process environment is never written.
-            using var armed = LaunchValues.Arm(launch);
-            // A parameter's value is judged by its type when the job is read, never handed to the resolver above.
-            using var parametersArmed = ParameterOverride.Arm(parameters);
-            // Nobody watches the terminal for a prompt: a run that would ask one fails instead.
-            using var _ = NonInteractiveGuard.Suppress();
-            return await sampler(yamlToRun, rows, bindings, ct);
-        }
-        finally
-        {
-            foreach (var file in files) File.Delete(file);
-        }
+                // The run reads ${{NAME}} through its own resolver, which asks the launch values first: each chosen
+                // value is this action's alone, and the process environment is never written.
+                using var armed = LaunchValues.Arm(launch);
+                // A parameter's value is judged by its type when the job is read, never handed to the resolver above.
+                using var parametersArmed = ParameterOverride.Arm(parameters);
+                // Nobody watches the terminal for a prompt: a run that would ask one fails instead.
+                using var _ = NonInteractiveGuard.Suppress();
+                return await sampler(yamlToRun, rows, bindings, ct);
+            }, ct);
     }
 }

@@ -101,7 +101,7 @@ internal sealed class StudioAgentTools : IAgentToolProvider
     {
         var tool = McpToolReflector.Normalise(toolName);
         var yaml = Arg(args, "yamlContent");
-        if (tool is not ("validateyamljob" or "dryrun") || !AgentRoutes.UsesBricks(yaml)
+        if (tool is not ("validateyamljob" or "dryrun") || !BrickSampling.UsesBricks(yaml)
             || !_inner.GetToolDefinitions().Any(t => McpToolReflector.Normalise(t.Name) == tool))
             return null;
         try
