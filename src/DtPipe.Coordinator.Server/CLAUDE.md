@@ -376,7 +376,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   word of the fault's origin, row counts, `firstFault`) and the plan (runner, each fragment at its version, each binding with the brick
   version it met and its mode's verdict). A field it does not name is never read by a monitor: `LaunchedBy`, `IdempotencyKey`,
   `Parameters` (a run's and a fragment's), `Cursors`, the replicas and their `Origin`, the result's cause and consequences, and any total
-  of rows per run (a row crosses several edges). A run in flight has its plan and no report or count: both come from `Exited`.
+  of rows per run (a row crosses several edges). `refusal` and `reason` are the server's sentences, copied whole, and may name a
+  parameter's value, which is never a secret: the value is in no other field. A run in flight has its plan and no report or count: both come from `Exited`.
   **`firstFault` is cut to 1000 characters where the projection is written, never in the journal**, and it holds only what the
   coordinator and the transport say (`child dtpipe exited N`, `outbound edge 'x': …`): the engine's message reaches the journal of the
   node and no coordinator, and bringing it here is a new channel with its redaction, never a field added to the projection. The list is

@@ -7,6 +7,7 @@ using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Runs;
+using DtPipe.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -162,6 +163,25 @@ public sealed class MonitorRunsRoutesTests : IDisposable
         Assert.Equal(await journal.Content.ReadAsStringAsync(Ct), await refused.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.Contains("'run-99' is no run the coordinator keeps.", await unknown.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_Refusal_Is_Read_Whole_And_May_Name_A_Parameter_Value_That_No_Other_Field_Shows()
+    {
+        // The sentence the cursor's judgment writes for a run given other values than the cursor was kept with.
+        var was = new Dictionary<string, string> { ["zone"] = "kept-marker" };
+        var now = new Dictionary<string, string> { ["zone"] = "given-marker" };
+        var refusal = $"The run of 'p' is refused: The source brick 'orders' is given other parameter values than when the cursor of 'out' was kept "
+            + $"({ParameterSets.Show(was)} → {ParameterSets.Show(now)}): reset the cursor or set a value.";
+        Journal.Record(Run("run-1", RunState.Refused) with { Refusal = refusal, Parameters = now });
+
+        var read = await Monitor().GetFromJsonAsync<JsonElement>("/health/runs/run-1", Ct);
+
+        Assert.Equal(refusal, read.GetProperty("refusal").GetString());
+        Assert.Contains("given-marker", read.GetProperty("reason").GetString());
+        Assert.Equal(Fields.Order(), read.EnumerateObject().Select(p => p.Name).Order());
+        Assert.False(read.TryGetProperty("parameters", out _));
+        Assert.Equal(["reason", "refusal"], read.EnumerateObject().Where(p => p.Value.ToString().Contains("given-marker")).Select(p => p.Name).Order());
     }
 
     [Fact]

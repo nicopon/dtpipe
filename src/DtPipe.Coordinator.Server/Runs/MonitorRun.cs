@@ -7,7 +7,8 @@ namespace DtPipe.Coordinator.Server.Runs;
 /// the plan it ran, what each fragment reported and how many rows crossed each edge. <see cref="Of"/> names every field it writes;
 /// a field of <see cref="RunView"/> it does not name is never read by a monitor: <see cref="RunView.LaunchedBy"/>,
 /// <see cref="RunView.IdempotencyKey"/>, <see cref="RunView.Parameters"/>, <see cref="RunView.Cursors"/>, the replicas and their
-/// origin, and the result's cause and consequences. A queued run has no start and no plan, a run in flight has its plan and no
+/// origin, and the result's cause and consequences. <see cref="Refusal"/> and <see cref="Reason"/> are the server's sentences, copied
+/// whole: one may name a parameter's value, which is never a secret, though <see cref="RunView.Parameters"/> is not written. A queued run has no start and no plan, a run in flight has its plan and no
 /// report or count: both come from the fragments' <c>Exited</c>. There is no total of rows for a run, since a row crosses several edges.
 /// </summary>
 internal sealed record MonitorRun(

@@ -1670,9 +1670,9 @@ code, `local` or `remote` for where its fault began, rows counted per edge alias
 cut to 1000 characters) and the rows sent and received on each edge with the protection each end
 applied. A run in flight carries its plan and no count. The plan names the runner, each fragment at
 its version and each binding with the brick version it met and its mode's verdict. A run read there
-has no launcher, key, parameter value, cursor, replica or total of rows, and no message from the
-database or the engine: `firstFault` holds what the coordinator and the transport say, such as
-`child dtpipe exited 1`.
+has no launcher, key, cursor, replica or total of rows, no parameter value but one a refusal names,
+and no message from the database or the engine: `firstFault` holds what the coordinator and the
+transport say, such as `child dtpipe exited 1`.
 
 A monitor is admitted `Health__MonitorRunsPerMinute` requests a minute to `/health/runs` and
 `/health/runs/{id}` together, counted per identity in windows of a minute; the next is refused
