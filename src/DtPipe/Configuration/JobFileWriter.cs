@@ -42,6 +42,9 @@ public static class JobFileWriter
     {
         var builder = new SerializerBuilder()
             .WithNamingConvention(HyphenatedNamingConvention.Instance)
+            // LF whatever the host: the text is a file written for git (`.gitattributes` holds LF) and the digest of a preview's level
+            // is taken from it, so the platform's line break would give each host its own.
+            .WithNewLine("\n")
             // OmitDefaults compares against the TYPE default, so a collection left at its
             // Array.Empty<T>() initialiser is not a default and was written out as 'ref: []' —
             // anchored '&o0' and aliased on every later branch, because that initialiser is one
