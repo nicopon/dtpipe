@@ -3,7 +3,8 @@
 [← Documentation](../README.md)
 
 The agent is a panel in `dtpipe studio` where a language model designs, validates, previews, and
-saves jobs with your confirmation. `dtpipe mcp` exposes the same tools to external AI assistants.
+saves jobs with your confirmation. `dtpipe mcp` serves the engine's tools to an AI assistant you
+already use ([MCP server](../../REFERENCE.md#model-context-protocol-mcp-server)).
 
 ```bash
 dtpipe studio ./jobs --llm-provider ollama --llm-model qwen2.5-coder:7b
@@ -46,7 +47,8 @@ for paths and managing recent models.
 Clicking **Refuse** cancels the save cleanly. Click **Stop** to interrupt a running turn. Publishing
 stays manual: the agent reads the coordinator and never writes to it, and it never signs in itself.
 With no coordinator connected, or nobody signed in, its coordinator tools refuse and say so
-([the reference](../../REFERENCE.md#the-agent) lists them).
+([the reference](../../REFERENCE.md#the-agent) lists them;
+[Distributed pipelines](../distributed.md#the-studio) says how to connect).
 
 ## The open job
 
@@ -98,4 +100,5 @@ feedback) for diagnostics.
 ---
 
 See also: [Preview and checkpoints](preview-and-checkpoints.md) ·
-[Studio and MCP reference](../../REFERENCE.md#the-agent)
+[Studio reference](../../REFERENCE.md#the-agent) ·
+[MCP server](../../REFERENCE.md#model-context-protocol-mcp-server)

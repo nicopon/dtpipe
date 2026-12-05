@@ -1388,13 +1388,13 @@ new job when none is open. Guide: [The agent](./docs/guides/agent.md).
   agent's `validate-yaml-job` and `dry-run` take it as the page's preview does, once you are signed
   in to the coordinator (a source brick's rows come from its node, a sink brick's go to a throwaway
   file), and refuse it, naming the brick, while you are not.
-- **The agent reads the coordinator, never writes to it.** While you are signed in, `list-bricks`
-  gives the catalog, `preview-brick` a brick's first rows with its default parameters,
-  `list-library` and `read-library-job` the library, and `check-edges` what the coordinator's nodes
-  would do with the edges of a job. They are always offered; with no coordinator connected, or
-  nobody signed in, each refuses and says so. The agent never signs in, sees no token, and publishes
-  nothing: **Publish** stays the page's. A library job that holds a credential value waits behind
-  the card `read-job` shows.
+- **The agent reads the coordinator, never writes to it.** While you are signed in, it reads the
+  catalog, a brick's first rows, the library and what the coordinator's nodes would do with the
+  edges of a job, through `list-bricks`, `preview-brick`, `list-library`, `read-library-job` and
+  `check-edges` (see [Exposed MCP Tools](#exposed-mcp-tools)). They are always offered; with no
+  coordinator connected, or nobody signed in, each refuses and says so. The agent never signs in,
+  sees no token, and publishes nothing: **Publish** stays the page's. A library job that holds a
+  credential value waits behind the card `read-job` shows.
 - **A turn has no step limit**: it ends with the model's answer or with **Stop**. The panel shows
   its turn, its step and the prompt the model last read, against the window on Ollama. Its left
   edge resizes it, as the other panes' do.

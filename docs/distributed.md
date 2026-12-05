@@ -145,8 +145,10 @@ never write to targets. It needs no coordinator. Connect one (`--coordinator`, o
 browse node bricks and publish pipelines to the library. Add `--llm-provider` to use
 [The agent](guides/agent.md). Details: [REFERENCE.md](../REFERENCE.md#studio-dtpipe-studio).
 
-An AI assistant reads a coordinator through `dtpipe mcp --coordinator <address> --key <reference>`,
-and never writes to it: [MCP server](../REFERENCE.md#model-context-protocol-mcp-server).
+The agent reads the coordinator you connect from the page, and an AI assistant of your own reads the
+one you start `dtpipe mcp --coordinator <address> --key <reference>` with
+([MCP server](../REFERENCE.md#model-context-protocol-mcp-server)). Neither writes to it or
+publishes, and no model signs in: you establish the connection, and **Publish** stays the page's.
 
 ## Sealing the data plane
 
