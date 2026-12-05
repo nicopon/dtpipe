@@ -176,7 +176,7 @@ public sealed class StudioServer : IAsyncDisposable
         var jobs = new JobRoutes(_workspace, _coordinator, tools, design, debug, _runRoutes);
         _coordinatorRoutes = new CoordinatorRoutes(_workspace, _coordinator, design, () => Port);
         var coordinatorConnection = new CoordinatorConnectionRoutes(_coordinator, _engineSlot, tools.Settings);
-        var agent = new AgentRoutes(_workspace, _agentSlot, _engineSlot, tools.Engine, design, () => _runRoutes.RunInProgress);
+        var agent = new AgentRoutes(_workspace, _agentSlot, _coordinator, _engineSlot, tools.Engine, design, () => _runRoutes.RunInProgress);
         StudioAgent CreateAgent(StudioAgentSetup setup) => new(setup, new StudioAgentTools(setup.Tools, agent));
         if (tools.Agent is { } initialAgent)
             _agentSlot.SetInitial(CreateAgent(initialAgent));

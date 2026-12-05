@@ -10,7 +10,9 @@ namespace DtPipe.Cli.Studio;
 /// target, F1), and the studio's own gestures on the folder. <c>save-job</c> writes a job, never a target: it waits for the
 /// person's answer to a card, which nothing of the command line, the environment or the model skips. No tool runs a job for
 /// real: that is the page's <c>Run for real…</c>. A tool that runs the engine waits for the studio's slot, so a page's sample
-/// and the agent's never run together.
+/// and the agent's never run together. The coordinator's tools only read, through the link the person connected and signed in
+/// (<see cref="AgentRoutes"/> holds it for the call): they are always offered, and refuse in words that say so when no link is
+/// there; none writes to the coordinator, publishes, deploys or starts a run.
 /// </summary>
 internal sealed class StudioAgentTools : IAgentToolProvider
 {
@@ -34,6 +36,19 @@ internal sealed class StudioAgentTools : IAgentToolProvider
         Tool("save-job",
             "Write a job into the folder, as the studio composes it from your text. The person confirms it first; the call returns once they answered.",
             """{"type":"object","properties":{"path":{"type":"string","description":"The job's path in the folder, ending in .yaml or .yml."},"yamlContent":{"type":"string","description":"The job's YAML."}},"required":["path","yamlContent"]}"""),
+        Tool("list-bricks",
+            "List what the connected coordinator offers: its nodes and the bricks they expose, each with its kind, version, parameters and key. Needs the person to be signed in to a coordinator.",
+            """{"type":"object","properties":{}}"""),
+        Tool("preview-brick",
+            "Read the first rows of a brick, and the types of its columns, from the node that exposes it, with the brick's default parameters. Needs the person to be signed in to a coordinator.",
+            """{"type":"object","properties":{"brick":{"type":"string","description":"The brick's key, as list-bricks gives it."}},"required":["brick"]}"""),
+        Tool("list-library", "List the pipelines of the connected coordinator's library, each with the version of its job. Needs the person to be signed in to a coordinator.", """{"type":"object","properties":{}}"""),
+        Tool("read-library-job",
+            "Read the text of a job of the connected coordinator's library. Needs the person to be signed in to a coordinator.",
+            """{"type":"object","properties":{"id":{"type":"string","description":"The pipeline's id, as list-library gives it."}},"required":["id"]}"""),
+        Tool("check-edges",
+            "Ask the connected coordinator what its nodes would do now with the edges of a job, in its words: starts nothing, writes nothing, publishes nothing. Needs the person to be signed in to a coordinator.",
+            """{"type":"object","properties":{"yamlContent":{"type":"string","description":"The job's YAML."}},"required":["yamlContent"]}"""),
     ];
 
     private static ToolDefinition Tool(string name, string description, string schema) =>
@@ -52,6 +67,16 @@ internal sealed class StudioAgentTools : IAgentToolProvider
                 return ToolResult.FromJson(_host.AgentJobs());
             case "readjob":
                 return ToolResult.FromJson(await _host.AgentReadJobAsync(Arg(args, "path"), ct));
+            case "listbricks":
+                return ToolResult.FromJson(await _host.AgentBricksAsync(ct));
+            case "previewbrick":
+                return ToolResult.FromJson(await _host.AgentPreviewBrickAsync(Arg(args, "brick"), ct));
+            case "listlibrary":
+                return ToolResult.FromJson(await _host.AgentLibraryAsync(ct));
+            case "readlibraryjob":
+                return ToolResult.FromJson(await _host.AgentReadLibraryJobAsync(Arg(args, "id"), ct));
+            case "checkedges":
+                return ToolResult.FromJson(await _host.AgentEdgeProtectionsAsync(Arg(args, "yamlContent") ?? Arg(args, "yaml"), ct));
             case "savejob":
                 {
                     var yaml = Arg(args, "yamlContent") ?? Arg(args, "yaml");

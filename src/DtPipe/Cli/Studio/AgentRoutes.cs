@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Http;
 
 namespace DtPipe.Cli.Studio;
@@ -13,6 +14,7 @@ namespace DtPipe.Cli.Studio;
 internal sealed class AgentRoutes(
     WorkspaceSlot workspace,
     AgentSlot agentSlot,
+    CoordinatorSlot coordinator,
     EngineSlot engineSlot,
     IStudioEngine engine,
     StudioDesignContext design,
@@ -153,6 +155,72 @@ internal sealed class AgentRoutes(
         if (await Agent!.MaySendAsync(relative, job.Text, ["send", "withhold"], linked.Token) != "send")
             return Answer(new { withheld = $"The person kept the text of '{relative}' from you: it holds a credential as a value. Ask them what you need to know of it." });
         return Answer(new { path = relative, yaml = job.Text });
+    }
+
+    /// <summary>
+    /// What the coordinator offers and what its library holds are read here, never written: the studio's link, held in its slot for the
+    /// whole exchange (a replacement is refused with 409 meanwhile, so a read never finds its link closed) and never kept in a field.
+    /// The model reads the connection the person made and never makes one: with no coordinator connected, or nobody signed in to it,
+    /// the call is refused in words that say which, and nothing reaches the coordinator.
+    /// </summary>
+    private async Task<T> ReadCoordinatorAsync<T>(Func<CoordinatorLink, CancellationToken, Task<T>> read, CancellationToken ct)
+    {
+        using var hold = coordinator.Hold();
+        if (hold.Value is not { } link) throw new StudioRefusal(404, StudioHttp.NoCoordinator);
+        if (link.Status().State != CoordinatorLink.SignedIn)
+            throw new StudioRefusal(409, "The person is not signed in to the coordinator: ask them to sign in from the page, then call this again.");
+        using var linked = Linked(ct);
+        try { return await read(link, linked.Token); }
+        catch (Exception ex) when (ex is CoordinatorLinkException or HttpRequestException) { throw new StudioRefusal(502, ex.Message); }
+    }
+
+    /// <summary>The coordinator's catalog of bricks and nodes, read again, as the page reads it.</summary>
+    public async Task<string> AgentBricksAsync(CancellationToken ct)
+    {
+        var catalog = await ReadCoordinatorAsync(async (link, token) => await link.RefreshCatalogAsync(token), ct);
+        return Answer(new { nodes = catalog?.Nodes ?? [], bricks = catalog?.Bricks ?? [] });
+    }
+
+    /// <summary>A brick's first rows and their types, read by its node with the brick's defaults, as the page's card reads them.</summary>
+    public async Task<string> AgentPreviewBrickAsync(string? key, CancellationToken ct) =>
+        Answer(await ReadCoordinatorAsync(async (link, token) =>
+        {
+            if (string.IsNullOrWhiteSpace(key)) throw new StudioRefusal(400, "preview-brick needs the brick's 'brick' key, as list-bricks gives it.");
+            var brick = link.Catalog?.Bricks.FirstOrDefault(b => b.Key == key)
+                ?? throw new StudioRefusal(409, $"'{key}' is no brick of the catalog read last: list the bricks first.");
+            return await link.PreviewAsync(brick.Node, brick.Id, token);
+        }, ct));
+
+    /// <summary>The pipelines of the coordinator's library, each with the version of its job.</summary>
+    public async Task<string> AgentLibraryAsync(CancellationToken ct) =>
+        Answer(new { pipelines = await ReadCoordinatorAsync(async (link, token) => await link.LibraryAsync(token), ct) });
+
+    /// <summary>
+    /// A library pipeline's job for the model, unless it holds a credential as a value and the person keeps it here. The link is held
+    /// for the read alone: the card that may follow waits for the person as long as it takes and asks the coordinator nothing.
+    /// </summary>
+    public async Task<string> AgentReadLibraryJobAsync(string? id, CancellationToken ct)
+    {
+        if (!CoordinatorApi.IsPipelineId(id)) throw new StudioRefusal(400, StudioHttp.NotAPipelineId(id));
+        var job = await ReadCoordinatorAsync(async (link, token) => await link.LibraryJobAsync(id!, token), ct)
+            ?? throw new StudioRefusal(404, $"'{id}' is not in the library.");
+        using var linked = Linked(ct);
+        if (await Agent!.MaySendAsync($"library: {job.Id}", job.Yaml, ["send", "withhold"], linked.Token) != "send")
+            return Answer(new { withheld = $"The person kept the text of the library's '{job.Id}' from you: it holds a credential as a value. Ask them what you need to know of it." });
+        return Answer(new { id = job.Id, yaml = job.Yaml, commit = job.Commit });
+    }
+
+    /// <summary>
+    /// What the coordinator's nodes would do with the edges of a candidate job, in the coordinator's words, as the page's check reads
+    /// it: a read that starts nothing and keeps nothing. A credential written as a value is not sent, and the answer says so.
+    /// </summary>
+    public async Task<string> AgentEdgeProtectionsAsync(string? yaml, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(yaml)) throw new StudioRefusal(400, "check-edges needs the job's text as 'yamlContent'.");
+        return Answer(await ReadCoordinatorAsync(async (link, token) =>
+            StudioDesignContext.SecretsRefusal(yaml) is { } secrets
+                ? new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", [])
+                : await link.EdgeProtectionsAsync(yaml, token), ct));
     }
 
     /// <summary>

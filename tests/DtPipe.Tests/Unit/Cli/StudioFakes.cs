@@ -59,6 +59,9 @@ internal sealed class StudioFakes : IAsyncDisposable
     /// <summary>Held while a library save is answered: <c>SaveReached</c> says the save arrived, <c>SaveGate</c> lets it end.</summary>
     public TaskCompletionSource? SaveGate;
     public readonly TaskCompletionSource SaveReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    /// <summary>Held while the library's list is answered: <c>ListReached</c> says the read arrived, <c>ListGate</c> lets it end.</summary>
+    public TaskCompletionSource? ListGate;
+    public readonly TaskCompletionSource ListReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public LibraryRefused? Refusal;
     public bool Deployed;
     public int Commits;
@@ -234,6 +237,8 @@ internal sealed class StudioFakes : IAsyncDisposable
                 await context.Response.Body.WriteAsync(Arrow(Math.Min(SampleRows, 3)));
                 break;
             case CoordinatorApi.Prefix + CoordinatorApi.LibraryListRoute:
+                ListReached.TrySetResult();
+                if (ListGate is not null) await ListGate.Task;
                 await context.Response.WriteAsJsonAsync(
                     Library.Select(p => new LibraryItem(p.Key, null, p.Value.Commit)).ToArray(), JsonSerializerOptions.Web);
                 break;
