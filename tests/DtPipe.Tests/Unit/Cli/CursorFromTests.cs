@@ -40,4 +40,33 @@ public sealed class CursorFromTests : IDisposable
         Assert.Equal(0, await Program.Main(["--job", job, "--no-stats"]));
         Assert.Equal(7, File.ReadAllLines(output).Length - 1);
     }
+
+    [Fact]
+    public async Task A_Start_Given_Under_A_Key_Writes_The_Entry_Of_That_Key_Alone()
+    {
+        var state = Path.Combine(_dir, "state.json");
+        var job = Path.Combine(_dir, "regional.yaml");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU'), (6, 'US')) t(id, region) WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              cursor: id
+              state: {{{state}}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU, cursor: per-value }
+            """);
+
+        Assert.Equal(0, await Program.Main(["--job", job, "--params", "region=US", "--no-stats"]));
+        Assert.Equal(0, await Program.Main(["--job", job, "--params", "region=EU", "--no-stats"]));
+        Assert.Equal(0, await Program.Main(["--job", job, "--params", "region=US", "--cursor-from", "3", "--no-stats"]));
+
+        // The run started from the value given, wrote its own entry last and left the entry of EU as it was.
+        Assert.Equal(2, File.ReadAllLines(Path.Combine(_dir, "out-US.csv")).Length - 1);
+        Assert.Equal(
+            ["region=US:6", "region=EU:5"],
+            DtPipe.Adapters.Shared.Cursor.CursorStateStore.Entries(state).Select(e => $"{DtPipe.Jobs.ParameterSets.Show(e.Key)}:{e.Cursor.Value}"));
+    }
 }

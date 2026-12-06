@@ -86,20 +86,22 @@ public static partial class JobFileParser
             var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
             using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;
+            var keys = interpolate ? CursorKeys(content, state, branches, declared, run) : null;
             // Each scalar is resolved with its place in the text noted, so a cursor token is known by the branches that carry it.
-            using var cursors = interpolate ? DtPipe.Cli.Incremental.CursorInterpolator.Record() : null;
+            using var cursors = interpolate ? DtPipe.Cli.Incremental.CursorInterpolator.Record(keys) : null;
             var jobs = Deserialize(content, secretsManager, interpolate, cursors is null ? null : at => cursors.At = at);
-            if (!string.IsNullOrEmpty(state))
-                foreach (var alias in jobs.Keys.ToList())
-                    jobs[alias] = jobs[alias] with { State = state };
+            WithState(jobs, state);
             if (interpolate)
             {
-                // Each branch carries the values of the parameters the branches linked to it declare: a branch that keeps a cursor
-                // writes them beside it. A token read its state file while the job was read; it is judged against the branch that
-                // keeps the file now that each branch carries its values, before anything reads or writes.
+                // Each branch carries the values of the parameters the branches linked to it declare, those that key its cursor apart:
+                // a branch that keeps a cursor writes them in its entry. A token read its state file while the job was read; it is
+                // judged against the branch that keeps the file now that each branch carries its values, before anything reads or writes.
                 var links = Links(jobs, Carried(branches, cursors!.Cited));
                 foreach (var alias in jobs.Keys.ToList())
-                    jobs[alias] = jobs[alias] with { ResolvedParameters = ValuesOf(alias, links, declared, run.Values) };
+                {
+                    var (key, basis) = ParametersOf(Linked([alias], links), declared, run.Values);
+                    jobs[alias] = jobs[alias] with { CursorKey = key, ResolvedParameters = basis };
+                }
                 DtPipe.Cli.Incremental.CursorInterpolator.Judge(jobs, cursors.Kept);
             }
 
@@ -117,19 +119,70 @@ public static partial class JobFileParser
         }
     }
 
-    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(
-        string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, Action<long>? at = null)
+    /// <summary>
+    /// The key of the entry each state file a cursor token cites is read under, by the file's path, when a parameter of the job is
+    /// declared <c>cursor: per-value</c>; null when none is, and every token reads the entry of the empty key. The key is known only
+    /// once the branches are linked, and the tokens are resolved while the job is deserialized, so the job is read once beforehand
+    /// with its tokens reading nothing and noting nothing (<see cref="DtPipe.Cli.Incremental.CursorInterpolator.Probe"/>), and without
+    /// the keyring, which opening can ask the person: every other value resolves as it will, so that reading gives the files, the
+    /// states and the links of the run. Should a value it leaves unresolved change them, a token that read another key than the branch
+    /// keeping its file takes is refused by name (<see cref="DtPipe.Cli.Incremental.CursorInterpolator.Judge"/>). A file a branch keeps
+    /// takes the key of that branch, as <see cref="ParametersOf"/> gives it; a file no branch keeps, the key of the branches whose
+    /// tokens cite it.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, string>>? CursorKeys(
+        string content, string? state,
+        IReadOnlyList<(string Alias, YamlDotNet.RepresentationModel.YamlMappingNode Branch)> branches,
+        IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared,
+        (IReadOnlyDictionary<string, DtPipe.Jobs.ParameterDeclaration> Union, IReadOnlyDictionary<string, string> Values) run)
     {
+        if (!run.Union.Values.Any(d => d.Cursor == DtPipe.Jobs.ParameterValues.CursorPerValue)) return null;
+        Dictionary<string, DtPipe.Core.Models.JobDefinition> probed;
+        IReadOnlyList<(long At, string Path)> tokens;
+        using (var probe = DtPipe.Cli.Incremental.CursorInterpolator.Probe())
+        {
+            probed = Deserializer(secretsManager: null, interpolate: true, at => probe.At = at)
+                .Deserialize<Dictionary<string, DtPipe.Core.Models.JobDefinition>>(content) ?? [];
+            tokens = probe.Cited;
+        }
+        WithState(probed, state);
+        var cited = Carried(branches, tokens).ToList();
+        var links = Links(probed, cited);
+        var keys = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        foreach (var path in cited.Select(c => c.Path).Distinct(StringComparer.Ordinal))
+        {
+            var keepers = probed.Where(j => DtPipe.Cli.Incremental.CursorInterpolator.SameFile(j.Value.State, path)).Select(j => j.Key).ToList();
+            var seeds = keepers.Count > 0 ? keepers : cited.Where(c => c.Path == path).Select(c => c.Owner).ToList();
+            keys[path] = ParametersOf(Linked(seeds, links), declared, run.Values).Key;
+        }
+        return keys;
+    }
+
+    /// <summary>Sets the state file a command line gives beside the job on every branch, in place of its own.</summary>
+    private static void WithState(Dictionary<string, DtPipe.Core.Models.JobDefinition> jobs, string? state)
+    {
+        if (string.IsNullOrEmpty(state)) return;
+        foreach (var alias in jobs.Keys.ToList())
+            jobs[alias] = jobs[alias] with { State = state };
+    }
+
+    private static IDeserializer Deserializer(DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, Action<long>? at) =>
         // A key this loader does not know is refused, not dropped. Three defects of one shape have
         // been found this way — 'columns:' on a project transformer, an 'options:' block that built
         // nothing, and 'providers:' for 'provider-options:' — each silently discarded, each leaving
         // a job that validated and did not do what it said. The parser reports the line, which
         // ToolError then quotes back to the caller.
-        var deserializer = new DeserializerBuilder()
+        new DeserializerBuilder()
             .WithNamingConvention(HyphenatedNamingConvention.Instance)
             .WithNodeDeserializer(new InterpolatingNodeDeserializer(secretsManager, interpolate, at), s => s.OnTop())
             .WithAttributeOverride(typeof(DtPipe.Core.Models.JobDefinition), nameof(DtPipe.Core.Models.JobDefinition.ResolvedParameters), new YamlIgnoreAttribute())
+            .WithAttributeOverride(typeof(DtPipe.Core.Models.JobDefinition), nameof(DtPipe.Core.Models.JobDefinition.CursorKey), new YamlIgnoreAttribute())
             .Build();
+
+    private static Dictionary<string, DtPipe.Core.Models.JobDefinition> Deserialize(
+        string content, DtPipe.Cli.Security.ISecretsManager? secretsManager, bool interpolate, Action<long>? at = null)
+    {
+        var deserializer = Deserializer(secretsManager, interpolate, at);
 
         // 1. Deserialize as a dictionary (DAG)
         var branches = deserializer.Deserialize<Dictionary<string, DtPipe.Core.Models.JobDefinition>>(content);
@@ -255,24 +308,35 @@ public static partial class JobFileParser
         return links;
     }
 
-    /// <summary>
-    /// The values of the parameters declared by the branches linked to <paramref name="alias"/> (<see cref="Links"/>), itself
-    /// included, transitively: what its state file keeps beside a cursor, as the coordinator keeps those of a cursor's sink and
-    /// source. A branch linked either way can select the rows a kept value skips.
-    /// </summary>
-    private static IReadOnlyDictionary<string, string> ValuesOf(
-        string alias,
-        IReadOnlyDictionary<string, HashSet<string>> links,
-        IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared,
-        IReadOnlyDictionary<string, string> values)
+    /// <summary>The branches linked to <paramref name="seeds"/> (<see cref="Links"/>), themselves included, transitively.</summary>
+    private static HashSet<string> Linked(IEnumerable<string> seeds, IReadOnlyDictionary<string, HashSet<string>> links)
     {
         var linked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var pending = new Stack<string>([alias]);
+        var pending = new Stack<string>(seeds);
         while (pending.TryPop(out var current))
             if (linked.Add(current) && links.TryGetValue(current, out var next))
                 foreach (var other in next) pending.Push(other);
-        var names = declared.Where(d => linked.Contains(d.Owner)).SelectMany(d => d.Declarations).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
-        return values.Where(p => names.Contains(p.Key)).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        return linked;
+    }
+
+    /// <summary>
+    /// The values of the parameters the branches of <paramref name="group"/> declare, as the state file of one of them keeps them
+    /// beside a cursor, as the coordinator keeps those of a cursor's sink and source: a branch linked either way can select the rows
+    /// a kept value skips. Those declared <c>cursor: per-value</c> are the key of the cursor's entry, by name; those declared with no
+    /// marker its basis, which a run that gives other values is refused; those declared <c>shared</c> are neither.
+    /// </summary>
+    private static (IReadOnlyDictionary<string, string> Key, IReadOnlyDictionary<string, string> Basis) ParametersOf(
+        IReadOnlySet<string> group,
+        IReadOnlyList<(string Owner, IReadOnlyList<DtPipe.Jobs.ParameterDeclaration> Declarations)> declared,
+        IReadOnlyDictionary<string, string> values)
+    {
+        var declarations = declared.Where(d => group.Contains(d.Owner)).SelectMany(d => d.Declarations).ToList();
+        IReadOnlyDictionary<string, string> Of(Func<DtPipe.Jobs.ParameterDeclaration, bool> marked)
+        {
+            var names = declarations.Where(marked).Select(d => d.Name).ToHashSet(StringComparer.Ordinal);
+            return values.Where(p => names.Contains(p.Key)).OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal);
+        }
+        return (Of(d => d.Cursor == DtPipe.Jobs.ParameterValues.CursorPerValue), Of(d => d.Cursor is null));
     }
 
     /// <summary>

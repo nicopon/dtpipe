@@ -176,16 +176,27 @@ a default or refused by its type; it never answers `null`, which would leave a l
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
 **A cursor's state file keeps the values of the parameters declared by the branches linked to its
 own, by `from`, `ref` or a token that reads it**, either way and transitively, as the coordinator keeps
-those of a cursor's sink and source; a branch outside that group never refuses it. The loader sets them
-on each branch (`JobDefinition.ResolvedParameters`), knowing a token by the place of the text it was
-resolved at (an anchored value is each aliasing branch's too), and once the job is read, before
-anything reads or writes, refuses a `${{cursor://path|…}}` that read a file kept with other values than
-the branch keeping it takes, naming both. It sets `--state` given beside a job before it judges; a
-command line is judged against no values (`PipelineToJobConverter.Convert`). A file no branch keeps is
-not judged, and `--cursor-from` starts the run anew. A value kept under another region would skip what
-that region selects.
+those of a cursor's sink and source; a branch outside that group never refuses it. **It keeps one entry
+per key**: the values of those declared `per-value` (a default counts as a value) key the entry, empty
+when none is; those with no marker are the entry's basis; a `shared` value is neither. The loader sets
+both on each branch (`JobDefinition.CursorKey`, `ResolvedParameters`), knowing a token by the place of the
+text it was resolved at (an anchored value is each aliasing branch's too). **A token reads the entry of
+its file's key in the run and never another's**: the key is known once the branches are linked, so a job
+that declares a `per-value` parameter is read once beforehand with its tokens reading nothing
+(`CursorInterpolator.Probe`). Once the job is read, before anything reads or writes, the loader refuses a
+`${{cursor://path|…}}` whose entry was kept with another basis than the branch keeping the file takes,
+naming both, and a key with no entry beside an entry keyed by other names (a marker added or removed),
+naming the file, the key and that entry; any other key with no entry starts from the token's default.
+It sets `--state` given beside a job before it judges; a command line declares no parameter, reads the
+entry of the empty key and is judged against no values (`PipelineToJobConverter.Convert`). A file no
+branch keeps is not judged; `--cursor-from` judges nothing and its run writes its own entry alone. A run
+writes its entry at the top of the file and keeps the others (`CursorStateStore`): a node reads the top
+of its child's file (`FragmentCursors`), and a cursor no parameter keys is written in the form of a file
+that keeps one, which reads as the entry of the empty key. Two processes that write one file at once lose
+an entry; nothing locks it. A value kept under another region would skip what that region selects.
 **A run shows what it took from outside its text**: the loader notes the parameters' values (a default
-marked) and each cursor token the value it read and where from (`RunInputs`, armed by `Program`), and the
-first branch to prepare its writer shows them once. The line describes the token, never the `state:`
-file of the branch that writes: the two differ under `--cursor-from` and in a sink fragment.
-`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests, CursorStateStoreTests, RunInputsTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.
+marked) and each cursor token the value it read and where from, the key of its entry included
+(`RunInputs`, armed by `Program`), and the first branch to prepare its writer shows them once. The line
+describes the token, never the `state:` file of the branch that writes: the two differ under
+`--cursor-from` and in a sink fragment.
+`[CI: ParameterValuesTests, ParameterInterpolatorTests, ParametersRunTests, JobFileParserTests, CursorStateStoreTests, RunInputsTests, CursorFromTests; Hosting.Tests FragmentCursorsTests]` Detail: `src/DtPipe.Jobs/ParameterValues.cs`.

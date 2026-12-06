@@ -58,6 +58,24 @@ public sealed class FragmentCursorsTests : IDisposable
         Assert.Equal(("snk", new CursorReport("id", "integer", "42")), (report.Key, report.Value));
     }
 
+    [Fact]
+    public void The_Value_A_Run_Keyed_By_A_Parameter_Wrote_Is_Reported_Whatever_Else_The_File_Keeps()
+    {
+        var (_, files) = FragmentCursors.Arm(Job, _dir, "r");
+        var meta = new DtPipe.Core.Cursor.CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 1, "success");
+        void Write(string value, string region) => DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(
+            files["snk"], new DtPipe.Core.Cursor.CursorValue("id", value, DtPipe.Core.Cursor.CursorType.Integer), meta,
+            new Dictionary<string, string> { ["since"] = "2026-01-01" }, new Dictionary<string, string> { ["region"] = region });
+
+        Write("42", "EU");
+        var fresh = Assert.Single(FragmentCursors.Read(files, NullLogger.Instance)!);
+        Write("7", "US");
+        var beside = Assert.Single(FragmentCursors.Read(files, NullLogger.Instance)!);
+
+        Assert.Equal(new CursorReport("id", "integer", "42"), fresh.Value);
+        Assert.Equal(new CursorReport("id", "integer", "7"), beside.Value);
+    }
+
     [Theory]
     [InlineData("""{"cursor":{"column":"id","value":"1'; --","type":"string"}}""")]
     [InlineData("""{"cursor":{"column":"id","value":"x","type":"blob"}}""")]

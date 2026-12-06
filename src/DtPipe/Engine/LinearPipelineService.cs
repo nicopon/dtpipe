@@ -199,6 +199,7 @@ public class LinearPipelineService
             Cursor = job.Cursor,
             State = job.State,
             ResolvedParameters = job.ResolvedParameters,
+            CursorKey = job.CursorKey,
             Checkpoint = job.Checkpoint,
             FromCheckpoint = job.FromCheckpoint,
             DefinitionFingerprint = ctx?.DefinitionFingerprint

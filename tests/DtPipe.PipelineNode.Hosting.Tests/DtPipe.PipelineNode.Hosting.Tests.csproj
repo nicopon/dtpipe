@@ -17,6 +17,8 @@
     <!-- A real coordinator on a port, whose key issuer a node's token client reaches as it reaches any provider. -->
     <ProjectReference Include="..\..\src\DtPipe.Coordinator.Server\DtPipe.Coordinator.Server.csproj" />
     <ProjectReference Include="..\..\src\DtPipe.Coordinator.Host\DtPipe.Coordinator.Host.csproj" />
+    <!-- The writer of the state file a node's child writes, so the node is read against the file dtpipe writes. -->
+    <ProjectReference Include="..\..\src\DtPipe.Adapters.Shared\DtPipe.Adapters.Shared.csproj" />
   </ItemGroup>
 
   <ItemGroup>

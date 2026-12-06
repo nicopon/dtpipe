@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using DtPipe.Adapters.Shared.Cursor;
 using DtPipe.Core.Cursor;
@@ -129,6 +131,77 @@ public class CursorStateStoreTests : IAsyncLifetime
         Assert.Equal("2026-06-15T23:59:59.000", result.Value);
         Assert.Equal(CursorType.DateTime, result.Type);
         Assert.Null(CursorStateStore.ReadParameters(path));
+        var entry = Assert.Single(CursorStateStore.Entries(path));
+        Assert.Empty(entry.Key);
+    }
+
+    [Fact]
+    public void A_File_That_Keeps_Parameters_With_One_Cursor_Is_The_Entry_Of_The_Empty_Key()
+    {
+        var path = GetTempPath("parameters.sync");
+        File.WriteAllText(path, """
+            {
+              "version": 1,
+              "cursor": { "column": "id", "value": "4", "type": "integer" },
+              "last_run": { "started_at": "2026-06-16T02:00:00Z", "completed_at": "2026-06-16T02:03:42Z", "rows_transferred": 5, "status": "success" },
+              "parameters": { "region": "EU" }
+            }
+            """);
+
+        var entry = Assert.Single(CursorStateStore.Entries(path));
+
+        Assert.Empty(entry.Key);
+        Assert.Equal(("4", "EU"), (entry.Cursor.Value, entry.Parameters!["region"]));
+        Assert.Equal("EU", CursorStateStore.ReadParameters(path)!["region"]);
+        Assert.Null(CursorStateStore.Read(path, new Dictionary<string, string> { ["region"] = "EU" }));
+    }
+
+    [Fact]
+    public void A_Cursor_No_Parameter_Keys_Is_Written_In_The_Form_Of_A_File_That_Keeps_One()
+    {
+        var path = GetTempPath("form.sync");
+        var meta = new CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 5, "success");
+
+        CursorStateStore.Save(path, new CursorValue("id", "4", CursorType.Integer), meta, new Dictionary<string, string> { ["region"] = "EU" }, new Dictionary<string, string>());
+        var withParameters = Names(path);
+        CursorStateStore.Save(path, new CursorValue("id", "5", CursorType.Integer), meta);
+
+        Assert.Equal(["version", "cursor", "last_run", "parameters"], withParameters);
+        Assert.Equal(["version", "cursor", "last_run"], Names(path));
+        Assert.Equal(["column", "value", "type"], Names(path, "cursor"));
+        Assert.Equal(["started_at", "completed_at", "rows_transferred", "status"], Names(path, "last_run"));
+    }
+
+    [Fact]
+    public void Writing_An_Entry_Keeps_The_Others_And_Puts_It_At_The_Top()
+    {
+        var path = GetTempPath("entries.sync");
+        var meta = new CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 5, "success");
+        void Save(string value, string? region) => CursorStateStore.Save(
+            path, new CursorValue("id", value, CursorType.Integer), meta, new Dictionary<string, string> { ["since"] = "2026-01-01" },
+            region is null ? null : new Dictionary<string, string> { ["region"] = region });
+
+        Save("1", null);
+        Save("2", "EU");
+        Save("3", "US");
+        Save("4", "EU");
+
+        Assert.Equal(["region=EU:4", "region=US:3", "no values:1"],
+            CursorStateStore.Entries(path).Select(e => $"{DtPipe.Jobs.ParameterSets.Show(e.Key)}:{e.Cursor.Value}"));
+        Assert.Equal(["version", "key", "cursor", "last_run", "parameters", "entries"], Names(path));
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal("4", document.RootElement.GetProperty("cursor").GetProperty("value").GetString());
+        Assert.Equal("EU", document.RootElement.GetProperty("key").GetProperty("region").GetString());
+        Assert.Equal("since=2026-01-01", DtPipe.Jobs.ParameterSets.Show(CursorStateStore.ReadParameters(path, new Dictionary<string, string> { ["region"] = "US" })));
+        Assert.Equal("1", CursorStateStore.Read(path)!.Value);
+    }
+
+    /// <summary>The names of the properties of the file's top, or of one of its objects, in the order they are written.</summary>
+    private static string[] Names(string path, string? inside = null)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var element = inside is null ? document.RootElement : document.RootElement.GetProperty(inside);
+        return element.EnumerateObject().Select(p => p.Name).ToArray();
     }
 
     [Fact]

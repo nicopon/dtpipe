@@ -8,15 +8,18 @@ using DtPipe.Jobs;
 namespace DtPipe.Cli.Incremental;
 
 /// <summary>
-/// Resolves <c>${{cursor://path|default}}</c>: a value given for the run, else the value the state file keeps, else the default.
-/// It reads the file and never judges it: the values a kept start is judged against are those the branch that keeps the file takes
-/// (<see cref="Judge"/>), which a token resolved while the job is read cannot know.
+/// Resolves <c>${{cursor://path|default}}</c>: a value given for the run, else the value the state file keeps under the run's key,
+/// else the default. The key is the values of the parameters that key the file's cursor in this run, empty when none does and
+/// outside a job file: the loader knows it only once it has linked the job's branches, so a job whose parameters key a cursor is
+/// read once beforehand with its tokens reading nothing (<see cref="Probe"/>), then with each file's key (<see cref="Record"/>).
+/// A token reads the entry of its key exactly and never judges it: the values a kept start is judged against are those the branch
+/// that keeps the file takes (<see cref="Judge"/>).
 /// </summary>
 public sealed class CursorInterpolator : IStringInterpolator
 {
     private const string Scheme = "cursor://";
 
-    /// <summary>The scope <see cref="Record"/> opened around the tokens resolved now; null outside it.</summary>
+    /// <summary>The scope <see cref="Record"/> or <see cref="Probe"/> opened around the tokens resolved now; null outside it.</summary>
     private static readonly AsyncLocal<Recording?> Current = new();
 
     public Task<string?> TryResolveAsync(string expression, CancellationToken ct)
@@ -37,6 +40,10 @@ public sealed class CursorInterpolator : IStringInterpolator
         // the run keeps its values beside the cursor all the same.
         if (names) Current.Value?.Cite(path);
 
+        // 0. A reading that only learns which file each token cites: nothing is read, noted or refused
+        if (Current.Value is { Probing: true })
+            return defaultValue ?? "";
+
         // 1. A value given for the run
         if (CursorOverride.Value is { } given)
             return Read(given, $"given by {CursorOverride.Origin}");
@@ -47,15 +54,15 @@ public sealed class CursorInterpolator : IStringInterpolator
         if (EdgesOnlyScope.IsArmed)
             throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
 
-        // 3. Read state file
-        if (Kept(path) is { } kept)
-        {
-            Current.Value?.Keep(kept);
-            return Read(kept.Value, $"kept in {path}");
-        }
+        // 3. Read the entry of the run's key in the state file
+        var key = Current.Value?.KeyOf(path) ?? NoKey;
+        var consulted = Consult(path, key);
+        if (consulted is not null) Current.Value?.Keep(consulted);
+        if (consulted?.Entry is { } entry)
+            return Read(entry.Cursor.Value, $"kept in {path}{For(key)}");
 
-        // 4. Return default if file not found
-        return Read(defaultValue ?? "", $"the token's default: {path} keeps none");
+        // 4. Return default if the file keeps no entry of that key
+        return Read(defaultValue ?? "", $"the token's default: {path} keeps none{For(key)}");
     }
 
     /// <summary><paramref name="value"/>, noted with where it came from for the run's output (<see cref="RunInputs"/>).</summary>
@@ -65,6 +72,18 @@ public sealed class CursorInterpolator : IStringInterpolator
         return value;
     }
 
+    private static readonly IReadOnlyDictionary<string, string> NoKey = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The words that name an entry's key after a file: none for the empty key, <c> for region=EU</c> otherwise.</summary>
+    private static string For(IReadOnlyDictionary<string, string> key) => key.Count == 0 ? "" : $" for {ParameterSets.Show(key)}";
+
+    /// <summary>The parameters that key an entry, as a sentence names them.</summary>
+    private static string Keyed(IReadOnlyDictionary<string, string> key) =>
+        key.Count == 0 ? "no parameter" : string.Join(" and ", key.Keys.Order(StringComparer.Ordinal));
+
+    /// <summary>An entry's key as a sentence names it on its own.</summary>
+    private static string KeyWords(IReadOnlyDictionary<string, string> key) => key.Count == 0 ? "of the empty key" : $"for {ParameterSets.Show(key)}";
+
     /// <summary>The path and the default of a token's body, <c>path|default</c>; the default is null when no <c>|</c> stands.</summary>
     private static (string Path, string? Default) Split(string body)
     {
@@ -72,22 +91,36 @@ public sealed class CursorInterpolator : IStringInterpolator
         return pipeIndex >= 0 ? (body[..pipeIndex], body[(pipeIndex + 1)..]) : (body, null);
     }
 
-    /// <summary>The start <paramref name="path"/> keeps and the values it was kept with; null for a file that keeps no value.</summary>
-    private static KeptCursor? Kept(string path) =>
-        CursorStateStore.Read(path) is { Value.Length: > 0 } cursor ? new KeptCursor(path, cursor.Value, CursorStateStore.ReadParameters(path)) : null;
+    /// <summary>
+    /// What <paramref name="path"/> keeps for a token that reads the entry of <paramref name="key"/>: every entry that keeps a value;
+    /// null for a file that keeps none.
+    /// </summary>
+    private static KeptCursor? Consult(string path, IReadOnlyDictionary<string, string> key)
+    {
+        var entries = CursorStateStore.Entries(path).Where(e => e.Cursor.Value.Length > 0).ToList();
+        return entries.Count == 0 ? null : new KeptCursor(path, key, entries);
+    }
 
     /// <summary>
     /// Notes, inside the returned scope, the file each token cites and the place of the text it was resolved at
-    /// (<see cref="Recording.At"/>), and every start a token reads from a file, for <see cref="Judge"/>: the loader of a job resolves
-    /// its tokens while it deserializes the branches, before it knows which branch keeps which file.
+    /// (<see cref="Recording.At"/>), and every file a token reads, for <see cref="Judge"/>: the loader of a job resolves its tokens
+    /// while it deserializes the branches, before it knows which branch keeps which file. A token reads the entry of the key
+    /// <paramref name="keys"/> gives its file, by full path, and of the empty key when they give none.
     /// </summary>
-    internal static Recording Record() => new();
+    internal static Recording Record(IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? keys = null) => new(probing: false, keys);
 
     /// <summary>
-    /// The starts the cursor tokens of a command line will read, for <see cref="Judge"/> before the run: a line resolves its tokens
-    /// only when a component opens. A value is read as the resolver reads it: a whole <c>@file</c> by its text, which may hold the
-    /// token, and a whole <c>cursor://path</c> as a token. None under a value given for the run, which no file answers, and none
-    /// under <c>--edges-only</c>, where no file is read.
+    /// Notes, inside the returned scope, the file each token cites and the place of the text it was resolved at, as
+    /// <see cref="Record"/> does, and nothing else: a token reads no file, notes nothing for the run and resolves to its default.
+    /// The loader reads a job so once to learn the key of each file before the tokens read it.
+    /// </summary>
+    internal static Recording Probe() => new(probing: true, null);
+
+    /// <summary>
+    /// The files the cursor tokens of a command line will read, for <see cref="Judge"/> before the run: a line resolves its tokens
+    /// only when a component opens, and declares no parameter, so each reads the entry of the empty key. A value is read as the
+    /// resolver reads it: a whole <c>@file</c> by its text, which may hold the token, and a whole <c>cursor://path</c> as a token.
+    /// None under a value given for the run, which no file answers, and none under <c>--edges-only</c>, where no file is read.
     /// </summary>
     internal static IReadOnlyList<KeptCursor> KeptFor(IEnumerable<string> args)
     {
@@ -95,7 +128,7 @@ public sealed class CursorInterpolator : IStringInterpolator
         var kept = new List<KeptCursor>();
         foreach (var arg in args)
             foreach (var path in CitedIn(arg))
-                if (Kept(path) is { } start)
+                if (Consult(path, NoKey) is { } start)
                     kept.Add(start);
         return kept;
     }
@@ -121,19 +154,41 @@ public sealed class CursorInterpolator : IStringInterpolator
     }
 
     /// <summary>
-    /// Refuses a start a token read from a file kept with other values than the branch that keeps the file takes in this run
-    /// (<see cref="JobDefinition.ResolvedParameters"/>, none on a command line): a value kept under another region would skip what
-    /// that region selects. A name added, a name removed and a value changed are each a change. A file no branch keeps is not
-    /// judged: nothing of this run says what its cursor was kept for.
+    /// Refuses a file a token read when the branch that keeps it cannot start from what the token read, before anything reads or
+    /// writes. The branch keeps its cursor in the entry of its key (<see cref="JobDefinition.CursorKey"/>, empty on a command line):
+    /// <list type="bullet">
+    /// <item>an entry of that key kept with other values than the branch takes for its parameters with no cursor marker
+    /// (<see cref="JobDefinition.ResolvedParameters"/>, none on a command line) is refused naming both: a value kept under another
+    /// region would skip what that region selects. A name added, a name removed and a value changed are each a change;</item>
+    /// <item>no entry of that key while the file keeps one whose key holds other names (a <c>per-value</c> marker added or removed
+    /// since) is refused naming the file, the key and that entry: the entry is where the cursor stood before the change, and
+    /// starting from the default would read again what it had passed. A key with no entry starts from the default otherwise;</item>
+    /// <item>a token that read the entry of another key than the branch's is refused, so a run never starts from another
+    /// key's value.</item>
+    /// </list>
+    /// A file no branch keeps is not judged: nothing of this run says what its cursor was kept for.
     /// </summary>
     internal static void Judge(IReadOnlyDictionary<string, JobDefinition> jobs, IEnumerable<KeptCursor> starts)
     {
+        const string WayOut = "give --cursor-from VALUE to start from a value, or delete the file to start from the default.";
         foreach (var start in starts)
             foreach (var job in jobs.Values.Where(j => SameFile(j.State, start.Path)))
-                if (!ParameterSets.Same(start.Parameters, job.ResolvedParameters))
+            {
+                var key = job.CursorKey ?? NoKey;
+                if (!ParameterSets.Same(start.Key, key))
                     throw new InvalidOperationException(
-                        $"The cursor of '{start.Path}' was kept with {ParameterSets.Show(start.Parameters)}, and this run takes {ParameterSets.Show(job.ResolvedParameters)}: "
-                        + "give --cursor-from VALUE to start from a value, or delete the file to start from the default.");
+                        $"The cursor of '{start.Path}' was read from its entry {KeyWords(start.Key)}, and the branch that keeps it reads its entry {KeyWords(key)}: {WayOut}");
+                if (start.Of(key) is { } entry)
+                {
+                    if (!ParameterSets.Same(entry.Parameters, job.ResolvedParameters))
+                        throw new InvalidOperationException(
+                            $"The cursor of '{start.Path}'{For(key)} was kept with {ParameterSets.Show(entry.Parameters)}, and this run takes {ParameterSets.Show(job.ResolvedParameters)}: {WayOut}");
+                }
+                else if (start.Entries.FirstOrDefault(e => !e.Key.Keys.ToHashSet(StringComparer.Ordinal).SetEquals(key.Keys)) is { } other)
+                    throw new InvalidOperationException(
+                        $"The cursor of '{start.Path}' has no entry {KeyWords(key)}, the key of this run, and keeps one {KeyWords(other.Key)}, kept when "
+                        + $"{Keyed(other.Key)} keyed it where {Keyed(key)} keys this run: {WayOut}");
+            }
     }
 
     /// <summary>Whether a branch's <c>state</c> and a token's path name one file, compared as <c>BranchPathClaims</c> compares two claims.</summary>
@@ -146,20 +201,43 @@ public sealed class CursorInterpolator : IStringInterpolator
         catch (Exception) { return path; }
     }
 
-    /// <summary>A start a token read from a state file: the file as the token names it, the value, the values it was kept with.</summary>
-    internal sealed record KeptCursor(string Path, string Value, IReadOnlyDictionary<string, string>? Parameters);
+    /// <summary>
+    /// A state file a token read: the file as the token names it, the key of the entry it read, and every entry of the file that keeps
+    /// a value, the one written last first.
+    /// </summary>
+    internal sealed record KeptCursor(string Path, IReadOnlyDictionary<string, string> Key, IReadOnlyList<CursorStateStore.Entry> Entries)
+    {
+        /// <summary>The entry of <see cref="Key"/>, the one the token read; null when the file keeps none of that key.</summary>
+        internal CursorStateStore.Entry? Entry => Of(Key);
+
+        /// <summary>The entry of <paramref name="key"/>; null when the file keeps none.</summary>
+        internal CursorStateStore.Entry? Of(IReadOnlyDictionary<string, string> key) => Entries.FirstOrDefault(e => ParameterSets.Same(e.Key, key));
+    }
 
     /// <summary>
-    /// The scope of <see cref="Record"/>: the files the tokens resolved inside it cite, each with the place it was resolved at, and
-    /// the starts they read. The scope open before it is restored at its end.
+    /// The scope of <see cref="Record"/> and <see cref="Probe"/>: the files the tokens resolved inside it cite, each with the place it
+    /// was resolved at, and the files they read. The scope open before it is restored at its end.
     /// </summary>
     internal sealed class Recording : IDisposable
     {
         private readonly Recording? _previous = Current.Value;
         private readonly List<KeptCursor> _kept = [];
         private readonly List<(long At, string Path)> _cited = [];
+        private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _keys = new(StringComparer.OrdinalIgnoreCase);
 
-        internal Recording() => Current.Value = this;
+        internal Recording(bool probing, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? keys)
+        {
+            Probing = probing;
+            foreach (var (path, key) in keys ?? new Dictionary<string, IReadOnlyDictionary<string, string>>())
+                _keys[FullPath(path)] = key;
+            Current.Value = this;
+        }
+
+        /// <summary>True inside <see cref="Probe"/>: a token cites its file and reads nothing.</summary>
+        internal bool Probing { get; }
+
+        /// <summary>The key of the entry a token that cites <paramref name="path"/> reads: the one the loader gave, else the empty key.</summary>
+        internal IReadOnlyDictionary<string, string> KeyOf(string path) => _keys.GetValueOrDefault(FullPath(path)) ?? NoKey;
 
         /// <summary>The place of the text the value resolved now stands at, set by the loader value by value; null before the first.</summary>
         internal long? At { get; set; }

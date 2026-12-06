@@ -374,9 +374,11 @@ internal sealed partial class ExportRunState
                     CompletedAt: DateTime.UtcNow,
                     RowsTransferred: Progress.GetMetrics().WriteCount,
                     Status: "success");
-                DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(Options.State, CursorTracker.TrackedMaxValue, runMeta, Options.ResolvedParameters);
+                DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(Options.State, CursorTracker.TrackedMaxValue, runMeta, Options.ResolvedParameters, Options.CursorKey);
                 if (!SilenceInternal)
-                    Observer.LogMessage($"   Cursor saved: {Options.Cursor} = {CursorTracker.TrackedMaxValue.Value} → {Options.State}", MessageTone.Detail);
+                    Observer.LogMessage(
+                        $"   Cursor saved: {Options.Cursor} = {CursorTracker.TrackedMaxValue.Value} → {Options.State}"
+                        + (Options.CursorKey is { Count: > 0 } key ? $" for {DtPipe.Jobs.ParameterSets.Show(key)}" : ""), MessageTone.Detail);
             }
             else if (CursorTracker is not null && !SilenceInternal)
                 Observer.LogMessage($"   Cursor unchanged: no row written, {Options.State} keeps its value", MessageTone.Detail);

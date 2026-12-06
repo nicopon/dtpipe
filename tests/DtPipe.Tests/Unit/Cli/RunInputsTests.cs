@@ -56,6 +56,36 @@ public sealed class RunInputsTests : IDisposable
     }
 
     [Fact]
+    public void A_Cursor_Token_Of_A_Job_Says_The_Entry_It_Read_By_Its_Key_And_Nothing_Of_The_Reading_That_Learns_The_Key()
+    {
+        var state = Path.Combine(_dir, "regional.json");
+        CursorStateStore.Save(
+            state, new CursorValue("id", "4", CursorType.Integer), new CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 5, "success"),
+            key: new Dictionary<string, string> { ["region"] = "EU" });
+        var job = $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT * FROM t WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+              output: csv:out-${{param://region}}.csv
+              cursor: id
+              state: {{{state}}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU, cursor: per-value }
+            """;
+        using var run = RunInputs.Arm();
+
+        JobFileParser.ParseContent(job);
+        using (ParameterOverride.Arm(new Dictionary<string, string> { ["region"] = "US" })) JobFileParser.ParseContent(job);
+
+        Assert.Equal(
+            ["Parameters: region=EU (default)", $"Cursor read: 4 (kept in {state} for region=EU)",
+             "Parameters: region=US", $"Cursor read: -1 (the token's default: {state} keeps none for region=US)"],
+            RunInputs.Take());
+    }
+
+    [Fact]
     public void A_Job_File_Says_The_Values_Of_Its_Parameters_A_Default_Marked()
     {
         const string job = """

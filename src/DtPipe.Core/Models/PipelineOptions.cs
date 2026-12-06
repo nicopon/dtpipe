@@ -44,10 +44,13 @@ public sealed record PipelineOptions : IOptionSet
     public string? Cursor { get; init; }
     public string? State { get; init; }
     /// <summary>
-    /// The value each parameter declared by the branches linked to this one takes in this run (<c>JobDefinition.ResolvedParameters</c>),
-    /// kept in the state file beside the cursor.
+    /// The value each parameter declared with no cursor marker by the branches linked to this one takes in this run
+    /// (<c>JobDefinition.ResolvedParameters</c>), kept in the state file beside the cursor.
     /// </summary>
     public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
+
+    /// <summary>The key of the entry of the state file the cursor is kept in (<c>JobDefinition.CursorKey</c>); empty or none for the empty key.</summary>
+    public IReadOnlyDictionary<string, string>? CursorKey { get; init; }
 
     // Materialisation — set from JobDefinition by LinearPipelineService
     public string? Checkpoint { get; init; }

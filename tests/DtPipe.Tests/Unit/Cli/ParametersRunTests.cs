@@ -113,6 +113,137 @@ public sealed class ParametersRunTests : IDisposable
         Assert.Equal(["out-EU.csv", "out-US.csv"], Written);
     }
 
+    /// <summary>
+    /// A branch that keeps a cursor and filters by <c>region</c>, declared with <paramref name="marker"/> and beside it
+    /// <paramref name="beside"/>; the query reads the cursor of <c>state.json</c>.
+    /// </summary>
+    private string RegionalJob(string marker, string beside = "")
+    {
+        var job = Path.Combine(_dir, "regional.yaml");
+        File.WriteAllText(job, $$$"""
+            load:
+              input: "duck::memory:"
+              provider-options:
+                duck-reader:
+                  query: SELECT id, region FROM (VALUES (1, 'EU'), (2, 'EU'), (3, 'US'), (4, 'US'), (5, 'EU')) t(id, region) WHERE region = '${{param://region}}' AND id > ${{cursor://{{{State}}}|-1}}
+              output: csv:{{{_dir}}}/out-${{param://region}}.csv
+              cursor: id
+              state: {{{State}}}
+              parameters:
+                region: { type: enum, values: [EU, US], default: EU{{{marker}}} }
+            {{{beside}}}
+            """);
+        return job;
+    }
+
+    private string State => Path.Combine(_dir, "state.json");
+
+    private int Rows(string file) => File.ReadAllLines(Path.Combine(_dir, file)).Length - 1;
+
+    private string? Kept(string? region) =>
+        DtPipe.Adapters.Shared.Cursor.CursorStateStore.Read(State, region is null ? null : new Dictionary<string, string> { ["region"] = region })?.Value;
+
+    [Fact]
+    public async Task A_Cursor_Kept_Per_Value_Starts_Each_Value_From_Its_Own_Entry_In_One_File()
+    {
+        var job = RegionalJob(", cursor: per-value");
+
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=EU")).Code);
+        var (us, error) = await RunAsync("--job", job, "--params", "region=US");
+        Assert.True(us == 0, error);
+        // US started from the default, not from where EU stood.
+        Assert.Equal(2, Rows("out-US.csv"));
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=EU")).Code);
+
+        // EU started from its own 5 and found nothing past it.
+        Assert.Equal(0, Rows("out-EU.csv"));
+        Assert.Equal(("5", "4"), (Kept("EU"), Kept("US")));
+        Assert.Equal(2, DtPipe.Adapters.Shared.Cursor.CursorStateStore.Entries(State).Count);
+        Assert.Equal(["state.json"], Directory.GetFiles(_dir, "*.json").Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task A_Run_Without_A_Value_And_One_That_Gives_The_Default_Share_An_Entry()
+    {
+        var job = RegionalJob(", cursor: per-value");
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        Assert.Equal(3, Rows("out-EU.csv"));
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=EU")).Code);
+
+        Assert.Equal(0, Rows("out-EU.csv"));
+        var entry = Assert.Single(DtPipe.Adapters.Shared.Cursor.CursorStateStore.Entries(State));
+        Assert.Equal("region=EU", DtPipe.Jobs.ParameterSets.Show(entry.Key));
+    }
+
+    [Fact]
+    public async Task A_Shared_Value_That_Changes_Never_Refuses_A_Cursor_Nor_Is_Kept()
+    {
+        var job = RegionalJob("", """
+              batch: { type: integer, default: 0, cursor: shared }
+            """.Replace("  batch", "    batch"));
+        File.WriteAllText(job, File.ReadAllText(job).Replace("out-${{param://region}}.csv", "out-${{param://region}}-${{param://batch}}.csv"));
+
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "batch=1")).Code);
+        var (code, error) = await RunAsync("--job", job, "--params", "batch=2");
+
+        Assert.True(code == 0, error);
+        Assert.Equal(["out-EU-1.csv", "out-EU-2.csv"], Written);
+        Assert.Equal("region=EU", DtPipe.Jobs.ParameterSets.Show(DtPipe.Adapters.Shared.Cursor.CursorStateStore.ReadParameters(State)));
+    }
+
+    [Fact]
+    public async Task A_Value_With_No_Marker_Beside_One_That_Keys_The_Cursor_Still_Refuses_It_When_It_Changes()
+    {
+        var job = RegionalJob(", cursor: per-value", """
+              since: { type: date, default: 2026-01-01 }
+            """.Replace("  since", "    since"));
+        File.WriteAllText(job, File.ReadAllText(job).Replace("WHERE region", "WHERE '${{param://since}}' <> '' AND region"));
+
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+        var (refused, refusal) = await RunAsync("--job", job, "--params", "since=2026-02-01");
+        // Another key of the same parameters has no entry yet: it starts from the default.
+        var (us, error) = await RunAsync("--job", job, "--params", "region=US,since=2026-02-01");
+
+        Assert.Equal(1, refused);
+        Assert.Contains($"The cursor of '{State}' for region=EU was kept with since=2026-01-01, and this run takes since=2026-02-01", refusal);
+        Assert.True(us == 0, error);
+        Assert.Equal("since=2026-01-01", DtPipe.Jobs.ParameterSets.Show(DtPipe.Adapters.Shared.Cursor.CursorStateStore.ReadParameters(State, new Dictionary<string, string> { ["region"] = "EU" })));
+    }
+
+    [Fact]
+    public async Task A_File_Kept_Before_The_Marker_Refuses_A_Key_With_No_Entry_Until_A_Start_Is_Given_For_It()
+    {
+        Keep(State, "2", new Dictionary<string, string> { ["region"] = "EU" });
+        var job = RegionalJob(", cursor: per-value");
+
+        var (refused, refusal) = await RunAsync("--job", job);
+        Assert.Equal(1, refused);
+        Assert.Contains($"The cursor of '{State}' has no entry for region=EU, the key of this run, and keeps one of the empty key", refusal);
+        Assert.Contains("--cursor-from VALUE", refusal);
+        Assert.Empty(Written);
+
+        Assert.Equal(0, (await RunAsync("--job", job, "--cursor-from", "2")).Code);
+        Assert.Equal(0, (await RunAsync("--job", job, "--params", "region=EU")).Code);
+        var (us, _) = await RunAsync("--job", job, "--params", "region=US");
+
+        // The start given wrote the entry of its run's key and left the other where it was.
+        Assert.Equal(("5", "2"), (Kept("EU"), Kept(null)));
+        Assert.Equal(1, us);
+    }
+
+    [Fact]
+    public async Task A_File_Kept_Per_Value_Refuses_The_Empty_Key_Once_The_Marker_Is_Removed()
+    {
+        var job = RegionalJob(", cursor: per-value");
+        Assert.Equal(0, (await RunAsync("--job", job)).Code);
+
+        var (refused, refusal) = await RunAsync("--job", RegionalJob(""));
+
+        Assert.Equal(1, refused);
+        Assert.Contains($"The cursor of '{State}' has no entry of the empty key, the key of this run, and keeps one for region=EU", refusal);
+    }
+
     [Fact]
     public async Task A_Value_Another_Branch_Takes_Never_Refuses_A_Cursor()
     {

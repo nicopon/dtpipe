@@ -60,10 +60,19 @@ public record JobDefinition
     public Dictionary<string, Dictionary<string, object?>>? Parameters { get; init; }
 
     /// <summary>
-    /// The value each parameter declared by the branches linked to this one (through <c>from</c>, <c>ref</c> or a cursor token that
-    /// reads a state file one of them keeps, either way) takes in this run, given or its default: set by the loader on each branch
-    /// of a job read to run, never read from a job file nor written to one. A branch that keeps a cursor writes them beside it.
+    /// The value each parameter declared with no cursor marker by the branches linked to this one (through <c>from</c>, <c>ref</c> or a
+    /// cursor token that reads a state file one of them keeps, either way) takes in this run, given or its default: set by the loader on
+    /// each branch of a job read to run, never read from a job file nor written to one. A branch that keeps a cursor writes them in the
+    /// entry of <see cref="CursorKey"/>, and a run that gives other values is refused the entry. A value marked <c>shared</c> is neither
+    /// here nor in the key.
     /// </summary>
     public IReadOnlyDictionary<string, string>? ResolvedParameters { get; init; }
+
+    /// <summary>
+    /// The value each parameter declared <c>cursor: per-value</c> by the branches linked to this one takes in this run, a default
+    /// counting as a value: the key of the entry of its state file a branch that keeps a cursor reads and writes, empty when no such
+    /// parameter is declared. Set by the loader beside <see cref="ResolvedParameters"/>; none on a command line.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? CursorKey { get; init; }
 }
 

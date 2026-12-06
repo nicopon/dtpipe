@@ -260,6 +260,52 @@ joined:
     }
 
     [Fact]
+    public void A_Token_Reads_The_Entry_Of_The_Key_The_Branch_That_Keeps_Its_File_Takes_In_The_Run()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "dtpipe-keyed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var state = Path.Combine(dir, "state.json");
+            var meta = new DtPipe.Core.Cursor.CursorRunMetadata(DateTime.UtcNow, DateTime.UtcNow, 1, "success");
+            var since = new Dictionary<string, string> { ["since"] = "2026-01-01" };
+            foreach (var (region, value) in new[] { ("EU", "4"), ("US", "7") })
+                DtPipe.Adapters.Shared.Cursor.CursorStateStore.Save(
+                    state, new DtPipe.Core.Cursor.CursorValue("id", value, DtPipe.Core.Cursor.CursorType.Integer), meta, since,
+                    new Dictionary<string, string> { ["region"] = region });
+            // The token stands in the branch above the one that keeps the cursor: the key is the one of the branch below.
+            var job = $$$"""
+                orders:
+                  input: "duck::memory:"
+                  provider-options:
+                    duck-reader:
+                      query: SELECT * FROM t WHERE region = '${{param://region}}' AND id > ${{cursor://{{{state}}}|-1}}
+                  parameters:
+                    region: { type: enum, values: [EU, US], default: EU, cursor: per-value }
+                load:
+                  from: orders
+                  output: csv:{{{dir}}}/out-${{param://since}}.csv
+                  cursor: id
+                  state: {{{state}}}
+                  parameters:
+                    since: { type: date, default: 2026-01-01 }
+                """;
+
+            Dictionary<string, DtPipe.Core.Models.JobDefinition> jobs;
+            using (DtPipe.Cli.Expressions.ParameterOverride.Arm(new Dictionary<string, string> { ["region"] = "US" }))
+                jobs = JobFileParser.ParseContent(job);
+
+            jobs["orders"].ProviderOptions!["duck-reader"]["query"].Should().Be("SELECT * FROM t WHERE region = 'US' AND id > 7");
+            DtPipe.Jobs.ParameterSets.Show(jobs["load"].CursorKey).Should().Be("region=US");
+            DtPipe.Jobs.ParameterSets.Show(jobs["load"].ResolvedParameters).Should().Be("since=2026-01-01");
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Parse_ShouldNotBreakYaml_WhenInterpolatedValueContainsYamlSpecialCharacters()
     {
         // Arrange
