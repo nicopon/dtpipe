@@ -747,9 +747,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 - **A cursor is kept per sink branch and per key, and only at the verdict of the run.** `CursorKeeper` holds a `CursorRecord` per
   (pipeline, sink alias, key) in memory (the truth, read once at start) and in `ICursorStore` (the `cursors` table; the store is
   written first). **The key** (`CursorRecord.Key`) is the value of each parameter the sink or source brick declares `per-value`, as the
-  catalog announces it, a default counting as a value; empty when none does. **The store keeps one document per (pipeline, alias)**,
-  `{"entries": [record, …]}`, each record naming its key, with no change to the table or to `ICursorStore`; a document that is one
-  record with no `entries` reads as the entry of the empty key, so a cursor kept in that form is served as it was, and an entry that
+  catalog announces it, a default counting as a value; empty when none does. **The store keeps one document per (pipeline, alias)**:
+  the record alone when its only entry is that of the empty key (a coordinator that keys no cursor reads it), `{"entries": [record, …]}`
+  otherwise, each record naming its key, with no change to the table or to `ICursorStore`; a document that is one record with no
+  `entries` reads as the entry of the empty key, so a cursor kept in that form is served as it was, and an entry that
   names another cursor, or a key its document already holds, is skipped with a warning. **One write gate**, on the model of
   `RightsStore`: `Commit`, `Set` and `Reset` pass `CursorKeeper.Write` one at a time, from reading the document in memory to publishing
   it, the store written in between, so two writers of one document never write over each other's entry; a reader (`Has`, `Of`, `All`,

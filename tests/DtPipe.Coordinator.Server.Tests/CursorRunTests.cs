@@ -498,7 +498,7 @@ public sealed class CursorRunTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Cursor_Kept_As_One_Record_Is_Read_As_The_Entry_No_Parameter_Keys_And_Written_Back_As_Entries()
+    public async Task A_Cursor_Kept_As_One_Record_Is_Read_As_The_Entry_No_Parameter_Keys_And_Written_Back_As_One_Record()
     {
         var store = new MemoryCursorStore();
         // A document that is one record, with no entries: the form a cursor is kept in by a coordinator that keys none.
@@ -516,10 +516,24 @@ public sealed class CursorRunTests : IDisposable
         var run = await upgraded.RunToEndAsync(RunOutcome.Succeeded, "57");
 
         Assert.Equal("42", upgraded.StartedFrom(run.RunId)!.Value);
-        using var document = JsonDocument.Parse(Assert.Single(store.Load()).Document);
-        var entry = Assert.Single(document.RootElement.GetProperty("entries").EnumerateArray());
-        Assert.Equal(("57", 0), (entry.GetProperty("value").GetString(), entry.GetProperty("key").EnumerateObject().Count()));
+        // The document stays one record, the form a coordinator that keys none reads: no entries, the cursor at the root.
+        var written = Assert.Single(store.Load()).Document;
+        using var document = JsonDocument.Parse(written);
+        Assert.False(document.RootElement.TryGetProperty("entries", out _));
+        Assert.Equal(("p", "snk", "57"), (document.RootElement.GetProperty("pipeline").GetString(), document.RootElement.GetProperty("alias").GetString(), document.RootElement.GetProperty("value").GetString()));
+        var earlier = JsonSerializer.Deserialize<EarlierRecord>(written, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.Equal(("p", "snk", "57"), (earlier.Pipeline, earlier.Alias, earlier.Value));
+        using var restarted = new CursorRunTests(store);
+        var reread = Assert.Single(restarted._deployments.Cursors.Of("p"));
+        Assert.Equal((0, "57"), (reread.Key.Count, reread.Value));
     }
+
+    /// <summary>The record as a coordinator that keys no cursor reads it: no key, and a basis without parameters.</summary>
+    private sealed record EarlierRecord(
+        string Pipeline, string Alias, string Column, string Type, string Value, IReadOnlyList<EarlierBasis>? Basis, string? RunId,
+        DateTimeOffset UpdatedAt, string? SetBy);
+
+    private sealed record EarlierBasis(string Role, string Brick, string Version);
 
     [Fact]
     public async Task The_Entries_Of_Every_Key_Survive_A_Restart_Of_The_Coordinator()
@@ -530,6 +544,8 @@ public sealed class CursorRunTests : IDisposable
             await before.DeployAsync(KeyingRegion);
             await before.RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
             await before.RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
+            using var split = JsonDocument.Parse(Assert.Single(store.Load()).Document);
+            Assert.Equal(2, split.RootElement.GetProperty("entries").GetArrayLength());
         }
 
         using var after = new CursorRunTests(store);

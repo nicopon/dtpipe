@@ -50,7 +50,8 @@ public sealed record CursorOutcome(string Alias, bool Kept, string? Value, strin
 /// marked <c>shared</c> never counts. A cursor kept under one value of a parameter and read under another would filter the wrong rows
 /// and skip the others.
 /// <para>
-/// The store keeps one document per (pipeline, alias), the entries of every key; memory is the truth, read once at start. Writers
+/// The store keeps one document per (pipeline, alias), the entries of every key: the record alone when the only entry is that of
+/// the empty key, <c>{"entries": […]}</c> otherwise; memory is the truth, read once at start. Writers
 /// (<see cref="Commit"/>, <see cref="Set"/>, <see cref="Reset"/>) pass one write gate, from reading a document in memory to publishing
 /// it, and write the store first; a reader takes the entries in memory without waiting.
 /// </para>
@@ -62,7 +63,9 @@ public sealed class CursorKeeper
     /// <summary>The key of a cursor no parameter keys.</summary>
     public static readonly IReadOnlyDictionary<string, string> NoKey = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    /// <summary>The document of one (pipeline, alias) in the store: its entries, one per key.</summary>
+    /// <summary>
+    /// The document of one (pipeline, alias) in the store when it is not the record alone: its entries, one per key.
+    /// </summary>
     private sealed record CursorDocument(IReadOnlyList<CursorRecord> Entries);
 
     private readonly ICursorStore _store;
@@ -362,13 +365,22 @@ public sealed class CursorKeeper
             var next = change(entries);
             if (ReferenceEquals(next, entries)) return;
             if (next.Count == 0) _store.Delete(pipeline, alias);
-            else _store.Save(pipeline, alias, JsonSerializer.Serialize(new CursorDocument(next), Json));
+            else _store.Save(pipeline, alias, Serialize(next));
             var published = new Dictionary<(string, string), IReadOnlyList<CursorRecord>>(kept);
             if (next.Count == 0) published.Remove((pipeline, alias));
             else published[(pipeline, alias)] = next;
             _kept = published;
         }
     }
+
+    /// <summary>
+    /// The document of <paramref name="entries"/>: the record alone when the only entry is that of the empty key, the form a coordinator
+    /// that keys none reads, and a <see cref="CursorDocument"/> otherwise.
+    /// </summary>
+    private static string Serialize(IReadOnlyList<CursorRecord> entries) =>
+        entries is [{ Key.Count: 0 } only]
+            ? JsonSerializer.Serialize(only, Json)
+            : JsonSerializer.Serialize(new CursorDocument(entries), Json);
 
     /// <summary><paramref name="entries"/> with <paramref name="record"/> in place of the entry of its key.</summary>
     private static IReadOnlyList<CursorRecord> With(IReadOnlyList<CursorRecord> entries, CursorRecord record) =>
