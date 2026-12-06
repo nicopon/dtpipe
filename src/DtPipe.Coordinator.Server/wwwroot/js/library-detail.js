@@ -4,7 +4,7 @@
 // job's, shown and never chosen here; the runner is never named. Each brick's mode is chosen in its own box of the diagram; Deploy
 // saves the modes as bindings and arms the pipeline at the commit the library holds, and the pipeline is then run from here. This
 // page is the one place that deploys and undeploys.
-import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast, valuesLine } from "./core.js";
+import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, cursorOrigin, cursorProblems, cursorQuery, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, rowsCrossed, runHref, runStateLabel, store, toast, valuesLine } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
 import { drawLanes, fragmentJobs, legendFor, planProblems } from "./placement.js";
@@ -25,7 +25,7 @@ let journalError = "";    // what the read of them said when it failed
 let cursors = null;       // the cursors the server keeps for this pipeline (one per sink branch, whatever the plan holds), once read
 let cursorError = "";     // what the read of them said when it failed
 let cursorReads = 0;      // the newest read of them: an older answer is dropped
-let cursorDraft = {};     // alias -> the value typed in its row and not sent yet
+let cursorDraft = {};     // alias and key (`snk?region=EU`) -> the value typed in its row and not sent yet
 let launchValues = {};    // parameter -> the value chosen or typed for the next run; a parameter left out takes its default at the server
 let asking = 0;           // the newest read of those runs: an older answer is dropped
 let versionsOpen = false; // the Versions section is unfolded; its commits are read when it opens, never at a drawing
@@ -333,7 +333,7 @@ function recentRunsCard() {
 
 // The cursors the server keeps for this pipeline, as it lists them: a cursor whose branch has left the plan is the one that blocks a
 // run, so the list is the server's and never the plan's. A pipeline that keeps none shows no card, and none is made here: only a run
-// that reports a cursor creates one. The problem on a row is the health's `cursor` cause for its alias, shown as the server wrote it.
+// that reports a cursor creates one. The problem on a row is the health's `cursor` cause for its alias and its key, shown as the server wrote it.
 async function loadCursors() {
   const pipeline = id;
   const mine = ++cursorReads;
@@ -349,17 +349,27 @@ async function loadCursors() {
   render();
 }
 
+// A row is an entry of a branch's cursor: its alias and its key, which names it on the routes (`?region=EU`). The page only reads the key
+// the server tells; it infers neither that a cursor is keyed nor which entry is stale.
+const cursorId = (c) => c.alias + cursorQuery(c.key);
+
 function cursorRow(c, why) {
-  const problems = cursorProblems(id, c.alias);
+  const problems = cursorProblems(id, c.alias, c.key);
   const alias = esc(c.alias);
+  const query = esc(cursorQuery(c.key));
+  const rowId = esc(cursorId(c));
+  const label = esc(cursorId(c));
   const off = why || busy ? "disabled" : "";
-  return `<tr><td><span class="mono">${alias}</span></td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
+  const resetHint = c.key && Object.keys(c.key).length
+    ? "Forgets this entry only: the next run of this key starts from the default of the source's token."
+    : "Forgets every entry of this branch, whatever its key: the next run starts from the default of the source's token.";
+  return `<tr><td><span class="mono">${alias}</span></td><td>${c.key && Object.keys(c.key).length ? `<code>${esc(valuesLine(c.key))}</code>` : ""}</td><td><code>${esc(c.value)}</code></td><td>${esc(c.type)}</td>
     <td>${c.column ? `<code>${esc(c.column)}</code>` : ""}</td><td>${c.parameters ? `<code>${esc(valuesLine(c.parameters))}</code>` : ""}</td><td>${cursorOrigin(c)}</td>
     <td title="${esc(c.updatedAt)}">${esc(new Date(c.updatedAt).toLocaleString())}</td>
     <td class="wrap">${problems.map((p) => `<span class="mismatch">${esc(p.message)}</span>`).join(" ")}</td>
-    <td><span class="actions"><input class="mono narrow" data-cursor-value="${alias}" value="${esc(cursorDraft[c.alias] ?? "")}" placeholder="new ${esc(c.type)} value" autocomplete="off" aria-label="New value of the cursor ${alias}">
-      <button class="small" data-needs="designer" data-cursor-set="${alias}" ${off} title="${esc(why || `Sets the cursor, keeping its type (${c.type}); the next run starts from this value.`)}">Set value</button>
-      <button class="small ghost danger" data-needs="designer" data-cursor-reset="${alias}" ${off} title="${esc(why || "Forgets the cursor: the next run starts from the default of the source's token.")}">Reset</button></span></td></tr>`;
+    <td><span class="actions"><input class="mono narrow" data-cursor-value="${rowId}" value="${esc(cursorDraft[cursorId(c)] ?? "")}" placeholder="new ${esc(c.type)} value" autocomplete="off" aria-label="New value of the cursor ${label}">
+      <button class="small" data-needs="designer" data-cursor-set="${alias}" data-cursor-key="${query}" ${off} title="${esc(why || `Sets the cursor, keeping its type (${c.type}); the next run of this key starts from this value.`)}">Set value</button>
+      <button class="small ghost danger" data-needs="designer" data-cursor-reset="${alias}" data-cursor-key="${query}" ${off} title="${esc(why || resetHint)}">Reset</button></span></td></tr>`;
 }
 
 function cursorsCard() {
@@ -367,15 +377,15 @@ function cursorsCard() {
   const why = store.queue.some((r) => r.pipelineId === id && isActive(r)) ? "A run of this pipeline is queued or running" : "";
   return `<section class="card"><div class="card-head"><h2>Cursors</h2></div>
     ${cursors?.length ? `<table class="journal">
-      <tr><th>branch</th><th>value</th><th>type</th><th>column</th><th>parameters</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
+      <tr><th>branch</th><th>key</th><th>value</th><th>type</th><th>column</th><th>parameters</th><th>kept by</th><th>updated</th><th>problem</th><th></th></tr>
       ${cursors.map((c) => cursorRow(c, why)).join("")}</table>
-    <p class="hint">Where the next run of each branch starts. A cursor belongs to the parameters of the run that kept it: a launch with others is refused until Set value or Reset. Set value keeps the cursor's type; Reset forgets the cursor.</p>` : ""}
+    <p class="hint">Where the next run of each branch starts, for each value of the parameters that key it. A cursor belongs to the other parameters of the run that kept it: a launch with others is refused until Set value or Reset. Set value keeps the cursor's type and Reset forgets one entry; the Reset of a row with no key forgets every entry of its branch.</p>` : ""}
     ${cursorError ? `<p class="mismatch">${esc(cursorError)}</p>` : ""}</section>`;
 }
 
 function onInput(e) {
-  const alias = e.target.dataset?.cursorValue;
-  if (alias !== undefined) cursorDraft[alias] = e.target.value;
+  const entry = e.target.dataset?.cursorValue;
+  if (entry !== undefined) cursorDraft[entry] = e.target.value;
   const name = e.target.dataset?.paramValue;
   if (name !== undefined) launchValues[name] = e.target.value;
 }
@@ -403,25 +413,30 @@ function parametersCard() {
 // value its rule refuses, and its sentence is shown as it is.
 async function onCursor(b) {
   const alias = b.dataset.cursorSet ?? b.dataset.cursorReset;
-  const row = cursors?.find((c) => c.alias === alias);
+  const query = b.dataset.cursorKey ?? "";
+  const row = cursors?.find((c) => c.alias === alias && cursorQuery(c.key) === query);
   if (!row) return;
+  const named = cursorId(row);
+  const keyed = query !== "";
   const setting = b.dataset.cursorSet !== undefined;
-  const value = (cursorDraft[alias] ?? "").trim();
-  if (setting && !value) { toast(`Type the value ${alias} starts from.`, "info"); return; }
-  if (!setting && !confirm(`Reset the cursor of ${alias}? The next run starts from the default of the source's token, not from ${row.value}.`)) return;
+  const value = (cursorDraft[named] ?? "").trim();
+  if (setting && !value) { toast(`Type the value ${named} starts from.`, "info"); return; }
+  if (!setting && !confirm(keyed
+    ? `Reset the entry ${named}? The next run of this key starts from the default of the source's token, not from ${row.value}.`
+    : `Reset the cursor of ${alias}? This forgets every entry of ${alias}, whatever its key, and the next run starts from the default of the source's token, not from ${row.value}.`)) return;
   const pipeline = id, page = visit;
   busy = true;
   render();
   try {
-    const route = `/api/library/${encodeURIComponent(pipeline)}/cursors/${encodeURIComponent(alias)}`;
+    const route = `/api/library/${encodeURIComponent(pipeline)}/cursors/${encodeURIComponent(alias)}${query}`;
     if (setting) {
       await api(route, { type: row.type, value }, "PUT");
-      delete cursorDraft[alias];
+      delete cursorDraft[named];
     } else {
       await api(route, undefined, "DELETE");
     }
     if (page === visit) await loadCursors();
-    toast(setting ? `${alias}: cursor set to ${value}.` : `${alias}: cursor reset.`, "info");
+    toast(setting ? `${named}: cursor set to ${value}.` : `${named}: cursor reset.`, "info");
   } catch (err) {
     toast(err.message);
   }

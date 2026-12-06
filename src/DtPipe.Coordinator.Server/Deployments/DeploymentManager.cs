@@ -59,11 +59,18 @@ public sealed class DeploymentManager
     /// <summary>The plan fixed by hand and deployed last: what a run naming no pipeline runs.</summary>
     public DistributionPlan? ActivePlan => _deployments.ActivePlan;
 
-    /// <summary>Forgets a kept cursor on behalf of <paramref name="by"/>; false when there was none. Refused while a run of the pipeline is queued or in flight.</summary>
-    public bool ResetCursor(string pipelineId, string alias, string by) => _runs.ResetCursor(pipelineId, alias, by);
+    /// <summary>
+    /// Forgets the entry of <paramref name="key"/> of a kept cursor on behalf of <paramref name="by"/>, or every entry of the alias when the key is
+    /// empty; false when there was none. Refused while a run that reads what it forgets is queued or in flight.
+    /// </summary>
+    public bool ResetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string by) => _runs.ResetCursor(pipelineId, alias, key, by);
 
-    /// <summary>Sets a cursor's value. Refused while a run of the pipeline is queued or in flight.</summary>
-    public CursorRecord SetCursor(string pipelineId, string alias, string? type, string value, string by) => _runs.SetCursor(pipelineId, alias, type, value, by);
+    /// <summary>
+    /// Sets the value of the entry of <paramref name="key"/> of a cursor, which must be the parameters that key it, in full. Refused while a
+    /// run that reads that entry is queued or in flight.
+    /// </summary>
+    public CursorRecord SetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by) =>
+        _runs.SetCursor(pipelineId, alias, key, type, value, by);
 
     /// <summary>The oldest run in flight, else the next waiting, else the last finished: of one pipeline, or of any.</summary>
     public RunView? CurrentRun(string? pipelineId = null) => _runs.CurrentRun(pipelineId);

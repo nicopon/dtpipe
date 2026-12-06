@@ -215,12 +215,12 @@ the control plane, over each replica's node channel; TransportR carries the data
   person resets the cursor or sets a value, which the next run adopts with the bricks and the values it meets. A cursor kept under
   `region=EU` and read under `US` would skip rows with exit code 0. `CursorKeeper.Judge` is the one judge: a launch raises its first
   refusal, the health of a pipeline reads its refusals as a critical `cursor` cause (only on a deployable plan, for every kept entry,
-  never for a key with none), and a page judges nothing. A set, a reset and a kept value publish `cursors`. A launch beside a run of
+  never for a key with none), and a page judges nothing. A set and a reset name their entry by `?name=value` on the route, and a set writes only a key a run would read (exactly the names the branch's bricks declare `per-value`, the values of their `enum`), never one it cannot tell; a set, a reset and a kept value publish `cursors` with the key. A launch beside a run of
   the same pipeline and the same key is refused, never queued, once a cursor is kept under that key; a run of another key is queued.
   A value is substituted into the source's SQL, so `CursorValues` is the one rule the node, the coordinator and the route apply.
   `BrickRules` admits `cursor` on a sink, never `state`, never `cursor` on a source (a fragment that reads advances a cursor before the
   sink has written), and refuses a `cursor://` token that names a file. `[CI: Server.Tests CursorRunTests, CursorRoutesTests,
-  CursorRulesTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
+  CoordinatorContractTests, CursorRulesTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
   `[unchecked: an older node, which ignores the value it is handed]` Detail: `src/DtPipe.Coordinator.Server/CLAUDE.md`.
 - **The coordinator issues the tokens of the identities a key verifies, and trusts them by their issuer like any other.**
   Its issuer is `Coordinator:PublicUrl`, beside an external provider (another issuer) or alone. One grant, client credentials, the key as the client secret: every refusal of

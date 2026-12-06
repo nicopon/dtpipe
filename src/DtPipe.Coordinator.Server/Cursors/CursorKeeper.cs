@@ -26,11 +26,13 @@ public sealed record CursorRecord(
 
 /// <summary>
 /// What a plan makes of one kept cursor: it starts <see cref="Fragment"/> from <see cref="Launch"/>, or <see cref="Refusal"/> says why it
-/// cannot be served. Exactly one of the two is set.
+/// cannot be served. Exactly one of the two is set. <see cref="Key"/> is the key of the entry a refusal is about, null when it is not about
+/// one entry (a branch the plan lacks, a key that has no entry) or the entry has no key.
 /// </summary>
-public sealed record CursorJudgment(string Alias, string? Fragment, CursorLaunch? Launch, string? Refusal)
+public sealed record CursorJudgment(string Alias, string? Fragment, CursorLaunch? Launch, string? Refusal, IReadOnlyDictionary<string, string>? Key = null)
 {
-    internal static CursorJudgment Refused(string alias, string refusal) => new(alias, null, null, refusal);
+    internal static CursorJudgment Refused(string alias, string refusal, IReadOnlyDictionary<string, string>? key = null) =>
+        new(alias, null, null, refusal, key is { Count: > 0 } ? key : null);
 }
 
 /// <summary>What became of one cursor a run reported: kept as <see cref="Value"/>, or not, and why.</summary>
@@ -218,12 +220,12 @@ public sealed class CursorKeeper
                 var named = Named(alias, record.Key);
                 var held = owners.GetValueOrDefault(fragment) ?? [];
                 if (record.Basis is { } basis && Changed(null, $"the cursor of {named}", basis, current, values is not null) is { } changed)
-                    judgments.Add(CursorJudgment.Refused(alias, changed));
+                    judgments.Add(CursorJudgment.Refused(alias, changed, record.Key));
                 else if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
-                    judgments.Add(CursorJudgment.Refused(alias, $"The kept value of the cursor of {named} is refused: {bad} Reset the cursor or set a value."));
+                    judgments.Add(CursorJudgment.Refused(alias, $"The kept value of the cursor of {named} is refused: {bad} Reset the cursor or set a value.", record.Key));
                 else if (held.FirstOrDefault(h => h.Alias != alias && Agree(h.Key, record.Key, either: true)) is { Alias: { } other } owner)
                     judgments.Add(CursorJudgment.Refused(alias,
-                        $"The cursors of {Named(other, owner.Key)} and {named} both start from {fragment}, which takes one: reset one of them."));
+                        $"The cursors of {Named(other, owner.Key)} and {named} both start from {fragment}, which takes one: reset one of them.", record.Key));
                 else
                 {
                     owners[fragment] = [.. held, (alias, record.Key)];
@@ -300,6 +302,24 @@ public sealed class CursorKeeper
     }
 
     /// <summary>
+    /// Forgets the entry of <paramref name="key"/> and no other of the alias: the next run of that key starts from the default of its
+    /// source's token, or is refused by name while another entry was kept on a brick that changed since. False when there was no such entry.
+    /// The reset is logged with <paramref name="by"/> and the value it forgot.
+    /// </summary>
+    public bool Reset(string pipeline, string alias, IReadOnlyDictionary<string, string> key, string by)
+    {
+        CursorRecord? forgotten = null;
+        Write(pipeline, alias, entries =>
+        {
+            forgotten = entries.FirstOrDefault(e => ParameterSets.Same(e.Key, key));
+            return forgotten is null ? entries : [.. entries.Where(e => e != forgotten)];
+        });
+        if (forgotten is not null)
+            _logger.LogInformation("The cursor of {Pipeline}/{Alias}{For} was reset by {By}: {Old} -> reset", pipeline, alias, For(key), by, forgotten.Value);
+        return forgotten is not null;
+    }
+
+    /// <summary>
     /// Sets the value of the entry of <paramref name="key"/>. An entry that exists keeps its column and its type: a value is substituted as
     /// text into a query written for that type, so another type is refused until the cursor is reset. Its basis and its run are dropped, as
     /// for one that does not exist, which is created without a column: the next run that reads it adopts the bricks it meets, so a value
@@ -358,13 +378,70 @@ public sealed class CursorKeeper
     /// Whether <paramref name="kept"/> holds no value <paramref name="key"/> gives otherwise: a run of that key reads an entry kept under it.
     /// With <paramref name="either"/>, the two only agree on the names both hold: one run can read both entries.
     /// </summary>
-    private static bool Agree(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> key, bool either = false) =>
+    internal static bool Agree(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> key, bool either = false) =>
         kept.All(p => key.TryGetValue(p.Key, out var value) ? value == p.Value : either);
 
     /// <summary>A cursor as a sentence names it: its alias, and the values of its key when it has one.</summary>
     private static string Named(string alias, IReadOnlyDictionary<string, string> key) => $"'{alias}'{For(key)}";
 
     private static string For(IReadOnlyDictionary<string, string> key) => key.Count == 0 ? "" : $" for {ParameterSets.Show(key)}";
+
+    /// <summary>
+    /// The key the entry <paramref name="alias"/> takes in a run of <paramref name="plan"/> whose parameters take <paramref name="values"/>,
+    /// as <see cref="Judge"/> reads it; empty when the plan has no such branch or no parameter keys it.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> KeyFor(DistributionPlan plan, string alias, IReadOnlyDictionary<string, string> values) =>
+        Shape.Of(plan, alias) is { Refusal: null } shape ? KeyOf(shape, values) : NoKey;
+
+    /// <summary>
+    /// The parameters whose values key the cursor of <paramref name="alias"/>: those its sink and source bricks declare <c>per-value</c>,
+    /// read off the plan the pipeline is deployed with (its sink and its one source) and off what the nodes announce of those bricks now, as
+    /// <see cref="Judge"/> reads them, so an entry written under them is an entry a run reads. Null when they cannot be known: no plan, no
+    /// such branch, no one source, or a brick that is not announced or whose node is offline. Empty when no parameter keys it.
+    /// </summary>
+    public IReadOnlyList<ParameterInfo>? KeyDeclarations(DistributionPlan? plan, string alias)
+    {
+        if (plan is null || Shape.Of(plan, alias) is not { Refusal: null } shape) return null;
+        var bricks = new[] { $"{shape.SinkNode}/{shape.SinkBrick}", $"{shape.SourceNode}/{shape.SourceBrick}" }.Select(_bricks.Find).ToList();
+        if (bricks.Any(b => b is not { Online: true })) return null;
+        return [.. bricks.SelectMany(b => b!.Parameters ?? []).Where(p => p.Cursor == ParameterValues.CursorPerValue)
+            .DistinctBy(p => p.Name).OrderBy(p => p.Name, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// Why a person may not set the entry of <paramref name="key"/> of <paramref name="alias"/> now, or null when it may be written: it
+    /// must be exactly the parameters that key the cursor (<see cref="KeyDeclarations"/> on <paramref name="plan"/>), each with a value its
+    /// <c>enum</c> lists, so the entry is one a run reads. A key given when those parameters cannot be known is refused, never written as
+    /// given. No key is refused when the cursor has one: the names to give are in the sentence. When they cannot be known it is refused
+    /// only if an entry kept for the alias already has one, which names them.
+    /// </summary>
+    public string? SetRefusal(string pipeline, string alias, DistributionPlan? plan, IReadOnlyDictionary<string, string> key)
+    {
+        var declared = KeyDeclarations(plan, alias);
+        if (key.Count > 0)
+        {
+            if (declared is null)
+                return $"The parameters that key the cursor of '{alias}' cannot be known now ('{pipeline}' is not deployed with that branch, or a brick of it is offline), so the entry for {ParameterSets.Show(key)} is not written.";
+            if (declared.Count == 0)
+                return $"The cursor of '{alias}' is keyed by no parameter: set it with no key.";
+            var names = declared.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+            if (!names.SetEquals(key.Keys))
+                return $"The cursor of '{alias}' is keyed by {string.Join(", ", names.Order(StringComparer.Ordinal))}, each given once: {Admitted(declared)}.";
+            foreach (var parameter in declared)
+                if (!(parameter.Values ?? []).Contains(key[parameter.Name]))
+                    return $"'{key[parameter.Name]}' is no value of {parameter.Name} for the cursor of '{alias}': {Admitted(declared)}.";
+            return null;
+        }
+        var expected = declared is not null
+            ? declared.Select(p => p.Name).ToList()
+            : Of(pipeline).Where(r => r.Alias == alias).SelectMany(r => r.Key.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (expected.Count == 0) return null;
+        var form = "?" + string.Join("&", expected.Select(n => $"{n}=…"));
+        return $"The cursor of '{alias}' is keyed by {string.Join(", ", expected)}: name the entry to set ({form})" + (declared is null ? "." : $", {Admitted(declared)}.");
+
+        static string Admitted(IReadOnlyList<ParameterInfo> declared) =>
+            string.Join("; ", declared.Select(p => $"{p.Name} takes {string.Join(", ", p.Values ?? [])}"));
+    }
 
     /// <summary>
     /// The key of the cursor of <paramref name="shape"/> in a run whose parameters take <paramref name="values"/>: the value of each

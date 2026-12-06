@@ -308,8 +308,18 @@ export function cursorOrigin(c) {
 /** Parameter values as a line, by name (`region=EU, since=2024-01-01`), or an empty string when there are none. */
 export const valuesLine = (values) => Object.entries(values ?? {}).sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, value]) => `${name}=${value}`).join(", ");
 
-/** The health's `cursor` causes of a pipeline's branch, as the server wrote them. */
-export const cursorProblems = (pipelineId, alias) => (healthOf(pipelineId)?.causes ?? []).filter((p) => p.code === "cursor" && p.alias === alias);
+/** The query that names a cursor's entry on the routes (`?region=EU`, names sorted, each escaped), or an empty string for the empty key. */
+export const cursorQuery = (key) => {
+  const entries = Object.entries(key ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  return entries.length ? `?${entries.map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(value)}`).join("&")}` : "";
+};
+
+/**
+ * The health's `cursor` causes that concern a cursor row, as the server wrote them: those of its branch that name no entry, and those that
+ * name this row's key. A cause that names another entry of the branch is not shown on this row.
+ */
+export const cursorProblems = (pipelineId, alias, key) => (healthOf(pipelineId)?.causes ?? []).filter((p) =>
+  p.code === "cursor" && p.alias === alias && (!p.key || Object.keys(p.key).length === 0 || cursorQuery(p.key) === cursorQuery(key)));
 
 let toastTimer = null;
 export function toast(message, kind = "error") {

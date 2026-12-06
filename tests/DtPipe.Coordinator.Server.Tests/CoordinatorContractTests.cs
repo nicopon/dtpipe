@@ -101,6 +101,27 @@ public sealed class CoordinatorContractTests
     }
 
     [Fact]
+    public void A_Cursor_Names_The_Key_Of_Its_Entry_Beside_The_Values_Of_Its_Base_Under_Contract_14()
+    {
+        var at = new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero);
+        Assert.Equal(
+            """{"alias":"snk","column":"id","type":"integer","value":"42","runId":"r1","updatedAt":"2026-12-06T10:00:00+00:00","setBy":null,"parameters":{"since":"2024-01-01"},"key":{"region":"EU"}}""",
+            Write(new CursorView("snk", "id", "integer", "42", "r1", at, null,
+                new Dictionary<string, string> { ["since"] = "2024-01-01" }, new Dictionary<string, string> { ["region"] = "EU" })));
+        Assert.Null(JsonSerializer.Deserialize<CursorView>("""{"alias":"snk","column":"id","type":"integer","value":"42","updatedAt":"2026-12-06T10:00:00+00:00"}""", Server)!.Key);
+    }
+
+    [Fact]
+    public void A_Cursor_Entry_Is_Named_By_Its_Key_In_The_Query_Of_Its_Route()
+    {
+        Assert.Equal("/api/library/orders/cursors/snk", CoordinatorApi.Cursor("orders", "snk"));
+        Assert.Equal("/api/library/orders/cursors/snk", CoordinatorApi.Cursor("orders", "snk", new Dictionary<string, string>()));
+        Assert.Equal(
+            "/api/library/orders/cursors/snk?region=EU&zone=a%26b%3Dc",
+            CoordinatorApi.Cursor("orders", "snk", new Dictionary<string, string> { ["zone"] = "a&b=c", ["region"] = "EU" }));
+    }
+
+    [Fact]
     public void Routes_Escape_What_They_Carry()
     {
         Assert.Equal("/api/bricks/n%2F1/a%20b/sample", CoordinatorApi.Sample("n/1", "a b"));

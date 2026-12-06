@@ -127,16 +127,16 @@ public sealed class CursorRunTests : IDisposable
 
     public void Dispose() { if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true); }
 
-    private static readonly ParameterInfo Region = new("region", "enum", ["EU", "US"], "EU");
+    internal static readonly ParameterInfo Region = new("region", "enum", ["EU", "US"], "EU");
 
     /// <summary><c>region</c>, keeping a cursor for each of its values.</summary>
-    private static readonly ParameterInfo KeyingRegion = Region with { Cursor = ParameterValues.CursorPerValue };
+    internal static readonly ParameterInfo KeyingRegion = Region with { Cursor = ParameterValues.CursorPerValue };
 
     /// <summary>
     /// The source brick, declaring <paramref name="declared"/>, which the sink never does. The declaration is part of its text, so a
     /// marker added changes its version, as it does on a node.
     /// </summary>
-    private static BrickInfo Source(params ParameterInfo[] declared) =>
+    internal static BrickInfo Source(params ParameterInfo[] declared) =>
         TestBricks.Announced("src", BrickKind.Source, SourceText(declared), "source") with { Parameters = declared.Length > 0 ? declared : null };
 
     private static string SourceText(ParameterInfo[] declared) => declared.Length == 0
@@ -149,7 +149,7 @@ public sealed class CursorRunTests : IDisposable
             },
             new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
 
-    private static BrickInfo Sink(string json = SinkJson) => TestBricks.Announced("snk", BrickKind.Sink, json, "sink");
+    internal static BrickInfo Sink(string json = SinkJson) => TestBricks.Announced("snk", BrickKind.Sink, json, "sink");
 
     private async Task AnnounceAsync(BrickInfo sink, params ParameterInfo[] declared)
     {
@@ -161,7 +161,7 @@ public sealed class CursorRunTests : IDisposable
     }
 
     /// <summary>The pipeline <c>p</c>: the source <c>src</c>, declaring <paramref name="declared"/>, feeds the sink <c>snk</c>, both on <c>n</c>.</summary>
-    private static DistributionPlan Plan(params ParameterInfo[] declared)
+    internal static DistributionPlan Plan(params ParameterInfo[] declared)
     {
         FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk", FragmentUnitKind.Sink, "snk", "src")];
         var fragment = new PlannedFragment(
@@ -264,7 +264,7 @@ public sealed class CursorRunTests : IDisposable
         Assert.Contains(waiting.RunId, refused.Message);
         Assert.Contains("advances its cursor", refused.Message);
         Assert.Equal("42", StartedFromOrNull(waiting.RunId)!.Value);
-        Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", "ann@x.test"));
+        Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         _runs.End(waiting.RunId, RunOutcome.Succeeded, "50");
         await UntilAsync(() => _journal.List().Any(r => r.RunId == waiting.RunId), "the end");
     }
@@ -291,7 +291,7 @@ public sealed class CursorRunTests : IDisposable
 
         if (setAValue)
         {
-            var set = _deployments.SetCursor("p", "snk", null, "50", "ann@x.test");
+            var set = _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
             Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
             Assert.Equal(["p/snk", "p/snk"], CursorEvents());
             var resumed = await RunToEndAsync(RunOutcome.Succeeded, "60");
@@ -301,7 +301,7 @@ public sealed class CursorRunTests : IDisposable
             return;
         }
         Assert.Equal(["p/snk"], CursorEvents());
-        Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        Assert.True(_deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         Assert.Equal(["p/snk", "p/snk"], CursorEvents());
         var restarted = await RunToEndAsync(RunOutcome.Succeeded, "7");
         Assert.Null(StartedFrom(restarted.RunId));
@@ -331,8 +331,8 @@ public sealed class CursorRunTests : IDisposable
         var same = await RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
         Assert.Equal("42", StartedFrom(same.RunId)!.Value);
 
-        if (setAValue) _deployments.SetCursor("p", "snk", null, "50", "ann@x.test");
-        else Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        if (setAValue) _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
+        else Assert.True(_deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         var adopted = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "US");
         Assert.Equal(setAValue ? "50" : null, StartedFrom(adopted.RunId)?.Value);
         Assert.Equal("US", Assert.Single(_deployments.Cursors.Of("p")).Basis!.Single(b => b.Brick == "n/src").Parameters!["region"]);
@@ -369,13 +369,68 @@ public sealed class CursorRunTests : IDisposable
             Assert.Contains("has no entry for region=US, and the source brick 'n/src' changed", (await RefusedAsync("US")).Refusal);
             return;
         }
-        Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        Assert.True(_deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         var eu = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "EU");
         var us = await RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
 
         Assert.Equal((RunState.Succeeded, RunState.Succeeded), (eu.State, us.State));
         Assert.Equal((null, null), (StartedFrom(eu.RunId), StartedFrom(us.RunId)));
         Assert.Equal([("region=EU", "60", eu.RunId), ("region=US", "7", us.RunId)], Entries());
+    }
+
+    /// <summary>
+    /// The routes' set names an entry: one that a refused key has no entry for is created by it and lifts that key's refusal, the next run
+    /// of the key starts from the value set, and a key that no run could read, or an entry beside it, is left as it was.
+    /// </summary>
+    [Fact]
+    public async Task A_Value_Set_For_The_Key_Of_A_Refused_Run_Creates_Its_Entry_And_The_Next_Run_Of_That_Key_Starts_From_It()
+    {
+        await DeployAsync(Region);
+        await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+        await DeployAsync(KeyingRegion);
+        await RefusedAsync("US");
+
+        var set = _deployments.SetCursor("p", "snk", In("US"), "integer", "9", "ann@x.test");
+        var served = await RunToEndAsync(RunOutcome.Succeeded, "12", region: "US");
+
+        Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
+        Assert.Equal("9", StartedFrom(served.RunId)!.Value);
+        Assert.Equal(["p/snk", "p/snk", "p/snk"], CursorEvents());
+        Assert.Contains("is no value of region", Assert.Throws<ConflictException>(() => _deployments.SetCursor("p", "snk", In("ASIA"), "integer", "1", "ann@x.test")).Message);
+        Assert.Equal([("no values", "42"), ("region=US", "12")], Entries().Select(e => (e.Key, e.Value)));
+    }
+
+    /// <summary>
+    /// A change to the entry of one key is refused while a run that reads it is waiting or in flight and passes beside a run of another key;
+    /// a forget of every entry, which any run reads, is refused beside any run.
+    /// </summary>
+    [Fact]
+    public async Task A_Set_Or_A_Reset_Of_One_Key_Is_Refused_Beside_A_Run_That_Reads_It_And_Passes_Beside_A_Run_Of_Another_Key()
+    {
+        await DeployAsync(KeyingRegion);
+        _deployments.Cursors.Set("p", "snk", In("EU"), "integer", "1", "seed@x.test");
+        _deployments.Cursors.Set("p", "snk", In("US"), "integer", "2", "seed@x.test");
+        var running = _deployments.Enqueue("p", null, In("EU"));
+        await UntilAsync(() => _deployments.Queue.Any(r => r.RunId == running.RunId && r.State == RunState.Running), "the run");
+
+        var set = _deployments.SetCursor("p", "snk", In("US"), "integer", "5", "ann@x.test");
+        var refusedSet = Assert.Throws<ConflictException>(() => _deployments.SetCursor("p", "snk", In("EU"), "integer", "5", "ann@x.test"));
+        var refusedReset = Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", In("EU"), "ann@x.test"));
+        var refusedAll = Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
+        var waiting = _deployments.Enqueue("p", null, In("US"));
+        var refusedWaiting = Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", In("US"), "ann@x.test"));
+
+        Assert.Equal("5", set.Value);
+        Assert.All(new[] { refusedSet, refusedReset, refusedWaiting }, e => Assert.Contains("reads the entry for region=", e.Message));
+        Assert.Contains(running.RunId, refusedSet.Message);
+        Assert.Contains(waiting.RunId, refusedWaiting.Message);
+        Assert.Contains("keeps its cursor when it ends", refusedAll.Message);
+        _runs.End(running.RunId, RunOutcome.Succeeded, "10");
+        await UntilAsync(() => _deployments.Queue.Any(r => r.RunId == waiting.RunId && r.State == RunState.Running), "the waiting run");
+        Assert.True(_deployments.ResetCursor("p", "snk", In("EU"), "ann@x.test"));
+        _runs.End(waiting.RunId, RunOutcome.Succeeded, "11");
+        await UntilAsync(() => _journal.List().Any(r => r.RunId == waiting.RunId), "the end");
+        Assert.Equal([("region=US", "11", waiting.RunId)], Entries());
     }
 
     /// <summary>Launches a run of <paramref name="region"/> that the cursor refuses, and returns it as journaled: refused, nothing read.</summary>
@@ -577,7 +632,7 @@ public sealed class CursorRunTests : IDisposable
     {
         await DeployAsync();
 
-        _deployments.SetCursor("p", "snk", "integer", "100", "ann@x.test");
+        _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, "integer", "100", "ann@x.test");
         var run = await RunToEndAsync(RunOutcome.Succeeded, "120");
 
         Assert.Equal("100", StartedFrom(run.RunId)!.Value);

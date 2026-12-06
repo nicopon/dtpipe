@@ -9,6 +9,7 @@ using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
+using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Coordinator.Server.Runs;
@@ -22,7 +23,24 @@ internal static partial class RunEndpoints
     private const int DefaultPage = 50;
     private const int MaxPage = 500;
 
-    private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy, ParametersOf(c));
+    private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy, ParametersOf(c), c.Key);
+
+    /// <summary>
+    /// The key a request names, <c>?name=value</c>: parameter names (<see cref="VariableTokens.IsName"/>), each once, with a value that is
+    /// not empty. The refusal names what is wrong; an empty query is the empty key.
+    /// </summary>
+    private static (IReadOnlyDictionary<string, string> Key, string? Refusal) KeyOf(IQueryCollection query)
+    {
+        var key = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, values) in query)
+        {
+            if (!VariableTokens.IsName(name)) return (key, $"'{name}' is no parameter name: the key of a cursor is ?name=value, a parameter's name and its value.");
+            if (values.Count != 1) return (key, $"'{name}' is given {values.Count} times: name each parameter of the key once.");
+            if (string.IsNullOrEmpty(values[0])) return (key, $"'{name}' has no value: the key of a cursor gives each parameter a value.");
+            key[name] = values[0]!;
+        }
+        return (key, null);
+    }
 
     /// <summary>
     /// The values the entry's basis keeps, of its sink and its source together: a run gives a name one value, so the two never
@@ -38,7 +56,7 @@ internal static partial class RunEndpoints
     /// </summary>
     private sealed record CursorListing(
         string Pipeline, string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy, bool InLibrary, bool Orphan,
-        IReadOnlyDictionary<string, string>? Parameters = null);
+        IReadOnlyDictionary<string, string>? Parameters = null, IReadOnlyDictionary<string, string>? Key = null);
 
     public static void MapRuns(this RouteGroupBuilder api, RouteGroupBuilder designer)
     {
@@ -64,17 +82,26 @@ internal static partial class RunEndpoints
                 inLibrary[pipeline] = CoordinatorApi.IsPipelineId(pipeline) && await library.HeadAsync(pipeline, ct) is not null;
             return kept.Select(c => new CursorListing(
                 c.Pipeline, c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy,
-                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null, ParametersOf(c))).ToList();
+                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null, ParametersOf(c), c.Key)).ToList();
         });
-        designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, DeploymentManager deployments, HttpContext http) =>
-            !CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias)
-                ? Results.BadRequest(new { error = "Name a pipeline and a branch." })
-                : deployments.ResetCursor(id, alias, TrustedIdp.CallerOf(http) ?? "") ? Results.NoContent() : Results.NotFound(new { error = $"'{id}' keeps no cursor for '{alias}'." }));
-        designer.MapPut(CoordinatorApi.CursorRoute, (string id, string alias, CursorSet? request, DeploymentManager deployments, HttpContext http) =>
+        // The entry is named by the query string (CoordinatorApi.CursorRoute): a DELETE with none forgets every entry of the alias.
+        designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, HttpRequest request, DeploymentManager deployments, HttpContext http) =>
         {
-            if (!CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias) || string.IsNullOrEmpty(request?.Value))
+            if (!CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias))
+                return Results.BadRequest(new { error = "Name a pipeline and a branch." });
+            var (key, refusal) = KeyOf(request.Query);
+            if (refusal is not null) return Results.BadRequest(new { error = refusal });
+            return deployments.ResetCursor(id, alias, key, TrustedIdp.CallerOf(http) ?? "")
+                ? Results.NoContent()
+                : Results.NotFound(new { error = key.Count == 0 ? $"'{id}' keeps no cursor for '{alias}'." : $"'{id}' keeps no cursor for '{alias}' with {ParameterSets.Show(key)}." });
+        });
+        designer.MapPut(CoordinatorApi.CursorRoute, (string id, string alias, CursorSet? body, HttpRequest request, DeploymentManager deployments, HttpContext http) =>
+        {
+            if (!CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias) || string.IsNullOrEmpty(body?.Value))
                 return Results.BadRequest(new { error = "Name a pipeline, a branch and a value: {\"value\": \"…\"}." });
-            return Results.Ok(ViewOf(deployments.SetCursor(id, alias, request.Type, request.Value, TrustedIdp.CallerOf(http) ?? "")));
+            var (key, refusal) = KeyOf(request.Query);
+            if (refusal is not null) return Results.BadRequest(new { error = refusal });
+            return Results.Ok(ViewOf(deployments.SetCursor(id, alias, key, body.Type, body.Value, TrustedIdp.CallerOf(http) ?? "")));
         });
         // The journal, newest first: a page of `limit` runs (50 when it is not given, at most MaxPage), of one pipeline and of one state
         // when they are named. X-Total-Count is how many runs answer those two filters before the page cuts them, from the page's snapshot.

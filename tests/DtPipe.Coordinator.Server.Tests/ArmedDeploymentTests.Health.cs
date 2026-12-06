@@ -1,4 +1,5 @@
 using DtPipe.Coordinator.Contracts;
+using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
@@ -463,17 +464,18 @@ public sealed partial class ArmedDeploymentTests
     public async Task A_Cursor_The_Plan_Cannot_Serve_Makes_The_Pipeline_Critical_Until_A_Reset_Which_Ends_The_Kept_Read()
     {
         await ArmedHealthyAsync();
-        _deployments.SetCursor("p", "ghost", "integer", "7", "ann@x.test");
+        _deployments.SetCursor("p", "ghost", CursorKeeper.NoKey, "integer", "7", "ann@x.test");
 
         var view = await ViewAsync();
 
         Assert.Equal(HealthStatus.Critical, view.Status);
         var cause = Cause(view, HealthCauses.Cursor);
         Assert.Equal((HealthSeverity.Critical, "ghost"), (cause.Severity, cause.Alias));
+        Assert.Null(cause.Key);
         Assert.Contains("reset the cursor", cause.Message);
 
         // Read at once, with an age the kept read survives: only the event of the reset can end it.
-        Assert.True(_deployments.ResetCursor("p", "ghost", "ann@x.test"));
+        Assert.True(_deployments.ResetCursor("p", "ghost", CursorKeeper.NoKey, "ann@x.test"));
         var reset = await ViewAsync();
         Assert.Equal(HealthStatus.Ok, reset.Status);
         Assert.DoesNotContain(reset.Causes, c => c.Code == HealthCauses.Cursor);
@@ -517,7 +519,7 @@ public sealed partial class ArmedDeploymentTests
 
         Assert.Equal(HealthStatus.Critical, changed.Status);
         var cause = Cause(changed, HealthCauses.Cursor);
-        Assert.Equal("dst", cause.Alias);
+        Assert.Equal(("dst", "US"), (cause.Alias, Assert.Single(cause.Key!).Value));
         Assert.StartsWith($"The sink brick 'm/dst' changed since the cursor of 'dst' for region=US was kept (version {Sink("id").Version} → {Sink("updated_at").Version})", cause.Message);
     }
 

@@ -154,44 +154,64 @@ internal sealed class RunQueue
             : [.. (deployment.Plan?.Fragments ?? []).SelectMany(f => (f.Composition ?? []).Where(u => u.Brick is not null).Select(u => $"{f.Node}/{u.Brick}"))];
 
     /// <summary>
-    /// Forgets every entry of a kept cursor, refused while a run of its pipeline is queued or in flight: its end would keep a value over
-    /// the reset. Publishes <c>cursors</c> when one was forgotten.
+    /// Forgets a kept cursor on behalf of <paramref name="by"/>: the one entry of <paramref name="key"/> when it names one, every entry of the
+    /// alias when it is empty. Publishes <c>cursors</c> when one was forgotten. With no key it is refused while a run of the pipeline is
+    /// queued or in flight: its end would keep a value over the reset. With a key it is refused while a run that reads the entry is, and a run
+    /// of another key does not hold it.
     /// </summary>
-    public bool ResetCursor(string pipelineId, string alias, string by)
+    public bool ResetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string by)
     {
         bool forgotten;
         lock (_ledger.Lock)
         {
-            RefuseWhileRunning(pipelineId);
-            forgotten = _cursors.Reset(pipelineId, alias, by);
+            if (key.Count == 0) RefuseWhileRunning(pipelineId);
+            else RefuseBesideReader(pipelineId, key);
+            forgotten = key.Count == 0 ? _cursors.Reset(pipelineId, alias, by) : _cursors.Reset(pipelineId, alias, key, by);
         }
-        if (forgotten) PublishCursor(pipelineId, alias);
+        if (forgotten) PublishCursor(pipelineId, alias, key);
         return forgotten;
     }
 
     /// <summary>
-    /// Sets the value of a cursor's entry of the empty key, refused while a run of its pipeline is queued or in flight: every run reads that
-    /// entry of an alias no parameter keys. Publishes <c>cursors</c>.
+    /// Sets the value of the entry of <paramref name="key"/>, which <see cref="CursorKeeper.SetRefusal"/> must admit on the plan the pipeline is
+    /// deployed with: a key that is not the one a run would read, or that cannot be known, is refused by name. It creates the entry when there
+    /// is none. With no key (a cursor no parameter keys) it is refused while a run of the pipeline is queued or in flight, since every run
+    /// reads that entry; with a key, while a run that reads the entry is, and a run of another key does not hold it. Publishes <c>cursors</c>.
     /// </summary>
-    public CursorRecord SetCursor(string pipelineId, string alias, string? type, string value, string by)
+    public CursorRecord SetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by)
     {
+        // The catalog reads the inventory, so it is read outside the ledger's lock; a deployment replaced meanwhile is a plan read a moment late.
+        if (_cursors.SetRefusal(pipelineId, alias, _deployments.PlanOf(pipelineId), key) is { } refusal) throw new ConflictException(refusal);
         CursorRecord record;
         lock (_ledger.Lock)
         {
-            RefuseWhileRunning(pipelineId);
-            record = _cursors.Set(pipelineId, alias, CursorKeeper.NoKey, type, value, by);
+            if (key.Count == 0) RefuseWhileRunning(pipelineId);
+            else RefuseBesideReader(pipelineId, key);
+            record = _cursors.Set(pipelineId, alias, key, type, value, by);
         }
-        PublishCursor(pipelineId, alias);
+        PublishCursor(pipelineId, alias, key);
         return record;
     }
 
     /// <summary>Says a pipeline's cursor moved: a page lists it and the health of the pipeline judges it, so both read again.</summary>
-    private void PublishCursor(string pipelineId, string alias) => _bus.Publish("cursors", new { pipeline = pipelineId, alias });
+    private void PublishCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key) =>
+        _bus.Publish("cursors", new { pipeline = pipelineId, alias, key });
 
     private void RefuseWhileRunning(string pipelineId)
     {
         if (InFlightOf(pipelineId) is { } running)
             throw new ConflictException($"Run {running.RunId} of '{pipelineId}' is {(running.State == RunState.Queued ? "waiting" : "in flight")} and keeps its cursor when it ends: change it then.");
+    }
+
+    /// <summary>
+    /// Refuses a change to the entry of <paramref name="key"/> while a run of the pipeline that would read it is queued or in flight: the run
+    /// whose key gives the values <paramref name="key"/> names (<see cref="CursorKeeper.Agree"/>), by its ticket's key. Under the ledger's lock.
+    /// </summary>
+    private void RefuseBesideReader(string pipelineId, IReadOnlyDictionary<string, string> key)
+    {
+        if (_ledger.Active().FirstOrDefault(t => t.View.PipelineId == pipelineId && CursorKeeper.Agree(key, t.CursorKey))?.View is { } running)
+            throw new ConflictException(
+                $"Run {running.RunId} of '{pipelineId}' is {(running.State == RunState.Queued ? "waiting" : "in flight")} and reads the entry for {ParameterSets.Show(key)}, which it keeps when it ends: change it then.");
     }
 
     private RunView? EarlierRun(string? by, string key)
@@ -379,7 +399,7 @@ internal sealed class RunQueue
             if (result.Outcome == RunOutcome.Succeeded && _cursors.Commit(spec.RunId, pipelineId, plan, result, values) is { Count: > 0 } kept)
             {
                 final = final with { Cursors = kept };
-                foreach (var outcome in kept.Where(o => o.Kept)) PublishCursor(pipelineId, outcome.Alias);
+                foreach (var outcome in kept.Where(o => o.Kept)) PublishCursor(pipelineId, outcome.Alias, _cursors.KeyFor(plan, outcome.Alias, values));
             }
         }
         catch (Exception ex) when (ex is NoEligibleReplicaException or UnboundFragmentException)

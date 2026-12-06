@@ -156,12 +156,15 @@ public sealed record LibraryJob(string Id, string Yaml, string? Commit);
 
 /// <summary>
 /// A kept cursor of a library pipeline, as the pages read it: the highest value the sink branch <see cref="Alias"/> tracked on
-/// <see cref="Column"/> in the last run that succeeded as a whole, kept by <see cref="RunId"/> or set by <see cref="SetBy"/>. The
-/// next run of the pipeline starts its source from <see cref="Value"/>.
+/// <see cref="Column"/> in the last run that succeeded as a whole under <see cref="Key"/>, kept by <see cref="RunId"/> or set by
+/// <see cref="SetBy"/>. A run whose parameters take the values of <see cref="Key"/> starts its source from <see cref="Value"/>.
+/// <see cref="Key"/> is the value of each parameter the branch's bricks declare <c>per-value</c>, by name: empty when no parameter keys the
+/// cursor, and absent from a coordinator that does not tell it. <see cref="Parameters"/> is another thing: the values the base of the
+/// entry keeps of the parameters no marker names, which the next run must give again.
 /// </summary>
 public sealed record CursorView(
     string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy,
-    IReadOnlyDictionary<string, string>? Parameters = null);
+    IReadOnlyDictionary<string, string>? Parameters = null, IReadOnlyDictionary<string, string>? Key = null);
 
 /// <summary>Sets the value of a cursor; <see cref="Type"/> may be left out for a cursor that exists.</summary>
 public sealed record CursorSet(string Value, string? Type = null);

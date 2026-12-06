@@ -40,7 +40,20 @@ public static partial class CoordinatorApi
     public const string EdgeProtectionsRoute = "/edges/protections";
     public const string LibraryListRoute = "/library";
     public const string LibraryRoute = "/library/{id}";
+    /// <summary>
+    /// <c>GET</c>: every entry of a pipeline's cursors, a <see cref="CursorView"/> for each (alias, key), the key told in <c>key</c>.
+    /// </summary>
     public const string CursorsRoute = "/library/{id}/cursors";
+
+    /// <summary>
+    /// One branch's cursor. <c>PUT</c> sets an entry (<see cref="CursorSet"/>) and <c>DELETE</c> forgets one. The entry is named by the query
+    /// string, <c>?name=value</c>, a parameter name once each and a value that is not empty: the key, which is exactly the parameters the
+    /// branch's sink or source brick declares <c>per-value</c>, each with a value its <c>enum</c> lists (<c>PUT</c> names what is expected
+    /// when it is not). A <c>PUT</c> of a key with no entry yet creates it, with no column and no basis. A <c>PUT</c> with no key is refused
+    /// for a cursor that has one, and a <c>DELETE</c> with no key forgets every entry of the alias. A <c>PUT</c> or a <c>DELETE</c> is refused
+    /// while a run that would read the entry is waiting or in flight, and one of another key passes. The coordinator publishes
+    /// <c>cursors</c> <c>{pipeline, alias, key}</c> when an entry moves.
+    /// </summary>
     public const string CursorRoute = "/library/{id}/cursors/{alias}";
 
     public static string Me => Prefix + MeRoute;
@@ -62,6 +75,16 @@ public static partial class CoordinatorApi
 
     public static string Cursor(string id, string alias) =>
         Prefix + CursorRoute.Replace("{id}", Uri.EscapeDataString(id)).Replace("{alias}", Uri.EscapeDataString(alias));
+
+    /// <summary>
+    /// The route of one entry of a cursor: <paramref name="key"/> is the value of each parameter the branch's bricks declare <c>per-value</c>,
+    /// written as <c>?name=value</c> in the order of the names, each escaped. An empty key is the route of the alias (<see cref="Cursor(string, string)"/>),
+    /// which a <c>DELETE</c> reads as every entry of the alias.
+    /// </summary>
+    public static string Cursor(string id, string alias, IReadOnlyDictionary<string, string>? key) =>
+        Cursor(id, alias) + (key is { Count: > 0 }
+            ? "?" + string.Join("&", key.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}"))
+            : "");
 
     /// <summary>What an identity key the coordinator makes begins with: <c>dtp_{client id}_{secret}</c>.</summary>
     public const string KeyPrefix = "dtp_";

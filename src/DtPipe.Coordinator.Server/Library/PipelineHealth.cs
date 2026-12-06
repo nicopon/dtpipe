@@ -49,8 +49,12 @@ public static class HealthCauses
     public const string Cursor = "cursor";
 }
 
-/// <summary>One finding: <paramref name="Code"/> is a <see cref="BindingCauses"/>, <see cref="LaunchCauses"/> or <see cref="HealthCauses"/> value, <paramref name="Severity"/> a <see cref="HealthSeverity"/>.</summary>
-public sealed record HealthCause(string Code, string Message, string Severity, string? Alias = null, string? Node = null, string? Fragment = null);
+/// <summary>
+/// One finding: <paramref name="Code"/> is a <see cref="BindingCauses"/>, <see cref="LaunchCauses"/> or <see cref="HealthCauses"/> value, <paramref name="Severity"/> a <see cref="HealthSeverity"/>.
+/// <paramref name="Key"/> is, for a <c>cursor</c> cause about one entry of its <paramref name="Alias"/>, the key of that entry (parameter name to value); null otherwise.
+/// </summary>
+public sealed record HealthCause(
+    string Code, string Message, string Severity, string? Alias = null, string? Node = null, string? Fragment = null, IReadOnlyDictionary<string, string>? Key = null);
 
 /// <summary><paramref name="Replicas"/> of the fragment's node are connected, <paramref name="Eligible"/> of them could run it now.</summary>
 public sealed record FragmentHealth(string Name, string Node, string Version, int Replicas, int Eligible);
@@ -262,7 +266,7 @@ public sealed class PipelineHealth
         // would read as a cursor to reset, and the causes above already make the pipeline critical.
         if (launch.Ok)
             foreach (var judgment in _deployments.Cursors.Judge(id, launch.Plan).Where(j => j.Refusal is not null))
-                causes.Add(new(HealthCauses.Cursor, judgment.Refusal!, HealthSeverity.Critical, judgment.Alias));
+                causes.Add(new(HealthCauses.Cursor, judgment.Refusal!, HealthSeverity.Critical, judgment.Alias, Key: judgment.Key));
 
         var eligibility = await _deployments.EligibilityOfAsync(launch.Plan);
         var nodes = _inventory.Snapshot().ToDictionary(n => n.Name, StringComparer.Ordinal);

@@ -769,7 +769,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   could read together do. The health judges no values (`Judge` with null `values`): it launches nothing, it judges every kept entry on
   the versions, and a key with no entry is never critical. `PipelineHealth` reads the same judge on `launch.Plan`, and only when
   `launch.Ok`, as a launch does: a plan refused may have lost the fragment of a sink, which the judge would read as a cursor to reset.
-  Each refusal is a critical `cursor` cause carrying its `Alias`; no page judges a cursor. A person's `PUT` keeps no basis and no run,
+  Each refusal is a critical `cursor` cause carrying its `Alias` and, when it is about one entry that has a key, that `Key` (`CursorJudgment.Key`, `HealthCause.Key`); no page judges a cursor. A person's `PUT` keeps no basis and no run,
   before any run or after one: the first run that follows adopts the bricks it meets, so a value set after a brick changed serves the run
   the change refused. **A launch beside a run of the same key is refused, one of another key queued.** The key of a launch is
   `CursorKeeper.LaunchKey`: read off what the catalog announces of the bricks the deployment names (an armed one's bindings, a fixed
@@ -777,25 +777,42 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   of the pipeline with the same key is queued or in flight and the keeper `Has` an entry that key reads; a run of another key is queued,
   and the dispatch's one-run-per-data-node sends it after. When the run starts, `CursorKeeper.RunKey` reads its key again on its plan,
   and a run whose key changed meanwhile is refused (`Refused`) if a run of its new key is queued or in flight, so two runs of one
-  pipeline and one key are never queued or in flight together once a cursor is kept under it. The reset and set routes are refused
-  while any run of the pipeline is queued or in flight (both under the ledger's lock): `PUT` sets the entry of the empty key, `DELETE`
-  forgets every entry of the alias, and `GET` lists every entry, `CursorView` naming no key, so two entries of one alias may read alike.
-  They publish `cursors` `{pipeline, alias}`, as `Commit` does for each cursor it kept, which ends the health read that holds `cursor`
-  causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author, the key and the value they replaced. Before the
+  pipeline and one key are never queued or in flight together once a cursor is kept under it. **The routes name an entry by the query string**
+  (`?region=EU`, a parameter name once each, a value that is not empty; anything else is a 400 that names it). `GET` lists every entry and
+  `CursorView.Key` (and the listing's) tells its key, empty when none, beside `Parameters`, the values of the base. `DELETE` with a key forgets
+  that entry only (404 when there is none, no name judged) and without one every entry of the alias. `PUT` writes the entry of its key and
+  creates it when there is none (no column, no basis), which is how a person leaves the refusal of a key with no entry beside a stale one
+  without forgetting the rest; the key must be exactly the parameters the branch's sink or source brick declares `per-value`, each with a
+  value of its `enum` (`CursorKeeper.SetRefusal`, a 409 naming the names and the values), so an entry written is an entry `Judge` would
+  read. Those names are read off the plan the pipeline is deployed with (its sink and its one source, through `Shape`) and what the nodes
+  announce of those two bricks now, the very reading `Judge` makes of a run's plan, and no route plans: a plan's branch structure comes from
+  the job and the bindings, and a brick's parameters from the catalog, outside the ledger's lock. When they cannot be known (not deployed,
+  no such branch, no one source, a brick not announced or offline) a `PUT` with a key is refused by name and writes nothing; a `PUT` with no
+  key is refused when the cursor has a key (the names declared, or the key names of an entry already kept for the alias when they cannot be
+  known) and otherwise sets the entry of the empty key. **Concurrency**, under the ledger's lock and then the keeper's gate: a `PUT` or a
+  `DELETE` with a key is refused while a run of the pipeline whose ticket key agrees with it (`CursorKeeper.Agree`, the run would read that
+  entry) is queued or in flight, and passes beside a run of another key, which is why the gate exists; a `DELETE` with no key and a `PUT`
+  with no key (a cursor no parameter keys, whose empty entry every run reads) are refused beside any run of the pipeline.
+  They publish `cursors` `{pipeline, alias, key}`, as `Commit` does for each cursor it kept (`CursorKeeper.KeyFor`), which ends the health
+  read that holds `cursor` causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author, the key and the value they
+  replaced. Before the
   first cursor of a key exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
-  `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and
+  `CoordinatorApi.CursorsRoute` and `CursorRoute` (`CoordinatorApi.Cursor(id, alias, key)` writes the query): the reader group reads, the designer group (the right to launch) sets and resets, and
   `/service` has none. `GET /api/cursors` (the Cursors view) lists every kept cursor and says, per pipeline, `inLibrary` and `orphan`: an
   orphan is in no library pipeline and in no deployment (`DeployedPlanId`, a plan fixed by hand included), so no launch can read it, which
   holds because `RunQueue.Launch` refuses a pipeline that is not deployed; the server says it and the view infers nothing. A pipeline
   deleted from the library but still deployed is no orphan, and its row, like an orphan's, carries a Reset that calls the pipeline's own
   route, since no page of it exists; a pipeline of the library links to its page, where Set value and Reset are. The pipeline's page
-  (`library-detail.js`) lists what `GET` returns, not what the plan holds, so a cursor whose branch left the plan shows; each row carries
-  the `cursor` cause of its `Alias` as the server wrote it (`cursorProblems` in `core.js`, which the view shares), and Set value (type
-  locked to the cursor's own) and Reset call the routes above and show a refusal whole. `onEvent` takes `cursors` (`emit`,
+  (`library-detail.js`) lists what `GET` returns, not what the plan holds, so a cursor whose branch left the plan shows, one row per
+  (alias, key) with its key and the values of its base; each row carries the `cursor` causes of its `Alias` that name its key or none
+  (`cursorProblems` in `core.js`, which the view shares), and Set value (type locked to the cursor's own, on a row that exists: the page
+  creates no entry) and Reset call the routes above with the row's own key and show a refusal whole; the Reset of a row with no key
+  says it forgets every entry of the alias. The buttons keep the alias for `data-cursor-set` and `data-cursor-reset` and tell the entry by
+  `data-cursor-key`. `onEvent` takes `cursors` (`emit`,
   `refreshHealth`); the card reads again on it, on `journal` and at mount, so `RESYNC_KINDS` needs no entry of its own; the Cursors view
   reads again on `cursors`, `library` and `deployments`; the stream's opening tells `library` and `deployments` (not `cursors`), which
   reads the view again and covers a `cursors` missed while the stream was closed. `[unchecked: the page]` `[local: ui_check.py]`
-  `[CI: CursorRunTests, CursorRoutesTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
+  `[CI: CursorRunTests, CursorRoutesTests, CoordinatorContractTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
 - **A data node only reads and writes, and runs only its bricks, which it composes by id.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own
