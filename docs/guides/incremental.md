@@ -73,9 +73,9 @@ main:
 - **One state file per writing branch.** Two branches sharing one are refused.
 - **Prefer an id to a timestamp** when both exist: an increasing id is immune to clock skew and to
   rows inserted with an older timestamp.
-- **A cursor keeps the values of the [parameters](parameters.md) of the branches linked to its
-  own**, by `from`, `ref` or a token that reads its state file. A run given other values is refused:
-  give `--cursor-from` to start it from a value, or delete the state file.
+- **A cursor and the [parameters](parameters.md) of its branches**: a cursor per region is
+  `cursor: per-value` on the parameter, and a value with no marker is refused when it changes. The
+  three cases are in [Parameters](parameters.md#with-an-incremental-load).
 - **A token that reads a state file no branch of the job keeps is not judged** by those values.
 
 ## In a distributed pipeline
@@ -100,8 +100,9 @@ file; the sink names the column with `--cursor` and sets no `--state`.
 - The value advances only when the whole run succeeds.
 - The pipeline's library page shows its cursors, and sets or resets each one. The **Cursors** view
   lists those of every pipeline.
-- A cursor keeps the values of its bricks' [parameters](parameters.md): a launch given other values
-  is refused until you set or reset it.
+- A cursor follows the [parameters](parameters.md#with-an-incremental-load) of its bricks, as in a
+  job file: one declared `cursor: per-value` keeps a cursor for each value, and the page sets or
+  resets each.
 
 Every rule and route:
 [REFERENCE.md](../../REFERENCE.md#incremental-loading-in-a-distributed-pipeline).

@@ -164,6 +164,7 @@ dtpipe --job orders.yaml --params region=US,since=2024-06-01
 | `type` | `enum`, `integer`, `date` or `instant` |
 | `values` | The values an `enum` offers; a declaration of another type lists none |
 | `default` | The value of a run that gives none. Without one, every run must give a value |
+| `cursor` | What the value does to the cursor of the branch: `per-value` (an `enum` only) keeps one cursor per value, `shared` leaves the value out of what the cursor keeps and compares. Absent: the cursor keeps the value and refuses a run that gives another |
 
 | Type | Admits |
 |:---|:---|
@@ -182,7 +183,9 @@ dtpipe --job orders.yaml --params region=US,since=2024-06-01
   references a brick declares none: the brick declares its own on its node.
 - A command line without `--job` declares none: `${{param://…}}` and `--params` are refused there.
 - A value is public: the pages show it and the run's log keeps it. A declaration holds no `${{…}}`.
-- A cursor's state file keeps the values it was kept with: [State File Format](#state-file-format).
+- Two declarations of one name carry the same `cursor`, absent included.
+- A cursor's state file keeps one entry per value of the `per-value` parameters, and beside them
+  the values with no `cursor` key: [State File Format](#state-file-format).
 
 Walkthrough: [Parameters](docs/guides/parameters.md).
 
@@ -1150,12 +1153,52 @@ The state file is stored as a simple, human-readable JSON file:
 }
 ```
 
-`parameters` holds the values the cursor was kept with: those of the
+`parameters` holds the values the cursor was kept with, for the
 [parameters](#parameters-of-a-branch) declared by the branch that keeps the file and by the branches
-linked to it, by `from`, `ref` or a `${{cursor://…}}` that reads the file. It is absent when they
-declare none. A `${{cursor://…}}` that reads a file kept with other values stops the run before it
-reads or writes, naming both: give `--cursor-from` to start this run from a value, or delete the
-file to start from the token's default.
+linked to it, by `from`, `ref` or a `${{cursor://…}}` that reads the file, and with no `cursor` key.
+It is absent when there are none.
+
+A parameter declared `cursor: per-value` keys the cursor instead: the file keeps one entry per
+combination of those values, a default counting as a value. The entry written last is the top of the
+file, with a `key` that names its values; `entries` lists the others, each with its own `key`,
+`cursor` and `last_run`, and with `parameters` when it has some:
+
+```json
+{
+  "version": 1,
+  "key": { "region": "US" },
+  "cursor": { "column": "id", "value": "4", "type": "integer" },
+  "last_run": { "started_at": "2026-06-16T02:00:00Z", "completed_at": "2026-06-16T02:00:01Z",
+                "rows_transferred": 2, "status": "success" },
+  "entries": [
+    {
+      "key": { "region": "EU" },
+      "cursor": { "column": "id", "value": "5", "type": "integer" },
+      "last_run": { "started_at": "2026-06-16T01:00:00Z", "completed_at": "2026-06-16T01:00:02Z",
+                    "rows_transferred": 3, "status": "success" }
+    }
+  ]
+}
+```
+
+A file with no `key` at its top and no `entries` is the entry of the empty key: the form a cursor
+that no parameter keys is written in, and the form of a file written before 1.22. A value declared
+`cursor: shared` is neither kept nor compared.
+
+A run reads the entry of its own key, writes it at the top and keeps the others. A key with no entry
+starts from the token's default. Two cases stop the run before it reads or writes, with exit code 1;
+each message gives the way out, `--cursor-from VALUE` to start from a value, or deleting the file:
+
+```text
+The cursor of 'state.json' for region=EU was kept with since=2026-01-01, and this run takes since=2026-02-01: give --cursor-from VALUE to start from a value, or delete the file to start from the default.
+The cursor of 'state.json' has no entry of the empty key, the key of this run, and keeps one for region=US, kept when region keyed it where no parameter keys this run: give --cursor-from VALUE to start from a value, or delete the file to start from the default.
+```
+
+The first is an entry kept with other values than the run takes for the parameters with no `cursor`
+key, a name added or removed included (`for region=EU` is left out when the key is empty). The
+second is a key with no entry beside an entry keyed by other names, a `per-value` marker added or
+removed since. `--cursor-from` judges nothing and writes only the entry of its run. Two processes
+that write one file at once lose an entry: nothing locks it.
 
 ### DAG Validation
 
@@ -1593,11 +1636,13 @@ no file, a sink brick names the column to follow, each declared on the node that
 with absolute paths. Walkthrough:
 [Incremental loading](docs/guides/incremental.md#in-a-distributed-pipeline).
 
-- **Key**: the library pipeline and the alias of the branch that writes. The column is the sink
-  brick's `cursor`; a brick never sets `state` (the node gives the child a file of its own and reads
-  the value once the child exits with 0). A source brick filters with `${{cursor://|default}}`, a
-  token that names no file: a brick whose token names one is not offered. A cursor brick is declared
-  the same way on a command line or in a `--job` file.
+- **Key**: the library pipeline, the alias of the branch that writes, and the value of each
+  parameter its sink or source brick declares `cursor: per-value` (a default counts as a value; the
+  key is empty when none does). The column is the sink brick's `cursor`; a brick never sets `state`
+  (the node gives the child a file of its own and reads the value once the child exits with 0). A
+  source brick filters with `${{cursor://|default}}`, a token that names no file: a brick whose
+  token names one is not offered. A cursor brick is declared the same way on a command line or in a
+  `--job` file.
 - **At launch** the coordinator hands the kept value to the fragment that holds the one source brick
   upstream of the sink, as `DTPIPE_CURSOR_OVERRIDE` in the child's environment. A cursor that does
   not exist yet is no error: the token's default is used.
@@ -1606,26 +1651,44 @@ with absolute paths. Walkthrough:
 - **At the verdict** of a run that succeeded as a whole, it keeps the value each sink reported. A
   failed or cancelled run, or one that lost a replica, advances nothing; so does a value out of the
   rule below or a store that refuses the write, which the run's page says by name.
-- **Values**: the cursor is kept with the values of the parameters of its source and sink bricks. A
-  launch given other values is refused by name until a reset or a set value, after which the next
-  run keeps the values it is given.
-- **Refused by name**: a launch while a run of the pipeline is queued or in flight, once a cursor
-  exists (409, not queued); a brick whose version changed since the value was kept; a cursor whose
-  sink or source is no longer in the plan; two cursors under one source; a sink fed by several
-  sources.
+- **Values**: a run reads the cursor of its own key, so launches with `EU` and with `US` keep one
+  each. The cursor is also kept with the values of the parameters of its source and sink bricks that
+  carry no `cursor` key (a `shared` value is neither kept nor compared). A launch given other values
+  is refused by name until a reset or a set value, after which the next run keeps the values it is
+  given.
+- **A key with no entry** starts from the token's default, unless another entry of the cursor was
+  kept on a brick that has changed since, a `per-value` marker added included: the launch is refused
+  by name, with the alias, the key and the brick, until the entry of that key is set or the cursor
+  reset.
+- **Refused by name**: a launch while a run of the pipeline with the same key is queued or in
+  flight, once a cursor is kept under that key (409, not queued; a launch of another key is queued);
+  a brick whose version changed since the value was kept; a cursor whose sink or source is no longer
+  in the plan; two cursors under one source; a sink fed by several sources.
 - **A value** is an integer (`-?[0-9]+`), an ISO 8601 date or instant, or a text of letters, digits,
   spaces and `_ . : + / @ -`, at most 200 characters, of the type it was kept with.
+
+An entry is named on a route by the query string, `?region=EU`: each parameter of the key once, with
+a value; anything else is a 400 that names the fault. No query is the empty key.
 
 | Route | Caller | Description |
 |---|---|---|
 | `GET /api/cursors` | reader | Every pipeline's cursors, by pipeline then alias: the fields below plus `pipeline`, `inLibrary` and `orphan` (in no library pipeline and in no deployment, so nothing reads it) |
-| `GET /api/library/{id}/cursors` | reader | The pipeline's cursors: alias, column, type, value, the run that kept it or who set it |
-| `PUT /api/library/{id}/cursors/{alias}` | the right to launch (designer) | Sets a value, `{"value": "…", "type": "integer"}`; the type may be left out for a cursor that exists and must be its own: another type is refused until a reset. The next run adopts the value with the bricks it meets, so a value set after a brick changed lets the pipeline run again. Refused while a run of the pipeline is in flight |
-| `DELETE /api/library/{id}/cursors/{alias}` | the right to launch (designer) | Resets: the next run starts from the token's default |
+| `GET /api/library/{id}/cursors` | reader | The pipeline's cursors, one per entry: alias, `key` (an object of name to value, empty when no parameter keys the cursor), column, type, value, the values of the parameters with no `cursor` key, the run that kept it or who set it |
+| `PUT /api/library/{id}/cursors/{alias}?<name>=<value>` | the right to launch (designer) | Sets a value, `{"value": "…", "type": "integer"}`; the type may be left out for a cursor that exists and must be its own: another type is refused until a reset. The next run adopts the value with the bricks it meets, so a value set after a brick changed lets the pipeline run again |
+| `DELETE /api/library/{id}/cursors/{alias}?<name>=<value>` | the right to launch (designer) | Resets the entry of that key (404 when there is none); without a query, every entry of the alias. The next run starts from the token's default |
 
-The coordinator's page of a pipeline lists its cursors and sets or resets them through these routes.
-Its Cursors view lists the cursors of every pipeline and resets those of a pipeline that has left
-the library.
+A `PUT` names exactly the parameters its sink or source brick declares `cursor: per-value`, each
+with a value of its `enum`; it creates the entry when there is none, which is how a key leaves the
+refusal above without forgetting the others. Otherwise it is refused with a 409: a name or a value
+the brick does not declare, the names that key the cursor when the query is empty, or the reason
+they cannot be known now (the pipeline is not deployed, no plan can be made, a brick is offline).
+A `PUT` or a `DELETE` with a key is refused (409) while a run of the pipeline that would read that
+entry is queued or in flight; a run of another key does not hold it. Without a key, both are refused
+beside any run of the pipeline.
+
+The coordinator's page of a pipeline lists its cursors, one line per alias and key, and sets or
+resets them through these routes. Its Cursors view lists the cursors of every pipeline and resets
+those of a pipeline that has left the library.
 `/service` has no cursor route. `--cursor-from` does not apply to a distributed run.
 
 ### Rights and identities

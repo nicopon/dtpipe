@@ -48,6 +48,52 @@ The run stops before it reads, writes or creates anything, and names the paramet
 - `--params` names a parameter no branch declares;
 - two branches declare one name differently.
 
+## With an incremental load
+
+A [cursor](incremental.md) keeps where the last run stopped, and a parameter may change what that
+means. Over an `orders.csv` of five rows (`id,region`: 1, 3 and 5 in `EU`, 2 and 4 in `US`), the job
+`orders.yaml` loads one region per run, and `batch` only names the output:
+
+```yaml
+orders:
+  input: "duck::memory:"
+  provider-options:
+    duck-reader:
+      query: SELECT id, region FROM read_csv('orders.csv') WHERE region = '${{param://region}}' AND id > ${{cursor://state.json|0}} ORDER BY id
+  output: csv:orders-${{param://region}}-${{param://batch}}.csv
+  cursor: id
+  state: state.json
+  parameters:
+    region: { type: enum, values: [EU, US], default: EU, cursor: per-value }
+    batch: { type: integer, default: 1, cursor: shared }
+```
+
+```bash
+dtpipe --job orders.yaml --params region=EU
+dtpipe --job orders.yaml --params region=US
+dtpipe --job orders.yaml --params region=EU,batch=2
+```
+
+The three runs print, about the cursor:
+
+```text
+Cursor read: 0 (the token's default: state.json keeps none for region=EU)
+Cursor saved: id = 5 → state.json for region=EU
+Cursor read: 0 (the token's default: state.json keeps none for region=US)
+Cursor saved: id = 4 → state.json for region=US
+Cursor read: 5 (kept in state.json for region=EU)
+Cursor unchanged: no row written, state.json keeps its value
+```
+
+`state.json` keeps one entry per region. `EU` resumes from 5 and `US` from 4, and a `batch` of 2
+changes nothing to what the cursor reads. The marker says what a value does to the cursor:
+
+- **No marker**: the cursor keeps the value, and a run given another is refused.
+- **`per-value`** (an `enum`): the value keys the cursor, one entry for each, a default included.
+- **`shared`** (any type): the cursor neither keeps nor compares the value.
+
+The files and the refusals: [State File Format](../../REFERENCE.md#state-file-format).
+
 ## In the studio
 
 The **Variables** tab lists the job's parameters. Pick a value for a preview or a run, or leave it
@@ -65,8 +111,10 @@ A brick declares its parameters on its node, and the coordinator asks for the va
 - **A branch cites only its own parameters.** Two branches that need one value both declare it,
   alike.
 - **No `--job`, no parameters**: a command line declares none and refuses `--params`.
-- **A cursor keeps the values of the branches linked to its own.** A run with other values is
-  refused: see [Incremental loading](incremental.md#pitfalls).
+- **A `shared` parameter that filters the source drops rows without a word**: the cursor does not
+  compare it, so a run with another value reads from where the last one stopped.
+- **A marker added or removed on a kept state file** is refused by name: give `--cursor-from` or
+  delete the file ([State File Format](../../REFERENCE.md#state-file-format)).
 
 ---
 

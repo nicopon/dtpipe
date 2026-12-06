@@ -103,7 +103,7 @@ orders-by-region:
     pg:
       query: SELECT * FROM orders WHERE region = '${{param://region}}'
   parameters:
-    region: { type: enum, values: [EU, US, APAC], default: EU }
+    region: { type: enum, values: [EU, US, APAC], default: EU, cursor: per-value }
 ```
 
 On the node `lake`, a value can name the file a brick writes:
@@ -112,7 +112,7 @@ On the node `lake`, a value can name the file a brick writes:
 landing:
   output: az://ws/item/Files/LandingZone/orders/${{param://region}}/part.parquet
   parameters:
-    region: { type: enum, values: [EU, US, APAC], default: EU }
+    region: { type: enum, values: [EU, US, APAC], default: EU, cursor: per-value }
 ```
 
 A pipeline that reads `brick:shop/orders-by-region` and writes `brick:lake/landing` takes
@@ -129,8 +129,8 @@ curl -X POST "$COORDINATOR/service/runs" -H "Authorization: Bearer $TOKEN" \
 A run that is given no value uses the default. A value the brick does not admit, or a name no
 brick declares, ends the run `refused` and its page says which.
 
-- A cursor keeps the values of its run: see
-  [Incremental loading](guides/incremental.md#in-a-distributed-pipeline).
+- With `cursor: per-value` on both bricks, a run for `EU` and a run for `US` each keep a cursor
+  of their own: [REFERENCE.md](../REFERENCE.md#incremental-loading-in-a-distributed-pipeline).
 - A value is public: the pages show it and the run keeps it. A secret stays a `${{NAME}}` variable
   of the node or a `keyring://` reference.
 - A brick is checked with its defaults when a pipeline is published or deployed, not with the

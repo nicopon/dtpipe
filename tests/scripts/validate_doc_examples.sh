@@ -435,6 +435,35 @@ else
     echo "       got: $DOC_FIELDS"
 fi
 
+# ----------------------------------------
+# guides/parameters.md — a cursor per region, and a value the cursor shares
+# ----------------------------------------
+echo "--- guides/parameters.md ---"
+
+# The page's job and the lines its three runs print about the cursor, both cut out of the page
+# rather than retyped: a wording of the run's output that moves, or a block that stops running,
+# fails here.
+PARAMETERS_PAGE="$PROJECT_ROOT/docs/guides/parameters.md"
+SECTION="$(sed -n '/^## With an incremental load/,/^## In the studio/p' "$PARAMETERS_PAGE")"
+rm -rf parameters; mkdir parameters
+printf 'id,region\n1,EU\n2,US\n3,EU\n4,US\n5,EU\n' > parameters/orders.csv
+echo "$SECTION" | awk '/^```yaml/{on=1; next} /^```/{on=0} on' > parameters/orders.yaml
+echo "$SECTION" | awk '/^```text/{on=1; next} /^```/{on=0} on' > parameters/cursor.want
+: > parameters/cursor.out
+for values in region=EU region=US region=EU,batch=2; do
+    (cd parameters && "$DTPIPE" --job orders.yaml --params "$values" --no-stats 2>&1) \
+        | grep '^   Cursor' | sed 's/^ *//' >> parameters/cursor.out || true
+done
+expect_file "parameters.md: the cursor lines of a cursor per region" parameters/cursor.out < parameters/cursor.want
+
+# One state file keeps both regions; the shared value is in no entry and its run wrote its own file.
+if [ "$(grep -c '"key"' parameters/state.json)" = "2" ] && [ -f parameters/orders-EU-2.csv ] \
+   && ! grep -q 'batch' parameters/state.json; then
+    pass "parameters.md: one state file keeps both regions, and a shared value is not kept"
+else
+    bad "parameters.md: one state file keeps both regions, and a shared value is not kept"
+fi
+
 echo ""
 if [ $FAILED -eq 0 ]; then
     echo -e "${GREEN}Documentation example validation complete!${NC}"
