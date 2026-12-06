@@ -1181,9 +1181,9 @@ file, with a `key` that names its values; `entries` lists the others, each with 
 }
 ```
 
-A file with no `key` at its top and no `entries` is the entry of the empty key: the form a cursor
-that no parameter keys is written in, and the form of a file written before 1.22. A value declared
-`cursor: shared` is neither kept nor compared.
+A file with no `key` at its top and no `entries` is the entry of the empty key, the form a cursor
+that no parameter keys is written in. A value declared `cursor: shared` is neither kept nor
+compared.
 
 A run reads the entry of its own key, writes it at the top and keeps the others. A key with no entry
 starts from the token's default. Two cases stop the run before it reads or writes, with exit code 1;
@@ -1657,13 +1657,14 @@ with absolute paths. Walkthrough:
   is refused by name until a reset or a set value, after which the next run keeps the values it is
   given.
 - **A key with no entry** starts from the token's default, unless another entry of the cursor was
-  kept on a brick that has changed since, a `per-value` marker added included: the launch is refused
-  by name, with the alias, the key and the brick, until the entry of that key is set or the cursor
-  reset.
+  kept on a brick that has changed since, a `per-value` marker or an `enum` value added included:
+  the launch is refused by name, with the alias, the key and the brick, until the entry of that key
+  is set or the cursor reset.
 - **Refused by name**: a launch while a run of the pipeline with the same key is queued or in
   flight, once a cursor is kept under that key (409, not queued; a launch of another key is queued);
-  a brick whose version changed since the value was kept; a cursor whose sink or source is no longer
-  in the plan; two cursors under one source; a sink fed by several sources.
+  a brick whose version changed since the value was kept (a value added to an `enum` included); a
+  cursor whose sink or source is no longer in the plan; two cursors under one source; a sink fed by
+  several sources.
 - **A value** is an integer (`-?[0-9]+`), an ISO 8601 date or instant, or a text of letters, digits,
   spaces and `_ . : + / @ -`, at most 200 characters, of the type it was kept with.
 
@@ -1686,9 +1687,9 @@ A `PUT` or a `DELETE` with a key is refused (409) while a run of the pipeline th
 entry is queued or in flight; a run of another key does not hold it. Without a key, both are refused
 beside any run of the pipeline.
 
-The coordinator's page of a pipeline lists its cursors, one line per alias and key, and sets or
-resets them through these routes. Its Cursors view lists the cursors of every pipeline and resets
-those of a pipeline that has left the library.
+The coordinator's page of a pipeline lists its kept cursors, one line per alias and key, and sets
+or resets those entries; an entry that does not exist yet is created with `PUT`. Its Cursors view
+lists the cursors of every pipeline and resets those of a pipeline that has left the library.
 `/service` has no cursor route. `--cursor-from` does not apply to a distributed run.
 
 ### Rights and identities
