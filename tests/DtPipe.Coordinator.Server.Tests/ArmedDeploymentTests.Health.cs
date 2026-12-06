@@ -479,6 +479,48 @@ public sealed partial class ArmedDeploymentTests
         Assert.DoesNotContain(reset.Causes, c => c.Code == HealthCauses.Cursor);
     }
 
+    /// <summary>
+    /// The chain n -> r1 -> m whose source keeps a cursor for each value of <c>region</c>: a run under <c>US</c> keeps an entry, and the
+    /// default, <c>EU</c>, has none. The health judges the entry that is kept and never the key that has none.
+    /// </summary>
+    [Fact]
+    public async Task A_Key_With_No_Entry_Is_Not_Critical_And_An_Entry_Whose_Brick_Changed_Is()
+    {
+        var region = new ParameterInfo("region", "enum", ["EU", "US"], "EU", DtPipe.Jobs.ParameterValues.CursorPerValue);
+        var source = Brick() with { Parameters = [region] };
+        static BrickInfo Sink(string cursor) => TestBricks.Announced("dst", BrickKind.Sink, $$"""{"output":"sqlite:b","cursor":"{{cursor}}"}""", "sink");
+        await NodeAsync("n", "crm", NodeRole.Data, source);
+        await NodeAsync("r1", "crm", NodeRole.Runner);
+        await NodeAsync("m", "crm", NodeRole.Data, Sink("id"));
+        var bindings = new Dictionary<string, Binding>
+        {
+            ["src"] = new Binding("n", "src", "strict", new BindingPin(source.Version)),
+            ["dst"] = new Binding("m", "dst", "tolerant", new BindingPin(Sink("id").Version)),
+        };
+        _jobs.Jobs[("p", Commit)] = ChainJob;
+        _heads.Heads["p"] = new LibraryHead(Commit, PipelineLibrary.Sha(ChainJob), null);
+        await _deployments.ArmAsync(Armed(job: ChainJob) with { Bindings = bindings }, ChainJob, CancellationToken.None);
+        _runs.Cursors = new Dictionary<string, CursorReport> { ["dst"] = new("id", "integer", "42") };
+        var run = _deployments.Enqueue("p", null, new Dictionary<string, string> { ["region"] = "US" });
+        await RanAsync(run);
+        Assert.True(Assert.Single(Journaled(run.RunId).Cursors!).Kept);
+        await SettledAsync();
+
+        var kept = await ViewAsync();
+
+        Assert.Equal(HealthStatus.Ok, kept.Status);
+        Assert.DoesNotContain(kept.Causes, c => c.Code == HealthCauses.Cursor);
+
+        await NodeAsync("m", "crm", NodeRole.Data, Sink("updated_at"));
+        _bus.Publish("nodes", new { });
+        var changed = await ViewAsync();
+
+        Assert.Equal(HealthStatus.Critical, changed.Status);
+        var cause = Cause(changed, HealthCauses.Cursor);
+        Assert.Equal("dst", cause.Alias);
+        Assert.StartsWith($"The sink brick 'm/dst' changed since the cursor of 'dst' for region=US was kept (version {Sink("id").Version} → {Sink("updated_at").Version})", cause.Message);
+    }
+
     [Fact]
     public async Task What_The_State_Does_Not_Depend_On_Ends_Nothing()
     {

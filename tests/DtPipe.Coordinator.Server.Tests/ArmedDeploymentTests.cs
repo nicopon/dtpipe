@@ -50,10 +50,16 @@ public sealed partial class ArmedDeploymentTests : IDisposable
     {
         public ConcurrentQueue<RunSpec> Specs { get; } = new();
 
+        /// <summary>What the sinks of each run report of their cursors, by alias; nothing when null.</summary>
+        public IReadOnlyDictionary<string, CursorReport>? Cursors { get; set; }
+
         public Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct = default)
         {
             Specs.Enqueue(spec);
-            return Task.FromResult(new RunResult(RunOutcome.Succeeded, null, [], new Dictionary<string, FragmentExitReport>(), []));
+            var reports = Cursors is null
+                ? new Dictionary<string, FragmentExitReport>()
+                : new Dictionary<string, FragmentExitReport> { ["sink"] = new("sink", 0, null, null, new Dictionary<string, long>(), Cursors) };
+            return Task.FromResult(new RunResult(RunOutcome.Succeeded, null, [], reports, []));
         }
 
         public Task<ExitedAck> OnExitedAsync(ReplicaKey replica, FragmentExit exit) => throw new NotSupportedException();

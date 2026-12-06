@@ -8,19 +8,21 @@ using DtPipe.Jobs;
 namespace DtPipe.Coordinator.Server.Cursors;
 
 /// <summary>
-/// A brick a kept cursor was built on: its role (<c>sink</c> or <c>source</c>), its key, the version it had and the values of the
-/// parameters it declares that the run gave it. A cursor kept before values were recorded has none, which reads as no values.
+/// A brick a kept cursor was built on: its role (<c>sink</c> or <c>source</c>), its key, the version it had and the values the run gave
+/// the parameters it declares with no cursor marker. A value of a parameter marked <c>per-value</c> is in the cursor's key, and one
+/// marked <c>shared</c> never counts, so neither is here. A cursor kept with no values has none, which reads as no values.
 /// </summary>
 public sealed record CursorBasis(string Role, string Brick, string Version, IReadOnlyDictionary<string, string>? Parameters = null);
 
 /// <summary>
-/// A cursor as the coordinator keeps it, for the sink branch <see cref="Alias"/> of <see cref="Pipeline"/>. <see cref="Basis"/> is
-/// the sink brick and the source brick upstream of it when the value was kept; null for a value a person set before any run, which the
-/// first run adopts.
+/// A cursor as the coordinator keeps it, for the sink branch <see cref="Alias"/> of <see cref="Pipeline"/> and the values of
+/// <see cref="Key"/>: those its sink and source bricks declare <c>per-value</c>, by name, a default counting as a value; empty when no
+/// parameter keys it. <see cref="Basis"/> is the sink brick and the source brick upstream of it when the value was kept; null for a
+/// value a person set, which the next run that reads it adopts.
 /// </summary>
 public sealed record CursorRecord(
-    string Pipeline, string Alias, string Column, string Type, string Value, IReadOnlyList<CursorBasis>? Basis, string? RunId,
-    DateTimeOffset UpdatedAt, string? SetBy);
+    string Pipeline, string Alias, IReadOnlyDictionary<string, string> Key, string Column, string Type, string Value,
+    IReadOnlyList<CursorBasis>? Basis, string? RunId, DateTimeOffset UpdatedAt, string? SetBy);
 
 /// <summary>
 /// What a plan makes of one kept cursor: it starts <see cref="Fragment"/> from <see cref="Launch"/>, or <see cref="Refusal"/> says why it
@@ -35,65 +37,135 @@ public sealed record CursorJudgment(string Alias, string? Fragment, CursorLaunch
 public sealed record CursorOutcome(string Alias, bool Kept, string? Value, string? Reason);
 
 /// <summary>
-/// The cursors of the library's pipelines, one per branch that writes: the highest value its sink tracked in the last run that
-/// succeeded as a whole. The coordinator resolves it when a run starts (the value goes to the fragment holding the source the sink is
-/// fed from) and keeps the new one only at the verdict of the run, so a failed, cancelled or interrupted run advances nothing. A cursor
-/// is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values their parameters had:
-/// when a version or a value has changed, the run is refused by name, and a person resets the cursor or sets a value. A cursor kept
-/// under one value of a parameter and read under another would filter the wrong rows and skip the others. Memory is the truth, read once at start; the store is written first.
+/// The cursors of the library's pipelines, one per branch that writes and per value of the parameters that key it: the highest value
+/// its sink tracked in the last run that succeeded as a whole under that key. The coordinator resolves it when a run starts (the value
+/// goes to the fragment holding the source the sink is fed from) and keeps the new one only at the verdict of the run, so a failed,
+/// cancelled or interrupted run advances nothing. The key is the values of the parameters the sink or source brick declares
+/// <c>per-value</c>; a run reads the entry of its own key, and a key with no entry starts from the default of the source's token. An
+/// entry is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values of their parameters
+/// that have no marker: when a version or such a value has changed, the run is refused by name, and a person resets the cursor or sets a
+/// value. A value marked <c>shared</c> never counts. A cursor kept under one value of a parameter and read under another would filter
+/// the wrong rows and skip the others.
+/// <para>
+/// The store keeps one document per (pipeline, alias), the entries of every key; memory is the truth, read once at start. Writers
+/// (<see cref="Commit"/>, <see cref="Set"/>, <see cref="Reset"/>) pass one write gate, from reading a document in memory to publishing
+/// it, and write the store first; a reader takes the entries in memory without waiting.
+/// </para>
 /// </summary>
 public sealed class CursorKeeper
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    /// <summary>The key of a cursor no parameter keys.</summary>
+    public static readonly IReadOnlyDictionary<string, string> NoKey = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    /// <summary>The document of one (pipeline, alias) in the store: its entries, one per key.</summary>
+    private sealed record CursorDocument(IReadOnlyList<CursorRecord> Entries);
+
     private readonly ICursorStore _store;
     private readonly BrickCatalog _bricks;
     private readonly ILogger _logger;
-    private readonly object _lock = new();
-    private readonly Dictionary<(string Pipeline, string Alias), CursorRecord> _cursors = [];
+    private readonly object _write = new();
+    // Replaced whole, never edited: a reader takes the reference once and needs no lock.
+    private volatile IReadOnlyDictionary<(string Pipeline, string Alias), IReadOnlyList<CursorRecord>> _kept;
 
     public CursorKeeper(ICursorStore store, BrickCatalog bricks, ILogger<CursorKeeper> logger)
     {
         (_store, _bricks, _logger) = (store, bricks, logger);
+        var kept = new Dictionary<(string, string), IReadOnlyList<CursorRecord>>();
         foreach (var stored in store.Load())
         {
             try
             {
-                if (JsonSerializer.Deserialize<CursorRecord>(stored.Document, Json) is { } record
-                    && record.Pipeline == stored.Pipeline && record.Alias == stored.Alias)
-                    _cursors[(stored.Pipeline, stored.Alias)] = record;
-                else
-                    logger.LogWarning("Cursor {Pipeline}/{Alias} skipped: its document names another cursor", stored.Pipeline, stored.Alias);
+                if (Read(stored) is { Count: > 0 } entries) kept[(stored.Pipeline, stored.Alias)] = entries;
             }
             catch (JsonException ex)
             {
                 logger.LogWarning("Cursor {Pipeline}/{Alias} skipped: {Error}", stored.Pipeline, stored.Alias, ex.Message);
             }
         }
-    }
-
-    /// <summary>Whether the pipeline has a kept cursor: a launch while one of its runs is in flight is then refused, not queued.</summary>
-    public bool Has(string pipeline)
-    {
-        lock (_lock) return _cursors.Keys.Any(k => k.Pipeline == pipeline);
-    }
-
-    /// <summary>The pipeline's cursors, by alias.</summary>
-    public IReadOnlyList<CursorRecord> Of(string pipeline)
-    {
-        lock (_lock) return _cursors.Where(c => c.Key.Pipeline == pipeline).Select(c => c.Value).OrderBy(c => c.Alias, StringComparer.Ordinal).ToList();
-    }
-
-    /// <summary>Every kept cursor, by pipeline and then alias.</summary>
-    public IReadOnlyList<CursorRecord> All()
-    {
-        lock (_lock)
-            return _cursors.Values.OrderBy(c => c.Pipeline, StringComparer.Ordinal).ThenBy(c => c.Alias, StringComparer.Ordinal).ToList();
+        _kept = kept;
     }
 
     /// <summary>
-    /// What each fragment of <paramref name="plan"/> starts from: the kept value of every cursor of the pipeline, to the fragment that
-    /// holds its source, keyed by fragment name, for a run that gives its parameters <paramref name="values"/>. Throws
+    /// The entries of a stored document. A document that is one record, with no <c>entries</c>, is the entry of the empty key, so a
+    /// cursor kept in that form is served as it was. An entry that names another cursor, or a key its document already holds, is
+    /// skipped with a warning.
+    /// </summary>
+    private List<CursorRecord> Read(StoredCursor stored)
+    {
+        using var document = JsonDocument.Parse(stored.Document);
+        var root = document.RootElement;
+        IReadOnlyList<CursorRecord?> read = root.ValueKind == JsonValueKind.Object && root.TryGetProperty("entries", out var listed)
+            ? listed.Deserialize<List<CursorRecord?>>(Json) ?? []
+            : [root.Deserialize<CursorRecord>(Json)];
+        var entries = new List<CursorRecord>();
+        foreach (var entry in read)
+        {
+            if (entry is null || entry.Pipeline != stored.Pipeline || entry.Alias != stored.Alias)
+            {
+                _logger.LogWarning("Cursor {Pipeline}/{Alias}: an entry skipped, it names another cursor", stored.Pipeline, stored.Alias);
+                continue;
+            }
+            var record = entry with { Key = entry.Key is { Count: > 0 } key ? new Dictionary<string, string>(key, StringComparer.Ordinal) : NoKey };
+            if (entries.Any(e => ParameterSets.Same(e.Key, record.Key)))
+            {
+                _logger.LogWarning("Cursor {Pipeline}/{Alias}: an entry skipped, its document holds {Key} already", stored.Pipeline, stored.Alias, ParameterSets.Show(record.Key));
+                continue;
+            }
+            entries.Add(record);
+        }
+        return entries;
+    }
+
+    /// <summary>
+    /// Whether a run of the pipeline whose parameters that key a cursor take <paramref name="key"/> would start one from a kept entry: an
+    /// entry whose own key it agrees with. A launch beside a run of the same key is then refused, not queued.
+    /// </summary>
+    public bool Has(string pipeline, IReadOnlyDictionary<string, string> key) =>
+        _kept.Where(k => k.Key.Pipeline == pipeline).SelectMany(k => k.Value).Any(r => Agree(r.Key, key));
+
+    /// <summary>The pipeline's cursors, by alias and then key.</summary>
+    public IReadOnlyList<CursorRecord> Of(string pipeline) => [.. Ordered(_kept.Where(k => k.Key.Pipeline == pipeline))];
+
+    /// <summary>Every kept cursor, by pipeline, then alias, then key.</summary>
+    public IReadOnlyList<CursorRecord> All() => [.. Ordered(_kept)];
+
+    private static IEnumerable<CursorRecord> Ordered(IEnumerable<KeyValuePair<(string Pipeline, string Alias), IReadOnlyList<CursorRecord>>> kept) =>
+        kept.OrderBy(k => k.Key.Pipeline, StringComparer.Ordinal).ThenBy(k => k.Key.Alias, StringComparer.Ordinal)
+            .SelectMany(k => k.Value.OrderBy(r => r.Key.Count).ThenBy(r => ParameterSets.Show(r.Key), StringComparer.Ordinal));
+
+    /// <summary>
+    /// The key of a launch, read off what the nodes announce of <paramref name="bricks"/> (<c>node/brick</c>), with no plan: the value each
+    /// parameter one of them declares <c>per-value</c> takes, the one <paramref name="given"/> or its default. A run's own key is
+    /// <see cref="RunKey"/>, on the plan it is made with.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> LaunchKey(IEnumerable<string> bricks, IReadOnlyDictionary<string, string>? given)
+    {
+        var named = bricks.ToHashSet(StringComparer.Ordinal);
+        var declared = _bricks.List().Where(b => named.Contains(b.Key)).SelectMany(b => b.Parameters ?? [])
+            .Where(p => p.Cursor == ParameterValues.CursorPerValue).DistinctBy(p => p.Name);
+        var key = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var parameter in declared.OrderBy(p => p.Name, StringComparer.Ordinal))
+            if ((given?.GetValueOrDefault(parameter.Name) ?? parameter.Default) is { } value) key[parameter.Name] = value;
+        return key;
+    }
+
+    /// <summary>
+    /// The key of a run made with <paramref name="plan"/> whose parameters take <paramref name="values"/>: the value of each parameter of the
+    /// plan's union declared <c>per-value</c>. A name is declared alike by every brick of a plan, so each cursor's key is part of it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> RunKey(DistributionPlan plan, IReadOnlyDictionary<string, string> values)
+    {
+        var key = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var parameter in (plan.Parameters ?? []).Where(p => p.Cursor == ParameterValues.CursorPerValue).OrderBy(p => p.Name, StringComparer.Ordinal))
+            if (values.TryGetValue(parameter.Name, out var value)) key[parameter.Name] = value;
+        return key;
+    }
+
+    /// <summary>
+    /// What each fragment of <paramref name="plan"/> starts from: the kept value of every cursor of the pipeline under the key the run's
+    /// <paramref name="values"/> give it, to the fragment that holds its source, keyed by fragment name. Throws
     /// <see cref="ConflictException"/> with the first refusal of <see cref="Judge"/>.
     /// </summary>
     public IReadOnlyDictionary<string, CursorLaunch> Launches(string pipeline, DistributionPlan plan, IReadOnlyDictionary<string, string> values)
@@ -104,40 +176,55 @@ public sealed class CursorKeeper
     }
 
     /// <summary>
-    /// What <paramref name="plan"/> makes of each kept cursor of the pipeline, in the order of their aliases, and never throws: where it
+    /// What <paramref name="plan"/> makes of the kept cursors of the pipeline, in the order of their aliases, and never throws: where each
     /// starts from, or the sentence that says why it cannot be served (a brick changed since it was kept, its sink or its source is no
     /// longer what it was, its value is out of the rule, or another cursor already starts from the same fragment). The one judgment a
     /// launch and the health of a pipeline both read; <see cref="Launches"/> is its projection. It judges the plan it is given: a plan
     /// that is not deployable may have lost the fragment of a sink, which this would read as a cursor without a branch.
-    /// <paramref name="values"/> are the values the run gives its parameters; null for the health, which launches nothing and so judges
-    /// no values: a cursor kept under one value is not critical because the default is another.
+    /// <paramref name="values"/> are the values a run gives its parameters, and then each alias is judged on the entry of the run's key
+    /// for it, a key with no entry being no refusal. Null for the health, which launches nothing: it judges every kept entry, and no
+    /// value, since an entry kept under one value is not critical because the default is another. Two cursors start from one fragment
+    /// when entries of two aliases that one run could read together do.
     /// </summary>
     public IReadOnlyList<CursorJudgment> Judge(string pipeline, DistributionPlan plan, IReadOnlyDictionary<string, string>? values = null)
     {
         var judgments = new List<CursorJudgment>();
-        var owners = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var record in Of(pipeline))
+        var owners = new Dictionary<string, List<(string Alias, IReadOnlyDictionary<string, string> Key)>>(StringComparer.Ordinal);
+        foreach (var entries in Of(pipeline).GroupBy(r => r.Alias, StringComparer.Ordinal))
         {
-            var shape = Shape.Of(plan, record.Alias);
+            var alias = entries.Key;
+            var shape = Shape.Of(plan, alias);
             if (shape is null)
             {
-                judgments.Add(CursorJudgment.Refused(record.Alias,
-                    $"The cursor of '{record.Alias}' was kept for a branch that writes, and the plan of '{pipeline}' has none of that name: reset the cursor."));
+                judgments.Add(CursorJudgment.Refused(alias,
+                    $"The cursor of '{alias}' was kept for a branch that writes, and the plan of '{pipeline}' has none of that name: reset the cursor."));
                 continue;
             }
             if (shape.Refusal is { } unserved)
-                judgments.Add(CursorJudgment.Refused(record.Alias, $"The cursor of '{record.Alias}' cannot be served: {unserved}"));
-            else if (record.Basis is { } basis && Changed(record, basis, BasisOf(shape, values), values is not null) is { } changed)
-                judgments.Add(CursorJudgment.Refused(record.Alias, changed));
-            else if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
-                judgments.Add(CursorJudgment.Refused(record.Alias, $"The kept value of the cursor of '{record.Alias}' is refused: {bad} Reset the cursor or set a value."));
-            else if (owners.TryGetValue(shape.SourceFragment!, out var other))
-                judgments.Add(CursorJudgment.Refused(record.Alias,
-                    $"The cursors of '{other}' and '{record.Alias}' both start from {shape.SourceFragment}, which takes one: reset one of them."));
-            else
             {
-                owners[shape.SourceFragment!] = record.Alias;
-                judgments.Add(new CursorJudgment(record.Alias, shape.SourceFragment, new CursorLaunch(record.Column, CursorValues.TypeOf(record.Type)!, record.Value), null));
+                judgments.Add(CursorJudgment.Refused(alias, $"The cursor of '{alias}' cannot be served: {unserved}"));
+                continue;
+            }
+            var fragment = shape.SourceFragment!;
+            var current = BasisOf(shape, values);
+            var key = values is null ? null : KeyOf(shape, values);
+            var judged = key is null ? entries.ToList() : entries.Where(e => ParameterSets.Same(e.Key, key)).ToList();
+            foreach (var record in judged)
+            {
+                var named = Named(alias, record.Key);
+                var held = owners.GetValueOrDefault(fragment) ?? [];
+                if (record.Basis is { } basis && Changed(named, basis, current, values is not null) is { } changed)
+                    judgments.Add(CursorJudgment.Refused(alias, changed));
+                else if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
+                    judgments.Add(CursorJudgment.Refused(alias, $"The kept value of the cursor of {named} is refused: {bad} Reset the cursor or set a value."));
+                else if (held.FirstOrDefault(h => h.Alias != alias && Agree(h.Key, record.Key, either: true)) is { Alias: { } other } owner)
+                    judgments.Add(CursorJudgment.Refused(alias,
+                        $"The cursors of {Named(other, owner.Key)} and {named} both start from {fragment}, which takes one: reset one of them."));
+                else
+                {
+                    owners[fragment] = [.. held, (alias, record.Key)];
+                    judgments.Add(new CursorJudgment(alias, fragment, new CursorLaunch(record.Column, CursorValues.TypeOf(record.Type)!, record.Value), null));
+                }
             }
         }
         return judgments;
@@ -146,7 +233,8 @@ public sealed class CursorKeeper
     /// <summary>
     /// Keeps the cursors a run that succeeded as a whole reported, and says what became of each. A cursor that cannot be kept (a sink or
     /// a source the plan does not give it, a value out of the rule, a store that refuses) advances nothing and is told by name; the run
-    /// stays what it was. The cursor is kept under the <paramref name="values"/> the run gave its parameters.
+    /// stays what it was. Each cursor is kept as the entry of the key the run's <paramref name="values"/> give it, the other entries of
+    /// its alias as they were.
     /// </summary>
     public IReadOnlyList<CursorOutcome> Commit(
         string runId, string pipeline, DistributionPlan plan, RunResult result, IReadOnlyDictionary<string, string> values)
@@ -158,82 +246,141 @@ public sealed class CursorKeeper
         foreach (var (alias, report) in reported)
         {
             var shape = Shape.Of(plan, alias);
-            if (shape is null) outcomes.Add(Not(alias, "no branch of that name writes in the pipeline."));
-            else if (shape.Refusal is { } unserved) outcomes.Add(Not(alias, unserved));
-            else if (CursorValues.Refusal(report.Type, report.Value) is { } bad) outcomes.Add(Not(alias, bad));
+            if (shape is null) outcomes.Add(Not(alias, $"'{alias}'", "no branch of that name writes in the pipeline."));
+            else if (shape.Refusal is { } unserved) outcomes.Add(Not(alias, $"'{alias}'", unserved));
+            else if (CursorValues.Refusal(report.Type, report.Value) is { } bad) outcomes.Add(Not(alias, $"'{alias}'", bad));
             else ready.Add((alias, report, shape));
         }
         foreach (var group in ready.GroupBy(r => r.Shape.SourceFragment))
         {
             if (group.Count() > 1)
             {
-                outcomes.AddRange(group.Select(r => Not(r.Alias, $"{string.Join(" and ", group.Select(g => $"'{g.Alias}'"))} track a cursor from {group.Key}, which takes one.")));
+                outcomes.AddRange(group.Select(r => Not(r.Alias, $"'{r.Alias}'", $"{string.Join(" and ", group.Select(g => $"'{g.Alias}'"))} track a cursor from {group.Key}, which takes one.")));
                 continue;
             }
             var (alias, report, shape) = group.Single();
+            var key = KeyOf(shape, values);
             var record = new CursorRecord(
-                pipeline, alias, report.Column, CursorValues.TypeOf(report.Type)!, report.Value, BasisOf(shape, values), runId, DateTimeOffset.UtcNow, null);
+                pipeline, alias, key, report.Column, CursorValues.TypeOf(report.Type)!, report.Value, BasisOf(shape, values), runId, DateTimeOffset.UtcNow, null);
             try
             {
-                _store.Save(pipeline, alias, JsonSerializer.Serialize(record, Json));
-                lock (_lock) _cursors[(pipeline, alias)] = record;
+                Write(pipeline, alias, entries => With(entries, record));
                 outcomes.Add(new CursorOutcome(alias, true, report.Value, null));
             }
             catch (StoreUnavailableException ex)
             {
-                _logger.LogError(ex, "The cursor of {Pipeline}/{Alias} could not be kept", pipeline, alias);
-                outcomes.Add(Not(alias, "the coordinator's store refused the write, so the cursor did not advance."));
+                _logger.LogError(ex, "The cursor of {Pipeline}/{Alias}{For} could not be kept", pipeline, alias, For(key));
+                outcomes.Add(Not(alias, Named(alias, key), "the coordinator's store refused the write, so the cursor did not advance."));
             }
         }
         return outcomes.OrderBy(o => o.Alias, StringComparer.Ordinal).ToList();
 
-        static CursorOutcome Not(string alias, string reason) => new(alias, false, null, $"the cursor of '{alias}' was not kept: {reason}");
+        static CursorOutcome Not(string alias, string named, string reason) => new(alias, false, null, $"the cursor of {named} was not kept: {reason}");
     }
 
     /// <summary>
-    /// Forgets a cursor: the next run starts from the default of its source's token. False when there was none. The reset is logged with
-    /// <paramref name="by"/> and the value it forgot.
+    /// Forgets every entry of a cursor: the next run starts from the default of its source's token whatever its key. False when there was
+    /// none. The reset is logged with <paramref name="by"/> and each value it forgot.
     /// </summary>
     public bool Reset(string pipeline, string alias, string by)
     {
-        lock (_lock)
+        IReadOnlyList<CursorRecord> forgotten = [];
+        Write(pipeline, alias, entries =>
         {
-            if (!_cursors.TryGetValue((pipeline, alias), out var existing)) return false;
-            _store.Delete(pipeline, alias);
-            _cursors.Remove((pipeline, alias));
-            _logger.LogInformation("The cursor of {Pipeline}/{Alias} was reset by {By}: {Old} -> reset", pipeline, alias, by, existing.Value);
-            return true;
-        }
+            forgotten = entries;
+            return entries.Count == 0 ? entries : [];
+        });
+        foreach (var entry in forgotten)
+            _logger.LogInformation("The cursor of {Pipeline}/{Alias}{For} was reset by {By}: {Old} -> reset", pipeline, alias, For(entry.Key), by, entry.Value);
+        return forgotten.Count > 0;
     }
 
     /// <summary>
-    /// Sets a value. A cursor that exists keeps its column and its type: a value is substituted as text into a query written for that
-    /// type, so another type is refused until the cursor is reset. Its basis and its run are dropped, as for one that does not exist,
-    /// which is created without a column: the first run that reports it adopts the bricks it meets, so a value set after a brick changed
-    /// serves the run that change refused. Throws <see cref="ConflictException"/> when the type or the value is out of the rule. The change
-    /// is logged with <paramref name="by"/>, the value it replaced and the new one.
+    /// Sets the value of the entry of <paramref name="key"/>. An entry that exists keeps its column and its type: a value is substituted as
+    /// text into a query written for that type, so another type is refused until the cursor is reset. Its basis and its run are dropped, as
+    /// for one that does not exist, which is created without a column: the next run that reads it adopts the bricks it meets, so a value
+    /// set after a brick changed serves the run that change refused. Throws <see cref="ConflictException"/> when the type or the value is
+    /// out of the rule. The change is logged with <paramref name="by"/>, the value it replaced and the new one. The other entries of the
+    /// alias stay as they are.
     /// </summary>
-    public CursorRecord Set(string pipeline, string alias, string? type, string value, string by)
+    public CursorRecord Set(string pipeline, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by)
     {
-        lock (_lock)
+        CursorRecord? existing = null;
+        CursorRecord? made = null;
+        Write(pipeline, alias, entries =>
         {
-            _cursors.TryGetValue((pipeline, alias), out var existing);
+            existing = entries.FirstOrDefault(e => ParameterSets.Same(e.Key, key));
             var kind = CursorValues.TypeOf(type ?? existing?.Type)
                 ?? throw new ConflictException(type is null ? "Name the type of the value: integer, datetime or string." : $"The type '{type}' is none of integer, datetime, string.");
             if (existing is not null && kind != existing.Type)
-                throw new ConflictException($"The cursor of '{alias}' is kept as {existing.Type}, and a value of type {kind} would be written into a query made for it: reset the cursor first.");
+                throw new ConflictException($"The cursor of {Named(alias, key)} is kept as {existing.Type}, and a value of type {kind} would be written into a query made for it: reset the cursor first.");
             if (CursorValues.Refusal(kind, value) is { } bad) throw new ConflictException($"The value is refused: {bad}");
-            var record = new CursorRecord(pipeline, alias, existing?.Column ?? "", kind, value, null, null, DateTimeOffset.UtcNow, by);
-            _store.Save(pipeline, alias, JsonSerializer.Serialize(record, Json));
-            _cursors[(pipeline, alias)] = record;
-            _logger.LogInformation("The cursor of {Pipeline}/{Alias} was set by {By}: {Old} -> {New}", pipeline, alias, by, existing?.Value ?? "(none)", value);
-            return record;
-        }
+            made = new CursorRecord(
+                pipeline, alias, key.Count == 0 ? NoKey : new Dictionary<string, string>(key, StringComparer.Ordinal), existing?.Column ?? "", kind, value, null, null,
+                DateTimeOffset.UtcNow, by);
+            return With(entries, made);
+        });
+        _logger.LogInformation("The cursor of {Pipeline}/{Alias}{For} was set by {By}: {Old} -> {New}", pipeline, alias, For(key), by, existing?.Value ?? "(none)", value);
+        return made!;
     }
 
     /// <summary>
+    /// The one way a document changes: under the write gate, from the entries in memory to the ones <paramref name="change"/> makes of
+    /// them, written to the store and then published, so two writers of one document never write over each other's entry. A change that
+    /// throws, or a store that refuses, leaves both as they were; a change that returns the entries it was given writes nothing.
+    /// </summary>
+    private void Write(string pipeline, string alias, Func<IReadOnlyList<CursorRecord>, IReadOnlyList<CursorRecord>> change)
+    {
+        lock (_write)
+        {
+            var kept = _kept;
+            var entries = kept.GetValueOrDefault((pipeline, alias)) ?? [];
+            var next = change(entries);
+            if (ReferenceEquals(next, entries)) return;
+            if (next.Count == 0) _store.Delete(pipeline, alias);
+            else _store.Save(pipeline, alias, JsonSerializer.Serialize(new CursorDocument(next), Json));
+            var published = new Dictionary<(string, string), IReadOnlyList<CursorRecord>>(kept);
+            if (next.Count == 0) published.Remove((pipeline, alias));
+            else published[(pipeline, alias)] = next;
+            _kept = published;
+        }
+    }
+
+    /// <summary><paramref name="entries"/> with <paramref name="record"/> in place of the entry of its key.</summary>
+    private static IReadOnlyList<CursorRecord> With(IReadOnlyList<CursorRecord> entries, CursorRecord record) =>
+        [.. entries.Where(e => !ParameterSets.Same(e.Key, record.Key)), record];
+
+    /// <summary>
+    /// Whether <paramref name="kept"/> holds no value <paramref name="key"/> gives otherwise: a run of that key reads an entry kept under it.
+    /// With <paramref name="either"/>, the two only agree on the names both hold: one run can read both entries.
+    /// </summary>
+    private static bool Agree(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> key, bool either = false) =>
+        kept.All(p => key.TryGetValue(p.Key, out var value) ? value == p.Value : either);
+
+    /// <summary>A cursor as a sentence names it: its alias, and the values of its key when it has one.</summary>
+    private static string Named(string alias, IReadOnlyDictionary<string, string> key) => $"'{alias}'{For(key)}";
+
+    private static string For(IReadOnlyDictionary<string, string> key) => key.Count == 0 ? "" : $" for {ParameterSets.Show(key)}";
+
+    /// <summary>
+    /// The key of the cursor of <paramref name="shape"/> in a run whose parameters take <paramref name="values"/>: the value of each
+    /// parameter its sink or source brick declares <c>per-value</c>.
+    /// </summary>
+    private IReadOnlyDictionary<string, string> KeyOf(Shape shape, IReadOnlyDictionary<string, string> values)
+    {
+        var key = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var parameter in DeclaredBy(shape).Where(p => p.Cursor == ParameterValues.CursorPerValue).OrderBy(p => p.Name, StringComparer.Ordinal))
+            if (values.TryGetValue(parameter.Name, out var value)) key[parameter.Name] = value;
+        return key.Count == 0 ? NoKey : key;
+    }
+
+    private IEnumerable<ParameterInfo> DeclaredBy(Shape shape) =>
+        new[] { $"{shape.SinkNode}/{shape.SinkBrick}", $"{shape.SourceNode}/{shape.SourceBrick}" }.SelectMany(b => _bricks.Find(b)?.Parameters ?? []);
+
+    /// <summary>
     /// The bricks a cursor is built on, each with its version and, when <paramref name="values"/> are given, the values of the parameters
-    /// that brick declares (a brick declares none: no values).
+    /// that brick declares with no cursor marker (a brick declares none: no values). A marker this coordinator does not know is read as
+    /// none, so its value still refuses a run that changes it.
     /// </summary>
     private IReadOnlyList<CursorBasis> BasisOf(Shape shape, IReadOnlyDictionary<string, string>? values) =>
     [
@@ -244,24 +391,26 @@ public sealed class CursorKeeper
     private CursorBasis BasisOf(string role, string key, IReadOnlyDictionary<string, string>? values)
     {
         var brick = _bricks.Find(key);
-        var own = values is null ? null : (brick?.Parameters ?? []).Where(p => values.ContainsKey(p.Name)).ToDictionary(p => p.Name, p => values[p.Name], StringComparer.Ordinal);
+        var own = values is null ? null : (brick?.Parameters ?? [])
+            .Where(p => p.Cursor is not (ParameterValues.CursorPerValue or ParameterValues.CursorShared) && values.ContainsKey(p.Name))
+            .ToDictionary(p => p.Name, p => values[p.Name], StringComparer.Ordinal);
         return new CursorBasis(role, key, brick?.Version ?? "", own is { Count: > 0 } ? own : null);
     }
 
-    private static string? Changed(CursorRecord record, IReadOnlyList<CursorBasis> kept, IReadOnlyList<CursorBasis> current, bool judgeValues)
+    private static string? Changed(string named, IReadOnlyList<CursorBasis> kept, IReadOnlyList<CursorBasis> current, bool judgeValues)
     {
         foreach (var brick in kept)
         {
             var same = current.FirstOrDefault(c => c.Role == brick.Role && c.Brick == brick.Brick);
             if (same is null)
-                return $"The {brick.Role} brick '{brick.Brick}' is no longer the one the cursor of '{record.Alias}' was kept with: reset the cursor or set a value.";
+                return $"The {brick.Role} brick '{brick.Brick}' is no longer the one the cursor of {named} was kept with: reset the cursor or set a value.";
             if (same.Version != brick.Version)
-                return $"The {brick.Role} brick '{brick.Brick}' changed since the cursor of '{record.Alias}' was kept (version {brick.Version} → {same.Version}): reset the cursor or set a value.";
+                return $"The {brick.Role} brick '{brick.Brick}' changed since the cursor of {named} was kept (version {brick.Version} → {same.Version}): reset the cursor or set a value.";
             if (judgeValues && !ParameterSets.Same(brick.Parameters, same.Parameters))
-                return $"The {brick.Role} brick '{brick.Brick}' is given other parameter values than when the cursor of '{record.Alias}' was kept ({ParameterSets.Show(brick.Parameters)} → {ParameterSets.Show(same.Parameters)}): reset the cursor or set a value.";
+                return $"The {brick.Role} brick '{brick.Brick}' is given other parameter values than when the cursor of {named} was kept ({ParameterSets.Show(brick.Parameters)} → {ParameterSets.Show(same.Parameters)}): reset the cursor or set a value.";
         }
         return current.Count != kept.Count
-            ? $"The source of the cursor of '{record.Alias}' is no longer the one it was kept with: reset the cursor or set a value."
+            ? $"The source of the cursor of {named} is no longer the one it was kept with: reset the cursor or set a value."
             : null;
     }
 

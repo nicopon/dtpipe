@@ -87,15 +87,23 @@ internal sealed class RunQueue
     /// in flight and the journaled ones: a run is journaled before it leaves the ledger, so none is missed between the two. The same key
     /// with other <paramref name="parameters"/> than the first request gave is refused, never answered with the first run.
     /// The values are judged where the run starts, against the plan it is made with: the union of what its bricks declare is known
-    /// only there, and a plan read earlier may be out of date.
+    /// only there, and a plan read earlier may be out of date. The values that key its cursors are read off what the nodes announce of
+    /// the bricks its deployment names (<see cref="CursorKeeper.LaunchKey"/>), with no plan, and read again on its plan when it starts.
     /// </summary>
     public LaunchedRun Launch(string? pipelineId, string? by, string? idempotencyKey, IReadOnlyDictionary<string, string>? parameters = null)
     {
         Ticket ticket;
         var given = ParameterSets.Copy(parameters);
+        IReadOnlyList<string> bricks;
         lock (_ledger.Lock)
         {
             pipelineId ??= _ledger.LastDeployed ?? throw new ConflictException("Deploy a plan first.");
+            bricks = _ledger.Deployments.GetValueOrDefault(pipelineId) is { } deployed ? BricksOf(deployed) : [];
+        }
+        // Outside the ledger's lock: the catalog reads the inventory. A deployment replaced meanwhile is read again when the run starts.
+        var cursorKey = _cursors.LaunchKey(bricks, given);
+        lock (_ledger.Lock)
+        {
             if (idempotencyKey is not null && EarlierRun(by, idempotencyKey) is { } earlier)
             {
                 if (earlier.PipelineId != pipelineId)
@@ -107,13 +115,17 @@ internal sealed class RunQueue
             }
             var deployment = _ledger.Deployments.GetValueOrDefault(pipelineId) ?? throw new ConflictException($"'{pipelineId}' is not deployed.");
             if (deployment.State == DeploymentState.Failed) throw new ConflictException($"The deployment of '{pipelineId}' failed: {deployment.Message}");
-            // A cursor is read when a run starts and kept when it ends: a second run beside the first would read the value it is about
-            // to replace. It is refused, never queued, and the caller tries again when the run is over.
-            if (_cursors.Has(pipelineId) && InFlightOf(pipelineId) is { } running)
-                throw new ConflictException($"Run {running.RunId} of '{pipelineId}' is {(running.State == RunState.Queued ? "waiting" : "in flight")} and advances its cursor when it ends: launch again then.");
+            // A cursor is read when a run starts and kept when it ends: a second run of the same key beside the first would read the value
+            // it is about to replace. It is refused, never queued, and the caller tries again when the run is over. A run of another key
+            // reads other entries, and the dispatch sends it after.
+            if (Beside(pipelineId, cursorKey) is { } running && _cursors.Has(pipelineId, cursorKey))
+                throw new ConflictException(BesideRefusal(pipelineId, cursorKey, running));
             var now = DateTimeOffset.UtcNow;
             ticket = new Ticket(new RunView(
-                _journal.NextRunId(), deployment.PlanId, RunState.Queued, now, null, null, null, null, pipelineId, now, LaunchedBy: by, IdempotencyKey: idempotencyKey, Parameters: given));
+                _journal.NextRunId(), deployment.PlanId, RunState.Queued, now, null, null, null, null, pipelineId, now, LaunchedBy: by, IdempotencyKey: idempotencyKey, Parameters: given))
+            {
+                CursorKey = cursorKey,
+            };
             // On disk before the ticket is visible: a restart finds the run, and its id is never given again.
             _journal.Record(ticket.View);
             _ledger.Queued.Add(ticket);
@@ -128,9 +140,22 @@ internal sealed class RunQueue
     /// <summary>The run of <paramref name="pipelineId"/> queued or in flight, if any. Under the ledger's lock.</summary>
     private RunView? InFlightOf(string pipelineId) => _ledger.Active().Select(t => t.View).FirstOrDefault(v => v.PipelineId == pipelineId);
 
+    /// <summary>The run of <paramref name="pipelineId"/> queued or in flight whose cursors <paramref name="key"/> keys, other than <paramref name="except"/>. Under the ledger's lock.</summary>
+    private RunView? Beside(string pipelineId, IReadOnlyDictionary<string, string> key, Ticket? except = null) =>
+        _ledger.Active().Where(t => t != except && t.View.PipelineId == pipelineId && ParameterSets.Same(t.CursorKey, key)).Select(t => t.View).FirstOrDefault();
+
+    private static string BesideRefusal(string pipelineId, IReadOnlyDictionary<string, string> key, RunView running) =>
+        $"Run {running.RunId} of '{pipelineId}'{(key.Count == 0 ? "" : $" with {ParameterSets.Show(key)}")} is {(running.State == RunState.Queued ? "waiting" : "in flight")} and advances its cursor when it ends: launch again then.";
+
+    /// <summary>The bricks a deployment names, as <c>node/brick</c>: the references of its armed bindings, or what its fixed plan composes.</summary>
+    private static IReadOnlyList<string> BricksOf(Deployment deployment) =>
+        deployment.Armed is { } armed
+            ? [.. armed.Bindings.Values.Where(b => b.Brick is not null).Select(b => $"{b.Node}/{b.Brick}")]
+            : [.. (deployment.Plan?.Fragments ?? []).SelectMany(f => (f.Composition ?? []).Where(u => u.Brick is not null).Select(u => $"{f.Node}/{u.Brick}"))];
+
     /// <summary>
-    /// Forgets a kept cursor, refused while a run of its pipeline is queued or in flight: its end would keep a value over the reset.
-    /// Publishes <c>cursors</c> when one was forgotten.
+    /// Forgets every entry of a kept cursor, refused while a run of its pipeline is queued or in flight: its end would keep a value over
+    /// the reset. Publishes <c>cursors</c> when one was forgotten.
     /// </summary>
     public bool ResetCursor(string pipelineId, string alias, string by)
     {
@@ -144,14 +169,17 @@ internal sealed class RunQueue
         return forgotten;
     }
 
-    /// <summary>Sets a cursor's value, refused while a run of its pipeline is queued or in flight. Publishes <c>cursors</c>.</summary>
+    /// <summary>
+    /// Sets the value of a cursor's entry of the empty key, refused while a run of its pipeline is queued or in flight: every run reads that
+    /// entry of an alias no parameter keys. Publishes <c>cursors</c>.
+    /// </summary>
     public CursorRecord SetCursor(string pipelineId, string alias, string? type, string value, string by)
     {
         CursorRecord record;
         lock (_ledger.Lock)
         {
             RefuseWhileRunning(pipelineId);
-            record = _cursors.Set(pipelineId, alias, type, value, by);
+            record = _cursors.Set(pipelineId, alias, CursorKeeper.NoKey, type, value, by);
         }
         PublishCursor(pipelineId, alias);
         return record;
@@ -301,6 +329,15 @@ internal sealed class RunQueue
             var (resolved, refusal) = ParameterValuesOf(plan, view.Parameters);
             if (refusal is not null) throw new ConflictException($"The run of '{pipelineId}' is refused: {refusal}");
             values = resolved;
+            // The key read at the launch is read again on the plan: a brick announced since may key its cursors otherwise, and two runs of
+            // one pipeline and one key are never queued or in flight together once a cursor is kept under it.
+            var cursorKey = CursorKeeper.RunKey(plan, values);
+            lock (_ledger.Lock)
+            {
+                if (!ParameterSets.Same(ticket.CursorKey, cursorKey) && Beside(pipelineId, cursorKey, ticket) is { } beside && _cursors.Has(pipelineId, cursorKey))
+                    throw new ConflictException($"The run of '{pipelineId}' is refused: its bricks now key its cursors as another run's. {BesideRefusal(pipelineId, cursorKey, beside)}");
+                ticket.CursorKey = cursorKey;
+            }
             var ofFragment = ParameterValuesByFragment(plan, values);
             journaled = _planner.Describe(plan, launch.Runner, bindings, verdicts);
             journaled = journaled with

@@ -6,6 +6,7 @@ using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
+using DtPipe.Jobs;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using TransportR.Hub;
@@ -125,13 +126,13 @@ public sealed class RunQueueTests : IDisposable
     private static BrickInfo Brick() => TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source");
 
     /// <summary>One replica of the node <paramref name="name"/>, its TransportR client registered under the node's subject.</summary>
-    private async Task<ReplicaKey> ReplicaAsync(string name, NodeRole role = NodeRole.Data)
+    private async Task<ReplicaKey> ReplicaAsync(string name, NodeRole role = NodeRole.Data, BrickInfo[]? bricks = null)
     {
         var client = Guid.NewGuid();
         var subject = "node-" + name;
         await _state.SaveClientAsync(new ClientRegistration(client, "data-" + name, ["crm"], null, null, DateTime.UtcNow, Subject: subject));
         var announcement = new NodeAnnouncement(
-            name, "", [], role, role == NodeRole.Data ? [Brick()] : [],
+            name, "", [], role, role == NodeRole.Data ? bricks ?? [Brick()] : [],
             InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
         var connection = $"c-{name}-{Interlocked.Increment(ref _connections)}";
         _connectionsOf.GetOrAdd(name, _ => []).Add(connection);
@@ -311,6 +312,117 @@ public sealed class RunQueueTests : IDisposable
         Assert.Single(_deployments.Queue);
         _runs.End(first.Run.RunId, RunOutcome.Succeeded);
         await FinishedAsync(first.Run.RunId);
+    }
+
+    /// <summary><c>region</c>, keeping a cursor for each of its values.</summary>
+    private static readonly ParameterInfo KeyingRegion = Region with { Cursor = ParameterValues.CursorPerValue };
+
+    private static BrickInfo KeyedSource() => Brick() with { Parameters = [KeyingRegion] };
+
+    private static BrickInfo CursorSink() => TestBricks.Announced("snk", BrickKind.Sink, """{"output":"sqlite:b","cursor":"id"}""", "sink");
+
+    /// <summary>The pipeline <c>p</c> on <c>n</c>: a source that declares <see cref="KeyingRegion"/> feeds a sink that tracks <c>id</c>.</summary>
+    private async Task DeployKeyedCursorAsync()
+    {
+        await ReplicaAsync("n", bricks: [KeyedSource(), CursorSink()]);
+        FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk", FragmentUnitKind.Sink, "snk", "src")];
+        var fragment = new PlannedFragment(
+            "p@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([KeyedSource(), CursorSink()])), [], ["src", "snk"],
+            FragmentForm.Bricks, Composition: units, ParameterNames: ["region"]);
+        UnitView[] views =
+        [
+            new("src", "src", new BranchView("src", "brick:n/src", null, [], [], null, [], [], []), [], "n", "n"),
+            new("snk", "snk", new BranchView("snk", null, "brick:n/snk", ["src"], [], null, [], [], []), ["src"], "n", "n"),
+        ];
+        await DeployAsync(new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null, [KeyingRegion]));
+    }
+
+    /// <summary>A run that succeeded, its sink having tracked <paramref name="value"/>.</summary>
+    private static RunResult Tracked(string value) => new(
+        RunOutcome.Succeeded, null, [],
+        new Dictionary<string, FragmentExitReport>
+        {
+            ["p@n"] = new("p@n", 0, null, null, new Dictionary<string, long>(), new Dictionary<string, CursorReport> { ["snk"] = new("id", "integer", value) }),
+        },
+        []);
+
+    private static Dictionary<string, string> In(string region) => new() { ["region"] = region };
+
+    private async Task<RunView> KeptAsync(string region, string value)
+    {
+        var run = _deployments.Enqueue(null, null, In(region));
+        await RunningAsync(run.RunId);
+        _runs.End(run.RunId, Tracked(value));
+        await FinishedAsync(run.RunId);
+        return Journaled(run.RunId);
+    }
+
+    [Fact]
+    public async Task A_Launch_Beside_A_Run_Of_The_Same_Key_Is_Refused_Once_A_Cursor_Is_Kept_Under_It()
+    {
+        await DeployKeyedCursorAsync();
+        await KeptAsync("EU", "42");
+
+        var running = _deployments.Enqueue(null, null, In("EU"));
+        await RunningAsync(running.RunId);
+        var refused = Assert.Throws<ConflictException>(() => _deployments.Enqueue(null, null, In("EU")));
+
+        Assert.Equal($"Run {running.RunId} of 'p' with region=EU is in flight and advances its cursor when it ends: launch again then.", refused.Message);
+        Assert.Single(_deployments.Queue);
+        _runs.End(running.RunId, Tracked("50"));
+        await FinishedAsync(running.RunId);
+    }
+
+    [Fact]
+    public async Task A_Launch_Of_Another_Key_Beside_A_Run_Is_Queued_And_Starts_Once_The_Run_Is_Over()
+    {
+        await DeployKeyedCursorAsync();
+        await KeptAsync("EU", "42");
+        var eu = _deployments.Enqueue(null, null, In("EU"));
+        await RunningAsync(eu.RunId);
+
+        var us = _deployments.Enqueue(null, null, In("US"));
+
+        Assert.Equal(RunState.Queued, us.State);
+        Assert.False(_runs.Saw(us.RunId));
+        _runs.End(eu.RunId, Tracked("50"));
+        await RunningAsync(us.RunId);
+        Assert.Null(Assert.Single(_runs.Specs.Single(s => s.RunId == us.RunId).Fragments).Cursor);
+        _runs.End(us.RunId, Tracked("7"));
+        await FinishedAsync(us.RunId);
+        Assert.Equal([("region=EU", "50"), ("region=US", "7")], _deployments.Cursors.Of("p").Select(c => (ParameterSets.Show(c.Key), c.Value)));
+    }
+
+    /// <summary>
+    /// A run launched while its source announced no marker is keyed by nothing at the launch, and by <c>region</c> on the plan it starts
+    /// with: it starts beside a run that waits under that key, and is refused then, before anything is launched.
+    /// </summary>
+    [Fact]
+    public async Task A_Run_Whose_Key_Changed_Since_Its_Launch_Is_Refused_When_It_Starts_Beside_A_Run_Of_That_Key()
+    {
+        await DeployKeyedCursorAsync();
+        await KeptAsync("EU", "42");
+        await DeployAsync(DataPlan("q", "n"));
+        var holding = _deployments.Enqueue("q");
+        await RunningAsync(holding.RunId);
+
+        await ReplicaAsync("n", bricks: [Brick() with { Parameters = [Region] }, CursorSink()]);
+        var unkeyed = _deployments.Enqueue("p", null, In("EU"));
+        await ReplicaAsync("n", bricks: [KeyedSource(), CursorSink()]);
+        var keyed = _deployments.Enqueue("p", null, In("EU"));
+        Assert.Equal((RunState.Queued, RunState.Queued), (unkeyed.State, keyed.State));
+        _runs.End(holding.RunId, RunOutcome.Succeeded);
+        await FinishedAsync(unkeyed.RunId);
+        await RunningAsync(keyed.RunId);
+
+        var refused = Journaled(unkeyed.RunId);
+        Assert.Equal(RunState.Refused, refused.State);
+        Assert.Equal(
+            $"The run of 'p' is refused: its bricks now key its cursors as another run's. Run {keyed.RunId} of 'p' with region=EU is waiting and advances its cursor when it ends: launch again then.",
+            refused.Refusal);
+        Assert.False(_runs.Saw(unkeyed.RunId));
+        _runs.End(keyed.RunId, Tracked("50"));
+        await FinishedAsync(keyed.RunId);
     }
 
     [Fact]

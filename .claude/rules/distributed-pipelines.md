@@ -203,19 +203,23 @@ the control plane, over each replica's node channel; TransportR carries the data
   the person fills (`--client-secret '${{VAR}}'`, `keyring://`, `--key '${{VAR}}'`), never the key, and nothing of a page keeps it in
   storage or in the address. `[CI: Server.Tests KeyWindowTests — the pages' text, not their behaviour]`
 - **A cursor is the coordinator's: read when a run starts, kept only at the verdict of the whole run.** One cursor per branch that
-  writes, keyed by (library pipeline, alias), kept by `CursorKeeper` in the store that holds its state. The child never reaches the
-  coordinator or a file a brick names: the node gives each sink branch that sets `cursor` a state file of its own, reads it once the
-  child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the fragment holding the one source upstream of
-  the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances nothing. A cursor is tied to the versions of its
-  sink brick (which holds the column) and its source brick, and to the values their parameters had: a change of either refuses the run
-  by name until a person resets the cursor or sets a value, which the next run adopts with the bricks and the values it meets. A cursor
-  kept under `region=EU` and read under `US` would skip rows with exit code 0. `CursorKeeper.Judge` is the one judge: a launch raises its first
-  refusal, the health of a pipeline reads its refusals as a critical `cursor` cause (only on a deployable plan), and a page judges
-  nothing. A set, a reset and a kept value publish `cursors`. A launch beside a run of the same
-  pipeline is refused, never queued, once a cursor exists. A value is substituted into the source's SQL, so `CursorValues` is the one
-  rule the node, the coordinator and the route apply. `BrickRules` admits `cursor` on a sink, never `state`, never `cursor` on a source
-  (a fragment that reads advances a cursor before the sink has written), and refuses a `cursor://` token that names a
-  file. `[CI: Server.Tests CursorRunTests, CursorRoutesTests, CursorRulesTests, ArmedDeploymentTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
+  writes and per value of the parameters that key it, keyed by (library pipeline, alias, key), kept by `CursorKeeper` in the store that
+  holds its state. The key is the value of each parameter its sink or source brick declares `cursor: per-value`, a default counting as a
+  value, and is empty when none does; a run reads the entry of its own key, and a key with no entry starts from the default of the
+  source's token. The child never reaches the coordinator or a file a brick names: the node gives each sink branch that sets `cursor` a
+  state file of its own, reads it once the child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the
+  fragment holding the one source upstream of the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances
+  nothing. An entry is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values their
+  parameters with no marker had (a `shared` value is neither kept nor compared): a change of either refuses the run by name until a
+  person resets the cursor or sets a value, which the next run adopts with the bricks and the values it meets. A cursor kept under
+  `region=EU` and read under `US` would skip rows with exit code 0. `CursorKeeper.Judge` is the one judge: a launch raises its first
+  refusal, the health of a pipeline reads its refusals as a critical `cursor` cause (only on a deployable plan, for every kept entry,
+  never for a key with none), and a page judges nothing. A set, a reset and a kept value publish `cursors`. A launch beside a run of
+  the same pipeline and the same key is refused, never queued, once a cursor is kept under that key; a run of another key is queued.
+  A value is substituted into the source's SQL, so `CursorValues` is the one rule the node, the coordinator and the route apply.
+  `BrickRules` admits `cursor` on a sink, never `state`, never `cursor` on a source (a fragment that reads advances a cursor before the
+  sink has written), and refuses a `cursor://` token that names a file. `[CI: Server.Tests CursorRunTests, CursorRoutesTests,
+  CursorRulesTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests; Hosting.Tests FragmentCursorsTests] [local: validate_doc_examples.sh]`
   `[unchecked: an older node, which ignores the value it is handed]` Detail: `src/DtPipe.Coordinator.Server/CLAUDE.md`.
 - **The coordinator issues the tokens of the identities a key verifies, and trusts them by their issuer like any other.**
   Its issuer is `Coordinator:PublicUrl`, beside an external provider (another issuer) or alone. One grant, client credentials, the key as the client secret: every refusal of

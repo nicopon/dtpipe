@@ -744,25 +744,43 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 - **A run records the plan it ran.** `RunView.Plan` (`RunPlan`): the plan's id, the runner it used, each fragment at its version, and
   each binding with the brick version it met and its mode's verdict. A run refused before it had a plan has none.
   `[CI: ArmedDeploymentTests, RunJournalTests]`
-- **A cursor is kept per sink branch, and only at the verdict of the run.** `CursorKeeper` holds a `CursorRecord` per (pipeline, sink
-  alias) in memory (the truth, read once at start) and in `ICursorStore` (the `cursors` table; the
-  store is written first). `CursorKeeper.Judge` is the one judge of a plan's cursors and never throws: for each, where it starts or the
-  sentence that refuses it. `RunQueue.RunOneAsync` asks `Launches` after the plan, its projection (it raises the first refusal), which
-  puts the kept value in the `RunFragment` of the
-  one source brick upstream of the sink (through `plan.Units` dependencies), and `Commit` after `RunOutcome.Succeeded`, before the run
-  leaves the ledger, so the next run of the pipeline reads it; the run records what became of each cursor (`RunView.Cursors`: kept, or the
-  reason it was not, a store that refuses included, which leaves the run succeeded). The record keeps the versions of the sink and source
-  bricks and the values of the parameters each declares (`CursorBasis`, `Parameters` null when absent, read as no values); the judge
-  refuses the run by name when either version or any value changed, a sink or source is gone, two cursors read from one
-  fragment, or a sink has several sources. The health judges no values (`Judge` with null `values`): it launches nothing, and a cursor kept
-  under one value is not critical because the default is another. `PipelineHealth` reads the same judge on `launch.Plan`, and only when `launch.Ok`, as a launch
-  does: a plan refused may have lost the fragment of a sink, which the judge would read as a cursor to reset. Each refusal is a critical
-  `cursor` cause carrying its `Alias`; no page judges a cursor. A person's `PUT` keeps no basis and no run, before any run or after one: the first run
-  that follows adopts the bricks it meets, so a value set after a brick changed serves the run the change refused. `RunQueue.Launch`
-  refuses a launch while a run of a pipeline that has a cursor is queued or in flight, and so do the reset and set routes (both under
-  the ledger's lock) and publish `cursors` `{pipeline, alias}`, as `Commit` does for each cursor it kept, which ends the health read that
-  holds `cursor` causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author and the value they replaced. Before
-  the first cursor exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
+- **A cursor is kept per sink branch and per key, and only at the verdict of the run.** `CursorKeeper` holds a `CursorRecord` per
+  (pipeline, sink alias, key) in memory (the truth, read once at start) and in `ICursorStore` (the `cursors` table; the store is
+  written first). **The key** (`CursorRecord.Key`) is the value of each parameter the sink or source brick declares `per-value`, as the
+  catalog announces it, a default counting as a value; empty when none does. **The store keeps one document per (pipeline, alias)**,
+  `{"entries": [record, …]}`, each record naming its key, with no change to the table or to `ICursorStore`; a document that is one
+  record with no `entries` reads as the entry of the empty key, so a cursor kept in that form is served as it was, and an entry that
+  names another cursor, or a key its document already holds, is skipped with a warning. **One write gate**, on the model of
+  `RightsStore`: `Commit`, `Set` and `Reset` pass `CursorKeeper.Write` one at a time, from reading the document in memory to publishing
+  it, the store written in between, so two writers of one document never write over each other's entry; a reader (`Has`, `Of`, `All`,
+  `Judge`) takes the entries in memory, replaced whole, without waiting. `CursorKeeper.Judge` is the one judge of a plan's cursors and
+  never throws: where each starts or the sentence that refuses it, a sentence that names the key of an entry that has one.
+  `RunQueue.RunOneAsync` asks `Launches` after the plan, its projection (it raises the first refusal), which puts the kept value of the
+  entry of the run's key in the `RunFragment` of the one source brick upstream of the sink (through `plan.Units` dependencies); a key
+  with no entry is no refusal and starts from the default of the token. It asks `Commit` after `RunOutcome.Succeeded`, before the run
+  leaves the ledger, so the next run of the pipeline reads it, and `Commit` replaces the entry of the run's key and leaves the others;
+  the run records what became of each cursor (`RunView.Cursors`: kept, or the reason it was not, a store that refuses included, which
+  leaves the run succeeded). The record keeps the versions of the sink and source bricks and the values of the parameters each declares
+  with no marker (`CursorBasis`, `Parameters` null when absent, read as no values; a marker this coordinator does not know reads as
+  none); a `shared` value is neither kept nor compared. The judge refuses the run by name when either version or such a value changed, a
+  sink or source is gone, or a sink has several sources; two cursors read from one fragment when entries of two aliases that one run
+  could read together do. The health judges no values (`Judge` with null `values`): it launches nothing, it judges every kept entry on
+  the versions, and a key with no entry is never critical. `PipelineHealth` reads the same judge on `launch.Plan`, and only when
+  `launch.Ok`, as a launch does: a plan refused may have lost the fragment of a sink, which the judge would read as a cursor to reset.
+  Each refusal is a critical `cursor` cause carrying its `Alias`; no page judges a cursor. A person's `PUT` keeps no basis and no run,
+  before any run or after one: the first run that follows adopts the bricks it meets, so a value set after a brick changed serves the run
+  the change refused. **A launch beside a run of the same key is refused, one of another key queued.** The key of a launch is
+  `CursorKeeper.LaunchKey`: read off what the catalog announces of the bricks the deployment names (an armed one's bindings, a fixed
+  plan's compositions), with no plan, outside the ledger's lock, and kept on the `Ticket`. `RunQueue.Launch` refuses a launch while a run
+  of the pipeline with the same key is queued or in flight and the keeper `Has` an entry that key reads; a run of another key is queued,
+  and the dispatch's one-run-per-data-node sends it after. When the run starts, `CursorKeeper.RunKey` reads its key again on its plan,
+  and a run whose key changed meanwhile is refused (`Refused`) if a run of its new key is queued or in flight, so two runs of one
+  pipeline and one key are never queued or in flight together once a cursor is kept under it. The reset and set routes are refused
+  while any run of the pipeline is queued or in flight (both under the ledger's lock): `PUT` sets the entry of the empty key, `DELETE`
+  forgets every entry of the alias, and `GET` lists every entry, `CursorView` naming no key, so two entries of one alias may read alike.
+  They publish `cursors` `{pipeline, alias}`, as `Commit` does for each cursor it kept, which ends the health read that holds `cursor`
+  causes (`PipelineHealth.Subjects`); a set and a reset are logged with their author, the key and the value they replaced. Before the
+  first cursor of a key exists the dispatch's one-run-per-data-node already serialises two runs. The routes are
   `CoordinatorApi.CursorsRoute` and `CursorRoute`: the reader group reads, the designer group (the right to launch) sets and resets, and
   `/service` has none. `GET /api/cursors` (the Cursors view) lists every kept cursor and says, per pipeline, `inLibrary` and `orphan`: an
   orphan is in no library pipeline and in no deployment (`DeployedPlanId`, a plan fixed by hand included), so no launch can read it, which
@@ -775,7 +793,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `refreshHealth`); the card reads again on it, on `journal` and at mount, so `RESYNC_KINDS` needs no entry of its own; the Cursors view
   reads again on `cursors`, `library` and `deployments`; the stream's opening tells `library` and `deployments` (not `cursors`), which
   reads the view again and covers a `cursors` missed while the stream was closed. `[unchecked: the page]` `[local: ui_check.py]`
-  `[CI: CursorRunTests, CursorRoutesTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
+  `[CI: CursorRunTests, CursorRoutesTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
 - **A data node only reads and writes, and runs only its bricks, which it composes by id.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own

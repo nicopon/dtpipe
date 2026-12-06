@@ -25,8 +25,9 @@ internal static partial class RunEndpoints
     private static CursorView ViewOf(CursorRecord c) => new(c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy, ParametersOf(c));
 
     /// <summary>
-    /// The values the cursor was kept under, of its sink and its source together: a run gives a name one value, so the two never
-    /// disagree. Null for a cursor a person set, which has none yet, and for bricks that declare no parameter.
+    /// The values the entry's basis keeps, of its sink and its source together: a run gives a name one value, so the two never
+    /// disagree. Those that key the entry (<c>per-value</c>) and those that never count (<c>shared</c>) are not among them, so two entries of
+    /// one alias may show alike. Null for a cursor a person set, which has none yet, and for bricks that declare no such parameter.
     /// </summary>
     private static IReadOnlyDictionary<string, string>? ParametersOf(CursorRecord c) =>
         c.Basis?.SelectMany(b => b.Parameters ?? new Dictionary<string, string>()).DistinctBy(p => p.Key).ToDictionary(p => p.Key, p => p.Value) is { Count: > 0 } kept ? kept : null;

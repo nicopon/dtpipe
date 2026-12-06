@@ -48,7 +48,7 @@ public sealed class CursorRoutesTests : IDisposable
         return client;
     }
 
-    private void Keep() => _logged.Services.GetRequiredService<CursorKeeper>().Set("sales", "snk", "integer", "42", "seed@x.test");
+    private void Keep() => _logged.Services.GetRequiredService<CursorKeeper>().Set("sales", "snk", CursorKeeper.NoKey, "integer", "42", "seed@x.test");
 
     [Fact]
     public async Task A_Reader_Reads_The_Values_And_Changes_Nothing()
@@ -117,7 +117,7 @@ public sealed class CursorRoutesTests : IDisposable
     {
         await _logged.Services.GetRequiredService<PipelineLibrary>().SaveAsync("orders", "a:\n  input: sqlite:x\n", "create", Ct);
         var keeper = _logged.Services.GetRequiredService<CursorKeeper>();
-        foreach (var pipeline in new[] { "orders", "billing", "gone" }) keeper.Set(pipeline, "snk", "integer", "1", "seed@x.test");
+        foreach (var pipeline in new[] { "orders", "billing", "gone" }) keeper.Set(pipeline, "snk", CursorKeeper.NoKey, "integer", "1", "seed@x.test");
         using var reader = As(CoordinatorHost.Reader);
 
         var listed = await reader.GetFromJsonAsync<JsonElement>("/api/cursors", Web, Ct);

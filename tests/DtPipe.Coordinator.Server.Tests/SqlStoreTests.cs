@@ -3,9 +3,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
+using DtPipe.Coordinator.Server.Cursors;
+using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
+using DtPipe.Jobs;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -247,6 +250,32 @@ public sealed class SqlStoreTests : IDisposable
 
         Assert.Equal([new StoredCursor("p", "SNK", "upper"), new StoredCursor("p", "snk", "two")],
             new SqlCursorStore(bed.Start()).Load().OrderBy(c => c.Alias, StringComparer.Ordinal));
+    }
+
+    private static CursorKeeper Keeper(SqlCursorStore store) =>
+        new(store, new BrickCatalog(new NodeInventory(new DtPipe.Coordinator.ReplicaRegistry())), NullLogger<CursorKeeper>.Instance);
+
+    /// <summary>
+    /// A cursor's document holds an entry per value of the parameters that key it, and is read back whole; a document that is one record
+    /// is read as the entry no parameter keys.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Providers))]
+    public void A_Cursor_Of_Several_Entries_Is_Read_Back_Whole_And_One_Kept_As_One_Record_As_The_Entry_Of_No_Key(string provider)
+    {
+        var bed = Bed(provider);
+        var store = new SqlCursorStore(bed.Start());
+        var keeper = Keeper(store);
+        keeper.Set("p", "snk", new Dictionary<string, string> { ["region"] = "US" }, "integer", "7", "ann@x.test");
+        keeper.Set("p", "snk", new Dictionary<string, string> { ["region"] = "EU", ["tier"] = "gold" }, "integer", "42", "ann@x.test");
+        keeper.Set("p", "snk", CursorKeeper.NoKey, "datetime", "2026-11-01 00:00:00", "ann@x.test");
+        store.Save("q", "snk", """{"pipeline":"q","alias":"snk","column":"id","type":"integer","value":"9","basis":null,"runId":"3","updatedAt":"2026-11-01T00:00:00+00:00","setBy":null}""");
+
+        var again = Keeper(new SqlCursorStore(bed.Start()));
+
+        Assert.Equal(
+            [("p", "no values", "2026-11-01 00:00:00"), ("p", "region=US", "7"), ("p", "region=EU, tier=gold", "42"), ("q", "no values", "9")],
+            again.All().Select(c => (c.Pipeline, ParameterSets.Show(c.Key), c.Value)));
     }
 
     [Theory]

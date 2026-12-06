@@ -1,4 +1,5 @@
 using DtPipe.Coordinator.Contracts;
+using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Runs;
 
 namespace DtPipe.Coordinator.Server.Deployments;
@@ -58,5 +59,10 @@ internal sealed class Ticket(RunView view)
     public readonly CancellationTokenSource Cancel = new();
     /// <summary>The data nodes it holds, from when it is sent until it finishes.</summary>
     public IReadOnlySet<string> Held = new HashSet<string>();
+    /// <summary>
+    /// The values that key its cursors: <c>CursorKeeper.LaunchKey</c> when it is queued, <c>CursorKeeper.RunKey</c> once its plan is
+    /// made. Changed under the ledger's lock only.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> CursorKey = CursorKeeper.NoKey;
     public bool Running => View.State == RunState.Running;
 }

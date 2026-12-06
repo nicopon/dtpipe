@@ -7,6 +7,7 @@ using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
+using DtPipe.Jobs;
 using Microsoft.Extensions.Logging.Abstractions;
 using TransportR.Hub;
 using Xunit;
@@ -16,8 +17,9 @@ namespace DtPipe.Coordinator.Server.Tests;
 
 /// <summary>
 /// The cursor of a pipeline between runs, with a scripted orchestrator whose runs the test ends: it is read when a run starts and
-/// kept only at the verdict of the whole run, a launch beside a run is refused once a cursor exists, and a brick that changed since
-/// the value was kept refuses the next run by name. One data node <c>n</c> holds a source brick and a sink brick that tracks <c>id</c>.
+/// kept only at the verdict of the whole run, one entry per value of the parameters that key it, a launch beside a run of the same key
+/// is refused once a cursor exists, and a brick that changed since the value was kept refuses the next run by name. One data node
+/// <c>n</c> holds a source brick and a sink brick that tracks <c>id</c>.
 /// </summary>
 public sealed class CursorRunTests : IDisposable
 {
@@ -69,6 +71,30 @@ public sealed class CursorRunTests : IDisposable
         public void Delete(string pipeline, string alias) => throw new StoreUnavailableException("the cursors");
     }
 
+    /// <summary>A store in memory whose first write waits, once it has said so, until the test lets it go.</summary>
+    private sealed class HeldCursorStore : ICursorStore
+    {
+        private int _held = 1;
+
+        public MemoryCursorStore Kept { get; } = new();
+        public SemaphoreSlim Entered { get; } = new(0);
+        public ManualResetEventSlim Released { get; } = new(false);
+
+        public IReadOnlyList<StoredCursor> Load() => Kept.Load();
+
+        public void Save(string pipeline, string alias, string document)
+        {
+            if (Interlocked.Exchange(ref _held, 0) == 1)
+            {
+                Entered.Release();
+                Released.Wait(Wait);
+            }
+            Kept.Save(pipeline, alias, document);
+        }
+
+        public void Delete(string pipeline, string alias) => Kept.Delete(pipeline, alias);
+    }
+
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "cursor-" + Guid.NewGuid().ToString("N"));
     private readonly RightsStore _rights;
     private readonly ReplicaRegistry _registry = new();
@@ -103,40 +129,43 @@ public sealed class CursorRunTests : IDisposable
 
     private static readonly ParameterInfo Region = new("region", "enum", ["EU", "US"], "EU");
 
-    /// <summary>The source brick; <paramref name="declares"/> makes it declare <c>region</c>, which the sink never does.</summary>
-    private static BrickInfo Source(bool declares = false) =>
-        TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source") with { Parameters = declares ? [Region] : null };
+    /// <summary><c>region</c>, keeping a cursor for each of its values.</summary>
+    private static readonly ParameterInfo KeyingRegion = Region with { Cursor = ParameterValues.CursorPerValue };
+
+    /// <summary>The source brick, declaring <paramref name="declared"/>, which the sink never does.</summary>
+    private static BrickInfo Source(params ParameterInfo[] declared) =>
+        TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source") with { Parameters = declared.Length > 0 ? declared : null };
 
     private static BrickInfo Sink(string json = SinkJson) => TestBricks.Announced("snk", BrickKind.Sink, json, "sink");
 
-    private async Task AnnounceAsync(BrickInfo sink, bool declares = false)
+    private async Task AnnounceAsync(BrickInfo sink, params ParameterInfo[] declared)
     {
         var client = Guid.NewGuid();
         await _state.SaveClientAsync(new ClientRegistration(client, "data-n", ["crm"], null, null, DateTime.UtcNow, Subject: "node-n"));
-        var announcement = new NodeAnnouncement("n", "", [], NodeRole.Data, [Source(declares), sink], InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
+        var announcement = new NodeAnnouncement("n", "", [], NodeRole.Data, [Source(declared), sink], InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
         _registry.Announce($"c-{Interlocked.Increment(ref _connections)}", "node-n", announcement, ["crm"], () => { });
         _inventory.Announced("n", "node-n", announcement, ["crm"]);
     }
 
-    /// <summary>The pipeline <c>p</c>: the source <c>src</c> feeds the sink <c>snk</c>, both on <c>n</c>.</summary>
-    private static DistributionPlan Plan(bool declares = false)
+    /// <summary>The pipeline <c>p</c>: the source <c>src</c>, declaring <paramref name="declared"/>, feeds the sink <c>snk</c>, both on <c>n</c>.</summary>
+    private static DistributionPlan Plan(params ParameterInfo[] declared)
     {
         FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk", FragmentUnitKind.Sink, "snk", "src")];
         var fragment = new PlannedFragment(
-            "p@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Source(declares), Sink()])), [], ["src", "snk"], FragmentForm.Bricks, Composition: units,
-            ParameterNames: declares ? ["region"] : null);
+            "p@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Source(declared), Sink()])), [], ["src", "snk"], FragmentForm.Bricks, Composition: units,
+            ParameterNames: declared.Length > 0 ? [.. declared.Select(p => p.Name)] : null);
         UnitView[] views =
         [
             new("src", "src", new BranchView("src", "brick:n/src", null, [], [], null, [], [], []), [], "n", "n"),
             new("snk", "snk", new BranchView("snk", null, "brick:n/snk", ["src"], [], null, [], [], []), ["src"], "n", "n"),
         ];
-        return new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null, declares ? [Region] : null);
+        return new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null, declared.Length > 0 ? declared : null);
     }
 
-    private async Task DeployAsync(bool declares = false)
+    private async Task DeployAsync(params ParameterInfo[] declared)
     {
-        await AnnounceAsync(Sink(), declares);
-        await _deployments.DeployAsync(Plan(declares), "test", CancellationToken.None);
+        await AnnounceAsync(Sink(), declared);
+        await _deployments.DeployAsync(Plan(declared), "test", CancellationToken.None);
     }
 
     private static async Task UntilAsync(Func<bool> condition, string what)
@@ -149,10 +178,16 @@ public sealed class CursorRunTests : IDisposable
         }
     }
 
-    private async Task<RunView> RunToEndAsync(RunOutcome outcome, string? reported, string? region = null)
+    private Task<RunView> RunToEndAsync(RunOutcome outcome, string? reported, string? region = null) =>
+        RunToEndAsync(outcome, reported, region is null ? null : new Dictionary<string, string> { ["region"] = region });
+
+    /// <summary>Launches a run given <paramref name="values"/> and ends it with <paramref name="outcome"/>; a run refused before it ran is returned as it was journaled.</summary>
+    private async Task<RunView> RunToEndAsync(RunOutcome outcome, string? reported, IReadOnlyDictionary<string, string>? values)
     {
-        var run = _deployments.Enqueue("p", null, region is null ? null : new Dictionary<string, string> { ["region"] = region });
-        await UntilAsync(() => _deployments.Queue.Any(r => r.RunId == run.RunId && r.State == RunState.Running), $"{run.RunId} to run");
+        var run = _deployments.Enqueue("p", null, values);
+        await UntilAsync(
+            () => _deployments.Queue.Any(r => r.RunId == run.RunId && r.State == RunState.Running) || _journal.List().Any(r => r.RunId == run.RunId),
+            $"{run.RunId} to run");
         _runs.End(run.RunId, outcome, reported);
         await UntilAsync(() => _journal.List().Any(r => r.RunId == run.RunId), $"{run.RunId} to be journaled");
         return _journal.List().Single(r => r.RunId == run.RunId);
@@ -264,7 +299,7 @@ public sealed class CursorRunTests : IDisposable
     [InlineData(true)]
     public async Task A_Run_Given_Other_Values_Than_The_Cursor_Was_Kept_Under_Is_Refused_And_Advances_Nothing_Until_A_Reset_Or_A_Value(bool setAValue)
     {
-        await DeployAsync(declares: true);
+        await DeployAsync(Region);
         var kept = await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
         var basis = Assert.Single(_deployments.Cursors.Of("p")).Basis!;
         Assert.Equal([("n/snk", null), ("n/src", "EU")], basis.OrderBy(b => b.Brick).Select(b => (b.Brick, b.Parameters?["region"])));
@@ -288,6 +323,161 @@ public sealed class CursorRunTests : IDisposable
         var adopted = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "US");
         Assert.Equal(setAValue ? "50" : null, StartedFrom(adopted.RunId)?.Value);
         Assert.Equal("US", Assert.Single(_deployments.Cursors.Of("p")).Basis!.Single(b => b.Brick == "n/src").Parameters!["region"]);
+    }
+
+    [Fact]
+    public async Task A_Cursor_Keyed_By_A_Value_Is_Kept_For_Each_Value_And_Each_Run_Starts_From_The_One_Kept_Under_Its_Own()
+    {
+        await DeployAsync(KeyingRegion);
+
+        var eu = await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+        var us = await RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
+        Assert.Equal((RunState.Succeeded, null), (us.State, us.Refusal));
+        Assert.Null(StartedFrom(us.RunId));
+        var euAgain = await RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
+        var usAgain = await RunToEndAsync(RunOutcome.Succeeded, "9", region: "US");
+
+        Assert.Equal(RunState.Succeeded, eu.State);
+        Assert.Equal(("42", "7"), (StartedFrom(euAgain.RunId)!.Value, StartedFrom(usAgain.RunId)!.Value));
+        Assert.Equal([("region=EU", "50", euAgain.RunId), ("region=US", "9", usAgain.RunId)], Entries());
+        // The value that keys an entry is its key, not part of what it was kept with.
+        Assert.All(_deployments.Cursors.Of("p"), c => Assert.All(c.Basis!, b => Assert.Null(b.Parameters)));
+    }
+
+    /// <summary>The pipeline's entries, as their key, their value and the run that kept them.</summary>
+    private List<(string Key, string Value, string? RunId)> Entries() =>
+        [.. _deployments.Cursors.Of("p").Select(c => (ParameterSets.Show(c.Key), c.Value, c.RunId))];
+
+    [Fact]
+    public async Task A_Run_Given_No_Value_And_A_Run_Given_The_Default_Read_One_Entry()
+    {
+        await DeployAsync(KeyingRegion);
+
+        var defaulted = await RunToEndAsync(RunOutcome.Succeeded, "42", values: null);
+        var given = await RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
+
+        Assert.Equal("42", StartedFrom(given.RunId)!.Value);
+        Assert.Equal([("region=EU", "50", given.RunId)], Entries());
+        Assert.Equal(RunState.Succeeded, defaulted.State);
+    }
+
+    [Fact]
+    public async Task A_Shared_Parameter_That_Changes_Refuses_Nothing_And_Is_Not_Kept()
+    {
+        var batch = new ParameterInfo("batch", "integer", null, "0", ParameterValues.CursorShared);
+        await DeployAsync(batch);
+
+        var first = await RunToEndAsync(RunOutcome.Succeeded, "42", new Dictionary<string, string> { ["batch"] = "1" });
+        var second = await RunToEndAsync(RunOutcome.Succeeded, "57", new Dictionary<string, string> { ["batch"] = "2" });
+
+        Assert.Equal((RunState.Succeeded, "42"), (second.State, StartedFrom(second.RunId)!.Value));
+        var kept = Assert.Single(_deployments.Cursors.Of("p"));
+        Assert.Equal((0, "57"), (kept.Key.Count, kept.Value));
+        Assert.All(kept.Basis!, b => Assert.Null(b.Parameters));
+        Assert.Equal(RunState.Succeeded, first.State);
+    }
+
+    [Fact]
+    public async Task A_Cursor_Kept_As_One_Record_Is_Read_As_The_Entry_No_Parameter_Keys_And_Written_Back_As_Entries()
+    {
+        var store = new MemoryCursorStore();
+        // A document that is one record, with no entries: the form a cursor is kept in by a coordinator that keys none.
+        store.Save("p", "snk", $$"""
+            {"pipeline":"p","alias":"snk","column":"id","type":"integer","value":"42",
+             "basis":[{"role":"sink","brick":"n/snk","version":"{{Sink().Version}}","parameters":null},
+                      {"role":"source","brick":"n/src","version":"{{Source().Version}}","parameters":null}],
+             "runId":"7","updatedAt":"2026-11-01T00:00:00+00:00","setBy":null}
+            """);
+        using var upgraded = new CursorRunTests(store);
+        var read = Assert.Single(upgraded._deployments.Cursors.Of("p"));
+        Assert.Equal((0, "42", "7"), (read.Key.Count, read.Value, read.RunId));
+
+        await upgraded.DeployAsync();
+        var run = await upgraded.RunToEndAsync(RunOutcome.Succeeded, "57");
+
+        Assert.Equal("42", upgraded.StartedFrom(run.RunId)!.Value);
+        using var document = JsonDocument.Parse(Assert.Single(store.Load()).Document);
+        var entry = Assert.Single(document.RootElement.GetProperty("entries").EnumerateArray());
+        Assert.Equal(("57", 0), (entry.GetProperty("value").GetString(), entry.GetProperty("key").EnumerateObject().Count()));
+    }
+
+    [Fact]
+    public async Task The_Entries_Of_Every_Key_Survive_A_Restart_Of_The_Coordinator()
+    {
+        var store = new MemoryCursorStore();
+        using (var before = new CursorRunTests(store))
+        {
+            await before.DeployAsync(KeyingRegion);
+            await before.RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+            await before.RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
+        }
+
+        using var after = new CursorRunTests(store);
+        await after.DeployAsync(KeyingRegion);
+        var eu = await after.RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
+        var us = await after.RunToEndAsync(RunOutcome.Succeeded, "9", region: "US");
+
+        Assert.Equal(("42", "7"), (after.StartedFrom(eu.RunId)!.Value, after.StartedFrom(us.RunId)!.Value));
+    }
+
+    /// <summary>
+    /// A person sets the entry of one value while a run keeps the entry of another, in one document: the set waits at the write gate
+    /// until the run's entry is published, and then writes both, so neither writes over the other.
+    /// </summary>
+    [Fact]
+    public async Task A_Value_Set_For_One_Key_While_A_Run_Keeps_Another_Key_Of_The_Same_Branch_Leaves_Both()
+    {
+        var store = new HeldCursorStore();
+        using var held = new CursorRunTests(store);
+        await held.DeployAsync(KeyingRegion);
+        var run = held._deployments.Enqueue("p", null, new Dictionary<string, string> { ["region"] = "EU" });
+        await UntilAsync(() => held._deployments.Queue.Any(r => r.RunId == run.RunId && r.State == RunState.Running), "the run");
+
+        held._runs.End(run.RunId, RunOutcome.Succeeded, "42");
+        Assert.True(await store.Entered.WaitAsync(Wait), "the run's write");
+        var set = Task.Run(() => held._deployments.Cursors.Set("p", "snk", new Dictionary<string, string> { ["region"] = "US" }, "integer", "5", "ann@x.test"));
+        await Task.Delay(200);
+        Assert.False(set.IsCompleted, "the set waits for the run's entry to be published");
+        store.Released.Set();
+        await set;
+        await UntilAsync(() => held._journal.List().Any(r => r.RunId == run.RunId), "the run's end");
+
+        Assert.Equal([("region=EU", "42", run.RunId), ("region=US", "5", null)], held.Entries());
+        using var restarted = new CursorRunTests(store.Kept);
+        Assert.Equal(held.Entries(), restarted.Entries());
+    }
+
+    private static Dictionary<string, string> In(string region) => new() { ["region"] = region };
+
+    /// <summary>
+    /// Two sinks <c>a</c> and <c>b</c> fed by the one source of a fragment, which takes one cursor: entries of the two that one run would
+    /// read together are refused, at a launch and by the health, and entries kept under other values are not.
+    /// </summary>
+    [Fact]
+    public async Task Two_Cursors_From_One_Fragment_Are_Refused_Only_Where_One_Run_Would_Read_Both()
+    {
+        await AnnounceAsync(Sink(), KeyingRegion);
+        FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("a", FragmentUnitKind.Sink, "snk", "src"), new("b", FragmentUnitKind.Sink, "snk", "src")];
+        var fragment = new PlannedFragment("p@n", "n", ["crm"], "", "v", [], ["src", "a", "b"], FragmentForm.Bricks, Composition: units, ParameterNames: ["region"]);
+        UnitView[] views =
+        [
+            new("src", "src", new BranchView("src", "brick:n/src", null, [], [], null, [], [], []), [], "n", "n"),
+            new("a", "a", new BranchView("a", null, "brick:n/snk", ["src"], [], null, [], [], []), ["src"], "n", "n"),
+            new("b", "b", new BranchView("b", null, "brick:n/snk", ["src"], [], null, [], [], []), ["src"], "n", "n"),
+        ];
+        var plan = new DistributionPlan("plan-p", "p", views, [fragment], [], [], [], null, [KeyingRegion]);
+        var keeper = _deployments.Cursors;
+        keeper.Set("p", "a", In("EU"), "integer", "1", "ann@x.test");
+        keeper.Set("p", "b", In("US"), "integer", "2", "ann@x.test");
+
+        Assert.All(keeper.Judge("p", plan), j => Assert.Null(j.Refusal));
+        Assert.Equal(["a"], keeper.Judge("p", plan, In("EU")).Select(j => j.Alias));
+
+        keeper.Set("p", "b", In("EU"), "integer", "3", "ann@x.test");
+        const string refusal = "The cursors of 'a' for region=EU and 'b' for region=EU both start from p@n, which takes one: reset one of them.";
+        Assert.Equal(refusal, Assert.Single(keeper.Judge("p", plan, In("EU")), j => j.Refusal is not null).Refusal);
+        Assert.Equal(refusal, Assert.Single(keeper.Judge("p", plan), j => j.Refusal is not null).Refusal);
+        Assert.Equal(("b", "2"), (Assert.Single(keeper.Judge("p", plan, In("US"))).Alias, keeper.Launches("p", plan, In("US"))["p@n"].Value));
     }
 
     [Fact]
