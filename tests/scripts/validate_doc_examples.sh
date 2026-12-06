@@ -451,7 +451,7 @@ echo "$SECTION" | awk '/^```yaml/{on=1; next} /^```/{on=0} on' > parameters/orde
 echo "$SECTION" | awk '/^```text/{on=1; next} /^```/{on=0} on' > parameters/cursor.want
 : > parameters/cursor.out
 for values in region=EU region=US region=EU,batch=2; do
-    (cd parameters && "$DTPIPE" --job orders.yaml --params "$values" --no-stats 2>&1) \
+    (cd parameters && NO_COLOR=1 "$DTPIPE" --job orders.yaml --params "$values" --no-stats 2>&1) \
         | grep '^   Cursor' | sed 's/^ *//' >> parameters/cursor.out || true
 done
 expect_file "parameters.md: the cursor lines of a cursor per region" parameters/cursor.out < parameters/cursor.want
