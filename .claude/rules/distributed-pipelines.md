@@ -206,10 +206,11 @@ the control plane, over each replica's node channel; TransportR carries the data
   writes and per value of the parameters that key it, keyed by (library pipeline, alias, key), kept by `CursorKeeper` in the store that
   holds its state. The key is the value of each parameter its sink or source brick declares `cursor: per-value`, a default counting as a
   value, and is empty when none does; a run reads the entry of its own key, and a key with no entry starts from the default of the
-  source's token. The child never reaches the coordinator or a file a brick names: the node gives each sink branch that sets `cursor` a
-  state file of its own, reads it once the child exits with 0 and sends it in `Exited`; the coordinator hands the kept value to the
-  fragment holding the one source upstream of the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted run advances
-  nothing. An entry is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values their
+  source's token, unless another entry of the cursor was kept on a brick that changed since (adding a marker is such a change), which
+  refuses the run by name. The child never reaches the coordinator or a file a brick names: the node gives each sink branch that
+  sets `cursor` a state file of its own, reads it once the child exits with 0 and sends it in `Exited`; the coordinator hands the kept
+  value to the fragment holding the one source upstream of the sink as `DTPIPE_CURSOR_OVERRIDE`. A failed, cancelled or interrupted
+  run advances nothing. An entry is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values their
   parameters with no marker had (a `shared` value is neither kept nor compared): a change of either refuses the run by name until a
   person resets the cursor or sets a value, which the next run adopts with the bricks and the values it meets. A cursor kept under
   `region=EU` and read under `US` would skip rows with exit code 0. `CursorKeeper.Judge` is the one judge: a launch raises its first

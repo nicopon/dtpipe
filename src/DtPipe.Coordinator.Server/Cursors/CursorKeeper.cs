@@ -41,11 +41,12 @@ public sealed record CursorOutcome(string Alias, bool Kept, string? Value, strin
 /// its sink tracked in the last run that succeeded as a whole under that key. The coordinator resolves it when a run starts (the value
 /// goes to the fragment holding the source the sink is fed from) and keeps the new one only at the verdict of the run, so a failed,
 /// cancelled or interrupted run advances nothing. The key is the values of the parameters the sink or source brick declares
-/// <c>per-value</c>; a run reads the entry of its own key, and a key with no entry starts from the default of the source's token. An
-/// entry is tied to the versions of its sink brick (which holds the column) and its source brick, and to the values of their parameters
-/// that have no marker: when a version or such a value has changed, the run is refused by name, and a person resets the cursor or sets a
-/// value. A value marked <c>shared</c> never counts. A cursor kept under one value of a parameter and read under another would filter
-/// the wrong rows and skip the others.
+/// <c>per-value</c>; a run reads the entry of its own key. An entry is tied to the versions of its sink brick (which holds the column)
+/// and its source brick, and to the values of their parameters that have no marker: when a version or such a value has changed, the run
+/// is refused by name, and a person resets the cursor or sets a value. A key with no entry starts from the default of the source's
+/// token, unless another entry of its cursor was kept on a brick that changed since: then the run is refused by name too. A value
+/// marked <c>shared</c> never counts. A cursor kept under one value of a parameter and read under another would filter the wrong rows
+/// and skip the others.
 /// <para>
 /// The store keeps one document per (pipeline, alias), the entries of every key; memory is the truth, read once at start. Writers
 /// (<see cref="Commit"/>, <see cref="Set"/>, <see cref="Reset"/>) pass one write gate, from reading a document in memory to publishing
@@ -182,9 +183,10 @@ public sealed class CursorKeeper
     /// launch and the health of a pipeline both read; <see cref="Launches"/> is its projection. It judges the plan it is given: a plan
     /// that is not deployable may have lost the fragment of a sink, which this would read as a cursor without a branch.
     /// <paramref name="values"/> are the values a run gives its parameters, and then each alias is judged on the entry of the run's key
-    /// for it, a key with no entry being no refusal. Null for the health, which launches nothing: it judges every kept entry, and no
-    /// value, since an entry kept under one value is not critical because the default is another. Two cursors start from one fragment
-    /// when entries of two aliases that one run could read together do.
+    /// for it; a key with no entry is refused by name while another entry of the alias was kept on a brick that changed since, whatever
+    /// its values, and starts from the default of the source's token otherwise. Null for the health, which launches nothing: it judges
+    /// every kept entry, and no value, since an entry kept under one value is not critical because the default is another. Two cursors
+    /// start from one fragment when entries of two aliases that one run could read together do.
     /// </summary>
     public IReadOnlyList<CursorJudgment> Judge(string pipeline, DistributionPlan plan, IReadOnlyDictionary<string, string>? values = null)
     {
@@ -209,11 +211,13 @@ public sealed class CursorKeeper
             var current = BasisOf(shape, values);
             var key = values is null ? null : KeyOf(shape, values);
             var judged = key is null ? entries.ToList() : entries.Where(e => ParameterSets.Same(e.Key, key)).ToList();
+            if (key is not null && judged.Count == 0 && Stale(alias, key, entries, current) is { } stale)
+                judgments.Add(CursorJudgment.Refused(alias, stale));
             foreach (var record in judged)
             {
                 var named = Named(alias, record.Key);
                 var held = owners.GetValueOrDefault(fragment) ?? [];
-                if (record.Basis is { } basis && Changed(named, basis, current, values is not null) is { } changed)
+                if (record.Basis is { } basis && Changed(null, $"the cursor of {named}", basis, current, values is not null) is { } changed)
                     judgments.Add(CursorJudgment.Refused(alias, changed));
                 else if (CursorValues.Refusal(record.Type, record.Value) is { } bad)
                     judgments.Add(CursorJudgment.Refused(alias, $"The kept value of the cursor of {named} is refused: {bad} Reset the cursor or set a value."));
@@ -397,21 +401,43 @@ public sealed class CursorKeeper
         return new CursorBasis(role, key, brick?.Version ?? "", own is { Count: > 0 } ? own : null);
     }
 
-    private static string? Changed(string named, IReadOnlyList<CursorBasis> kept, IReadOnlyList<CursorBasis> current, bool judgeValues)
+    /// <summary>
+    /// The refusal of a run whose key has no entry for <paramref name="alias"/> while another entry of it was kept on a brick that changed
+    /// since (another sink or source, another version): that entry is where the cursor stood before the change (adding a <c>per-value</c>
+    /// marker is one), and starting the new key from the default would read again what it had already passed. The values of the other
+    /// entries are not compared. Null when no entry is stale, and then the key starts from the default of the source's token.
+    /// </summary>
+    private static string? Stale(
+        string alias, IReadOnlyDictionary<string, string> key, IEnumerable<CursorRecord> entries, IReadOnlyList<CursorBasis> current)
     {
+        foreach (var entry in entries)
+            if (entry.Basis is { } basis
+                && Changed($"The cursor of '{alias}' has no entry {KeyWords(key)}", $"its entry {KeyWords(entry.Key)}", basis, current, judgeValues: false) is { } changed)
+                return changed;
+        return null;
+    }
+
+    private static string KeyWords(IReadOnlyDictionary<string, string> key) => key.Count == 0 ? "of the empty key" : $"for {ParameterSets.Show(key)}";
+
+    /// <summary>
+    /// How <paramref name="current"/> differs from the bricks <paramref name="kept"/> names, in one sentence about
+    /// <paramref name="subject"/> that ends with the way out: a brick gone, a version moved, the source no longer the one, and the values
+    /// of the parameters with no marker when <paramref name="judgeValues"/>. <paramref name="lead"/>, when given, opens the sentence.
+    /// </summary>
+    private static string? Changed(string? lead, string subject, IReadOnlyList<CursorBasis> kept, IReadOnlyList<CursorBasis> current, bool judgeValues)
+    {
+        string Say(string clause) => (lead is null ? char.ToUpperInvariant(clause[0]) + clause[1..] : $"{lead}, and {clause}") + ": reset the cursor or set a value.";
         foreach (var brick in kept)
         {
             var same = current.FirstOrDefault(c => c.Role == brick.Role && c.Brick == brick.Brick);
             if (same is null)
-                return $"The {brick.Role} brick '{brick.Brick}' is no longer the one the cursor of {named} was kept with: reset the cursor or set a value.";
+                return Say($"the {brick.Role} brick '{brick.Brick}' is no longer the one {subject} was kept with");
             if (same.Version != brick.Version)
-                return $"The {brick.Role} brick '{brick.Brick}' changed since the cursor of {named} was kept (version {brick.Version} → {same.Version}): reset the cursor or set a value.";
+                return Say($"the {brick.Role} brick '{brick.Brick}' changed since {subject} was kept (version {brick.Version} → {same.Version})");
             if (judgeValues && !ParameterSets.Same(brick.Parameters, same.Parameters))
-                return $"The {brick.Role} brick '{brick.Brick}' is given other parameter values than when the cursor of {named} was kept ({ParameterSets.Show(brick.Parameters)} → {ParameterSets.Show(same.Parameters)}): reset the cursor or set a value.";
+                return Say($"the {brick.Role} brick '{brick.Brick}' is given other parameter values than when {subject} was kept ({ParameterSets.Show(brick.Parameters)} → {ParameterSets.Show(same.Parameters)})");
         }
-        return current.Count != kept.Count
-            ? $"The source of the cursor of {named} is no longer the one it was kept with: reset the cursor or set a value."
-            : null;
+        return current.Count != kept.Count ? Say($"the source of {subject} is no longer the one it was kept with") : null;
     }
 
     /// <summary>

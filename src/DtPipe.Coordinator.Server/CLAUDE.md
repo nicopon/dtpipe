@@ -756,8 +756,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `Judge`) takes the entries in memory, replaced whole, without waiting. `CursorKeeper.Judge` is the one judge of a plan's cursors and
   never throws: where each starts or the sentence that refuses it, a sentence that names the key of an entry that has one.
   `RunQueue.RunOneAsync` asks `Launches` after the plan, its projection (it raises the first refusal), which puts the kept value of the
-  entry of the run's key in the `RunFragment` of the one source brick upstream of the sink (through `plan.Units` dependencies); a key
-  with no entry is no refusal and starts from the default of the token. It asks `Commit` after `RunOutcome.Succeeded`, before the run
+  entry of the run's key in the `RunFragment` of the one source brick upstream of the sink (through `plan.Units` dependencies). A key
+  with no entry starts from the default of the token, unless another entry of the alias was kept on a brick that changed since (another
+  sink or source, another version; its values are not compared): then the run is refused by name, naming the alias, its key, the stale
+  entry and the brick, until a person resets the cursor or sets a value. It asks `Commit` after `RunOutcome.Succeeded`, before the run
   leaves the ledger, so the next run of the pipeline reads it, and `Commit` replaces the entry of the run's key and leaves the others;
   the run records what became of each cursor (`RunView.Cursors`: kept, or the reason it was not, a store that refuses included, which
   leaves the run succeeded). The record keeps the versions of the sink and source bricks and the values of the parameters each declares

@@ -132,9 +132,22 @@ public sealed class CursorRunTests : IDisposable
     /// <summary><c>region</c>, keeping a cursor for each of its values.</summary>
     private static readonly ParameterInfo KeyingRegion = Region with { Cursor = ParameterValues.CursorPerValue };
 
-    /// <summary>The source brick, declaring <paramref name="declared"/>, which the sink never does.</summary>
+    /// <summary>
+    /// The source brick, declaring <paramref name="declared"/>, which the sink never does. The declaration is part of its text, so a
+    /// marker added changes its version, as it does on a node.
+    /// </summary>
     private static BrickInfo Source(params ParameterInfo[] declared) =>
-        TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source") with { Parameters = declared.Length > 0 ? declared : null };
+        TestBricks.Announced("src", BrickKind.Source, SourceText(declared), "source") with { Parameters = declared.Length > 0 ? declared : null };
+
+    private static string SourceText(ParameterInfo[] declared) => declared.Length == 0
+        ? """{"input":"sqlite:a"}"""
+        : JsonSerializer.Serialize(
+            new
+            {
+                input = "sqlite:a",
+                parameters = declared.ToDictionary(p => p.Name, p => new { type = p.Type, values = p.Values, @default = p.Default, cursor = p.Cursor }),
+            },
+            new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
 
     private static BrickInfo Sink(string json = SinkJson) => TestBricks.Announced("snk", BrickKind.Sink, json, "sink");
 
@@ -325,12 +338,64 @@ public sealed class CursorRunTests : IDisposable
         Assert.Equal("US", Assert.Single(_deployments.Cursors.Of("p")).Basis!.Single(b => b.Brick == "n/src").Parameters!["region"]);
     }
 
+    /// <summary>
+    /// A cursor kept while no parameter keyed it is the entry of the empty key, kept with <c>region=EU</c>. The source then declares
+    /// <c>region</c> <c>per-value</c>, which changes its version: a run of <c>EU</c> has no entry, and the entry beside it was kept on
+    /// the source before the change, so the run is refused by name and reads nothing. A value set for <c>EU</c> serves that key and leaves
+    /// <c>US</c> refused while the stale entry stays; a reset forgets it, and then every key starts from the default of the token.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Marker_Added_Since_A_Cursor_Was_Kept_Refuses_A_Key_With_No_Entry_By_Name_Until_A_Reset_Or_A_Value(bool setAValue)
+    {
+        await DeployAsync(Region);
+        await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+        Assert.Equal([("no values", "42")], Entries().Select(e => (e.Key, e.Value)));
+
+        await DeployAsync(KeyingRegion);
+        var refused = await RefusedAsync("EU");
+
+        Assert.Equal(
+            $"The cursor of 'snk' has no entry for region=EU, and the source brick 'n/src' changed since its entry of the empty key was kept (version {Source(Region).Version} → {Source(KeyingRegion).Version}): reset the cursor or set a value.",
+            refused.Refusal);
+        Assert.Single(_deployments.Cursors.Of("p"));
+
+        if (setAValue)
+        {
+            _deployments.Cursors.Set("p", "snk", In("EU"), "integer", "50", "ann@x.test");
+            var served = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "EU");
+            Assert.Equal("50", StartedFrom(served.RunId)!.Value);
+            Assert.Contains("has no entry for region=US, and the source brick 'n/src' changed", (await RefusedAsync("US")).Refusal);
+            return;
+        }
+        Assert.True(_deployments.ResetCursor("p", "snk", "ann@x.test"));
+        var eu = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "EU");
+        var us = await RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
+
+        Assert.Equal((RunState.Succeeded, RunState.Succeeded), (eu.State, us.State));
+        Assert.Equal((null, null), (StartedFrom(eu.RunId), StartedFrom(us.RunId)));
+        Assert.Equal([("region=EU", "60", eu.RunId), ("region=US", "7", us.RunId)], Entries());
+    }
+
+    /// <summary>Launches a run of <paramref name="region"/> that the cursor refuses, and returns it as journaled: refused, nothing read.</summary>
+    private async Task<RunView> RefusedAsync(string region)
+    {
+        var run = _deployments.Enqueue("p", null, In(region));
+        await UntilAsync(() => _journal.List().Any(r => r.RunId == run.RunId), "the refusal");
+        var refused = _journal.List().Single(r => r.RunId == run.RunId);
+        Assert.Equal(RunState.Refused, refused.State);
+        Assert.DoesNotContain(_runs.Specs, s => s.RunId == run.RunId);
+        return refused;
+    }
+
     [Fact]
     public async Task A_Cursor_Keyed_By_A_Value_Is_Kept_For_Each_Value_And_Each_Run_Starts_From_The_One_Kept_Under_Its_Own()
     {
         await DeployAsync(KeyingRegion);
 
         var eu = await RunToEndAsync(RunOutcome.Succeeded, "42", region: "EU");
+        // A new key beside an entry kept on the bricks as they are starts from the default of the token.
         var us = await RunToEndAsync(RunOutcome.Succeeded, "7", region: "US");
         Assert.Equal((RunState.Succeeded, null), (us.State, us.Refusal));
         Assert.Null(StartedFrom(us.RunId));
