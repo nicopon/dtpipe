@@ -785,9 +785,11 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   without forgetting the rest; the key must be exactly the parameters the branch's sink or source brick declares `per-value`, each with a
   value of its `enum` (`CursorKeeper.SetRefusal`, a 409 naming the names and the values), so an entry written is an entry `Judge` would
   read. Those names are read off the plan the pipeline is deployed with (its sink and its one source, through `Shape`) and what the nodes
-  announce of those two bricks now, the very reading `Judge` makes of a run's plan, and no route plans: a plan's branch structure comes from
-  the job and the bindings, and a brick's parameters from the catalog, outside the ledger's lock. When they cannot be known (not deployed,
-  no such branch, no one source, a brick not announced or offline) a `PUT` with a key is refused by name and writes nothing; a `PUT` with no
+  announce of those two bricks now, the very reading `Judge` makes of a run's plan; an armed deployment read back after a restart holds no plan until a run plans it
+  so `DeploymentService.PlanForNamesAsync` makes one now from the armed job and bindings, as `GET
+  /api/library/{id}/plan` does, outside the ledger's lock and writing nothing (not `Deployment.Plan`, not the store, no event). When they
+  cannot be known (not deployed, no plan can be made, no such branch, no one source, a brick not announced or offline, named) a `PUT` with a
+  key is refused with that reason and writes nothing; a `PUT` with no
   key is refused when the cursor has a key (the names declared, or the key names of an entry already kept for the alias when they cannot be
   known) and otherwise sets the entry of the empty key. **Concurrency**, under the ledger's lock and then the keeper's gate: a `PUT` or a
   `DELETE` with a key is refused while a run of the pipeline whose ticket key agrees with it (`CursorKeeper.Agree`, the run would read that

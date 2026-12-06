@@ -464,7 +464,7 @@ public sealed partial class ArmedDeploymentTests
     public async Task A_Cursor_The_Plan_Cannot_Serve_Makes_The_Pipeline_Critical_Until_A_Reset_Which_Ends_The_Kept_Read()
     {
         await ArmedHealthyAsync();
-        _deployments.SetCursor("p", "ghost", CursorKeeper.NoKey, "integer", "7", "ann@x.test");
+        await _deployments.SetCursorAsync("p", "ghost", CursorKeeper.NoKey, "integer", "7", "ann@x.test");
 
         var view = await ViewAsync();
 
@@ -521,6 +521,49 @@ public sealed partial class ArmedDeploymentTests
         var cause = Cause(changed, HealthCauses.Cursor);
         Assert.Equal(("dst", "US"), (cause.Alias, Assert.Single(cause.Key!).Value));
         Assert.StartsWith($"The sink brick 'm/dst' changed since the cursor of 'dst' for region=US was kept (version {Sink("id").Version} → {Sink("updated_at").Version})", cause.Message);
+    }
+
+    /// <summary>
+    /// The chain n -> r1 -> m whose source keeps a cursor for each value of <c>region</c>, armed and then restarted before any run planned it:
+    /// the deployment holds no plan. A value set for <c>EU</c> reads the names on a plan made now and writes nothing else, and it is the entry
+    /// the next run of <c>EU</c> starts from. A sink that is not announced is named, never told as a pipeline that is not deployed.
+    /// </summary>
+    [Fact]
+    public async Task A_Key_Set_After_A_Restart_Before_Any_Run_Is_Read_On_A_Plan_Made_Now_And_Is_The_Entry_The_Next_Run_Reads()
+    {
+        var region = new ParameterInfo("region", "enum", ["EU", "US"], "EU", DtPipe.Jobs.ParameterValues.CursorPerValue);
+        var source = Brick() with { Parameters = [region] };
+        var sink = TestBricks.Announced("dst", BrickKind.Sink, """{"output":"sqlite:b","cursor":"id"}""", "sink");
+        var bindings = new Dictionary<string, Binding>
+        {
+            ["src"] = new Binding("n", "src", "strict", new BindingPin(source.Version)),
+            ["dst"] = new Binding("m", "dst", "tolerant", new BindingPin(sink.Version)),
+        };
+        _jobs.Jobs[("p", Commit)] = ChainJob;
+        _heads.Heads["p"] = new LibraryHead(Commit, PipelineLibrary.Sha(ChainJob), null);
+        await NodeAsync("n", "crm", NodeRole.Data, source);
+        await NodeAsync("r1", "crm", NodeRole.Runner);
+        await NodeAsync("m", "crm", NodeRole.Data, sink);
+        await _deployments.ArmAsync(Armed(job: ChainJob) with { Bindings = bindings }, ChainJob, CancellationToken.None);
+        Restart();
+        Assert.Null(_deployments.PlanOf("p"));
+        var eu = new Dictionary<string, string> { ["region"] = "EU" };
+        await NodeAsync("n", "crm", NodeRole.Data, source);
+        await NodeAsync("r1", "crm", NodeRole.Runner);
+
+        var offline = await Assert.ThrowsAsync<ConflictException>(() => _deployments.SetCursorAsync("p", "dst", eu, "integer", "5", "ann@x.test"));
+        Assert.Contains("cannot be known now", offline.Message);
+        Assert.DoesNotContain("not deployed", offline.Message);
+        Assert.Empty(_deployments.Cursors.Of("p"));
+
+        await NodeAsync("m", "crm", NodeRole.Data, sink);
+        var set = await _deployments.SetCursorAsync("p", "dst", eu, "integer", "5", "ann@x.test");
+
+        Assert.Equal("EU", Assert.Single(set.Key).Value);
+        Assert.Null(_deployments.PlanOf("p"));
+        var run = _deployments.Enqueue("p", null, eu);
+        await RanAsync(run);
+        Assert.Equal("5", _runs.Specs.Single(s => s.RunId == run.RunId).Fragments.Single(f => f.Cursor is not null).Cursor!.Value);
     }
 
     [Fact]

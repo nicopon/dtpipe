@@ -395,33 +395,38 @@ public sealed class CursorKeeper
 
     /// <summary>
     /// The parameters whose values key the cursor of <paramref name="alias"/>: those its sink and source bricks declare <c>per-value</c>,
-    /// read off the plan the pipeline is deployed with (its sink and its one source) and off what the nodes announce of those bricks now, as
-    /// <see cref="Judge"/> reads them, so an entry written under them is an entry a run reads. Null when they cannot be known: no plan, no
-    /// such branch, no one source, or a brick that is not announced or whose node is offline. Empty when no parameter keys it.
+    /// read off <paramref name="plan"/> (its sink and its one source) and off what the nodes announce of those bricks now, as
+    /// <see cref="Judge"/> reads them, so an entry written under them is an entry a run reads. When they cannot be known the list is null and
+    /// <c>Why</c> says the reason: no plan (<paramref name="noPlan"/>), no such branch, no one source, a brick not announced or offline, named.
+    /// Empty when no parameter keys it.
     /// </summary>
-    public IReadOnlyList<ParameterInfo>? KeyDeclarations(DistributionPlan? plan, string alias)
+    public (IReadOnlyList<ParameterInfo>? Declared, string? Why) KeyDeclarations(DistributionPlan? plan, string? noPlan, string alias)
     {
-        if (plan is null || Shape.Of(plan, alias) is not { Refusal: null } shape) return null;
-        var bricks = new[] { $"{shape.SinkNode}/{shape.SinkBrick}", $"{shape.SourceNode}/{shape.SourceBrick}" }.Select(_bricks.Find).ToList();
-        if (bricks.Any(b => b is not { Online: true })) return null;
-        return [.. bricks.SelectMany(b => b!.Parameters ?? []).Where(p => p.Cursor == ParameterValues.CursorPerValue)
-            .DistinctBy(p => p.Name).OrderBy(p => p.Name, StringComparer.Ordinal)];
+        if (plan is null) return (null, noPlan ?? "it has no plan");
+        var shape = Shape.Of(plan, alias);
+        if (shape is null) return (null, $"'{alias}' is no branch that writes in its plan");
+        if (shape.Refusal is { } unserved) return (null, $"'{alias}' cannot be served: {unserved}");
+        var bricks = new[] { $"{shape.SinkNode}/{shape.SinkBrick}", $"{shape.SourceNode}/{shape.SourceBrick}" }.Select(k => (Key: k, Brick: _bricks.Find(k))).ToList();
+        if (bricks.FirstOrDefault(b => b.Brick is not { Online: true }) is { Key: { } missing } gone)
+            return (null, gone.Brick is null ? $"the brick '{missing}' is not announced" : $"the brick '{missing}' is offline");
+        return ([.. bricks.SelectMany(b => b.Brick!.Parameters ?? []).Where(p => p.Cursor == ParameterValues.CursorPerValue)
+            .DistinctBy(p => p.Name).OrderBy(p => p.Name, StringComparer.Ordinal)], null);
     }
 
     /// <summary>
     /// Why a person may not set the entry of <paramref name="key"/> of <paramref name="alias"/> now, or null when it may be written: it
-    /// must be exactly the parameters that key the cursor (<see cref="KeyDeclarations"/> on <paramref name="plan"/>), each with a value its
+    /// must be exactly the parameters that key the cursor (<see cref="KeyDeclarations"/> on <paramref name="plan"/>, <paramref name="noPlan"/> saying why there is none), each with a value its
     /// <c>enum</c> lists, so the entry is one a run reads. A key given when those parameters cannot be known is refused, never written as
     /// given. No key is refused when the cursor has one: the names to give are in the sentence. When they cannot be known it is refused
     /// only if an entry kept for the alias already has one, which names them.
     /// </summary>
-    public string? SetRefusal(string pipeline, string alias, DistributionPlan? plan, IReadOnlyDictionary<string, string> key)
+    public string? SetRefusal(string pipeline, string alias, DistributionPlan? plan, string? noPlan, IReadOnlyDictionary<string, string> key)
     {
-        var declared = KeyDeclarations(plan, alias);
+        var (declared, why) = KeyDeclarations(plan, noPlan, alias);
         if (key.Count > 0)
         {
             if (declared is null)
-                return $"The parameters that key the cursor of '{alias}' cannot be known now ('{pipeline}' is not deployed with that branch, or a brick of it is offline), so the entry for {ParameterSets.Show(key)} is not written.";
+                return $"The parameters that key the cursor of '{alias}' cannot be known now: {why}, so the entry for {ParameterSets.Show(key)} is not written.";
             if (declared.Count == 0)
                 return $"The cursor of '{alias}' is keyed by no parameter: set it with no key.";
             var names = declared.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);

@@ -95,13 +95,13 @@ internal static partial class RunEndpoints
                 ? Results.NoContent()
                 : Results.NotFound(new { error = key.Count == 0 ? $"'{id}' keeps no cursor for '{alias}'." : $"'{id}' keeps no cursor for '{alias}' with {ParameterSets.Show(key)}." });
         });
-        designer.MapPut(CoordinatorApi.CursorRoute, (string id, string alias, CursorSet? body, HttpRequest request, DeploymentManager deployments, HttpContext http) =>
+        designer.MapPut(CoordinatorApi.CursorRoute, async (string id, string alias, CursorSet? body, HttpRequest request, DeploymentManager deployments, HttpContext http, CancellationToken ct) =>
         {
             if (!CoordinatorApi.IsPipelineId(id) || !AliasPattern().IsMatch(alias) || string.IsNullOrEmpty(body?.Value))
                 return Results.BadRequest(new { error = "Name a pipeline, a branch and a value: {\"value\": \"…\"}." });
             var (key, refusal) = KeyOf(request.Query);
             if (refusal is not null) return Results.BadRequest(new { error = refusal });
-            return Results.Ok(ViewOf(deployments.SetCursor(id, alias, key, body.Type, body.Value, TrustedIdp.CallerOf(http) ?? "")));
+            return Results.Ok(ViewOf(await deployments.SetCursorAsync(id, alias, key, body.Type, body.Value, TrustedIdp.CallerOf(http) ?? "", ct)));
         });
         // The journal, newest first: a page of `limit` runs (50 when it is not given, at most MaxPage), of one pipeline and of one state
         // when they are named. X-Total-Count is how many runs answer those two filters before the page cuts them, from the page's snapshot.

@@ -69,8 +69,8 @@ public sealed class DeploymentManager
     /// Sets the value of the entry of <paramref name="key"/> of a cursor, which must be the parameters that key it, in full. Refused while a
     /// run that reads that entry is queued or in flight.
     /// </summary>
-    public CursorRecord SetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by) =>
-        _runs.SetCursor(pipelineId, alias, key, type, value, by);
+    public Task<CursorRecord> SetCursorAsync(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by, CancellationToken ct = default) =>
+        _runs.SetCursorAsync(pipelineId, alias, key, type, value, by, ct);
 
     /// <summary>The oldest run in flight, else the next waiting, else the last finished: of one pipeline, or of any.</summary>
     public RunView? CurrentRun(string? pipelineId = null) => _runs.CurrentRun(pipelineId);

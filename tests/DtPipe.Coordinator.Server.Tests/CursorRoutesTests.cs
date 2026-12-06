@@ -247,9 +247,24 @@ public sealed class CursorRoutesTests : IDisposable
         Assert.Contains("'ASIA' is no value of region", outside.Body);
         Assert.Contains("region takes EU, US, APAC", outside.Body);
         Assert.Contains("keyed by region: name the entry to set (?region=…)", none.Body);
-        Assert.Contains("cannot be known now", undeployed.Body);
+        Assert.Contains("cannot be known now: 'sales' is not deployed", undeployed.Body);
         Assert.Equal(["region=EU=42"], Entries());
         Assert.Empty(_logged.Services.GetRequiredService<CursorKeeper>().Of("sales"));
+    }
+
+    /// <summary>A key is refused with the true reason when the names cannot be known: a brick of the branch whose node is gone is named.</summary>
+    [Fact]
+    public async Task A_Put_Names_The_Brick_Whose_Node_Is_Offline_When_The_Key_Cannot_Be_Known()
+    {
+        await DeployKeyedAsync();
+        _logged.Services.GetRequiredService<ReplicaRegistry>().Disconnected("c-1");
+        using var designer = As(CoordinatorHost.Designer);
+
+        var refused = await PutAsync(designer, CoordinatorApi.Cursor("p", "snk", In("EU")), "5");
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.Status);
+        Assert.Contains("the brick 'n/snk' is offline", refused.Body);
+        Assert.Empty(Entries());
     }
 
     /// <summary>A cursor no parameter keys has no key to give, and where the names cannot be known an entry already keyed says them.</summary>

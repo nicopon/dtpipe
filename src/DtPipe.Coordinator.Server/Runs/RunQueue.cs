@@ -178,10 +178,12 @@ internal sealed class RunQueue
     /// is none. With no key (a cursor no parameter keys) it is refused while a run of the pipeline is queued or in flight, since every run
     /// reads that entry; with a key, while a run that reads the entry is, and a run of another key does not hold it. Publishes <c>cursors</c>.
     /// </summary>
-    public CursorRecord SetCursor(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by)
+    public async Task<CursorRecord> SetCursorAsync(string pipelineId, string alias, IReadOnlyDictionary<string, string> key, string? type, string value, string by, CancellationToken ct)
     {
-        // The catalog reads the inventory, so it is read outside the ledger's lock; a deployment replaced meanwhile is a plan read a moment late.
-        if (_cursors.SetRefusal(pipelineId, alias, _deployments.PlanOf(pipelineId), key) is { } refusal) throw new ConflictException(refusal);
+        // A plan made now when the deployment holds none, and the catalog, are read outside the ledger's lock; a deployment replaced
+        // meanwhile is a plan read a moment late.
+        var (plan, noPlan) = await _deployments.PlanForNamesAsync(pipelineId, ct);
+        if (_cursors.SetRefusal(pipelineId, alias, plan, noPlan, key) is { } refusal) throw new ConflictException(refusal);
         CursorRecord record;
         lock (_ledger.Lock)
         {

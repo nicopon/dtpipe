@@ -291,7 +291,7 @@ public sealed class CursorRunTests : IDisposable
 
         if (setAValue)
         {
-            var set = _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
+            var set = await _deployments.SetCursorAsync("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
             Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
             Assert.Equal(["p/snk", "p/snk"], CursorEvents());
             var resumed = await RunToEndAsync(RunOutcome.Succeeded, "60");
@@ -331,7 +331,7 @@ public sealed class CursorRunTests : IDisposable
         var same = await RunToEndAsync(RunOutcome.Succeeded, "50", region: "EU");
         Assert.Equal("42", StartedFrom(same.RunId)!.Value);
 
-        if (setAValue) _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
+        if (setAValue) await _deployments.SetCursorAsync("p", "snk", CursorKeeper.NoKey, null, "50", "ann@x.test");
         else Assert.True(_deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         var adopted = await RunToEndAsync(RunOutcome.Succeeded, "60", region: "US");
         Assert.Equal(setAValue ? "50" : null, StartedFrom(adopted.RunId)?.Value);
@@ -390,13 +390,13 @@ public sealed class CursorRunTests : IDisposable
         await DeployAsync(KeyingRegion);
         await RefusedAsync("US");
 
-        var set = _deployments.SetCursor("p", "snk", In("US"), "integer", "9", "ann@x.test");
+        var set = await _deployments.SetCursorAsync("p", "snk", In("US"), "integer", "9", "ann@x.test");
         var served = await RunToEndAsync(RunOutcome.Succeeded, "12", region: "US");
 
         Assert.Equal((null, "ann@x.test"), (set.RunId, set.SetBy));
         Assert.Equal("9", StartedFrom(served.RunId)!.Value);
         Assert.Equal(["p/snk", "p/snk", "p/snk"], CursorEvents());
-        Assert.Contains("is no value of region", Assert.Throws<ConflictException>(() => _deployments.SetCursor("p", "snk", In("ASIA"), "integer", "1", "ann@x.test")).Message);
+        Assert.Contains("is no value of region", (await Assert.ThrowsAsync<ConflictException>(() => _deployments.SetCursorAsync("p", "snk", In("ASIA"), "integer", "1", "ann@x.test"))).Message);
         Assert.Equal([("no values", "42"), ("region=US", "12")], Entries().Select(e => (e.Key, e.Value)));
     }
 
@@ -413,8 +413,8 @@ public sealed class CursorRunTests : IDisposable
         var running = _deployments.Enqueue("p", null, In("EU"));
         await UntilAsync(() => _deployments.Queue.Any(r => r.RunId == running.RunId && r.State == RunState.Running), "the run");
 
-        var set = _deployments.SetCursor("p", "snk", In("US"), "integer", "5", "ann@x.test");
-        var refusedSet = Assert.Throws<ConflictException>(() => _deployments.SetCursor("p", "snk", In("EU"), "integer", "5", "ann@x.test"));
+        var set = await _deployments.SetCursorAsync("p", "snk", In("US"), "integer", "5", "ann@x.test");
+        var refusedSet = await Assert.ThrowsAsync<ConflictException>(() => _deployments.SetCursorAsync("p", "snk", In("EU"), "integer", "5", "ann@x.test"));
         var refusedReset = Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", In("EU"), "ann@x.test"));
         var refusedAll = Assert.Throws<ConflictException>(() => _deployments.ResetCursor("p", "snk", CursorKeeper.NoKey, "ann@x.test"));
         var waiting = _deployments.Enqueue("p", null, In("US"));
@@ -632,7 +632,7 @@ public sealed class CursorRunTests : IDisposable
     {
         await DeployAsync();
 
-        _deployments.SetCursor("p", "snk", CursorKeeper.NoKey, "integer", "100", "ann@x.test");
+        await _deployments.SetCursorAsync("p", "snk", CursorKeeper.NoKey, "integer", "100", "ann@x.test");
         var run = await RunToEndAsync(RunOutcome.Succeeded, "120");
 
         Assert.Equal("100", StartedFrom(run.RunId)!.Value);

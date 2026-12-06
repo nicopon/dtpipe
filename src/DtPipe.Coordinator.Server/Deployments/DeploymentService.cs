@@ -89,6 +89,25 @@ internal sealed class DeploymentService
         lock (_ledger.Lock) return _ledger.Deployments.GetValueOrDefault(pipelineId)?.Plan;
     }
 
+    /// <summary>
+    /// The plan a pipeline's cursor names are read from: the one the deployment holds, else, for an armed deployment that holds none (a
+    /// coordinator restarted before any run planned it), the plan of its armed job under its armed bindings, made now by the planner as
+    /// <c>GET /api/library/{id}/plan</c> makes it. Nothing is written: the deployment, the store and the bus stay as they were, and the
+    /// planning holds no lock. <c>Why</c> says, when there is no plan, what the deployment or the planner lacks.
+    /// </summary>
+    public async Task<(DistributionPlan? Plan, string? Why)> PlanForNamesAsync(string pipelineId, CancellationToken ct)
+    {
+        Deployment? deployment;
+        lock (_ledger.Lock) deployment = _ledger.Deployments.GetValueOrDefault(pipelineId);
+        if (deployment is null) return (null, $"'{pipelineId}' is not deployed");
+        if (deployment.Plan is { } held) return (held, null);
+        if (deployment.Armed is not { } armed) return (null, $"'{pipelineId}' holds no plan");
+        var job = deployment.Job ?? await _jobs.JobAtAsync(armed.PipelineId, armed.Commit, ct);
+        if (job is null) return (null, $"the job of '{pipelineId}' cannot be read at its armed commit");
+        var launch = await _planner.ChooseAsync(armed.PipelineId, job, armed.Bindings, ct);
+        return launch.Ok ? (launch.Plan, null) : (null, $"its plan cannot be made now ({launch.Refusal.ReplaceLineEndings(" ")})");
+    }
+
     /// <summary>Every library pipeline that is armed, with where its deployment stands.</summary>
     public IReadOnlyList<(ArmedDeployment Armed, DeploymentState State, string? Message)> ArmedDeployments()
     {
