@@ -176,6 +176,30 @@ public sealed class BrickPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task A_brick_announces_the_cursor_marker_its_declaration_says()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const string sink = "output: sqlite:shop-${{param://region}}.db\nprovider-options:\n  sqlite-writer:\n    table: orders\n"
+            + "parameters:\n  region: { type: enum, values: [EU, US], default: EU, cursor: per-value }\n";
+        var host = await HostAsync(new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(sink)));
+
+        var announced = Assert.Single(host.Bricks.Single().Parameters!);
+        Assert.Equal(ParameterValues.CursorPerValue, announced.Cursor);
+        Assert.Equal(ParameterValues.CursorPerValue, announced.ToDeclaration().Cursor);
+    }
+
+    [Fact]
+    public void An_announcement_without_the_cursor_field_reads_as_no_marker()
+    {
+        var older = System.Text.Json.JsonSerializer.Deserialize<ParameterInfo>(
+            """{"name":"region","type":"enum","values":["EU","US"],"default":"EU"}""",
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
+
+        Assert.Null(older.Cursor);
+        Assert.Null(older.ToDeclaration().Cursor);
+    }
+
+    [Fact]
     public async Task A_run_of_a_brick_never_changes_its_declaration()
     {
         if (OperatingSystem.IsWindows()) return;

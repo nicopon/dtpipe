@@ -6,16 +6,19 @@ namespace DtPipe.Jobs;
 /// <summary>
 /// A parameter a branch declares under <c>parameters:</c>. <see cref="Values"/> is empty unless the type is
 /// <see cref="ParameterValues.Enum"/>. Two declarations are equal when they have the same name, type and default and
-/// admit the same set of values, in whatever order they are written: what <see cref="ParameterValues.Union"/> compares.
+/// admit the same set of values, in whatever order they are written, and say the same of a cursor: what
+/// <see cref="ParameterValues.Union"/> compares. <see cref="Cursor"/> is what the declaration says a value of the parameter does to a
+/// cursor, <see cref="ParameterValues.CursorPerValue"/> (an <c>enum</c> only) or <see cref="ParameterValues.CursorShared"/>; null when it
+/// says nothing, which differs from both.
 /// </summary>
-public sealed record ParameterDeclaration(string Name, string Type, IReadOnlyList<string> Values, string? Default)
+public sealed record ParameterDeclaration(string Name, string Type, IReadOnlyList<string> Values, string? Default, string? Cursor = null)
 {
     public bool Equals(ParameterDeclaration? other) =>
-        other is not null && Name == other.Name && Type == other.Type && Default == other.Default
+        other is not null && Name == other.Name && Type == other.Type && Default == other.Default && Cursor == other.Cursor
         && Values.ToHashSet(StringComparer.Ordinal).SetEquals(other.Values);
 
     public override int GetHashCode() =>
-        HashCode.Combine(Name, Type, Default, string.Join('\n', Values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
+        HashCode.Combine(Name, Type, Default, Cursor, string.Join('\n', Values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)));
 }
 
 /// <summary>
@@ -50,6 +53,15 @@ public static partial class ParameterValues
 
     /// <summary>Every type a parameter may declare.</summary>
     public static IReadOnlyList<string> Types { get; } = [Enum, Integer, Date, Instant];
+
+    /// <summary>The key of a declaration that says what a value of the parameter does to a cursor.</summary>
+    public const string CursorKey = "cursor";
+
+    /// <summary>A cursor is kept for each value of the parameter. Admitted on an <see cref="Enum"/> only.</summary>
+    public const string CursorPerValue = "per-value";
+
+    /// <summary>One cursor serves every value of the parameter. Admitted on any type.</summary>
+    public const string CursorShared = "shared";
 
     private const string TypeKey = "type";
     private const string ValuesKey = "values";
@@ -266,9 +278,9 @@ public static partial class ParameterValues
                 return $"'{alias}' declares '{name}' without its properties: write {name}: {{ type, values, default }}.";
 
             var unknown = spec.Children.Keys.Select(k => (k as YamlScalarNode)?.Value ?? "")
-                .Where(k => k is not (TypeKey or ValuesKey or DefaultKey)).ToList();
+                .Where(k => k is not (TypeKey or ValuesKey or DefaultKey or CursorKey)).ToList();
             if (unknown.Count > 0)
-                return $"'{alias}' declares '{name}' with {string.Join(", ", unknown)}: a declaration says {TypeKey}, {ValuesKey} and {DefaultKey}, nothing else.";
+                return $"'{alias}' declares '{name}' with {string.Join(", ", unknown)}: a declaration says {TypeKey}, {ValuesKey}, {DefaultKey} and {CursorKey}, nothing else.";
 
             if (Scalar(spec, TypeKey) is not { } type)
                 return $"'{alias}' declares '{name}' without a {TypeKey}: write one of {string.Join(", ", Types)}.";
@@ -298,7 +310,16 @@ public static partial class ParameterValues
                     return $"'{alias}' declares a {DefaultKey} of '{name}' that is not one value.";
                 fallback = given;
             }
-            var declaration = new ParameterDeclaration(name, type, values, fallback);
+            string? cursor = null;
+            if (spec.Children.TryGetValue(new YamlScalarNode(CursorKey), out var cursorNode))
+            {
+                if (cursorNode is not YamlScalarNode { Value: CursorPerValue or CursorShared } marker)
+                    return $"'{alias}' declares a {CursorKey} of '{name}' that is neither {CursorPerValue} nor {CursorShared}.";
+                if (marker.Value == CursorPerValue && type != Enum)
+                    return $"'{alias}' declares {CursorKey}: {CursorPerValue} for '{name}', of the type {type}: only an {Enum} has values to keep a cursor for.";
+                cursor = marker.Value;
+            }
+            var declaration = new ParameterDeclaration(name, type, values, fallback, cursor);
             if (fallback is not null && Refusal(declaration, fallback) is { } wrong)
                 return $"'{alias}' declares a {DefaultKey} that its type refuses: {wrong}";
             declarations.Add(declaration);
@@ -309,7 +330,8 @@ public static partial class ParameterValues
     private static string Describe(ParameterDeclaration declaration) =>
         declaration.Type
         + (declaration.Type == Enum ? $" [{string.Join(", ", declaration.Values)}]" : "")
-        + (declaration.Default is null ? ", no default" : $", default {declaration.Default}");
+        + (declaration.Default is null ? ", no default" : $", default {declaration.Default}")
+        + (declaration.Cursor is null ? ", no cursor marker" : $", {CursorKey} {declaration.Cursor}");
 
     private static string Cited(string name) => "${{" + Scheme + name + "}}";
 

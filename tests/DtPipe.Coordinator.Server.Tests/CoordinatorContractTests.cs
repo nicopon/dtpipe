@@ -56,7 +56,7 @@ public sealed class CoordinatorContractTests
     public void Catalog_Recognition_And_Library_Records_Keep_Their_Json()
     {
         Assert.Equal(
-            """{"nodes":[{"name":"n1","online":true,"role":"data","dtpipeVersion":"1.0.0"}],"bricks":[{"key":"n1/b","node":"n1","id":"b","kind":"source","title":"B","description":"","version":"0123456789ab","online":true,"parameters":null},{"key":"n1/c","node":"n1","id":"c","kind":"source","title":"C","description":"","version":"0123456789ab","online":true,"parameters":[{"name":"region","type":"enum","values":["EU","US"],"default":"EU"}]}]}""",
+            """{"nodes":[{"name":"n1","online":true,"role":"data","dtpipeVersion":"1.0.0"}],"bricks":[{"key":"n1/b","node":"n1","id":"b","kind":"source","title":"B","description":"","version":"0123456789ab","online":true,"parameters":null},{"key":"n1/c","node":"n1","id":"c","kind":"source","title":"C","description":"","version":"0123456789ab","online":true,"parameters":[{"name":"region","type":"enum","values":["EU","US"],"default":"EU","cursor":null}]}]}""",
             Write(new BrickCatalogView([new CatalogNode("n1", true, "data", "1.0.0")],
                 [new CatalogBrick("n1/b", "n1", "b", "source", "B", "", "0123456789ab", true),
                  new CatalogBrick("n1/c", "n1", "c", "source", "C", "", "0123456789ab", true, [new ParameterDeclaration("region", "enum", ["EU", "US"], "EU")])])));

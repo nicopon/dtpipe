@@ -170,7 +170,7 @@ a `date`. An `enum` lists the author's own literals. **The position of a
 `${{param://…}}` is never judged**: where the author writes it is the author's choice, as with a
 literal. **A `${{param://…}}` cites its own branch's declaration**: `ParameterValues.Read` refuses the
 job's text before anything is resolved otherwise, and branches that declare one name declare it alike
-(`Union`), so the loader arms the job's union once (`ParameterScope`). **It fails closed**:
+(`Union`), so the loader arms the job's union once (`ParameterScope`). A declaration may say `cursor: per-value` (an `enum` only) or `cursor: shared`, and two declarations of one name say it alike, absent included. **It fails closed**:
 `ParameterInterpolator` throws, naming the parameter, for a name not declared, a value missing without
 a default or refused by its type; it never answers `null`, which would leave a literal token to be written. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.

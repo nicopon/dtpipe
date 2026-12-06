@@ -176,15 +176,16 @@ public sealed record BrickInfo(
 /// <summary>
 /// A parameter a brick declares, as the node announces it: <see cref="ParameterDeclaration"/> over the wire. <see cref="Values"/> is the
 /// set an <c>enum</c> admits and is null for any other type. The values of an <c>enum</c> are as public as the brick's title.
+/// <see cref="Cursor"/> is the declaration's cursor marker, null when it says none: a host that does not send it reads as saying none.
 /// </summary>
-public sealed record ParameterInfo(string Name, string Type, IReadOnlyList<string>? Values = null, string? Default = null)
+public sealed record ParameterInfo(string Name, string Type, IReadOnlyList<string>? Values = null, string? Default = null, string? Cursor = null)
 {
     /// <summary>The announcement of <paramref name="declaration"/>.</summary>
     public static ParameterInfo Of(ParameterDeclaration declaration) =>
-        new(declaration.Name, declaration.Type, declaration.Values.Count == 0 ? null : declaration.Values, declaration.Default);
+        new(declaration.Name, declaration.Type, declaration.Values.Count == 0 ? null : declaration.Values, declaration.Default, declaration.Cursor);
 
     /// <summary>The declaration this announcement states, to be judged by <see cref="ParameterValues"/> like one read from a branch.</summary>
-    public ParameterDeclaration ToDeclaration() => new(Name, Type, Values ?? [], Default);
+    public ParameterDeclaration ToDeclaration() => new(Name, Type, Values ?? [], Default, Cursor);
 }
 
 /// <summary>

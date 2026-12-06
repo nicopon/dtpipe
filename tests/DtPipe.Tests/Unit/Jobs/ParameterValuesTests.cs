@@ -43,6 +43,80 @@ public sealed class ParameterValuesTests
         Assert.Contains("lake/landing", conflict);
     }
 
+    private static string Branch(string spec) => $"input: csv:f-${{{{param://p}}}}.csv\nparameters:\n  p: {{ {spec} }}\n";
+
+    [Theory]
+    [InlineData(ParameterValues.CursorPerValue)]
+    [InlineData(ParameterValues.CursorShared)]
+    public void A_Declaration_Reads_Its_Cursor_Marker(string marker)
+    {
+        var (declarations, refusal) = ParameterValues.Read("b", JobYaml.ParseBranch(Branch($"type: enum, values: [EU, US], default: EU, cursor: {marker}")));
+        Assert.Null(refusal);
+        Assert.Equal(marker, Assert.Single(declarations).Cursor);
+    }
+
+    [Fact]
+    public void A_Declaration_Without_A_Marker_Has_None()
+    {
+        var (declarations, _) = ParameterValues.Read("b", JobYaml.ParseBranch(Branch("type: enum, values: [EU, US], default: EU")));
+        Assert.Null(Assert.Single(declarations).Cursor);
+    }
+
+    [Fact]
+    public void A_Cursor_Marker_Other_Than_The_Two_Is_Refused_Naming_Them()
+    {
+        var refusal = ParameterValues.Read("b", JobYaml.ParseBranch(Branch("type: enum, values: [EU, US], cursor: each"))).Refusal;
+        Assert.Contains(ParameterValues.CursorPerValue, refusal);
+        Assert.Contains(ParameterValues.CursorShared, refusal);
+    }
+
+    [Theory]
+    [InlineData("type: integer, default: 1")]
+    [InlineData("type: date, default: 2024-06-01")]
+    [InlineData("type: instant, default: 2024-06-01T10:30:00")]
+    public void Per_Value_Is_Refused_On_A_Type_Other_Than_Enum(string spec)
+    {
+        var refusal = ParameterValues.Read("b", JobYaml.ParseBranch(Branch(spec + ", cursor: per-value"))).Refusal;
+        Assert.Contains(ParameterValues.CursorPerValue, refusal);
+        Assert.Contains("only an enum", refusal);
+    }
+
+    [Theory]
+    [InlineData("type: enum, values: [EU, US], default: EU")]
+    [InlineData("type: integer, default: 1")]
+    [InlineData("type: date, default: 2024-06-01")]
+    [InlineData("type: instant, default: 2024-06-01T10:30:00")]
+    public void Shared_Is_Admitted_On_Every_Type(string spec)
+    {
+        var (declarations, refusal) = ParameterValues.Read("b", JobYaml.ParseBranch(Branch(spec + ", cursor: shared")));
+        Assert.Null(refusal);
+        Assert.Equal(ParameterValues.CursorShared, Assert.Single(declarations).Cursor);
+    }
+
+    [Fact]
+    public void The_Unknown_Key_Refusal_Names_The_Cursor_Key()
+    {
+        var refusal = ParameterValues.Read("b", JobYaml.ParseBranch(Branch("type: integer, extra: 1"))).Refusal;
+        Assert.Contains(ParameterValues.CursorKey, refusal);
+    }
+
+    [Fact]
+    public void Two_Declarations_Of_A_Name_That_Differ_By_Their_Marker_Conflict_And_The_Message_Shows_It()
+    {
+        var none = new ParameterDeclaration("region", ParameterValues.Enum, ["EU", "US"], "EU");
+        var perValue = none with { Cursor = ParameterValues.CursorPerValue };
+        var shared = none with { Cursor = ParameterValues.CursorShared };
+
+        Assert.Null(ParameterValues.Union([("a", [perValue]), ("b", [perValue])]).Refusal);
+        foreach (var (first, second) in new[] { (none, perValue), (perValue, none), (perValue, shared) })
+        {
+            var (_, conflict) = ParameterValues.Union([("a", [first]), ("b", [second])]);
+            Assert.Contains("'region'", conflict);
+            Assert.Contains(first.Cursor is null ? "no cursor marker" : $"cursor {first.Cursor}", conflict);
+            Assert.Contains(second.Cursor is null ? "no cursor marker" : $"cursor {second.Cursor}", conflict);
+        }
+    }
+
     private static string? Refused(string branch) => ParameterValues.Read("b", JobYaml.ParseBranch(branch)).Refusal;
 
     // Values each type other than enum admits, at its shortest and its longest forms; the test explores every value one character
