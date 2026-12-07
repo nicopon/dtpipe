@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using DtPipe.Adapters.Common;
 
 namespace DtPipe.Adapters.Delta;
@@ -7,12 +8,23 @@ namespace DtPipe.Adapters.Delta;
 /// A Delta table in a directory of the local file system.
 /// </summary>
 /// <remarks>
-/// A file is created only if absent through <see cref="FileMode.CreateNew"/>, which never replaces a file that is
-/// there and lets one caller only win a race. Its content is written in one call once it exists, which confines to that
-/// call the moment a concurrent reader can list it incomplete; the replay refuses an empty file and a line cut short.
-/// A failed write deletes the file it created, so no partial commit stays.
+/// <para>
+/// A file created only if absent is written whole under a temporary name beside its own, then given its name only if no
+/// file has it: by a hard link on Unix (<c>link(2)</c>, which fails with <c>EEXIST</c> when the name is taken), by a move
+/// on Windows, which is exclusive there. One caller only wins a race, and a reader never lists the name before its
+/// content is complete. Never <see cref="File.Move(string, string, bool)"/> on Unix: it tests that the name is free,
+/// then renames, and two callers both win.
+/// </para>
+/// <para>
+/// On a file system that takes no hard link, the file is created under its name (<see cref="FileMode.CreateNew"/>),
+/// still exclusive, then written in one call: a reader that comes within that call may read part of a commit. The
+/// temporary name starts with a dot and never reads as a log file (<see cref="DeltaLogFile.Parse"/>); it is deleted
+/// whatever happens.
+/// </para>
 /// </remarks>
-internal sealed class LocalDeltaStore(string root) : IDeltaStore
+/// <param name="root">The table's directory.</param>
+/// <param name="hardLinks">False to create every file as on a file system that takes no hard link, for a test of that path.</param>
+internal sealed class LocalDeltaStore(string root, bool hardLinks = true) : IDeltaStore
 {
     private static readonly EnumerationOptions AllFiles = new()
     {
@@ -70,8 +82,49 @@ internal sealed class LocalDeltaStore(string root) : IDeltaStore
     {
         ct.ThrowIfCancellationRequested();
         var path = PathOf(key);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
 
+        if (!hardLinks && !OperatingSystem.IsWindows()) return Task.FromResult(CreateNew(path, content.Span));
+
+        var temporary = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(content.Span);
+                stream.Flush(flushToDisk: true);
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    File.Move(temporary, path, overwrite: false);
+                    return Task.FromResult(true);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    return Task.FromResult(false);
+                }
+            }
+
+            return Task.FromResult(HardLink.Create(temporary, path) switch
+            {
+                HardLink.Outcome.Created => true,
+                HardLink.Outcome.NameTaken => false,
+                _ => CreateNew(path, content.Span),
+            });
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    /// <summary>Creates the file under its name, then writes it; a write that fails deletes the file it created.</summary>
+    private static bool CreateNew(string path, ReadOnlySpan<byte> content)
+    {
         FileStream stream;
         try
         {
@@ -79,14 +132,14 @@ internal sealed class LocalDeltaStore(string root) : IDeltaStore
         }
         catch (IOException) when (File.Exists(path))
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         try
         {
             using (stream)
             {
-                stream.Write(content.Span);
+                stream.Write(content);
                 stream.Flush(flushToDisk: true);
             }
         }
@@ -95,7 +148,7 @@ internal sealed class LocalDeltaStore(string root) : IDeltaStore
             File.Delete(path);
             throw;
         }
-        return Task.FromResult(true);
+        return true;
     }
 
     public Task DeleteAsync(string key, CancellationToken ct)
@@ -118,4 +171,39 @@ internal sealed class LocalDeltaStore(string root) : IDeltaStore
             throw new ArgumentException($"'{key}' is not a key of the Delta table at '{_root}'.", nameof(key));
         return Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar));
     }
+}
+
+/// <summary><c>link(2)</c>: a second name for a file, created only if no file has it.</summary>
+internal static class HardLink
+{
+    internal enum Outcome
+    {
+        Created,
+        NameTaken,
+
+        /// <summary>The file system takes no hard link.</summary>
+        Unsupported,
+    }
+
+    private const int EEXIST = 17;
+    private const int EPERM = 1;
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int link([MarshalAs(UnmanagedType.LPUTF8Str)] string existing, [MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    /// <exception cref="IOException">The link failed for another reason than the name taken or the file system.</exception>
+    public static Outcome Create(string existing, string name)
+    {
+        if (link(existing, name) == 0) return Outcome.Created;
+
+        var errno = Marshal.GetLastPInvokeError();
+        if (errno == EEXIST) return Outcome.NameTaken;
+        if (errno == EPERM || IsNotSupported(errno)) return Outcome.Unsupported;
+        throw new IOException($"Could not create '{name}': {Marshal.GetPInvokeErrorMessage(errno)} (errno {errno}).");
+    }
+
+    /// <summary>ENOSYS, ENOTSUP and EOPNOTSUPP, whose numbers differ between Linux and the BSDs (macOS among them).</summary>
+    private static bool IsNotSupported(int errno) => OperatingSystem.IsLinux()
+        ? errno is 38 or 95
+        : errno is 78 or 45 or 102;
 }

@@ -121,8 +121,10 @@ AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that byp
 - **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class: Spark and delta-rs declare its
   fields' nullability differently, and a class read fails on one of them.
 - **A store lists files only, in ordinal key order, and creates a commit only if absent**
-  (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. A store whose listing returns
-  directories (Azure with a hierarchical namespace) leaves them out.
+  (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. The local store writes a commit
+  whole under a temporary name, then links it (`link(2)`, a move on Windows): never `File.Move` on Unix, which tests
+  the name then renames, so two writers win. A store whose listing returns directories (Azure with a hierarchical
+  namespace) leaves them out.
 - **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
   `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
   reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.

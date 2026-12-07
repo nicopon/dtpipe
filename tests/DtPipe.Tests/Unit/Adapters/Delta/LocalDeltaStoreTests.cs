@@ -20,10 +20,13 @@ public sealed class LocalDeltaStoreTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task A_File_Is_Created_Once_And_Keeps_Its_First_Content()
+    /// <summary>Each case runs through a hard link and through the path of a file system that takes none.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_File_Is_Created_Once_And_Keeps_Its_First_Content(bool hardLinks)
     {
-        var store = new LocalDeltaStore(_dir);
+        var store = new LocalDeltaStore(_dir, hardLinks);
         var key = DeltaLogFile.CommitKey(0);
 
         (await store.CreateIfAbsentAsync(key, "first"u8.ToArray(), Ct)).Should().BeTrue();
@@ -32,10 +35,12 @@ public sealed class LocalDeltaStoreTests : IDisposable
         Encoding.UTF8.GetString((await store.ReadAllBytesAsync(key, Ct))!).Should().Be("first");
     }
 
-    [Fact]
-    public async Task Of_Creators_Racing_For_One_Key_One_Wins()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Of_Creators_Racing_For_One_Key_One_Wins(bool hardLinks)
     {
-        var store = new LocalDeltaStore(_dir);
+        var store = new LocalDeltaStore(_dir, hardLinks);
         var key = DeltaLogFile.CommitKey(7);
         using var start = new ManualResetEventSlim();
 
@@ -49,6 +54,23 @@ public sealed class LocalDeltaStoreTests : IDisposable
 
         var winner = results.Should().ContainSingle(r => r.Won).Subject;
         Encoding.UTF8.GetString((await store.ReadAllBytesAsync(key, Ct))!).Should().Be($"racer {winner.Racer}");
+        Directory.GetFiles(Path.Combine(_dir, "_delta_log")).Should().ContainSingle("no temporary stays behind");
+    }
+
+    [Fact]
+    public async Task A_Temporary_Left_Behind_Is_Never_A_Commit()
+    {
+        var table = DeltaFixtures.CopyTo("simple", _dir);
+        var store = new LocalDeltaStore(table);
+        var version = (await DeltaLogReplay.ReadLatestAsync(store, Ct))!.Version;
+        var next = DeltaLogFile.CommitKey(version + 1);
+        var commit = await store.ReadAllBytesAsync(DeltaLogFile.CommitKey(version), Ct);
+        // What a writer that stopped between writing its temporary and linking it leaves behind.
+        File.WriteAllBytes(Path.Combine(table, "_delta_log", $".{Path.GetFileName(next)}.{Guid.NewGuid():N}.tmp"), commit!);
+
+        (await DeltaLogReplay.ReadLatestAsync(store, Ct))!.Version.Should().Be(version);
+        (await store.CreateIfAbsentAsync(next, commit!, Ct)).Should().BeTrue("the temporary does not take the version");
+        (await DeltaLogReplay.ReadLatestAsync(store, Ct))!.Version.Should().Be(version + 1);
     }
 
     [Fact]
