@@ -22,10 +22,20 @@
 
     <!-- Release optimizations -->
     <TieredCompilation>true</TieredCompilation>
+    <!-- A run is short, and the drivers it spends its time in are compiled at startup. Dynamic PGO
+         would compile each hot method once more, instrumented, before its optimised form; with it
+         the hot paths of an incremental run stay unoptimised for most of the run. -->
+    <TieredPGO>false</TieredPGO>
     <!-- Per-assembly R2R avoids a monolithic composite image that slows single-file launch and bloats cold drivers. -->
     <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
   </PropertyGroup>
   
+  <!-- Count calls toward the optimised tier from the first call. The runtime's default waits until
+       no new method has been compiled for a while, which a run still loading driver code reaches late. -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="DtPipe.Tests" />
     <InternalsVisibleTo Include="DtPipe.Benchmarks" />
