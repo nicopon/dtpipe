@@ -1,12 +1,13 @@
 """Reads back, with delta-rs (Python `deltalake`), the Delta tables readback_delta.sh had dtpipe write under argv[1].
 
 Run inside a pinned image by readback_delta.sh; never on the host. Each check names the table and what differs, and
-the script exits 1 after the last one when any failed.
+the script exits 1 after the last one when any failed, 0 when none did.
 """
 
 import datetime as dt
 import decimal
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -154,5 +155,10 @@ for run in (check_types, check_utc, check_replaced, check_empty, check_concurren
 
 if FAILURES:
     print(f"{len(FAILURES)} check(s) failed: " + "; ".join(FAILURES))
-    sys.exit(1)
-print("delta-rs reads back every table.")
+else:
+    print("delta-rs reads back every table.")
+sys.stdout.flush()
+sys.stderr.flush()
+# Leaves without the interpreter's shutdown, where Arrow's CPU thread pool, once a delta-rs dataset has run on it, can abort
+# the process ("terminate called without an active exception").
+os._exit(1 if FAILURES else 0)
