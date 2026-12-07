@@ -45,9 +45,11 @@ public class KeyringSecretsManager : ISecretsManager
     private readonly string _markerPath;
     private readonly object _gate = new();
 
-    public KeyringSecretsManager() : this(new KeySharpBackend(), DefaultMarkerPath())
+    public KeyringSecretsManager() : this(DefaultBackend(), DefaultMarkerPath())
     {
     }
+
+    private static IKeyringBackend DefaultBackend() => OperatingSystem.IsLinux() ? new LibSecretBackend() : new KeySharpBackend();
 
     internal KeyringSecretsManager(IKeyringBackend backend, string markerPath)
     {
@@ -129,6 +131,11 @@ public class KeyringSecretsManager : ISecretsManager
         try
         {
             json = _backend.Get(BlobUserName);
+        }
+        catch (KeyringUnavailableException)
+        {
+            // A service that does not answer says nothing of the blob: neither absent nor locked, and its cause is the message.
+            throw;
         }
         catch (Exception ex)
         {

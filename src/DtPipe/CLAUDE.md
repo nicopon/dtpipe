@@ -348,6 +348,12 @@ saved without it would read as absent once the keyring is locked. A failed read 
 since a write would replace every alias with the one being set), without it absent (empty). `ReservedAliases` keeps `studio.`
 aliases out of CLI commands and `KeyringInterpolator`. `[CI: KeyringSecretsManagerTests]`
 
+On Linux the backend is `LibSecretBackend`, the system's libsecret through P/Invoke, since KeySharp's native library exists for
+linux-x64 only. **It writes KeySharp's entry shape** (schema `dtpipe`, no flags, attributes `service` and `username`): another
+shape reads a keyring KeySharp filled as empty, and the next save replaces it. A Secret Service that does not answer is
+`KeyringUnavailableException`, never absent nor locked, whatever the marker says. `[CI: KeyringSecretsManagerTests — the
+manager]` `[unchecked: the entry shape, which needs a live Secret Service]`
+
 ## Studio
 
 `dtpipe studio` (`Cli/Studio/`): its mechanics and the guards of its page are in

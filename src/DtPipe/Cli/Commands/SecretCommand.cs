@@ -51,7 +51,7 @@ public class SecretCommand : Command
             }
             catch (Exception ex)
             {
-                _console.WriteException(ex);
+                Report(ex);
             }
         });
 
@@ -84,7 +84,7 @@ public class SecretCommand : Command
             }
             catch (Exception ex)
             {
-                _console.WriteException(ex);
+                Report(ex);
             }
         });
 
@@ -119,7 +119,7 @@ public class SecretCommand : Command
             }
             catch (Exception ex)
             {
-                _console.WriteException(ex);
+                Report(ex);
             }
         });
         return cmd;
@@ -148,7 +148,7 @@ public class SecretCommand : Command
             }
             catch (Exception ex)
             {
-                _console.WriteException(ex);
+                Report(ex);
             }
         });
         return cmd;
@@ -167,9 +167,18 @@ public class SecretCommand : Command
             }
             catch (Exception ex)
             {
-                _console.WriteException(ex);
+                Report(ex);
             }
         });
         return cmd;
+    }
+
+    /// <summary>A keyring that cannot be reached or read is the person's environment, not a bug: its message alone says what to do.</summary>
+    private void Report(Exception ex)
+    {
+        if (ex is KeyringUnavailableException or KeyringUnreadableException)
+            _console.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+        else
+            _console.WriteException(ex);
     }
 }

@@ -21,10 +21,12 @@ public class KeyringSecretsManagerTests : IDisposable
         public Dictionary<string, string> Entries { get; } = [];
         public bool FailReadsOfBlob { get; set; }
         public bool FailAllReads { get; set; }
+        public bool ServiceUnavailable { get; set; }
         public int Writes { get; private set; }
 
         public string? Get(string userName)
         {
+            if (ServiceUnavailable) throw new KeyringUnavailableException("no Secret Service");
             if (FailAllReads) throw new InvalidOperationException("keyring locked");
             if (FailReadsOfBlob && userName == "configuration") throw new InvalidOperationException("locked");
             return Entries.TryGetValue(userName, out var value) ? value : throw new InvalidOperationException("absent");
@@ -75,6 +77,26 @@ public class KeyringSecretsManagerTests : IDisposable
         Assert.Throws<KeyringUnreadableException>(() => secrets.DeleteSecret("kept"));
         Assert.Equal(writes, backend.Writes);
         Assert.Equal(blob, backend.Entries["configuration"]);
+    }
+
+    [Fact]
+    public void A_service_that_does_not_answer_is_reported_as_such_with_or_without_the_marker_and_nothing_is_written()
+    {
+        var backend = new FakeBackend { ServiceUnavailable = true };
+        var secrets = new KeyringSecretsManager(backend, MarkerPath);
+
+        Assert.Throws<KeyringUnavailableException>(() => secrets.ListSecrets());
+        Assert.Throws<KeyringUnavailableException>(() => secrets.SetSecret("new", "x"));
+        Assert.False(File.Exists(MarkerPath));
+
+        backend.ServiceUnavailable = false;
+        secrets.SetSecret("kept", "value");
+        var writes = backend.Writes;
+        backend.ServiceUnavailable = true;
+
+        Assert.Throws<KeyringUnavailableException>(() => secrets.GetSecret("kept"));
+        Assert.Throws<KeyringUnavailableException>(() => secrets.SetSecret("new", "x"));
+        Assert.Equal(writes, backend.Writes);
     }
 
     [Fact]
