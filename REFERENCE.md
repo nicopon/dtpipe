@@ -1134,6 +1134,11 @@ creates a commit under its name, then writes it: a reader that comes meanwhile m
 
 In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy` and `wall-clock`.
 
+A run that commits a version that is a multiple of the table's `delta.checkpointInterval` (10 when
+unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint
+that cannot be written is a warning, and the run exits `0`. An `OPTIMIZE` or a `VACUUM` by another
+engine during a run: see [Delta Lake](docs/connections/delta.md#maintenance-by-another-engine).
+
 ### MySQL
 
 The `mysql:` prefix is **required**, as for every database: `Server=host;Database=db` is also a

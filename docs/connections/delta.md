@@ -76,6 +76,22 @@ Two runs that append to one table at the same time both succeed, one version eac
 a `Recreate` that another run beats to its version fails, names that version, and adds nothing: run
 it again.
 
+## Checkpoints
+
+A run that commits version `10`, `20`, `30` and so on writes a checkpoint, a summary of the table
+that spares a reader replaying the whole log. The spacing is the table's `delta.checkpointInterval`
+(10 when unset). The checkpoint is written after the commit: if it fails, the run prints a warning,
+exits `0` and the table reads as before. A table whose checkpoints follow the V2 spec, or that
+asks for statistics as a struct, gets none, with a warning.
+
+## Maintenance by another engine
+
+An `OPTIMIZE` or a `VACUUM` run by Spark or delta-rs while a run writes does not break it. An
+`Append` takes the next free version after an `OPTIMIZE`, and loses and duplicates no row. A
+`Truncate` or a `Recreate` that an `OPTIMIZE` beats to its version fails and names it, like any
+other writer: run it again. A `VACUUM` at the default retention (7 days) never deletes the files of
+a run in progress, which are minutes old.
+
 ## Reading a Delta table
 
 dtpipe has no Delta reader of its own yet: it reads a table through DuckDB and its `delta`
@@ -108,6 +124,7 @@ is checked on Azure Data Lake Storage Gen2 only, not on OneLake. A native reader
 - `--dry-run` refuses a column, an option or a table in the same words as the run.
 - A binary column that holds a null is refused, naming the column.
 - Hooks (`--pre-exec` and the others) are refused: a Delta table runs no command.
+- A failed checkpoint is only a warning: read the run's output if a long log slows readers.
 - dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay in the
   directory or the container.
 - An Azure location is a directory, never a pattern: `*` and `?` are refused.
