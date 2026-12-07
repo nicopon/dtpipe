@@ -1,0 +1,42 @@
+using DtPipe.Adapters.Common;
+
+namespace DtPipe.Adapters.Delta;
+
+/// <summary>A file of a store's listing.</summary>
+internal readonly record struct DeltaStoreFile(string Key, long Size, DateTimeOffset LastModified);
+
+/// <summary>
+/// The files of one Delta table. A key is a path relative to the table's root, its segments separated by <c>/</c>:
+/// <c>_delta_log/00000000000000000000.json</c>, <c>region=north/part-0.parquet</c>.
+/// </summary>
+internal interface IDeltaStore
+{
+    /// <summary>Where the table is, in a form fit for a message: it never carries a credential.</summary>
+    string Location { get; }
+
+    /// <summary>
+    /// The files whose key starts with <paramref name="prefix"/>, at any depth, in ordinal order of key, from the key
+    /// <paramref name="startFrom"/> on, that key included. Files only: a store whose listing also returns directories
+    /// (Azure with a hierarchical namespace) leaves them out.
+    /// </summary>
+    IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string startFrom, CancellationToken ct);
+
+    /// <summary>The whole content of a small file (a commit, <c>_last_checkpoint</c>), or null when it does not exist.</summary>
+    Task<byte[]?> ReadAllBytesAsync(string key, CancellationToken ct);
+
+    /// <summary>A file read where it lies, seekable: a checkpoint, a data file.</summary>
+    ReaderInput OpenRead(string key);
+
+    /// <summary>The output of a data file, which publishes nothing before its <see cref="WriterOutput.CommitAsync"/>.</summary>
+    WriterOutput OpenWrite(string key);
+
+    /// <summary>
+    /// Creates a file with <paramref name="content"/> only if none has its key, atomically: true when this call created
+    /// it, false when a file was there, whose content is left as it was. A commit is created this way, so two writers
+    /// that race for one version never both win it.
+    /// </summary>
+    Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct);
+
+    /// <summary>Deletes a file; a file already gone is no fault.</summary>
+    Task DeleteAsync(string key, CancellationToken ct);
+}

@@ -1,0 +1,171 @@
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Models;
+
+namespace DtPipe.Adapters.Delta;
+
+/// <summary>
+/// The correspondence between Delta column types and dtpipe's columns, in both directions. A Delta type becomes the CLR
+/// type that stands for it and goes to Arrow through <see cref="ArrowTypeMapper"/>; an Arrow field becomes the Delta
+/// type that holds its values exactly, or is refused, naming the column and the way out. Nothing is converted on the
+/// way: a type the other side cannot hold is refused, never narrowed or reinterpreted.
+/// </summary>
+/// <remarks>
+/// A zone-less timestamp maps to <c>timestamp_ntz</c>, the type that holds it as it is. Whether a writer creates such
+/// a column, refuses it or writes it as an instant is the writer's decision, made above this mapping.
+/// </remarks>
+internal static class DeltaColumns
+{
+    /// <summary>The characters Spark refuses in a column name without column mapping.</summary>
+    private const string ReservedNameCharacters = " ,;{}()\n\t=";
+
+    public static Schema ToArrowSchema(DeltaStructType schema) => new(schema.Fields.Select(ToArrowField), null);
+
+    public static IReadOnlyList<PipeColumnInfo> ToPipeColumns(DeltaStructType schema)
+        => ArrowSchemaFactory.ToPipeColumns(ToArrowSchema(schema));
+
+    /// <exception cref="NotSupportedException">The column's type has no dtpipe column type.</exception>
+    public static Field ToArrowField(DeltaStructField column)
+    {
+        var (clrType, precision, scale) = ClrShape(column.Name, column.Type, inArray: false);
+        return ArrowTypeMapper.GetField(column.Name, clrType, column.Nullable, precision, scale);
+    }
+
+    private static (Type ClrType, int? Precision, int? Scale) ClrShape(string column, DeltaType type, bool inArray)
+    {
+        switch (type)
+        {
+            case DeltaPrimitiveType primitive when PrimitiveClrType(primitive.Name) is { } clr:
+                return (clr, null, null);
+
+            case DeltaDecimalType { Precision: >= 1 and <= 38 } d when d.Scale >= 0 && d.Scale <= d.Precision:
+                return (typeof(decimal), d.Precision, d.Scale);
+
+            case DeltaArrayType array when !inArray:
+                var (element, precision, scale) = ClrShape(column, array.ElementType, inArray: true);
+                return (typeof(List<>).MakeGenericType(element), precision, scale);
+
+            default:
+                throw new NotSupportedException(
+                    $"Delta column '{column}' is of type {(inArray ? "array of " : "")}{type.Spell()}, which dtpipe has no column type for.");
+        }
+    }
+
+    private static Type? PrimitiveClrType(string name) => name switch
+    {
+        "boolean" => typeof(bool),
+        "byte" => typeof(sbyte),
+        "short" => typeof(short),
+        "integer" => typeof(int),
+        "long" => typeof(long),
+        "float" => typeof(float),
+        "double" => typeof(double),
+        "string" => typeof(string),
+        "binary" => typeof(byte[]),
+        "date" => typeof(DateOnly),
+        // An instant, stored adjusted to UTC.
+        "timestamp" => typeof(DateTimeOffset),
+        // A wall clock with no zone.
+        "timestamp_ntz" => typeof(DateTime),
+        _ => null
+    };
+
+    /// <summary>The Delta schema that holds <paramref name="columns"/>, read through their Arrow fields.</summary>
+    public static DeltaStructType FromPipeColumns(IReadOnlyList<PipeColumnInfo> columns)
+        => FromArrowSchema(ArrowSchemaFactory.Create(columns));
+
+    /// <exception cref="NotSupportedException">
+    /// A column's type has no Delta type, or a column's name is one Delta cannot hold without column mapping.
+    /// </exception>
+    public static DeltaStructType FromArrowSchema(Schema schema)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var fields = new List<DeltaStructField>(schema.FieldsList.Count);
+        foreach (var field in schema.FieldsList)
+        {
+            if (field.Name.IndexOfAny(ReservedNameCharacters.ToCharArray()) >= 0 || field.Name.Length == 0)
+                throw new NotSupportedException(
+                    $"Column '{field.Name}' cannot be a Delta column name: without column mapping, a name holds none of " +
+                    "the characters space , ; { } ( ) = tab and newline. Rename it in --sql (… AS new_name).");
+            if (!seen.TryAdd(field.Name, field.Name))
+                throw new NotSupportedException(
+                    $"Columns '{seen[field.Name]}' and '{field.Name}' differ only by case, which a Delta table cannot " +
+                    "tell apart. Rename one in --sql (… AS new_name).");
+
+            fields.Add(new DeltaStructField(field.Name, DeltaTypeOf(field.Name, field, inArray: false), field.IsNullable));
+        }
+        return new DeltaStructType(fields);
+    }
+
+    private static DeltaType DeltaTypeOf(string column, Field field, bool inArray)
+    {
+        // An extension's storage says nothing of its meaning, so it is read first.
+        if (ArrowExtensionInfo.TryRead(field, out var extension))
+        {
+            if (extension.Is("arrow.bool8")) return new DeltaPrimitiveType("boolean");
+            if (extension.Is("arrow.uuid"))
+                throw Refused(column, "a UUID", "Delta has no UUID type: cast it to text, CAST(… AS VARCHAR)");
+            throw Refused(column, $"the Arrow extension type {extension.Name}", "Delta has no type for it: cast it to one it has");
+        }
+
+        switch (field.DataType)
+        {
+            case BooleanType: return new DeltaPrimitiveType("boolean");
+            case Int8Type: return new DeltaPrimitiveType("byte");
+            case Int16Type: return new DeltaPrimitiveType("short");
+            case Int32Type: return new DeltaPrimitiveType("integer");
+            case Int64Type: return new DeltaPrimitiveType("long");
+            case UInt8Type or UInt16Type or UInt32Type or UInt64Type:
+                throw Refused(column, $"an unsigned integer ({field.DataType.Name})",
+                    "Delta has no unsigned integer: cast it to a signed type that holds it, CAST(… AS BIGINT) or a DECIMAL");
+            case FloatType: return new DeltaPrimitiveType("float");
+            case DoubleType: return new DeltaPrimitiveType("double");
+            case Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type:
+                return DecimalOf(column, field);
+            case StringType or LargeStringType: return new DeltaPrimitiveType("string");
+            case BinaryType or LargeBinaryType or FixedSizeBinaryType: return new DeltaPrimitiveType("binary");
+            case Date32Type: return new DeltaPrimitiveType("date");
+            case TimestampType { Unit: TimeUnit.Nanosecond }:
+                throw Refused(column, "a timestamp in nanoseconds",
+                    "Delta stops at the microsecond: truncate it, for example CAST(… AS TIMESTAMP) in DuckDB");
+            case TimestampType ts:
+                return new DeltaPrimitiveType(string.IsNullOrEmpty(ts.Timezone) ? "timestamp_ntz" : "timestamp");
+            case Time32Type or Time64Type:
+                throw Refused(column, "a time of day", "Delta has no time type: cast it to text, CAST(… AS VARCHAR)");
+            case ListType or LargeListType or FixedSizeListType when !inArray:
+                var item = ((NestedType)field.DataType).Fields[0];
+                return new DeltaArrayType(DeltaTypeOf(column, item, inArray: true), item.IsNullable);
+            default:
+                throw Refused(column, inArray ? $"a list of {ArrowTypeMap.Spell(field.DataType)}" : ArrowTypeMap.Spell(field.DataType),
+                    "Delta has no type for it here: project it in --sql to a type it has, for example to text");
+        }
+    }
+
+    private static DeltaDecimalType DecimalOf(string column, Field field)
+    {
+        // A decimal that declared no width is written at the width it arrives with.
+        var (precision, scale) = ArrowTypeMap.IsUndeclaredDecimal(field)
+            ? (ArrowTypeMap.DefaultDecimalType.Precision, ArrowTypeMap.DefaultDecimalType.Scale)
+            : field.DataType switch
+            {
+                Decimal32Type d => (d.Precision, d.Scale),
+                Decimal64Type d => (d.Precision, d.Scale),
+                Decimal128Type d => (d.Precision, d.Scale),
+                Decimal256Type d => (d.Precision, d.Scale),
+                _ => throw new ArgumentOutOfRangeException(nameof(field))
+            };
+
+        if (precision > 38)
+            throw Refused(column, $"decimal({precision}, {scale})",
+                "Delta holds 38 digits at most: cast it to a DECIMAL of 38 digits or fewer, or to text");
+        if (scale < 0 || scale > precision)
+            throw Refused(column, $"decimal({precision}, {scale})",
+                "Delta holds a scale between 0 and the precision: cast it to such a DECIMAL");
+        return new DeltaDecimalType(precision, scale);
+    }
+
+    private static NotSupportedException Refused(string column, string what, string wayOut)
+        => new($"Column '{column}' is {what}, which a Delta table cannot hold. {wayOut}.");
+}

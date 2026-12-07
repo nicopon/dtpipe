@@ -104,6 +104,32 @@ AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTes
 `[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
 AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 
+## A Delta table is judged before it is touched
+
+`Adapters/Delta/` reads a table's log over an `IDeltaStore` and decides what may be done to the table.
+
+- **`DeltaFeatures` judges the table before its data is read or anything is written**
+  (`DeltaSnapshot.EnsureSupported`): a feature in force that dtpipe does not honor, a feature the table does not
+  know, or a protocol version above reader 3 / writer 7 refuses the access, naming each
+  (`DeltaFeatureRefusedException.Features`). A feature merely listed refuses nothing: Spark lists `appendOnly` and
+  `invariants` on tables that use neither. A feature enters the table with its in-force rule and what it asks of a
+  reader and of a writer, read from the `PROTOCOL.md` revision its source names.
+- **The replay starts at the checkpoint `_last_checkpoint` names** and lists the log from that version on
+  (`ListAsync`'s `startFrom`); it lists the whole log only when that checkpoint is missing or incomplete. A missing
+  commit stops it. A `remove` takes a file out only when it names the deletion vector of the file's `add`, and every
+  `remove` of a commit applies before its `add`s. A path in an action is decoded once (`DeltaFilePath`).
+- **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class: Spark and delta-rs declare its
+  fields' nullability differently, and a class read fails on one of them.
+- **A store lists files only, in ordinal key order, and creates a commit only if absent**
+  (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. A store whose listing returns
+  directories (Azure with a hierarchical namespace) leaves them out.
+- **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
+  `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
+  reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.
+
+`[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests]`
+`[local: generate_delta_fixtures.sh]` `[unchecked: a path that reads or writes a table without EnsureSupported]`
+
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 
 `get-adapter-help` is the only view a model gets of an adapter, so these attributes are a contract.
