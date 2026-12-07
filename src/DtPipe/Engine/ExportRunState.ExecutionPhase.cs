@@ -32,6 +32,7 @@ internal sealed partial class ExportRunState
 
         // Before the paths part: a sample refuses where the run refuses, and neither has touched the target yet.
         RefuseColumnsTheWriterCannotWrite(exportableSchema);
+        await RefuseWhatTheTargetCannotTakeAsync(exportableSchema, ct);
 
         if (IsSampleMode)
         {
@@ -96,6 +97,19 @@ internal sealed partial class ExportRunState
         var refusals = gate.RefuseColumns(WriterArrowSchema(exportableSchema));
         if (refusals.Count > 0)
             throw ColumnTypeAdvice.Refuse(WriterFactory.ComponentName, refusals);
+    }
+
+    /// <summary>
+    /// Asks the writer what its target, as it stands, refuses of the Arrow schema it is about to receive, and refuses it
+    /// all at once. Asked once, after the gate and before the paths part, so a sample, which never initialises a writer
+    /// that leaves the process, refuses what the run refuses; the writer's judgment reads its target and changes nothing.
+    /// </summary>
+    private async Task RefuseWhatTheTargetCannotTakeAsync(IReadOnlyList<PipeColumnInfo> exportableSchema, CancellationToken ct)
+    {
+        if (Writer is not ITargetGate gate) return;
+        var refusals = await gate.RefuseAgainstTargetAsync(WriterArrowSchema(exportableSchema), ct);
+        if (refusals.Count > 0)
+            throw ColumnTypeAdvice.RefuseAgainstTarget(WriterFactory.ComponentName, refusals);
     }
 
     /// <summary>

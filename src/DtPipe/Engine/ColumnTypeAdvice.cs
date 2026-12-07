@@ -7,8 +7,9 @@ namespace DtPipe.Engine;
 
 /// <summary>
 /// The plain text a writer's refusal becomes: every refused column with what the writer accepts in
-/// its place, and the SQL step that brings each one there. The engine relays what the writer said;
-/// it holds no list of any writer's types and converts nothing.
+/// its place, and the SQL step that brings each one there; or, for a refusal of its target as it
+/// stands, each one with its reason. The engine relays what the writer said; it holds no list of
+/// any writer's types and converts nothing.
 /// </summary>
 internal static class ColumnTypeAdvice
 {
@@ -43,6 +44,18 @@ internal static class ColumnTypeAdvice
             lines.Add($"  --from src --sql \"SELECT * REPLACE ({string.Join(", ", casts)}) FROM src\" -o <target>");
         }
 
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    public static TargetRefusedException RefuseAgainstTarget(string writer, IReadOnlyList<TargetRefusal> refusals)
+        => new(writer, refusals, ComposeAgainstTarget(writer, refusals));
+
+    /// <summary>What a writer's target refused: each refusal on its line, under the column it names, as the writer said it.</summary>
+    public static string ComposeAgainstTarget(string writer, IReadOnlyList<TargetRefusal> refusals)
+    {
+        var lines = new List<string> { $"The target of the {writer} writer refuses this run as it stands, and nothing was written:" };
+        foreach (var r in refusals)
+            lines.Add(r.Column is null ? $"  {r.Reason}" : $"  '{r.Column}': {r.Reason}");
         return string.Join(Environment.NewLine, lines);
     }
 

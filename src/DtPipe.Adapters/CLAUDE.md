@@ -104,6 +104,22 @@ AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTes
 `[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
 AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 
+## A writer refuses where a sample sees it
+
+A refusal a writer can give before it writes goes to one of two contracts, which the engine asks at one point, in the real
+run and in a sample alike, before `InitializeAsync`:
+
+- **`IColumnTypeGate`** when the schema alone decides it (a type the format cannot carry). It never reads the target.
+- **`ITargetGate`** when it needs the target as it stands (an existing column's type, a table's features or partitions). It
+  reads the target and creates, writes or changes nothing, a target that does not exist included. `InitializeAsync` may keep
+  what it read instead of judging again.
+
+Never judge such a refusal in `InitializeAsync` alone: a sample never initialises a writer that leaves the process, so
+`--dry-run` and `contract check` exit 0 where the run exits 1. `RequiresTargetInspection` does not replace it: it feeds the
+engine's compatibility report, whose tolerances are not the writer's.
+`[CI: TargetGateTests, ExportServiceTests — the engine asks each in a sample and in the run]`
+`[unchecked: a writer that judges its target in InitializeAsync alone]`
+
 ## A Delta table is judged before it is touched
 
 `Adapters/Delta/` reads a table's log over an `IDeltaStore` and decides what may be done to the table.

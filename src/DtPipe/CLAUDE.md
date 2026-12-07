@@ -110,10 +110,14 @@ outside — tell them apart first:
   reader, a processor and a checkpoint; `EffectiveLimit` leaves those at `--limit`, so a one-to-many
   expansion upstream arrives whole. The tap sits behind the bound in every path, direct transfer
   included: the reader stage counts what the run read.
+- **A sample refuses what the real run refuses, at the same point.** `PrepareWriterAsync` asks the writer's `IColumnTypeGate`
+  (the schema alone), then its `ITargetGate` (the schema against the target as it stands, read and never changed), once each,
+  right after the writer is built and before the sink replaces it: a refusal is `ColumnTypeAdvice`'s text and exit 1 on both
+  paths. A refusal a writer judges only in `InitializeAsync` reaches the run alone. `[CI: TargetGateTests, ExportServiceTests]`
 - **A sample inspects a target only where the real run does.** `PrepareSampleWriterAsync` reads `InspectTargetAsync` only from a
   writer whose `RequiresTargetInspection` is true; any other target reads as one that does not exist yet. The sample therefore
   judges what the real run judges, and a sink that has already served (a file whose header says text) keeps its verdict.
-  `contract check` is such a sample. `[CI: ContractCheckTargetTests]`
+  `contract check` is such a sample, and sees an `ITargetGate`'s refusal. `[CI: ContractCheckTargetTests, TargetGateTests]`
 
 Sample mode also suppresses `ValidateAndMigrateAsync` (it can CREATE/ALTER the target), **all four
 hooks** (SQL on the target connection), the cursor and the metrics file.
