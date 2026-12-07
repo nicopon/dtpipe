@@ -55,9 +55,12 @@ else
     for name in $ONLY; do SCRIPTS+=("tests/scripts/$name.sh"); done
 fi
 
+# A local check that needs a container engine and no database: its name keeps it out of build.yml's validate_*.sh loop.
+READBACK=tests/scripts/readback_delta.sh
+
 # What the host must hold, checked before anything starts: the tools the validators about to run declare (lib/require.sh),
 # the container engine, and a reused binary that starts here.
-TOOLS="$(sed -nE 's/^[[:space:]]*require_tools[[:space:]]+//p' "${SCRIPTS[@]}" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+TOOLS="$(sed -nE 's/^[[:space:]]*require_tools[[:space:]]+//p' "${SCRIPTS[@]}" "$READBACK" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 step "host" "$LOG_DIR/prepush_host.log" bash -c 'source tests/scripts/lib/require.sh && require_tools $1 && require_container_engine \
     && { [ "$2" = false ] || require_dtpipe dist/release/dtpipe; }' _ "$TOOLS" "$SKIP_BUILD" \
     || { echo "Host not ready; validators not run."; exit 1; }
@@ -77,6 +80,8 @@ for name in $(strip < "$LOG_DIR/prepush_vitals.log" | grep -E '\.\.\. +FAIL' | a
     tail -n 25 "$LOG_DIR/vitals_${name}.log" | strip
 done
 [ $vitals_status -ne 0 ] && failed=$((failed + 1))
+
+step "delta readback" "$LOG_DIR/prepush_delta_readback.log" bash "$READBACK"
 
 echo "---"
 if [ $failed -eq 0 ]; then echo "PREPUSH: PASS"; else echo "PREPUSH: FAIL ($failed step(s))"; exit 1; fi

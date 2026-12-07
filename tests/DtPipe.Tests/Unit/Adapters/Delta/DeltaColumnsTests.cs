@@ -194,7 +194,7 @@ public sealed class DeltaColumnsTests
         var map = () => DeltaColumns.FromArrowSchema(new Schema(
             [new Field("Id", Int32Type.Default, true), new Field("id", Int32Type.Default, true)], null));
 
-        map.Should().Throw<NotSupportedException>().WithMessage("Columns 'Id' and 'id' differ only by case*");
+        map.Should().Throw<NotSupportedException>().WithMessage("Column 'id' differs from 'Id' only by case*");
     }
 
     private static Field Extension(string name, IArrowType storage)

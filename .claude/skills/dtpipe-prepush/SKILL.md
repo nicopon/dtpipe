@@ -6,7 +6,9 @@ description: Run the dtpipe validators that CI never runs (database-backed valid
 # dtpipe pre-push
 
 CI skips every `tests/scripts/validate_*.sh` that sources `lib/test_connections.sh` (it needs a
-database), plus `validate_vitals` and `validate_xml`. Nothing runs them unless you do.
+database), plus `validate_vitals` and `validate_xml`, and never runs `tests/scripts/readback_delta.sh`
+(a third party reads back the Delta tables dtpipe writes, in a container). Nothing runs them unless
+you do.
 
 ## Run
 
@@ -23,9 +25,9 @@ Launch the bundled script **in the background** (`run_in_background: true`) — 
 current tree: the validators run the binary, not the sources, so a stale one validates old code.
 
 The script derives the validator list with the same rule `build.yml` uses, so a new database-backed
-validator is covered without editing anything. Full logs land in `tests/scripts/artifacts/`
-(`prepush_*.log`, `vitals_<name>.log`); stdout carries one line per step and the tail of each
-failure.
+validator is covered without editing anything; it runs `readback_delta.sh` by name. Full logs land
+in `tests/scripts/artifacts/` (`prepush_*.log`, `vitals_<name>.log`); stdout carries one line per
+step and the tail of each failure.
 
 ## Read the result
 

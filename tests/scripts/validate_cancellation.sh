@@ -8,6 +8,7 @@ set -e
 # Case 3: Ctrl-C under a --sql branch ends the run.
 # Case 4: a source failing mid-read under a --sql branch ends the run with code 1.
 # Case 5: a query failing mid-stream exits 1, never 0 with part of its rows.
+# Case 6: Ctrl-C during an Append into a Delta table exits 130 and adds no version to its log.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -37,6 +38,7 @@ A="$ARTIFACTS_DIR"
 
 cleanup() {
     rm -f "$A"/*.csv "$A"/*.log
+    rm -rf "$A/delta"
     if [ -n "${PROC:-}" ]; then
         kill "$PROC" 2>/dev/null || true
     fi
@@ -180,6 +182,39 @@ echo "--- [5] Query failing mid-stream ---"
 FAILING="SELECT CASE WHEN i < 200000 THEN i ELSE error('boom') END AS v FROM range(400000) t(i)"
 expect_exit 1 "duck: reader" -i "duck::memory:" --query "$FAILING" -o "csv:$A/duck.csv"
 expect_exit 1 "--sql branch" -i generate:10 --alias s --from s --sql "$FAILING" -o "csv:$A/mid.csv"
+
+# ----------------------------------------
+# Case 6: SIGINT during an Append into a Delta table
+# ----------------------------------------
+echo "--- [6] Delta Append Ctrl-C ---"
+rm -rf "$A/delta"
+"$DTPIPE" -i generate:10 -o "delta:$A/delta" --no-stats > "$A/run.log" 2>&1 || { tail -5 "$A/run.log"; fail "creating the Delta table"; }
+launch_interruptible "$DTPIPE" -i generate:1000000000 -o "delta:$A/delta" --strategy Append --no-stats > "$A/delta.log" 2>&1 &
+PROC=$!
+# Past the first row group, so data files exist when the signal comes.
+sleep 4
+if ! ps -p $PROC > /dev/null; then
+    fail "Delta append finished before SIGINT could be delivered"
+fi
+kill -INT $PROC 2>/dev/null || true
+set +e
+wait_bounded $PROC
+EXIT=$?
+set -e
+PROC=""
+if [ "$EXIT" -ne 130 ]; then
+    tail -5 "$A/delta.log"
+    fail "Delta Ctrl-C: exit code $EXIT, expected 130"
+fi
+LOG_FILES="$(ls "$A/delta/_delta_log")"
+if [ "$LOG_FILES" != "00000000000000000000.json" ]; then
+    fail "Delta Ctrl-C: the log holds $(echo "$LOG_FILES" | tr '\n' ' '), expected version 0 alone"
+fi
+DATA_FILES="$(find "$A/delta" -name '*.parquet' | wc -l)"
+if [ "$DATA_FILES" -ne 1 ]; then
+    fail "Delta Ctrl-C: $DATA_FILES data files, expected the one of version 0"
+fi
+pass "Delta Ctrl-C: exit code 130, no version, no file left"
 
 echo ""
 echo "All cancellation checks passed."

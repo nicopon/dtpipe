@@ -21,6 +21,7 @@ namespace DtPipe.Adapters.Parquet;
 public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     private readonly WriterOutput _output;
+    private readonly Func<PipeColumnInfo, DataField?>? _dataFieldOverride;
     private Stream? _outputStream;
 
     private ParquetSchema? _schema;
@@ -40,9 +41,16 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
     {
     }
 
-    internal ParquetDataWriter(WriterOutput output)
+    /// <param name="output">Where the file goes.</param>
+    /// <param name="dataFieldOverride">
+    /// The field of a column whose encoding the caller's format fixes, or null to keep this writer's own: a table
+    /// format that stores its timestamps as INT64 microseconds, for one. A list's element is asked as a column named
+    /// <c>element</c>.
+    /// </param>
+    internal ParquetDataWriter(WriterOutput output, Func<PipeColumnInfo, DataField?>? dataFieldOverride = null)
     {
         _output = output;
+        _dataFieldOverride = dataFieldOverride;
     }
 
     public bool RequiresTargetInspection => false;
@@ -117,7 +125,7 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
         _outputStream = _output.Open();
 
         _columns = columns;
-        _dataFields = BuildDataFields(columns);
+        _dataFields = BuildDataFields(columns, _dataFieldOverride);
         _schema = new ParquetSchema(_dataFields);
         _writer = await ParquetWriter.CreateAsync(_schema, _outputStream, cancellationToken: ct);
         // _writer.CompressionMethod = CompressionMethod.Snappy;
@@ -190,13 +198,13 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
         _output.Discard();
     }
 
-    private static ParquetField[] BuildDataFields(IReadOnlyList<PipeColumnInfo> columns)
+    private static ParquetField[] BuildDataFields(IReadOnlyList<PipeColumnInfo> columns, Func<PipeColumnInfo, DataField?>? dataFieldOverride)
     {
         var fields = new ParquetField[columns.Count];
 
         for (var i = 0; i < columns.Count; i++)
         {
-            fields[i] = MapToField(columns[i]);
+            fields[i] = MapToField(columns[i], dataFieldOverride);
         }
 
         return fields;
@@ -208,18 +216,18 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
     /// to every reader. "list"/"element" are the names the Parquet spec uses for the container and
     /// its items — the same ones DuckDB emits.
     /// </summary>
-    private static ParquetField MapToField(PipeColumnInfo col)
+    private static ParquetField MapToField(PipeColumnInfo col, Func<PipeColumnInfo, DataField?>? dataFieldOverride)
     {
         var baseType = Nullable.GetUnderlyingType(col.ClrType) ?? col.ClrType;
 
         if (baseType != typeof(byte[]) && baseType != typeof(string) &&
             TryGetElementType(baseType, out var elementType))
         {
-            var item = MapToDataField(new PipeColumnInfo("element", elementType, true, Precision: col.Precision, Scale: col.Scale));
-            return new ListField(col.Name, item, "list");
+            var element = new PipeColumnInfo("element", elementType, true, Precision: col.Precision, Scale: col.Scale);
+            return new ListField(col.Name, dataFieldOverride?.Invoke(element) ?? MapToDataField(element), "list");
         }
 
-        return MapToDataField(col);
+        return dataFieldOverride?.Invoke(col) ?? MapToDataField(col);
     }
 
     private static bool TryGetElementType(Type type, out Type elementType)

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# readback_delta.sh [--spark] — a third party reads back the Delta tables dtpipe writes.
+#
+# dtpipe writes tables into a temporary directory: every type its writer takes, a wall clock under each option, a
+# Truncate then a Recreate, a run with no row, and four processes appending at once. delta-rs (Python `deltalake`, in
+# the pinned image generate_delta_fixtures.sh uses) reads each one back: its version, protocol, types and rows, and a
+# filter that skips files by their statistics. With --spark, Spark with Delta Lake reads them too.
+#
+# Local only, played by the dtpipe-prepush skill: it needs a container engine and the network to install deltalake,
+# which build.yml's validators have neither of, so its name keeps it out of their validate_*.sh loop.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# shellcheck source=lib/require.sh
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools docker
+require_container_engine
+DTPIPE="${DTPIPE:-$ROOT_DIR/dist/release/dtpipe}"
+require_dtpipe "$DTPIPE"
+
+SPARK=false
+case "${1:-}" in
+    "") ;;
+    --spark) SPARK=true ;;
+    *) echo "usage: $0 [--spark]" >&2; exit 2 ;;
+esac
+
+PYTHON_IMAGE="docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+DELTALAKE_VERSION="1.2.1"
+PYARROW_VERSION="21.0.0"
+SPARK_IMAGE="docker.io/apache/spark:3.5.10-scala2.12-java17-python3-ubuntu@sha256:0a9c7ca748a4fadc7285af922f23c8d2bd4d6df9d0b31f8cb396a0239396f66d"
+DELTA_SPARK_PACKAGE="io.delta:delta-spark_2.12:3.3.3"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export DTPIPE_NO_TUI=1
+
+# Writes the rows of a DuckDB query into the Delta table $1, with the writer options that follow the query.
+write() {
+    local table="$1" query="$2"
+    shift 2
+    "$DTPIPE" -i duck::memory: --query "$query" -o "delta:$WORK/$table" "$@" --no-stats > "$WORK/run.log" 2>&1 \
+        || { cat "$WORK/run.log"; echo "dtpipe failed writing '$table'." >&2; exit 1; }
+}
+
+COLUMNS="flag, tiny, small, id, big, ratio, measure, amount, precise, label, payload, day, instant, local_at, scores, prices"
+
+echo "dtpipe: writing the tables"
+write types "SELECT * FROM (VALUES
+    (true, -5::TINYINT, -300::SMALLINT, 1, 5000000000::BIGINT, 1.5::FLOAT, 2.25::DOUBLE, 12.34::DECIMAL(10,2),
+     1.23456::DECIMAL(38,18), 'héllo', '\\x00\\x01'::BLOB, DATE '2024-02-29', TIMESTAMPTZ '2024-07-02 09:00:00.123456+00',
+     TIMESTAMP '2024-07-02 09:00:00.123456', [1, 2], [4.29::DECIMAL(10,2)]),
+    (NULL, NULL, NULL, 2, NULL, NULL, NULL, NULL, NULL, NULL, ''::BLOB, NULL, NULL, NULL, NULL, NULL)
+) t($COLUMNS)" --delta-wall-clock ntz
+write types "SELECT * FROM (VALUES
+    (false, 127::TINYINT, 32767::SMALLINT, 100, -1::BIGINT, -0.25::FLOAT, 1e10::DOUBLE, -0.01::DECIMAL(10,2),
+     -12345678901234567.891::DECIMAL(38,18), 'z', '\\xFF'::BLOB, DATE '1969-12-31', TIMESTAMPTZ '1970-01-01 00:00:00+00',
+     TIMESTAMP '1969-12-31 23:59:59.999999', []::INTEGER[], [NULL]::DECIMAL(10,2)[]),
+    (true, (-128)::TINYINT, (-32768)::SMALLINT, 101, 9223372036854775807::BIGINT, 0.5::FLOAT, -0.5::DOUBLE,
+     99999999.99::DECIMAL(10,2), 0::DECIMAL(38,18), '', 'abc'::BLOB, DATE '9999-12-31',
+     TIMESTAMPTZ '2262-04-11 23:47:16.854775+00', TIMESTAMP '0001-01-01 00:00:00', [NULL, 3], []::DECIMAL(10,2)[])
+) t($COLUMNS)"
+
+write utc "SELECT 1 AS id, TIMESTAMP '2024-07-02 09:00:00.123456' AS local_at" --delta-wall-clock utc
+
+write replaced "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, label)"
+write replaced "SELECT * FROM (VALUES (4, 'd'), (5, 'e')) t(id, label)" --strategy Truncate
+write replaced "SELECT 7::BIGINT AS code" --strategy Recreate
+
+write empty "SELECT 1 AS id, 'a' AS label WHERE false"
+write empty "SELECT 1 AS id, 'a' AS label WHERE false"
+
+write concurrent "SELECT 4000::BIGINT AS id"
+pids=()
+for k in 0 1 2 3; do
+    "$DTPIPE" -i duck::memory: --query "SELECT range AS id FROM range($((k * 1000)), $(((k + 1) * 1000)))" \
+        -o "delta:$WORK/concurrent" --no-stats > "$WORK/concurrent-$k.log" 2>&1 &
+    pids+=($!)
+done
+for k in 0 1 2 3; do
+    wait "${pids[$k]}" || { cat "$WORK/concurrent-$k.log"; echo "dtpipe failed appending at once ($k)." >&2; exit 1; }
+done
+
+echo "delta-rs: deltalake $DELTALAKE_VERSION"
+docker run --rm -v "$WORK:/tables:ro" -v "$SCRIPT_DIR/readback:/readback:ro" "$PYTHON_IMAGE" sh -c \
+    "pip install --quiet --disable-pip-version-check --root-user-action=ignore \
+        deltalake==$DELTALAKE_VERSION pyarrow==$PYARROW_VERSION \
+     && python3 /readback/delta_rs.py /tables"
+
+if $SPARK; then
+    echo "Spark: $DELTA_SPARK_PACKAGE"
+    # The image runs as a user of its own, which reads the tables only when everyone may.
+    chmod -R a+rX "$WORK"
+    docker run --rm -v "$WORK:/tables:ro" -v "$SCRIPT_DIR/readback:/readback:ro" "$SPARK_IMAGE" \
+        /opt/spark/bin/spark-submit --conf spark.jars.ivy=/tmp/ivy --packages "$DELTA_SPARK_PACKAGE" \
+        /readback/delta_spark.py /tables
+fi
+
+echo "All Delta read-back checks passed."

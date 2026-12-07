@@ -111,7 +111,7 @@ internal static partial class DeltaSchema
     public static string Write(DeltaStructType schema)
     {
         var buffer = new ArrayBufferWriter<byte>();
-        using (var writer = new Utf8JsonWriter(buffer))
+        using (var writer = new Utf8JsonWriter(buffer, DeltaLogJson.WriterOptions))
             WriteType(writer, schema);
         return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
     }

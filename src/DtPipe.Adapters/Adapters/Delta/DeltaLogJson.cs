@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -14,6 +15,12 @@ internal static class DeltaLogJson
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
+
+    /// <summary>
+    /// A log is read by Delta engines, never embedded in HTML: a quote inside a string (the schema, the statistics) is
+    /// written <c>\"</c> and a letter outside ASCII as itself, as Spark and delta-rs write them.
+    /// </summary>
+    internal static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The actions of a commit or of a JSON checkpoint, in file order.</summary>
     /// <exception cref="InvalidDataException">A line is not an action, or the file holds none: a commit always holds one.</exception>
@@ -57,7 +64,7 @@ internal static class DeltaLogJson
         var buffer = new ArrayBufferWriter<byte>();
         foreach (var action in actions)
         {
-            using (var writer = new Utf8JsonWriter(buffer))
+            using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
                 JsonSerializer.Serialize(writer, action, Options);
             buffer.Write("\n"u8);
         }

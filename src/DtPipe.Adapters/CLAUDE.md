@@ -144,9 +144,20 @@ engine's compatibility report, whose tolerances are not the writer's.
 - **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
   `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
   reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.
+- **The writer judges the table in its `ITargetGate`**: `DeltaDataWriter.RefuseAgainstTargetAsync` reads the log and
+  hands `DeltaWritePlan.Judge` the features, the partitions, the columns and the wall-clock option, and keeps the plan
+  for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection` stays false:
+  the compatibility report would skip a column or widen a number, which a Delta table refuses.
+- **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
+  disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
+  rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
+  fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping; a null in a binary
+  column is refused, since that encoder writes it as an empty value.
 
-`[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests]`
-`[local: generate_delta_fixtures.sh]` `[unchecked: a path that reads or writes a table without EnsureSupported]`
+`[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests,
+DeltaDataWriterTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
+`[local: generate_delta_fixtures.sh, readback_delta.sh]` `[unchecked: a path that reads or writes a table without
+judging its features]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

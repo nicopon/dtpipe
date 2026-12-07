@@ -1,6 +1,8 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.Shared.Infrastructure;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 
@@ -81,22 +83,80 @@ internal static class DeltaColumns
     /// </exception>
     public static DeltaStructType FromArrowSchema(Schema schema)
     {
-        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (RefuseNames(schema) is [var first, ..])
+            throw new NotSupportedException($"Column '{first.Column}' {first.Reason}");
+
         var fields = new List<DeltaStructField>(schema.FieldsList.Count);
+        foreach (var field in schema.FieldsList)
+            fields.Add(new DeltaStructField(field.Name, DeltaTypeOf(field.Name, field, inArray: false), field.IsNullable));
+        return new DeltaStructType(fields);
+    }
+
+    /// <summary>
+    /// The columns whose name a Delta table without column mapping cannot hold: one with a character Spark refuses,
+    /// an empty one, and the second of two names that differ only by case. Each reason follows the column's name.
+    /// </summary>
+    public static IReadOnlyList<TargetRefusal> RefuseNames(Schema schema)
+    {
+        var refusals = new List<TargetRefusal>();
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in schema.FieldsList)
         {
             if (field.Name.IndexOfAny(ReservedNameCharacters.ToCharArray()) >= 0 || field.Name.Length == 0)
-                throw new NotSupportedException(
-                    $"Column '{field.Name}' cannot be a Delta column name: without column mapping, a name holds none of " +
-                    "the characters space , ; { } ( ) = tab and newline. Rename it in --sql (… AS new_name).");
-            if (!seen.TryAdd(field.Name, field.Name))
-                throw new NotSupportedException(
-                    $"Columns '{seen[field.Name]}' and '{field.Name}' differ only by case, which a Delta table cannot " +
-                    "tell apart. Rename one in --sql (… AS new_name).");
-
-            fields.Add(new DeltaStructField(field.Name, DeltaTypeOf(field.Name, field, inArray: false), field.IsNullable));
+                refusals.Add(new TargetRefusal(field.Name,
+                    "cannot be a Delta column name: without column mapping, a name holds none of the characters " +
+                    "space , ; { } ( ) = tab and newline. Rename it in --sql (… AS new_name)."));
+            else if (!seen.TryAdd(field.Name, field.Name))
+                refusals.Add(new TargetRefusal(field.Name,
+                    $"differs from '{seen[field.Name]}' only by case, which a Delta table cannot tell apart. " +
+                    "Rename one in --sql (… AS new_name)."));
         }
-        return new DeltaStructType(fields);
+        return refusals;
+    }
+
+    /// <summary>The Delta type that holds the values of <paramref name="field"/>, its name left unjudged.</summary>
+    /// <exception cref="NotSupportedException">The field's type has no Delta type.</exception>
+    public static DeltaType TypeOf(Field field) => DeltaTypeOf(field.Name, field, inArray: false);
+
+    /// <summary>
+    /// The columns a Delta writer refuses, each with the types it accepts in its place: a type Delta has no type for,
+    /// and a list whose element the Parquet encoder gives no definition levels to (it writes a list of a number or a
+    /// boolean only). A zone-less timestamp is not refused here: whether it is written, and as what, depends on the
+    /// option the writer was given and on the table it goes to.
+    /// </summary>
+    public static IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
+        => ColumnTypeRefusals.Collect(schema, field => Writes(field) ? null : AcceptedInstead(field));
+
+    private static bool Writes(Field field)
+    {
+        try
+        {
+            TypeOf(field);
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+
+        return field.DataType is not NestedType nested
+               || (nested is ListType && !ArrowExtensionInfo.TryRead(nested.Fields[0], out _)
+                   && nested.Fields[0].DataType is Int16Type or Int32Type or Int64Type or FloatType or DoubleType or BooleanType or Decimal128Type);
+    }
+
+    /// <summary>The types a refused column is accepted as, the one that keeps its values most closely first.</summary>
+    private static IReadOnlyList<IArrowType> AcceptedInstead(Field field)
+    {
+        if (ArrowExtensionInfo.TryRead(field, out _))
+            return ColumnTypeRefusals.WideInteger(field) ?? [StringType.Default];
+
+        return field.DataType switch
+        {
+            UInt8Type or UInt16Type or UInt32Type or UInt64Type => ColumnTypeRefusals.SignedHolding(field.DataType),
+            Decimal256Type d => [new Decimal128Type(38, Math.Min(d.Scale, 38)), StringType.Default],
+            TimestampType ts => [new TimestampType(TimeUnit.Microsecond, ts.Timezone)],
+            Date64Type => [Date32Type.Default],
+            _ => [StringType.Default]
+        };
     }
 
     private static DeltaType DeltaTypeOf(string column, Field field, bool inArray)
