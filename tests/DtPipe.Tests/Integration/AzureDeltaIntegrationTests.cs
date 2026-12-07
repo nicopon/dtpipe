@@ -3,6 +3,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using DtPipe.Adapters.Delta;
 using DtPipe.Tests.Helpers;
 using Xunit;
 
@@ -183,5 +184,43 @@ public sealed class AzureDeltaIntegrationTests
         run.ExitCode.Should().Be(130, await output + await standard);
         (await LogAsync(container, table)).Should().Equal(Version(0));
         (await DataFilesAsync(container, table)).Should().Be(1, "only the file of version 0 stays");
+    }
+
+    private static AzureDeltaStore StoreOf(BlobContainerClient container, string table)
+        => new(container, table, Location(table), text => text ?? string.Empty);
+
+    [Fact]
+    public async Task A_Second_Creation_Of_A_Commit_Is_A_Conflict_And_Leaves_The_First_Content()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        var store = StoreOf(container, table);
+        var key = DeltaLogFile.CommitKey(3);
+
+        (await store.CreateIfAbsentAsync(key, "first"u8.ToArray(), Ct)).Should().BeTrue();
+        (await store.CreateIfAbsentAsync(key, "second"u8.ToArray(), Ct)).Should().BeFalse("a taken name is a lost race, never a fault");
+
+        System.Text.Encoding.UTF8.GetString((await store.ReadAllBytesAsync(key, Ct))!).Should().Be("first");
+    }
+
+    [Fact]
+    public async Task Of_Creations_Racing_For_One_Commit_One_Wins_And_The_Others_Are_Conflicts()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        var store = StoreOf(container, table);
+        var key = DeltaLogFile.CommitKey(0);
+        using var start = new ManualResetEventSlim();
+
+        var racers = Enumerable.Range(0, 8).Select(i => Task.Run(async () =>
+        {
+            start.Wait(Ct);
+            return (Racer: i, Won: await store.CreateIfAbsentAsync(key, System.Text.Encoding.UTF8.GetBytes($"racer {i}"), Ct));
+        }, Ct)).ToList();
+        start.Set();
+        var results = await Task.WhenAll(racers);
+
+        var winner = results.Should().ContainSingle(r => r.Won).Subject;
+        System.Text.Encoding.UTF8.GetString((await store.ReadAllBytesAsync(key, Ct))!).Should().Be($"racer {winner.Racer}");
     }
 }
