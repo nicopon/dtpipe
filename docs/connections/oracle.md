@@ -55,6 +55,12 @@ dtpipe -i "ora:Data Source=localhost:1521/FREEPDB1;User Id=app;Password=…" \
 | A space instead of `"T"` | `ORA-01858: A non-numeric character was found…` |
 | No `.FF`, or `.FF3` on a `TIMESTAMP(6)` | `ORA-01830: Date format picture ends before converting entire input string` |
 
+## Pitfalls
+
+| Symptom | Cause |
+|:---|:---|
+| `--insert-mode Bulk` is several times slower into a table that already has rows and indexes | `Bulk` loads direct-path, one load per batch, and each load merges into every index. Leave the default `Standard` there |
+
 ---
 
 See also: [Incremental loading](../guides/incremental.md) ·
