@@ -22,6 +22,7 @@ dtpipe -i "pg:Host=db;Database=app;Username=app"  -o "sales.parquet"
 | [XML](files.md) | ✅ | — | `xml:` or `.xml` |
 | [S3-compatible storage](object-storage.md) | ✅ | ✅ | `s3://`, `s3a://` |
 | [Azure Blob](object-storage.md) | ✅ | ✅ | `azure://`, `az://` |
+| [Delta Lake](delta.md) | through `duck:` | ✅ | `delta:` |
 
 Three endpoints help with testing: `generate:N` produces N rows, `null:` discards everything, and
 `checksum:` prints a digest of what it receives. `dtpipe providers` lists what your binary carries.

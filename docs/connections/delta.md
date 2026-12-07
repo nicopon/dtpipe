@@ -1,0 +1,78 @@
+# Delta Lake
+
+[← Connections](README.md) · [Documentation](../README.md)
+
+`delta:` writes a Delta Lake table into a local directory: Parquet data files, then one commit in
+the table's log.
+
+```bash
+dtpipe -i sales.parquet -o delta:./lake/sales                      # creates the table, then appends
+dtpipe -i sales.parquet -o delta:./lake/sales --strategy Truncate  # replaces the rows, keeps the columns
+dtpipe -i sales.parquet -o delta:./lake/sales --strategy Recreate  # replaces the rows and the columns
+```
+
+The first run creates the table from the source's columns. A directory that already holds a
+`_delta_log` is recognised without the prefix. A location in object storage (`az://`, `abfss://`,
+`s3://`) is refused: it is not supported yet.
+
+## A run is one version
+
+Each run adds at most one version to the table, at its very end. The data files come first, and
+the commit that names them comes last, so a reader never sees part of a run. A run that fails or is
+cancelled (exit `130`) adds no version and deletes the files it wrote. A file it could not delete
+is never read, since no commit names it.
+
+A run with no row still adds a version, except an `Append` into a table that exists. The first run
+creates version `0`, and a `Truncate` with no row empties the table.
+
+## Writing into an existing table
+
+`Append` and `Truncate` write every column of the table, under the same names and types. A column
+missing, added or of another type is refused before anything is written, each one named. Columns
+do not evolve: `--strategy Recreate` gives the table the source's columns.
+
+A table that uses a feature dtpipe does not honour is refused, naming the feature: column mapping,
+CHECK constraints, generated or identity columns, among others. A partitioned table takes only a
+`Recreate`, which makes it unpartitioned.
+
+## Timestamps without a time zone
+
+A timestamp without a time zone has two forms in Delta, so a new column needs you to pick one:
+
+```bash
+dtpipe -i "pg:…" -q "SELECT id, created_at FROM orders" -o delta:./lake/orders --delta-wall-clock ntz
+```
+
+- `ntz` keeps the wall clock, in a `timestamp_ntz` column. Some readers do not read that type.
+- `utc` stores the same digits as an instant in UTC: `09:00` becomes `09:00 UTC`, whatever zone
+  the source meant.
+
+Into an existing table, the column decides. A `timestamp_ntz` column takes it without the option,
+and a `timestamp` column only with `utc`. An option the column contradicts is refused.
+
+## Two runs at once
+
+Two runs that append to one table at the same time both succeed, one version each. A `Truncate` or
+a `Recreate` that another run beats to its version fails, names that version, and adds nothing: run
+it again.
+
+## Reading a Delta table
+
+dtpipe reads a Delta table through DuckDB and its `delta` extension:
+
+```bash
+dtpipe -i duck::memory: --duck-init "INSTALL delta; LOAD delta" \
+  --query "SELECT * FROM delta_scan('./lake/sales')" -o sales.csv
+```
+
+## Pitfalls
+
+- `--dry-run` refuses a column, an option or a table in the same words as the run.
+- A binary column that holds a null is refused, naming the column.
+- Hooks (`--pre-exec` and the others) are refused: a Delta table runs no command.
+- dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay on disk.
+- A file system without hard links lets a reader catch a commit while it is being written.
+
+---
+
+Types, strategies and the option: [REFERENCE.md](../../REFERENCE.md#delta-lake)

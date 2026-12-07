@@ -232,6 +232,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
+| **Delta Lake** | — | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory; read one with `duck:`. See [Delta Lake](#delta-lake) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -461,7 +462,7 @@ DuckDB.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets only** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
+| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets and `delta:`** (`Append`, `Truncate`, `Recreate`) — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
 | `--table` | `"users"` | Override target table name (default: `export`) |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
@@ -480,6 +481,7 @@ DuckDB.
 | `--finally-exec` | `"..."` | SQL script to run regardless of outcome |
 | `--prefix` | `"staging_"` | Table name prefix applied to all DB writers |
 | `--duck-init` | `"LOAD azure"` | **(DuckDB only)** SQL executed after connection open. See [Value Resolution](#value-resolution) |
+| `--delta-wall-clock` | `ntz` | **(Delta only)** How a timestamp without a time zone is stored: `ntz` or `utc`. See [Delta Lake](#delta-lake) |
 
 > `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
 > file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
@@ -526,8 +528,9 @@ the target, never failed at its first value: an interval, a union, and the large
 encodings of Arrow, along with a half-precision float. Only `arrow:` writes them, since it reads no
 value. Beyond that list, `duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but
 a scalar, which its driver cannot append. `parquet:` refuses a column of nulls, a struct, a map, a
-fixed-size list, a duration and a list of anything but a number or a boolean. Each gives the cast
-that brings the column to a type the writer accepts.
+fixed-size list, a duration and a list of anything but a number or a boolean. `delta:` refuses what
+a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the cast that brings the
+column to a type the writer accepts.
 
 A decimal column created for a source that declared no width holds what such a column carries:
 
@@ -536,7 +539,7 @@ A decimal column created for a source that declared no width holds what such a c
 | `pg:` | `NUMERIC` |
 | `ora:` | `NUMBER` |
 | `duck:`, `mysql:`, `mssql:` | `DECIMAL(38,18)`: 20 integer digits, 18 decimals. Past them, a value is refused |
-| `parquet:` | `DECIMAL(38,18)`, like a declared one |
+| `parquet:`, `delta:` | `DECIMAL(38,18)`, like a declared one |
 | `sqlite:` | `REAL`, which refuses a value a double would round: see [Values a type cannot hold](#values-a-type-cannot-hold) |
 
 A table that already exists keeps its columns, and a value with more decimals than its column keeps
@@ -1050,6 +1053,83 @@ enrich:
       duck-init: "LOAD httpfs; SET s3_region='${{keyring://s3-region}}';"
   output: "result.parquet"
 ```
+
+### Delta Lake
+
+`delta:<directory>` writes a Delta Lake table into a local directory: Parquet data files, then one
+commit in `_delta_log/`. A directory that holds a `_delta_log` is recognised without the prefix. A
+location in object storage (`az://`, `azure://`, `abfss://`, `s3://`) is refused: it is not
+supported yet. dtpipe has no Delta reader: `duck:` reads a table with DuckDB's `delta` extension,
+`--duck-init "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`.
+
+| `--strategy` | Into an existing table | Where there is none |
+|:---|:---|:---|
+| `Append` (default) | Adds the rows | Creates the table from the source's columns |
+| `Truncate` | Removes every file, keeps the columns, adds the rows | Creates the table |
+| `Recreate` | Removes every file and gives the table the source's columns, then adds the rows. The table keeps its identity, its properties and its history | Creates the table |
+
+`DeleteThenInsert`, `Upsert` and `Ignore` are refused, and so are hooks (`--pre-exec` and the
+others).
+
+**One version per run.** A run commits at its end, once: the next version of the log is created
+only if no other writer created it first. A run that fails or is cancelled commits nothing, and
+deletes the data files it wrote as best it can; one left behind is never read, since no commit
+names it. A run with no row commits a version all the same, except an `Append` into a table that
+exists: the first run creates version `0` with no file, and a `Truncate` empties the table.
+
+**Two runs at once.** An `Append` that another writer beat to its version reads the versions in
+between and commits the next one, up to 10 times, unless one of them changed the table's columns or
+protocol. A `Truncate`, a `Recreate` and a run that creates the table fail instead, naming the
+version that won, and commit nothing.
+
+**Into an existing table**, an `Append` or a `Truncate` writes every column of the table under the
+same name and type. A column missing, added or of another type is refused, each one named: the
+columns do not evolve, and a decimal of another width is refused rather than rounded. These
+refusals, those of a table, and that of a timestamp without a time zone come before anything is
+written, and `--dry-run` gives them in the same words.
+
+| Column | Delta type |
+|:---|:---|
+| boolean | `boolean` |
+| 8, 16, 32 and 64-bit integer | `byte`, `short`, `integer`, `long` |
+| float, double | `float`, `double` |
+| decimal of 38 digits or fewer | `decimal(p,s)` at the width it arrives with, `decimal(38,18)` when it declares none |
+| text | `string` |
+| binary | `binary`; a null in it is refused, naming the column |
+| date | `date` |
+| timestamp with a time zone (an instant) | `timestamp`, stored in UTC |
+| timestamp without a time zone (a wall clock) | as `--delta-wall-clock` says, below |
+| list of a number or a boolean | `array<…>` |
+
+Refused, each with the cast that brings it to a type the table takes: an unsigned integer, a UUID, a
+time of day, a timestamp in nanoseconds, a decimal of more than 38 digits, a duration, an interval,
+a struct, a map, and a list of anything else.
+
+`--delta-wall-clock` (YAML: `wall-clock`) says how a timestamp without a time zone is stored. With
+no option, a column the run creates is refused, naming it:
+
+| Option | A column the run creates | An existing `timestamp_ntz` column | An existing `timestamp` column |
+|:---|:---|:---|:---|
+| none | Refused | Written as it is | Refused |
+| `ntz` | `timestamp_ntz`, under reader version 3 and writer version 7 with the `timestampNtz` feature. Some readers do not read it | Written as it is | Refused: the column holds instants |
+| `utc` | `timestamp`: the same digits, read as UTC. A reinterpretation: `09:00` is stored as `09:00 UTC`, whatever zone the source meant | Refused: the column holds wall clocks | Written as UTC |
+
+An instant into an existing `timestamp_ntz` column is refused.
+
+**Names and features.** Without column mapping, a column name holds none of the characters
+space `,` `;` `{` `}` `(` `)` `=`, tab and newline, and two names that differ only by case are
+refused. A table is judged before anything is written: one that uses a feature dtpipe does not
+honour (column mapping, CHECK constraints, generated or identity columns, row tracking, among
+others) is refused, naming each, and so is one above reader version 3 or writer version 7.
+`appendOnly` refuses a `Truncate` and a `Recreate`. A partitioned table refuses an `Append` and a
+`Truncate`; a `Recreate` makes it unpartitioned.
+
+**Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group gathers about
+64 MB of column data and a file closes past 512 MB. Each file's statistics carry its row count, its
+null counts and the bounds of its numbers, dates and timestamps. A file system without hard links
+creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
+
+In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy` and `wall-clock`.
 
 ### MySQL
 

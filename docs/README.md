@@ -30,7 +30,8 @@ databases, files and object storage, and can anonymize, join, filter and reshape
 [Catalog](connections/README.md) · [SQL Server](connections/sql-server.md) ·
 [Oracle](connections/oracle.md) · [PostgreSQL](connections/postgresql.md) ·
 [MySQL / MariaDB](connections/mysql.md) · [DuckDB](connections/duckdb.md) ·
-[Files](connections/files.md) · [Object storage](connections/object-storage.md)
+[Files](connections/files.md) · [Object storage](connections/object-storage.md) ·
+[Delta Lake](connections/delta.md)
 
 ---
 
