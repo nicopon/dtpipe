@@ -1,0 +1,187 @@
+using System.Diagnostics;
+using System.Text.Json;
+using AwesomeAssertions;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
+using DtPipe.Tests.Helpers;
+using Xunit;
+
+namespace DtPipe.Tests.Integration;
+
+/// <summary>
+/// The delta writer on Azure Blob Storage, against Azurite and through the dtpipe binary: a table is created and
+/// appended to, two processes that race for a version both land their rows, and a run that is interrupted leaves no
+/// version.
+/// </summary>
+public sealed class AzureDeltaIntegrationTests
+{
+    private const string ContainerName = "dtpipe-delta-bucket";
+    private const string ConnectionEnvironmentVariable = "DTPIPE_TEST_AZURITE_CONNECTION";
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static async Task<BlobContainerClient> EnsureAzuriteAsync()
+    {
+        if (!DockerHelper.ShouldReuseInfrastructure() || !await DockerHelper.IsAzuriteReachableAsync())
+        {
+            Assert.Skip("Azurite integration tests require DTPIPE_TEST_REUSE_INFRA=true with Azurite reachable on 127.0.0.1:10000.");
+        }
+
+        var container = new BlobContainerClient(DockerHelper.LocalAzuriteConnectionString, ContainerName);
+        await container.CreateIfNotExistsAsync(cancellationToken: Ct);
+        return container;
+    }
+
+    private static string NewTable() => $"tables/{Guid.NewGuid():N}";
+
+    private static string Location(string table) => $"az://{ContainerName}/{table}";
+
+    /// <summary>The binary, started with the connection in its environment so no secret stands on the command line.</summary>
+    private static Process Start(string table, int rows, params string[] more)
+    {
+        var info = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        info.Environment[ConnectionEnvironmentVariable] = DockerHelper.LocalAzuriteConnectionString;
+        info.Environment["DTPIPE_NO_TUI"] = "1";
+        foreach (var arg in new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "DtPipe.dll"),
+            "-i", $"generate:{rows}",
+            "-o", $"delta:{Location(table)}",
+            "--azure-connection-string", "${{" + ConnectionEnvironmentVariable + "}}",
+            "--no-stats",
+        }.Concat(more))
+            info.ArgumentList.Add(arg);
+        return Process.Start(info)!;
+    }
+
+    private static async Task<(int ExitCode, string Output)> RunAsync(string table, int rows, params string[] more)
+    {
+        using var process = Start(table, rows, more);
+        var output = process.StandardError.ReadToEndAsync(Ct);
+        var standard = process.StandardOutput.ReadToEndAsync(Ct);
+        await process.WaitForExitAsync(Ct);
+        return (process.ExitCode, await output + await standard);
+    }
+
+    /// <summary>The names under the table's <c>_delta_log</c>, in order.</summary>
+    private static async Task<List<string>> LogAsync(BlobContainerClient container, string table)
+    {
+        var names = new List<string>();
+        await foreach (var blob in container.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix: $"{table}/_delta_log/", cancellationToken: Ct))
+            names.Add(blob.Name[(table.Length + 1)..]);
+        return names;
+    }
+
+    private static async Task<int> DataFilesAsync(BlobContainerClient container, string table)
+    {
+        var count = 0;
+        await foreach (var blob in container.GetBlobsAsync(BlobTraits.None, BlobStates.None, prefix: $"{table}/", cancellationToken: Ct))
+            if (blob.Name.EndsWith(".parquet", StringComparison.Ordinal)) count++;
+        return count;
+    }
+
+    /// <summary>The rows the log's <c>add</c> actions announce, a table that only appends and never removes.</summary>
+    private static async Task<long> RowsAsync(BlobContainerClient container, string table)
+    {
+        long rows = 0;
+        foreach (var name in await LogAsync(container, table))
+        {
+            if (!name.EndsWith(".json", StringComparison.Ordinal)) continue;
+            var commit = await container.GetBlobClient($"{table}/{name}").DownloadContentAsync(Ct);
+            foreach (var line in commit.Value.Content.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            {
+                using var action = JsonDocument.Parse(line);
+                if (!action.RootElement.TryGetProperty("add", out var add)) continue;
+                using var stats = JsonDocument.Parse(add.GetProperty("stats").GetString()!);
+                rows += stats.RootElement.GetProperty("numRecords").GetInt64();
+            }
+        }
+        return rows;
+    }
+
+    private static string Version(int version) => $"_delta_log/{version:D20}.json";
+
+    [Fact]
+    public async Task A_Run_Creates_The_Table_As_Version_0()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+
+        var (exit, output) = await RunAsync(table, 100);
+
+        exit.Should().Be(0, output);
+        (await LogAsync(container, table)).Should().Equal(Version(0));
+        (await DataFilesAsync(container, table)).Should().Be(1);
+        (await RowsAsync(container, table)).Should().Be(100);
+    }
+
+    [Fact]
+    public async Task An_Append_Adds_One_Version_And_Keeps_The_Rows()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        (await RunAsync(table, 100)).ExitCode.Should().Be(0);
+
+        var (exit, output) = await RunAsync(table, 50, "--strategy", "Append");
+
+        exit.Should().Be(0, output);
+        (await LogAsync(container, table)).Should().Equal(Version(0), Version(1));
+        (await RowsAsync(container, table)).Should().Be(150);
+    }
+
+    [Fact]
+    public async Task Two_Processes_Racing_For_A_Version_Both_Land_Their_Rows_In_Consecutive_Versions()
+    {
+        var container = await EnsureAzuriteAsync();
+
+        // The commit of each run comes at its end, so both reach it together; a few rounds make a lost race likely.
+        for (var round = 0; round < 3; round++)
+        {
+            var table = NewTable();
+            (await RunAsync(table, 10)).ExitCode.Should().Be(0);
+
+            using var first = Start(table, 200_000, "--strategy", "Append");
+            using var second = Start(table, 200_000, "--strategy", "Append");
+            var outputs = new[] { first, second }
+                .Select(p => (p.StandardError.ReadToEndAsync(Ct), p.StandardOutput.ReadToEndAsync(Ct))).ToArray();
+            await Task.WhenAll(first.WaitForExitAsync(Ct), second.WaitForExitAsync(Ct));
+
+            var report = string.Concat(await Task.WhenAll(outputs.Select(async o => await o.Item1 + await o.Item2)));
+            first.ExitCode.Should().Be(0, report);
+            second.ExitCode.Should().Be(0, report);
+            (await LogAsync(container, table)).Should().Equal(Version(0), Version(1), Version(2));
+            (await RowsAsync(container, table)).Should().Be(10 + 2 * 200_000);
+        }
+    }
+
+    [Fact]
+    public async Task An_Interrupted_Run_Leaves_No_Version()
+    {
+        if (OperatingSystem.IsWindows()) Assert.Skip("The interruption is a POSIX signal.");
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        (await RunAsync(table, 10)).ExitCode.Should().Be(0);
+
+        using var run = Start(table, 1_000_000_000, "--strategy", "Append");
+        var output = run.StandardError.ReadToEndAsync(Ct);
+        var standard = run.StandardOutput.ReadToEndAsync(Ct);
+        // Past the start-up, with rows flowing, so the signal comes mid-run.
+        await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+        run.HasExited.Should().BeFalse("the run must still be writing when the signal comes");
+
+        using (var kill = Process.Start("kill", ["-INT", run.Id.ToString()])!)
+            await kill.WaitForExitAsync(Ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(60));
+        await run.WaitForExitAsync(timeout.Token);
+
+        run.ExitCode.Should().Be(130, await output + await standard);
+        (await LogAsync(container, table)).Should().Equal(Version(0));
+        (await DataFilesAsync(container, table)).Should().Be(1, "only the file of version 0 stays");
+    }
+}

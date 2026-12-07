@@ -1,6 +1,9 @@
 using AwesomeAssertions;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Delta;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Options;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Adapters.Delta;
@@ -47,14 +50,58 @@ public sealed class DeltaWriterDescriptorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("abfss://fs@account.dfs.core.windows.net/Tables/sales")]
-    [InlineData("az://user:secret@container/sales")]
     [InlineData("s3://bucket/sales")]
-    public void A_Remote_Location_Is_Refused_Without_Being_Printed(string location)
+    [InlineData("gs://user:secret@bucket/sales")]
+    public void A_Location_Of_Another_Scheme_Is_Refused_Without_Being_Printed(string location)
     {
         var create = () => new DeltaWriterDescriptor().Create(location, new DeltaWriterOptions(), null!);
 
         var refusal = create.Should().Throw<NotSupportedException>().Which;
         refusal.Message.Should().Contain("not supported yet").And.NotContain(location[(location.IndexOf("://", StringComparison.Ordinal) + 3)..]);
+    }
+
+    [Theory]
+    [InlineData("az://user:secret@container/sales")]
+    [InlineData("azure://key:secret@container/sales")]
+    public void An_Azure_Location_Whose_Container_Carries_A_Credential_Is_Refused_Without_Being_Printed(string location)
+    {
+        var create = () => new DeltaWriterDescriptor().Create(location, new DeltaWriterOptions(), null!);
+
+        create.Should().Throw<InvalidOperationException>().Which.Message.Should().NotContain("secret");
+    }
+
+    [Fact]
+    public void An_Azure_Location_Never_Reads_As_A_Pattern()
+    {
+        var create = () => new DeltaWriterDescriptor().Create("az://container/sales/*", new DeltaWriterOptions(), null!);
+
+        create.Should().Throw<NotSupportedException>().Which.Message.Should().Contain("never a pattern");
+    }
+
+    [Theory]
+    [InlineData("az://container/sales")]
+    [InlineData("azure://container/sales")]
+    [InlineData("abfss://fs@account.dfs.core.windows.net/Tables/sales")]
+    [InlineData("delta:az://container/sales")]
+    [InlineData("delta:abfss://fs@account.dfs.core.windows.net/Tables/sales")]
+    public void An_Azure_Location_Binds_The_Azure_Options_Beside_Its_Own(string location)
+    {
+        var descriptor = new DeltaWriterDescriptor();
+
+        descriptor.OptionTypesFor(location).Should().Equal(typeof(DeltaWriterOptions), typeof(AzureWriterOptions));
+        descriptor.OptionTypesFor("delta:./lake/sales").Should().Equal(typeof(DeltaWriterOptions));
+        descriptor.OptionTypesFor("./lake/sales").Should().Equal(typeof(DeltaWriterOptions));
+        descriptor.AllOptionTypes.Should().Contain(typeof(AzureWriterOptions));
+    }
+
+    [Fact]
+    public void An_Azure_Location_Opens_A_Writer_Without_Calling_The_Service()
+    {
+        var registry = new OptionsRegistry();
+        registry.Register(new AzureWriterOptions { ConnectionString = "UseDevelopmentStorage=true" });
+
+        var writer = new DeltaWriterDescriptor().Create("az://container/sales", new DeltaWriterOptions(), registry, new ServiceCollection().BuildServiceProvider());
+
+        writer.Should().BeOfType<DeltaDataWriter>();
     }
 }

@@ -4,10 +4,10 @@ using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Delta;
 
-[Description("Writes a Delta Lake table in a local directory: Parquet data files, then one commit per run.")]
+[Description("Writes a Delta Lake table in a local directory or in Azure Blob Storage: Parquet data files, then one commit per run.")]
 [ComponentHelp(
     usageNotes: "Location: 'delta:<directory>', the table's root; a directory that already holds a '_delta_log' is also recognised without the prefix. " +
-                "Object storage (az://, azure://, abfss://, s3://) is not supported yet and is refused. " +
+                "Azure Blob Storage is addressed as 'delta:az://<container>/<directory>', 'delta:azure://…' or 'delta:abfss://<filesystem>@<host>/<directory>', always with the prefix, and takes the --azure-* credential options of the 'azure' provider (YAML 'provider-options' -> 'azure'); s3:// is not supported yet and is refused. " +
                 "A run creates at most one version of the table, at its end: a failed or cancelled run creates none, and a reader never sees its files. " +
                 "A run with no row still creates one version, except an Append into an existing table, which creates none: the first run creates version 0 with no file, and a Truncate empties the table. " +
                 "An Append or a Truncate on an existing table needs the table's columns, every one, under the same names and types: there is no schema evolution, and a column that differs is refused, named. " +
