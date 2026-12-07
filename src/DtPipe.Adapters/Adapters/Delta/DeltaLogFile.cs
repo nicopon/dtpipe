@@ -13,7 +13,7 @@ internal enum DeltaLogFileKind
     /// <summary><c>n.checkpoint.o.p.parquet</c>: part <c>o</c> of <c>p</c>, usable only with every part present.</summary>
     CheckpointPart,
 
-    /// <summary><c>n.checkpoint.uuid.json|parquet</c>: a V2 checkpoint, which only a <c>v2Checkpoint</c> table has.</summary>
+    /// <summary><c>n.checkpoint.uuid.json|parquet</c>: a V2 checkpoint, which only a <c>v2Checkpoint</c> table has, and the sidecars it names.</summary>
     UuidCheckpoint,
 }
 
@@ -27,6 +27,9 @@ internal sealed partial record DeltaLogFile(string Key, long Version, DeltaLogFi
     public const string Directory = "_delta_log/";
 
     public const string LastCheckpointKey = Directory + "_last_checkpoint";
+
+    /// <summary>Where the sidecar files of a V2 checkpoint live.</summary>
+    public const string SidecarDirectory = Directory + "_sidecars/";
 
     /// <summary>A version on the twenty digits of its file name: a version is a long, never an int.</summary>
     public static string VersionPrefix(long version) => Directory + version.ToString("D20", CultureInfo.InvariantCulture);

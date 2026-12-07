@@ -25,6 +25,9 @@ internal enum DeltaFeatureDecision
 
     /// <summary>A table where the feature is in force is refused, naming it.</summary>
     Refused,
+
+    /// <summary>Honored by a read; a table where the feature is in force refuses every other access, naming it.</summary>
+    ReadOnly,
 }
 
 /// <summary>The parts of a table's state its features are judged on.</summary>
@@ -44,6 +47,9 @@ internal readonly record struct DeltaTableState(DeltaProtocol Protocol, DeltaMet
 /// <param name="Reader">What the protocol asks of a reader of the table, the replay included.</param>
 /// <param name="Writer">What the protocol asks of a writer that appends or overwrites.</param>
 /// <param name="Decision">What dtpipe does with a table where the feature is in force.</param>
+/// <param name="ReadObstacle">
+/// Why a read of this table is refused though the feature is honored by a read, or null: a mode of it dtpipe does not read.
+/// </param>
 internal sealed record DeltaFeature(
     string Name,
     bool ReaderFeature,
@@ -52,7 +58,8 @@ internal sealed record DeltaFeature(
     Func<DeltaTableState, string?> InForce,
     string Reader,
     string Writer,
-    DeltaFeatureDecision Decision);
+    DeltaFeatureDecision Decision,
+    Func<DeltaTableState, string?>? ReadObstacle = null);
 
 internal sealed record DeltaFeatureRefusal(string Feature, string Reason);
 
@@ -119,7 +126,12 @@ internal static class DeltaFeatures
                 ? $"delta.columnMapping.mode is {mode}" : null,
             "read the data files by each column's physical name or field id, and the statistics and partition values by physical name",
             "write data files under physical names and field ids, and assign both to a new column",
-            DeltaFeatureDecision.Refused),
+            DeltaFeatureDecision.ReadOnly,
+            s => s.Metadata.Configuration.TryGetValue("delta.columnMapping.mode", out var mode) && mode == "id"
+                ? "delta.columnMapping.mode is id: dtpipe reads the data files by column name only"
+                : s.Schema.Fields.FirstOrDefault(f => f.PhysicalName is null) is { } bare
+                    ? $"column '{bare.Name}' has no physical name, which the mode name requires"
+                    : null),
         new("identityColumns", false, null, 6,
             s => s.Schema.AllFields().FirstOrDefault(f => f.HasMetadataPrefix(DeltaSchema.IdentityKeyPrefix))
                 is { } field ? $"column '{field.Name}' is an identity column" : null,
@@ -151,7 +163,7 @@ internal static class DeltaFeatures
             _ => "it is supported",
             "read UUID-named checkpoints, their checkpoint metadata and their sidecar files",
             "write no multi-part checkpoint",
-            DeltaFeatureDecision.Refused),
+            DeltaFeatureDecision.ReadOnly),
         new("catalogManaged", true, null, null,
             _ => "it is supported",
             "ask the managing catalog which commits are ratified, never the file listing alone",
@@ -223,11 +235,14 @@ internal static class DeltaFeatures
             var refuses = feature.Decision switch
             {
                 DeltaFeatureDecision.Refused => true,
+                DeltaFeatureDecision.ReadOnly => access != DeltaAccess.Read,
                 DeltaFeatureDecision.RefusesOverwrite => access is DeltaAccess.Overwrite or DeltaAccess.Rewrite,
                 DeltaFeatureDecision.RefusesRewrite => access == DeltaAccess.Rewrite,
                 _ => false
             };
-            if (refuses)
+            if (access == DeltaAccess.Read && feature.ReadObstacle?.Invoke(state) is { } obstacle)
+                refusals.Add(new(feature.Name, obstacle));
+            else if (refuses)
                 refusals.Add(new(feature.Name, $"{why}: {(access == DeltaAccess.Read ? "a reader must " + feature.Reader : "a writer must " + feature.Writer)}"));
         }
 

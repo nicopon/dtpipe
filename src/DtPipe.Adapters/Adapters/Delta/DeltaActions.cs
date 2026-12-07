@@ -29,8 +29,8 @@ internal sealed class DeltaAction
     [JsonPropertyName("cdc")] public DeltaCdcFile? Cdc { get; init; }
 
     /// <summary>
-    /// The two actions of a V2 checkpoint, kept as read: no replay here reads one, so a checkpoint that holds
-    /// either is refused, naming <c>v2Checkpoint</c>, rather than replayed without the files it moves elsewhere.
+    /// The two actions of a V2 checkpoint, kept as read: the replay reads the file a <c>sidecar</c> names, and a
+    /// <c>checkpointMetadata</c> describes the checkpoint, not the table.
     /// </summary>
     [JsonPropertyName("sidecar")] public JsonElement? Sidecar { get; init; }
 

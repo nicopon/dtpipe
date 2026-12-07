@@ -258,8 +258,8 @@ public sealed class DeltaKeyedWriteTests : IDisposable
 
         refusals.Should().ContainSingle().Which.Reason.Should().Be(
             $"dtpipe cannot {verb} this table, for 'deletionVectors': {marked} of its {snapshot.Files.Count} files carry a " +
-            "deletion vector, which dtpipe does not apply to the rows it reads, and " +
-            $"an {strategy} reads the table's rows. Have the engine that wrote them purge them (REORG TABLE … APPLY (PURGE) " +
+            $"deletion vector, which an {strategy} does not apply to the table's rows it reads. Have the engine that wrote " +
+            "them purge them (REORG TABLE … APPLY (PURGE) " +
             "in Spark), or replace the table's rows with --strategy Truncate.");
     }
 

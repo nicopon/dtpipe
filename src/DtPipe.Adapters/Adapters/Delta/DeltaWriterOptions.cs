@@ -24,7 +24,7 @@ namespace DtPipe.Adapters.Delta;
                 "The refusals of the table, of its columns and of the key's columns come before anything is written, and --dry-run gives them in the same words; a null key, a key given twice and the memory bound are found by the run alone. " +
                 "Two runs that commit to one table at once: an Append retries on the next version when the other changed neither the schema nor the protocol; any other strategy fails, naming the version that won. " +
                 "Hooks (--pre-exec and the others) are not supported. In YAML, use 'provider-options' -> 'delta' to set 'strategy', 'key' and 'wall-clock'. " +
-                "To read a Delta table, use the 'duck' reader with DuckDB's delta extension: --duck-init \"INSTALL delta; LOAD delta\" --query \"SELECT * FROM delta_scan('<directory>')\".",
+                "To read a Delta table, use the 'delta' reader: -i delta:<directory>.",
     examples: new[] {
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  output: \"delta:lake/sales\"\n  provider-options:\n    delta:\n      strategy: \"Append\"\n      wall-clock: \"Ntz\"",
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  output: \"delta:lake/customers\"\n  provider-options:\n    delta:\n      strategy: \"Upsert\"\n      key: \"customer_id\""

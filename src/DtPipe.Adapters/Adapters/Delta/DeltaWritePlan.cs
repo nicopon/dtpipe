@@ -19,9 +19,9 @@ namespace DtPipe.Adapters.Delta;
 /// <para>
 /// An Upsert and an Ignore match rows by the columns <c>--key</c> names, which the source and the table must both hold
 /// and which may not be lists: a Delta table declares no key of its own. <c>Key</c> holds their positions in
-/// <c>Schema</c>, empty for a strategy that matches no row. Both read the table's files, so a file whose
-/// deletion vector they would have to apply refuses them; an Upsert rewrites rows, which <c>appendOnly</c> and a change
-/// data feed refuse (<see cref="DeltaAccess.Rewrite"/>).
+/// <c>Schema</c>, empty for a strategy that matches no row. Both read the table's files without their deletion
+/// vectors, so a file that carries one refuses them; an Upsert rewrites rows, which <c>appendOnly</c> and a change data
+/// feed refuse (<see cref="DeltaAccess.Rewrite"/>).
 /// </para>
 /// <para>
 /// A timestamp without a zone (a wall clock) is stored only as the option says. Where the run gives the table its
@@ -183,8 +183,8 @@ internal sealed record DeltaWritePlan(
     }
 
     /// <summary>
-    /// The refusal of a keyed run into a table whose files carry deletion vectors: the run reads the table's rows, and
-    /// dtpipe does not apply a deletion vector to the rows it reads.
+    /// The refusal of a keyed run into a table whose files carry deletion vectors: the run reads the table's rows
+    /// without them, and a rewrite would bring back the rows they delete.
     /// </summary>
     private static TargetRefusal? RefuseDeletionVectors(DeltaSnapshot snapshot, DeltaWriteStrategy strategy)
     {
@@ -193,8 +193,8 @@ internal sealed record DeltaWritePlan(
             ? null
             : new TargetRefusal(null,
                 $"dtpipe cannot {(strategy == DeltaWriteStrategy.Upsert ? "upsert into" : "match the keys of")} this table, for " +
-                $"'deletionVectors': {marked} of its {snapshot.Files.Count} files carry a deletion vector, which dtpipe does not " +
-                $"apply to the rows it reads, and {Article(strategy)} {strategy} reads the table's rows. Have the engine that wrote " +
+                $"'deletionVectors': {marked} of its {snapshot.Files.Count} files carry a deletion vector, which {Article(strategy)} {strategy} " +
+                "does not apply to the table's rows it reads. Have the engine that wrote " +
                 "them purge them (REORG TABLE … APPLY (PURGE) in Spark), or replace the table's rows with --strategy Truncate.");
     }
 

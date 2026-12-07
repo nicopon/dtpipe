@@ -35,6 +35,11 @@ internal static class DeltaColumns
         return ArrowTypeMapper.GetField(column.Name, clrType, column.Nullable, precision, scale);
     }
 
+    /// <summary>The element type a list column holds, or null for a column that is no list.</summary>
+    /// <exception cref="NotSupportedException">The column's type has no dtpipe column type.</exception>
+    public static Type? ListElementOf(DeltaStructField column)
+        => column.Type is DeltaArrayType ? ClrShape(column.Name, column.Type, inArray: false).ClrType.GetGenericArguments()[0] : null;
+
     private static (Type ClrType, int? Precision, int? Scale) ClrShape(string column, DeltaType type, bool inArray)
     {
         switch (type)

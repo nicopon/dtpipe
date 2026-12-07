@@ -180,27 +180,43 @@ public sealed class DeltaLogReplayTests : IDisposable
         (await replay.Should().ThrowAsync<InvalidDataException>()).WithMessage("*no version 0*");
     }
 
+    /// <summary>The UUID-named checkpoint holds the protocol and the metadata, and its sidecar the files.</summary>
     [Fact]
-    public async Task A_V2_Checkpoint_Is_Refused_Naming_V2Checkpoint()
+    public async Task A_V2_Checkpoint_Is_Read_With_Its_Sidecar()
     {
-        var replay = () => DeltaLogReplay.ReadLatestAsync(DeltaFixtures.Store("v2_checkpoint"), Ct);
+        var store = new RecordingDeltaStore(DeltaFixtures.Store("v2_checkpoint"));
 
-        var refusal = await replay.Should().ThrowAsync<DeltaFeatureRefusedException>();
-        refusal.Which.Features.Should().Equal("v2Checkpoint");
-        refusal.WithMessage("*cannot read*v2Checkpoint*");
+        var snapshot = (await DeltaLogReplay.ReadLatestAsync(store, Ct))!;
+
+        snapshot.Version.Should().Be(2);
+        snapshot.Files.Should().HaveCount(2);
+        snapshot.Metadata.Configuration["delta.checkpointPolicy"].Should().Be("v2");
+        store.Read.Should().Contain(k => k.StartsWith("_delta_log/_sidecars/", StringComparison.Ordinal));
+        store.Read.Should().NotContain(k => k.EndsWith(".json", StringComparison.Ordinal) && k != "_delta_log/_last_checkpoint" && !k.Contains(".checkpoint."),
+            "the checkpoint at the last version leaves no commit to replay");
     }
 
     [Fact]
-    public async Task A_V2_Checkpoint_Table_Replayed_Without_Its_Checkpoint_Is_Refused_By_Its_Protocol()
+    public async Task A_V2_Checkpoint_Table_Is_Refused_To_A_Writer()
+    {
+        var snapshot = (await DeltaFixtures.ReplayAsync("v2_checkpoint"))!;
+
+        var append = () => snapshot.EnsureSupported(DeltaAccess.Append);
+
+        snapshot.EnsureSupported(DeltaAccess.Read);
+        append.Should().Throw<DeltaFeatureRefusedException>().Which.Features.Should().Equal("v2Checkpoint");
+    }
+
+    [Fact]
+    public async Task A_Sidecar_The_Checkpoint_Names_And_The_Store_Lacks_Stops_The_Replay()
     {
         var table = DeltaFixtures.CopyTo("v2_checkpoint", _dir);
-        foreach (var checkpoint in Directory.EnumerateFiles(Path.Combine(table, "_delta_log"), "*.checkpoint.*"))
-            File.Delete(checkpoint);
+        foreach (var sidecar in Directory.EnumerateFiles(Path.Combine(table, "_delta_log", "_sidecars")))
+            File.Delete(sidecar);
 
-        var snapshot = await DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), Ct);
-        var read = () => snapshot!.EnsureSupported(DeltaAccess.Read);
+        var replay = () => DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), Ct);
 
-        read.Should().Throw<DeltaFeatureRefusedException>().Which.Features.Should().Equal("v2Checkpoint");
+        (await replay.Should().ThrowAsync<InvalidDataException>()).WithMessage("*names the sidecar file '_delta_log/_sidecars/*', which is not there.");
     }
 
     [Fact]

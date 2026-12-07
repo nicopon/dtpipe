@@ -8,36 +8,78 @@ using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.Delta;
 
+/// <summary>What a reader of the table's rows knows of one data file beyond the table's columns.</summary>
+/// <param name="PhysicalNames">The name of each column in the files, by its name in the table, under column mapping; null without it.</param>
+/// <param name="PartitionValues">The serialized value of each partition column for this file, by the column's name in the table.</param>
+/// <param name="Deleted">The rows of the file its deletion vector removes, or null.</param>
+internal sealed record DeltaFileRead(
+    IReadOnlyDictionary<string, string>? PhysicalNames = null,
+    IReadOnlyDictionary<string, string?>? PartitionValues = null,
+    DeltaDeletedRows? Deleted = null);
+
 /// <summary>
 /// The rows of a table's data files, read back as batches of the table's columns in its order, and the batches a
 /// rewrite keeps of them. A value is never converted: a column is taken from the file as the Parquet reader gives it
 /// when it holds the column's Delta type, and only two storages are brought to it, each value kept.
 /// </summary>
 /// <remarks>
-/// A column is found in a file by its name, the physical name of a table without column mapping. A nullable column a
-/// file lacks (written before the column was added) reads as nulls. A <c>timestamp</c> column stored as INT96, Spark's
-/// default, reads as a wall clock holding the instant's UTC digits, and is retyped as the instant it is; an integer
-/// stored at another width than its column's is brought to it. Any other storage refuses the file, naming it.
+/// A column is found in a file by its physical name: its own name without column mapping. A nullable column a file
+/// lacks (written before the column was added) reads as nulls, and a column of the file the table does not have is
+/// left out. A partition column takes the value the log gives the file, and the rows a deletion vector marks are left
+/// out by their position in the file. A <c>timestamp</c> column stored as INT96, Spark's default, reads as a wall
+/// clock holding the instant's UTC digits, and is retyped as the instant it is; an integer stored at another width than
+/// its column's is brought to it. Any other storage refuses the file, naming it.
 /// </remarks>
 internal static class DeltaDataFiles
 {
     /// <summary>The batches of the data file <paramref name="file"/> names, in the table's columns.</summary>
     /// <exception cref="NotSupportedException">The file is named by an absolute path, or stores a column as another type.</exception>
+    public static IAsyncEnumerable<RecordBatch> ReadAsync(
+        IDeltaStore store, DeltaAddFile file, DeltaStructType schema, CancellationToken ct)
+        => ReadAsync(store, file, schema, new DeltaFileRead(), declaredNullability: false, ct);
+
+    /// <summary>
+    /// The same, for a reader of the table: the file's columns found as <paramref name="read"/> says, its partition
+    /// columns given their values and its deleted rows left out; a batch whose every row is deleted is not yielded.
+    /// <paramref name="declaredNullability"/> gives each field the nullability the table declares, where a rewrite
+    /// takes every field as nullable.
+    /// </summary>
     public static async IAsyncEnumerable<RecordBatch> ReadAsync(
-        IDeltaStore store, DeltaAddFile file, DeltaStructType schema, [EnumeratorCancellation] CancellationToken ct)
+        IDeltaStore store, DeltaAddFile file, DeltaStructType schema, DeltaFileRead read, bool declaredNullability,
+        [EnumeratorCancellation] CancellationToken ct)
     {
         var key = DeltaFilePath.RelativeKey(file.Path)
                   ?? throw new NotSupportedException(
                       $"The Delta table at '{store.Location}' names a data file by an absolute path, which dtpipe does not read: '{file.Path}'.");
 
         await using var reader = new ParquetStreamReader(store.OpenRead(key));
-        await reader.OpenAsync(ct).ConfigureAwait(false);
+        try
+        {
+            await reader.OpenAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw new FileNotFoundException(
+                $"The data file '{key}' of the Delta table at '{store.Location}' is gone, though the log names it: " +
+                "a VACUUM deletes the files of the versions the table no longer keeps.", ex);
+        }
+
+        long row = 0;
         await foreach (var batch in reader.ReadRecordBatchesAsync(ct).ConfigureAwait(false))
         {
-            RecordBatch columns;
+            RecordBatch? columns;
             using (batch)
-                columns = InTableColumns(batch, schema, store.Location, key);
-            yield return columns;
+            {
+                columns = InTableColumns(batch, schema, read, declaredNullability, store.Location, key);
+                if (read.Deleted is { } deleted)
+                {
+                    var drop = new bool[batch.Length];
+                    for (var i = 0; i < drop.Length; i++) drop[i] = deleted.Contains(row + i);
+                    columns = Keep(columns, drop);
+                }
+                row += batch.Length;
+            }
+            if (columns is not null) yield return columns;
         }
     }
 
@@ -79,7 +121,8 @@ internal static class DeltaDataFiles
         }
     }
 
-    private static RecordBatch InTableColumns(RecordBatch batch, DeltaStructType schema, string location, string key)
+    private static RecordBatch InTableColumns(
+        RecordBatch batch, DeltaStructType schema, DeltaFileRead read, bool declaredNullability, string location, string key)
     {
         var fields = new List<Field>(schema.Fields.Count);
         var arrays = new List<IArrowArray>(schema.Fields.Count);
@@ -87,12 +130,20 @@ internal static class DeltaDataFiles
         {
             foreach (var column in schema.Fields)
             {
-                var position = Position(batch.Schema, column.Name);
-                var array = position < 0
-                    ? Nulls(column, batch.Length, location, key)
-                    : Stored(batch.Column(position), batch.Schema.GetFieldByIndex(position), column, location, key);
+                IArrowArray array;
+                if (read.PartitionValues is { } partitions && partitions.TryGetValue(column.Name, out var text))
+                {
+                    array = DeltaPartitionValues.Repeat(column, text, batch.Length, $"The data file '{key}' of the Delta table at '{location}'");
+                }
+                else
+                {
+                    var position = Position(batch.Schema, read.PhysicalNames?.GetValueOrDefault(column.Name) ?? column.Name);
+                    array = position < 0
+                        ? Nulls(column, batch.Length, location, key)
+                        : Stored(batch.Column(position), batch.Schema.GetFieldByIndex(position), column, location, key);
+                }
                 arrays.Add(array);
-                fields.Add(new Field(column.Name, array.Data.DataType, true));
+                fields.Add(new Field(column.Name, array.Data.DataType, declaredNullability ? column.Nullable : true));
             }
         }
         catch
@@ -132,7 +183,7 @@ internal static class DeltaDataFiles
                 => Rebuild(array, expected, Integer(array, stored, target.Name)),
             _ => throw new NotSupportedException(
                 $"The data file '{key}' of the Delta table at '{location}' stores column '{column.Name}' as " +
-                $"{ArrowTypeMap.Spell(stored.DataType)}, where the table's column is {column.Type.Spell()}: dtpipe does not rewrite it."),
+                $"{ArrowTypeMap.Spell(stored.DataType)}, where the table's column is {column.Type.Spell()}: dtpipe does not convert it."),
         };
     }
 

@@ -29,7 +29,7 @@ public sealed class DeltaFeatureTableTests
     [InlineData("append_only", "Append", "")]
     [InlineData("append_only", "Overwrite", "appendOnly")]
     [InlineData("append_only", "Rewrite", "appendOnly")]
-    [InlineData("column_mapping", "Read", "columnMapping")]
+    [InlineData("column_mapping", "Read", "")]
     [InlineData("column_mapping", "Append", "columnMapping")]
     [InlineData("check_constraint", "Read", "")]
     [InlineData("check_constraint", "Append", "checkConstraints")]
@@ -50,7 +50,8 @@ public sealed class DeltaFeatureTableTests
     [InlineData(1, 7, "", "inCommitTimestamp", "delta.enableInCommitTimestamps", "", "Append", "inCommitTimestamp")]
     [InlineData(1, 7, "", "inCommitTimestamp", "", "", "Append", "")]
     [InlineData(3, 7, "typeWidening", "typeWidening", "", "", "Read", "typeWidening")]
-    [InlineData(3, 7, "v2Checkpoint", "v2Checkpoint", "", "", "Read", "v2Checkpoint")]
+    [InlineData(3, 7, "v2Checkpoint", "v2Checkpoint", "", "", "Read", "")]
+    [InlineData(3, 7, "v2Checkpoint", "v2Checkpoint", "", "", "Append", "v2Checkpoint")]
     [InlineData(3, 7, "catalogManaged", "catalogManaged", "", "", "Read", "catalogManaged")]
     [InlineData(1, 7, "", "clustering,domainMetadata", "", "", "Read", "")]
     [InlineData(1, 7, "", "clustering,domainMetadata", "", "", "Append", "clustering")]
@@ -123,9 +124,7 @@ public sealed class DeltaFeatureTableTests
     [Theory]
     [InlineData("rowTracking")]
     [InlineData("inCommitTimestamp")]
-    [InlineData("v2Checkpoint")]
     [InlineData("typeWidening")]
-    [InlineData("columnMapping")]
     [InlineData("catalogManaged")]
     public void A_Feature_Not_Implemented_Is_Refused(string name)
         => DeltaFeatures.Find(name)!.Decision.Should().Be(DeltaFeatureDecision.Refused);
@@ -137,6 +136,32 @@ public sealed class DeltaFeatureTableTests
     [InlineData("vacuumProtocolCheck")]
     public void A_Feature_Implemented_Is_Honored(string name)
         => DeltaFeatures.Find(name)!.Decision.Should().Be(DeltaFeatureDecision.Honored);
+
+    /// <summary>A reader honors these; a writer would have to do what dtpipe's writer does not.</summary>
+    [Theory]
+    [InlineData("columnMapping")]
+    [InlineData("v2Checkpoint")]
+    public void A_Feature_Honored_To_Read_Is_Refused_To_Write(string name)
+        => DeltaFeatures.Find(name)!.Decision.Should().Be(DeltaFeatureDecision.ReadOnly);
+
+    [Theory]
+    [InlineData("name", "")]
+    [InlineData("id", "columnMapping")]
+    public void Column_Mapping_By_Id_Is_Refused_To_Read(string mode, string refused)
+    {
+        var state = State(2, 5, "", "", "", "") with
+        {
+            Metadata = new DeltaMetadata
+            {
+                SchemaString = "{}",
+                Configuration = new Dictionary<string, string?> { ["delta.columnMapping.mode"] = mode },
+            },
+            Schema = new DeltaStructType([new DeltaStructField("a", new DeltaPrimitiveType("integer"), true,
+                new Dictionary<string, System.Text.Json.JsonElement> { [DeltaSchema.PhysicalNameKey] = System.Text.Json.JsonDocument.Parse("\"col-1\"").RootElement.Clone() })]),
+        };
+
+        Refused(state, "Read").Should().Equal(Names(refused));
+    }
 
     /// <summary>A change data feed asks for change data files of an access that changes rows, which dtpipe does not write.</summary>
     [Fact]

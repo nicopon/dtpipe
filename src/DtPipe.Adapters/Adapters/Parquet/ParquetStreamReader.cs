@@ -315,6 +315,9 @@ public class ParquetStreamReader : IColumnarStreamReader
         typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly),
     ];
 
+    /// <summary>Whether a list column of <paramref name="element"/> values reads, as <see cref="OpenAsync"/> judges it.</summary>
+    internal static bool ReadsListOf(Type element) => ListItems.Contains(Nullable.GetUnderlyingType(element) ?? element);
+
     /// <summary>What a list column holds when the reader cannot read its elements; null when it can.</summary>
     private static string? ListItemReadError(ListField list)
     {
