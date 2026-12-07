@@ -21,6 +21,13 @@ namespace DtPipe.Adapters.DuckDB;
 /// <summary>
 /// A natively columnar data writer for DuckDB that focuses on high-performance Arrow ingestion.
 /// Does not support IRowDataWriter; row-based sources are automatically bridged to Arrow by the orchestrator.
+/// <para>
+/// A run is one transaction, opened by <see cref="InitializeAsync"/> and committed at the end of
+/// <see cref="CompleteAsync"/>: what the strategy does to the target (DROP, CREATE, TRUNCATE, DELETE), the
+/// rows and the merge land together or not at all, so a failed or cancelled run leaves the target as it
+/// was. A lake catalog attached through the init SQL records the run as one snapshot. Schema migration and
+/// the hooks run outside it.
+/// </para>
 /// </summary>
 public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate
 {
@@ -48,9 +55,12 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     public bool RequiresTargetInspection => _options.Strategy != DuckDbWriteStrategy.Recreate;
 
     private IDbConnection? _connection;
+    private System.Data.Common.DbTransaction? _transaction;
     private bool _initSqlApplied;
     private string? _quotedTargetTableName;
+    // The staging table of Upsert and Ignore: quoted for SQL, bare for the appender.
     private string? _stagingTable;
+    private string? _stagingTableName;
     private string? _unquotedSchema;
     private string? _unquotedTable;
     private IReadOnlyList<PipeColumnInfo>? _columns;
@@ -103,6 +113,9 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
             _unquotedTable = _options.Table;
         }
         _quotedTargetTableName = BuildQuotedTableName(_unquotedSchema, _unquotedTable);
+
+        // Opened after the init SQL, which may ATTACH the catalog the target lives in.
+        _transaction = await ((System.Data.Common.DbConnection)_connection!).BeginTransactionAsync(ct);
 
         // Apply Write Strategy
         await ApplyWriteStrategyAsync(ct);
@@ -163,9 +176,8 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
         }
     }
 
-    // Closing the appender flushes the complete rows it still buffers. Clearing first drops them, so a
-    // failed run writes none of the rows appended since the appender last flushed on its own; the rows
-    // it flushed before the failure stay in the target.
+    // Closing the appender flushes the complete rows it still buffers. Clearing first drops them: closed
+    // after the run's rollback, the appender would flush them outside any transaction.
     private void DiscardBufferedRows()
     {
         try { ((DuckDBAppender?)_appender)?.Clear(); }
@@ -299,63 +311,73 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
+        // Closing the appender flushes its last rows into the run's transaction.
         _appender?.Dispose();
         _appender = null;
 
         if (_stagingTable != null && _connection != null)
         {
-            try
+            var targetInfo = await InspectTargetAsync(ct);
+            var pkCols = targetInfo?.PrimaryKeyColumns ?? new List<string>();
+            bool hasRequiredConstraints = _keyColumns.All(k => pkCols.Contains(k, StringComparer.OrdinalIgnoreCase));
+
+            // F9: SQL generation is dialect-owned — including the DELETE+INSERT
+            // fallback when the target lacks matching constraints.
+            var mode = _options.Strategy switch
             {
-                var targetInfo = await InspectTargetAsync(ct);
-                var pkCols = targetInfo?.PrimaryKeyColumns ?? new List<string>();
-                bool hasRequiredConstraints = _keyColumns.All(k => pkCols.Contains(k, StringComparer.OrdinalIgnoreCase));
+                DuckDbWriteStrategy.Ignore => MergeMode.Ignore,
+                DuckDbWriteStrategy.Upsert => MergeMode.Upsert,
+                _ => MergeMode.Insert,
+            };
+            var spec = new MergeSpec(
+                // Initialized in InitializeAsync (BuildQuotedTableName); CompleteAsync
+                // cannot run before it on this writer's lifecycle.
+                QuotedTargetTable: _quotedTargetTableName!,
+                SourceTable: _stagingTable,
+                KeyColumns: _keyColumns,
+                Columns: _columns!,
+                Mode: mode,
+                ConstraintVerified: hasRequiredConstraints && _keyColumns.Count > 0);
 
-                // F9: SQL generation is dialect-owned — including the DELETE+INSERT
-                // fallback when the target lacks matching constraints.
-                var mode = _options.Strategy switch
-                {
-                    DuckDbWriteStrategy.Ignore => MergeMode.Ignore,
-                    DuckDbWriteStrategy.Upsert => MergeMode.Upsert,
-                    _ => MergeMode.Insert,
-                };
-                var spec = new MergeSpec(
-                    // Initialized in InitializeAsync (BuildQuotedTableName); CompleteAsync
-                    // cannot run before it on this writer's lifecycle.
-                    QuotedTargetTable: _quotedTargetTableName!,
-                    SourceTable: _stagingTable,
-                    KeyColumns: _keyColumns,
-                    Columns: _columns!,
-                    Mode: mode,
-                    ConstraintVerified: hasRequiredConstraints && _keyColumns.Count > 0);
-
-                if (!spec.ConstraintVerified)
-                {
-                    _logger.LogWarning("DuckDB: Target table {Table} lacks a PRIMARY KEY or UNIQUE constraint matching the specified keys ({Keys}). Falling back to a less-optimized manual DELETE+INSERT strategy for {Strategy}.", _quotedTargetTableName, string.Join(", ", _keyColumns), _options.Strategy);
-                }
-
-                var script = _dialect.BuildStagingMerge(spec);
-                foreach (var statement in script.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    await ExecuteNonQueryAsync(statement, ct);
-                }
-            }
-            finally
+            if (!spec.ConstraintVerified)
             {
-                await ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {_stagingTable}", ct);
+                _logger.LogWarning("DuckDB: Target table {Table} lacks a PRIMARY KEY or UNIQUE constraint matching the specified keys ({Keys}). Falling back to a less-optimized manual DELETE+INSERT strategy for {Strategy}.", _quotedTargetTableName, string.Join(", ", _keyColumns), _options.Strategy);
             }
+
+            var script = _dialect.BuildStagingMerge(spec);
+            foreach (var statement in script.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                await ExecuteNonQueryAsync(statement, ct);
+            }
+
+            // A failed merge leaves the staging table to the rollback, which removes it with the run.
+            await ExecuteNonQueryAsync($"DROP TABLE {_stagingTable}", ct);
+            _stagingTable = null;
+            _stagingTableName = null;
+        }
+
+        if (_transaction != null)
+        {
+            await _transaction.CommitAsync(ct);
+            await _transaction.DisposeAsync();
+            _transaction = null;
         }
     }
 
     public async ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
     {
         await EnsureConnectionOpenAsync(ct);
+
+        // A hook runs outside the run's transaction. One still open here belongs to a run that did not
+        // complete (the on-error and finally hooks follow a failure): it is rolled back first, or the
+        // hook's own effect would be undone with it.
+        await AbandonRunAsync();
         await ExecuteNonQueryAsync(command, ct);
     }
 
     public async ValueTask DisposeAsync()
     {
-        _appender?.Dispose();
-        _appender = null;
+        await AbandonRunAsync();
 
         if (_connection != null)
         {
@@ -366,6 +388,34 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     }
 
     #region Internal Logic (Strategy, Connection, DDL)
+
+    /// <summary>
+    /// Rolls back a run that ended without the commit of <see cref="CompleteAsync"/>, after discarding the
+    /// appender's buffered rows. A rollback that fails leaves the transaction to the connection's close,
+    /// which never commits it.
+    /// </summary>
+    private async Task AbandonRunAsync()
+    {
+        if (_appender != null)
+        {
+            DiscardBufferedRows();
+            try { _appender.Dispose(); }
+            catch (Exception ex) { _logger.LogDebug(ex, "DuckDB appender could not be closed"); }
+            _appender = null;
+        }
+
+        if (_transaction == null) return;
+
+        try { await _transaction.RollbackAsync(); }
+        catch (Exception ex) { _logger.LogDebug(ex, "DuckDB: the run's transaction could not be rolled back"); }
+        finally
+        {
+            await _transaction.DisposeAsync();
+            _transaction = null;
+            _stagingTable = null;
+            _stagingTableName = null;
+        }
+    }
 
     private async Task EnsureConnectionOpenAsync(CancellationToken ct)
     {
@@ -420,7 +470,7 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
             }
 
             await ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {_quotedTargetTableName}", ct);
-            await ExecuteNonQueryAsync(GenerateCreateTableSql(_quotedTargetTableName!, _columns!, keyCols), ct);
+            await CreateTargetAsync(keyCols, ct);
             // The inspection above cached the table that was just replaced.
             InvalidateSchemaCache();
         }
@@ -435,12 +485,29 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
         else if (!exists)
         {
             var keyCols = string.IsNullOrEmpty(_options.Key) ? null : ColumnHelper.ResolveKeyColumns(_options.Key, _columns!);
-            await ExecuteNonQueryAsync(GenerateCreateTableSql(_quotedTargetTableName!, _columns!, keyCols), ct);
+            await CreateTargetAsync(keyCols, ct);
         }
 
         if (_options.Strategy is DuckDbWriteStrategy.Upsert or DuckDbWriteStrategy.Ignore)
         {
             await SetupUpsertStagingAsync(ct);
+        }
+    }
+
+    // A catalog attached through the init SQL may hold no constraints at all, and refuses the PRIMARY KEY
+    // --key asks for. The failure is the run's: its rollback restores a table a Recreate dropped.
+    private async Task CreateTargetAsync(IReadOnlyList<string>? keyCols, CancellationToken ct)
+    {
+        try
+        {
+            await ExecuteNonQueryAsync(GenerateCreateTableSql(_quotedTargetTableName!, _columns!, keyCols), ct);
+        }
+        catch (Exception ex) when (keyCols is { Count: > 0 } && ex is not OperationCanceledException)
+        {
+            throw new InvalidOperationException(
+                $"Creating {_quotedTargetTableName} with PRIMARY KEY ({string.Join(", ", keyCols)}) failed: {ex.Message} " +
+                "The run is rolled back, so the target is left as it was. A catalog that holds no constraints " +
+                "creates its tables without --key.", ex);
         }
     }
 
@@ -482,8 +549,11 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
         if (_keyColumns.Count == 0) throw new InvalidOperationException($"Strategy {_options.Strategy} requires a defined Key.");
 
-        _stagingTable = $"{_options.Table}_stage_{Guid.NewGuid():N}";
-        await ExecuteNonQueryAsync($"CREATE TABLE {_stagingTable} AS SELECT * FROM {_quotedTargetTableName} WHERE 1=0", ct);
+        // TEMP: the staging table lives in the connection's own temporary catalog, never in the target's,
+        // so a lake attached as the target never stores it.
+        _stagingTableName = $"{_unquotedTable}_stage_{Guid.NewGuid():N}";
+        _stagingTable = _dialect.Quote(_stagingTableName);
+        await ExecuteNonQueryAsync($"CREATE TEMP TABLE {_stagingTable} AS SELECT * FROM {_quotedTargetTableName} WHERE 1=0", ct);
     }
 
     private async Task PrepareAppenderAsync(CancellationToken ct)
@@ -522,15 +592,18 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
             _listAppenders = new Action<IDuckDBAppenderRow, IEnumerable>?[_columns.Count];
         }
 
-        var appenderTarget = _stagingTable ?? _unquotedTable!;
-
-        if (_unquotedSchema != null && _unquotedSchema != "main")
+        if (_stagingTableName != null)
         {
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedSchema, appenderTarget);
+            // Unqualified: the temporary catalog comes first in DuckDB's search path.
+            _appender = ((DuckDBConnection)_connection!).CreateAppender(_stagingTableName);
+        }
+        else if (_unquotedSchema != null && _unquotedSchema != "main")
+        {
+            _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedSchema, _unquotedTable!);
         }
         else
         {
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(appenderTarget);
+            _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedTable!);
         }
     }
 

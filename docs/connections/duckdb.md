@@ -18,8 +18,7 @@ dtpipe -i "duck::memory:" --query "SELECT 1 AS id" -o out.csv      # in memory, 
 ## Writing into an existing table
 
 A value its column cannot hold stops the run with exit `1`, naming the column: a number out of
-range, or a decimal with more digits than the column. Rows already flushed to the table stay;
-rows the writer still buffers are dropped.
+range, or a decimal with more digits than the column. The run writes none of its rows.
 
 | Source | What happens |
 |:---|:---|
@@ -30,6 +29,19 @@ rows the writer still buffers are dropped.
 | A decimal with no declared width | Creates a `DECIMAL(38,18)` |
 
 The full rules: [Types a writer cannot write](../../REFERENCE.md#types-a-writer-cannot-write).
+
+## A run writes all or nothing
+
+```bash
+dtpipe -i daily.parquet -o duck:analytics.duckdb --table sales --strategy Truncate
+```
+
+The writer runs in one transaction. If the run fails or is cancelled, `sales` is left as it was:
+the `Truncate` and every row written so far are rolled back. `--on-error-exec` runs after the
+rollback.
+
+A lake catalog attached with `--duck-init` records the run as one snapshot. Such a catalog may
+hold no constraints: create its tables without `--key`.
 
 ## Extensions: `--duck-init`
 

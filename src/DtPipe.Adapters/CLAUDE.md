@@ -58,6 +58,17 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
+## The DuckDB writer runs a run in one transaction
+
+`DuckDbDataWriter` opens it in `InitializeAsync`, after the init SQL, and commits it at the end of
+`CompleteAsync`: the strategy's DDL, the rows and the merge land together, so a failed or cancelled
+run leaves the target as it was, and a lake catalog attached by the init SQL records one snapshot.
+The appender's buffer is cleared before a rollback: closed afterwards, it flushes outside any
+transaction. A hook runs outside the transaction: `ExecuteCommandAsync` first rolls back a run still
+open, which only a failure leaves. The staging table of Upsert and Ignore is TEMP, never in the
+target's catalog. `[CI: DuckDbWriterTransactionTests]` `[unchecked: a lake catalog, which needs its
+extension]`
+
 ## Object storage stays native and commits once
 
 The object-storage providers read and write over each store's own SDK and through the readers and writers of

@@ -26,10 +26,11 @@ A file or object storage target has no strategy: it is always replaced whole.
 
 ## When a run stops halfway
 
-Each batch is committed on its own. A run that fails leaves the batches already written, and exits
-`1`. Running it again with `Append` writes them a second time; with `Upsert`, `DeleteThenInsert`
-or `Truncate` the table ends with one row per key. See also
-[Jobs and production](production.md#when-a-run-fails).
+Each batch is committed on its own, except on DuckDB, where
+[a run writes all or nothing](../connections/duckdb.md#a-run-writes-all-or-nothing). A run that
+fails leaves the batches already written, and exits `1`. Running it again with `Append` writes them
+a second time; with `Upsert`, `DeleteThenInsert` or `Truncate` the table ends with one row per key.
+See also [Jobs and production](production.md#when-a-run-fails).
 
 ## When the schemas differ
 
