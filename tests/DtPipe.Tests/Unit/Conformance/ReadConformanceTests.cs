@@ -4,6 +4,7 @@ using Apache.Arrow.Types;
 using DtPipe.Adapters.Arrow;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Csv;
+using DtPipe.Adapters.Delta;
 using DtPipe.Adapters.DuckDB;
 using DtPipe.Adapters.Generate;
 using DtPipe.Adapters.JsonL;
@@ -242,6 +243,31 @@ public sealed class ReadConformanceTests : IDisposable
         new("parquet", "", "list<timestamp>", "[TIMESTAMP '2024-01-02 03:04:05']", "[DateTime:2024-01-02T03:04:05.0000000]"),
         new("parquet", "", "list<uuid>", "[UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff']", "named"),
         new("parquet", "", "struct<uuid>", "{'u':UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff'}", "named"),
+        // delta: a table the delta writer creates from the rows DuckDB writes, a wall clock as one (ntz); a "log" cell is
+        // a table whose log alone declares column v of the type the source spells, which no data file is read for.
+        new("delta", "", "bool", "true", "Boolean:true"),
+        new("delta", "", "int8", "(-5)::TINYINT", "SByte:-5"),
+        new("delta", "", "int16", "(-300)::SMALLINT", "Int16:-300"),
+        new("delta", "", "int32", "(-70000)::INTEGER", "Int32:-70000"),
+        new("delta", "", "int64", "(-5000000000)::BIGINT", "Int64:-5000000000"),
+        new("delta", "", "float", "1.5::FLOAT", "Single:1.5"),
+        new("delta", "", "double", "1.5::DOUBLE", "Double:1.5"),
+        new("delta", "", "nan", "'NaN'::DOUBLE", "Double:NaN"),
+        new("delta", "", "inf", "'Infinity'::DOUBLE", "Double:Infinity"),
+        new("delta", "", "decimal(10,2)", "4.2::DECIMAL(10,2)", "Decimal:4.20"),
+        new("delta", "", "decimal(38,18)", "4.29::DECIMAL(38,18)", "Decimal:4.290000000000000000"),
+        new("delta", "", "decimal(38,18)", "12345678901234567.891::DECIMAL(38,18)", "Decimal:12345678901234567.891000000000"),
+        new("delta", "", "string", "'héllo'", "String:héllo"),
+        new("delta", "", "binary", "'abc'::BLOB", "Bytes:616263"),
+        new("delta", "", "date", "DATE '2024-01-02'", "DateOnly:2024-01-02"),
+        new("delta", "", "timestamp", "TIMESTAMP '2024-01-02 03:04:05.123456'", "DateTime:2024-01-02T03:04:05.1234560"),
+        new("delta", "", "timestamptz", "TIMESTAMPTZ '2024-01-02 03:04:05.123456+02'", "DateTimeOffset:2024-01-02T01:04:05.1234560+00:00"),
+        new("delta", "", "list", "[1,2,3]", "[Int32:1,Int32:2,Int32:3]"),
+        new("delta", "", "list<decimal>", "[4.29::DECIMAL(10,2)]", "[Decimal:4.29]"),
+        new("delta", "log", "struct", """{"type":"struct","fields":[{"name":"a","type":"integer","nullable":true,"metadata":{}}]}""", "named"),
+        new("delta", "log", "map", """{"type":"map","keyType":"string","valueType":"integer","valueContainsNull":true}""", "named"),
+        new("delta", "log", "list<string>", """{"type":"array","elementType":"string","containsNull":true}""", "named"),
+        new("delta", "log", "void", "\"void\"", "named"),
         // arrow
         new("arrow", "", "null", "", "null"),
         new("arrow", "", "bool", "", "Boolean:true"),
@@ -715,7 +741,7 @@ public sealed class ReadConformanceTests : IDisposable
     private const int ContractRows = BatchContract.Rows;
 
     public static TheoryData<string> BatchContractReaders() =>
-        ["csv", "jsonl", "xml", "sqlite", "duck", "parquet", "arrow", "generate", "memory-channel"];
+        ["csv", "jsonl", "xml", "sqlite", "duck", "parquet", "arrow", "generate", "memory-channel", "delta"];
 
     private Func<IStreamReader> OpenManyRows(string reader)
     {
@@ -779,6 +805,9 @@ public sealed class ReadConformanceTests : IDisposable
                 return () => new DtPipe.Adapters.MemoryChannel.ArrowMemoryChannelStreamReader(channel.Reader, registry, "src");
             case "generate":
                 return () => new GenerateReader($"count={ContractRows}", "", new GenerateReaderOptions());
+            case "delta":
+                var table = DeltaTable(query, path);
+                return () => new DeltaStreamReader(new LocalDeltaStore(table), null);
             default:
                 throw new ArgumentOutOfRangeException(nameof(reader), reader, null);
         }
@@ -817,6 +846,12 @@ public sealed class ReadConformanceTests : IDisposable
             case "arrow":
                 ArrowTypeCases.Named(row.Type).WriteIpc(path);
                 return () => new ArrowAdapterStreamReader(path, new ArrowReaderOptions());
+            case "delta":
+                // The writer refuses a null in a binary column, so a binary cell holds its value alone.
+                var table = row.Mode == "log"
+                    ? DeltaLog(row.Source, path)
+                    : DeltaTable(row.Type == "binary" ? $"SELECT 1 AS id, {row.Source} AS v" : query, path);
+                return () => new DeltaStreamReader(new LocalDeltaStore(table), null);
             case "sqlite":
                 using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
                 using (var command = connection.CreateCommand())
@@ -829,6 +864,45 @@ public sealed class ReadConformanceTests : IDisposable
             default:
                 return OpenText(row, path);
         }
+    }
+
+    /// <summary>The Delta table the delta writer creates at <paramref name="path"/> from the rows DuckDB writes for <paramref name="query"/>.</summary>
+    private static string DeltaTable(string query, string path)
+    {
+        var parquet = path + ".parquet";
+        using (var connection = new DuckDBConnection("DataSource=:memory:"))
+        using (var command = connection.CreateCommand())
+        {
+            connection.Open();
+            command.CommandText = $"COPY ({query}) TO '{parquet}' (FORMAT parquet)";
+            command.ExecuteNonQuery();
+        }
+        WriteDeltaAsync(parquet, path).GetAwaiter().GetResult();
+        return path;
+    }
+
+    private static async Task WriteDeltaAsync(string parquet, string table)
+    {
+        await using var reader = new ParquetStreamReader(parquet);
+        await reader.OpenAsync();
+        await using var writer = new DeltaDataWriter(new LocalDeltaStore(table), new DeltaWriterOptions { WallClock = DeltaWallClock.Ntz });
+        await writer.InitializeAsync(reader.Columns!);
+        await foreach (var batch in reader.ReadRecordBatchesAsync())
+            await writer.WriteRecordBatchAsync(batch);
+        await writer.CompleteAsync();
+    }
+
+    /// <summary>A table whose one commit declares columns id and v, v of the Delta type <paramref name="type"/> spells, and holds no file.</summary>
+    private static string DeltaLog(string type, string path)
+    {
+        var fields = """[{"name":"id","type":"integer","nullable":true,"metadata":{}},{"name":"v","type":""" + type + ""","nullable":true,"metadata":{}}]""";
+        var schema = System.Text.Json.JsonSerializer.Serialize("""{"type":"struct","fields":""" + fields + "}");
+        Directory.CreateDirectory(Path.Combine(path, "_delta_log"));
+        File.WriteAllText(Path.Combine(path, "_delta_log", "00000000000000000000.json"),
+            """{"protocol":{"minReaderVersion":1,"minWriterVersion":2}}""" + "\n" +
+            """{"metaData":{"id":"cell","format":{"provider":"parquet","options":{}},"schemaString":""" + schema +
+            ""","partitionColumns":[],"configuration":{}}}""" + "\n");
+        return path;
     }
 
     private static Func<IStreamReader> OpenText(Row row, string path)

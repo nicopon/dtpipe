@@ -10,9 +10,9 @@ using Xunit;
 namespace DtPipe.Tests.Integration;
 
 /// <summary>
-/// The delta writer on Azure Blob Storage, against Azurite and through the dtpipe binary: a table is created and
-/// appended to, upserted into and ignored into, two processes that race for a version both land their rows, and a run
-/// that is interrupted leaves no version.
+/// The delta writer and reader on Azure Blob Storage, against Azurite and through the dtpipe binary: a table is created
+/// and appended to, upserted into and ignored into, two processes that race for a version both land their rows, a run
+/// that is interrupted leaves no version, and the reader reads the table back as each version left it.
 /// </summary>
 public sealed class AzureDeltaIntegrationTests
 {
@@ -240,6 +240,52 @@ public sealed class AzureDeltaIntegrationTests
         run.ExitCode.Should().Be(130, await output + await standard);
         (await LogAsync(container, table)).Should().Equal(Version(0));
         (await DataFilesAsync(container, table)).Should().Be(1, "only the file of version 0 stays");
+    }
+
+    /// <summary>The rows the binary reads from the table into CSV on its standard output, ordered.</summary>
+    private static async Task<List<string>> ReadAsync(string table, params string[] more)
+    {
+        var info = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        info.Environment[ConnectionEnvironmentVariable] = DockerHelper.LocalAzuriteConnectionString;
+        info.Environment["DTPIPE_NO_TUI"] = "1";
+        string[] args =
+        [
+            Path.Combine(AppContext.BaseDirectory, "DtPipe.dll"),
+            "-i", $"delta:{Location(table)}",
+            "--azure-connection-string", "${{" + ConnectionEnvironmentVariable + "}}",
+            .. more,
+            "-o", "csv:-",
+            "--no-stats",
+        ];
+        foreach (var arg in args)
+            info.ArgumentList.Add(arg);
+        using var process = Process.Start(info)!;
+        var error = process.StandardError.ReadToEndAsync(Ct);
+        var output = process.StandardOutput.ReadToEndAsync(Ct);
+        await process.WaitForExitAsync(Ct);
+        process.ExitCode.Should().Be(0, await error + await output);
+        return (await output).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Skip(1).Order(StringComparer.Ordinal).ToList();
+    }
+
+    [Fact]
+    public async Task A_Table_On_Azure_Reads_Back_As_Each_Version_Left_It()
+    {
+        await EnsureAzuriteAsync();
+        var table = NewTable();
+        (await RunFromAsync(Ids(0, 100, "old"), table)).ExitCode.Should().Be(0);
+        (await RunFromAsync(Ids(50, 150, "new"), table, "--strategy", "Upsert", "--key", "id")).ExitCode.Should().Be(0);
+
+        var latest = await ReadAsync(table);
+        var first = await ReadAsync(table, "--delta-version", "0");
+
+        latest.Should().Equal(Enumerable.Range(0, 150).Select(id => $"{id},{(id < 50 ? "old" : "new")}").Order(StringComparer.Ordinal));
+        first.Should().Equal(Enumerable.Range(0, 100).Select(id => $"{id},old").Order(StringComparer.Ordinal));
     }
 
     private static AzureDeltaStore StoreOf(BlobContainerClient container, string table)
