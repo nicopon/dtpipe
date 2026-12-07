@@ -1,0 +1,3 @@
+{"add":{"path":"part-00000-06fc981a-b416-469f-b96c-e44d6ae45020-c000.snappy.parquet","partitionValues":{},"size":780,"modificationTime":1796659815536,"dataChange":true,"stats":"{\"numRecords\":5,\"minValues\":{\"batch\":7,\"id\":70},\"maxValues\":{\"batch\":7,\"id\":74},\"nullCount\":{\"batch\":0,\"id\":0}}","tags":null,"baseRowId":null,"defaultRowCommitVersion":null,"clusteringProvider":null}}
+{"commitInfo":{"timestamp":1796659815536,"operation":"WRITE","operationParameters":{"mode":"Append"},"engineInfo":"delta-rs:py-1.2.1","operationMetrics":{"execution_time_ms":0,"num_added_files":1,"num_added_rows":5,"num_partitions":0,"num_removed_files":0},"clientVersion":"delta-rs.py-1.2.1"}}
+{"txn":{"appId":"fixture-app","version":7}}
