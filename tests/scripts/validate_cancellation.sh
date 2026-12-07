@@ -9,6 +9,7 @@ set -e
 # Case 4: a source failing mid-read under a --sql branch ends the run with code 1.
 # Case 5: a query failing mid-stream exits 1, never 0 with part of its rows.
 # Case 6: Ctrl-C during an Append into a Delta table exits 130 and adds no version to its log.
+# Case 7: Ctrl-C during an Upsert into a Delta table, while it gathers the source's keys, exits 130 the same way.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -215,6 +216,41 @@ if [ "$DATA_FILES" -ne 1 ]; then
     fail "Delta Ctrl-C: $DATA_FILES data files, expected the one of version 0"
 fi
 pass "Delta Ctrl-C: exit code 130, no version, no file left"
+
+# ----------------------------------------
+# Case 7: SIGINT during an Upsert into a Delta table
+# ----------------------------------------
+echo "--- [7] Delta Upsert Ctrl-C ---"
+rm -rf "$A/delta"
+"$DTPIPE" -i generate:10 -o "delta:$A/delta" --no-stats > "$A/run.log" 2>&1 || { tail -5 "$A/run.log"; fail "creating the Delta table"; }
+# Throttled, so the keys it holds stay far below the writer's budget when the signal comes.
+launch_interruptible "$DTPIPE" -i generate:1000000000 --throttle 200000 -o "delta:$A/delta" \
+    --strategy Upsert --key GenerateIndex --no-stats > "$A/delta.log" 2>&1 &
+PROC=$!
+sleep 4
+if ! ps -p $PROC > /dev/null; then
+    tail -5 "$A/delta.log"
+    fail "Delta upsert finished before SIGINT could be delivered"
+fi
+kill -INT $PROC 2>/dev/null || true
+set +e
+wait_bounded $PROC
+EXIT=$?
+set -e
+PROC=""
+if [ "$EXIT" -ne 130 ]; then
+    tail -5 "$A/delta.log"
+    fail "Delta Upsert Ctrl-C: exit code $EXIT, expected 130"
+fi
+LOG_FILES="$(ls "$A/delta/_delta_log")"
+if [ "$LOG_FILES" != "00000000000000000000.json" ]; then
+    fail "Delta Upsert Ctrl-C: the log holds $(echo "$LOG_FILES" | tr '\n' ' '), expected version 0 alone"
+fi
+DATA_FILES="$(find "$A/delta" -name '*.parquet' | wc -l)"
+if [ "$DATA_FILES" -ne 1 ]; then
+    fail "Delta Upsert Ctrl-C: $DATA_FILES data files, expected the one of version 0"
+fi
+pass "Delta Upsert Ctrl-C: exit code 130, no version, no file left"
 
 echo ""
 echo "All cancellation checks passed."

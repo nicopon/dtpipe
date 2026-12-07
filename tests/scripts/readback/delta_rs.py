@@ -111,6 +111,51 @@ def check_types() -> None:
     check(name, "engine", sorted({str(h.get("engineInfo", "")).split("/")[0] for h in history}), ["dtpipe"])
 
 
+def upserted_row() -> dict:
+    return {
+        "flag": False, "tiny": 1, "small": 2, "id": 2, "big": 3, "ratio": 0.75, "measure": 0.125,
+        "amount": decimal.Decimal("1.00"), "precise": decimal.Decimal("2.500000000000000000"), "label": "two",
+        "payload": b"\x02", "day": dt.date(2024, 3, 1), "instant": dt.datetime(2024, 3, 1, tzinfo=UTC),
+        "local_at": dt.datetime(2024, 3, 1), "scores": [2], "prices": [decimal.Decimal("2.00")],
+    }
+
+
+def check_types_upserted() -> None:
+    """The types table, then an Upsert of id 2, which rewrites the file of ids 1 and 2 and keeps row 1 whole."""
+    name = "types-upserted"
+    table = DeltaTable(str(ROOT / name))
+    check(name, "version", table.version(), 2)
+    check(name, "rows", rows(table), [first_rows()[0], upserted_row()] + appended_rows())
+    check(name, "rows the statistics keep for id <= 2", rows(table, filter=pc.field("id") <= 2), [first_rows()[0], upserted_row()])
+
+    actions = pa.record_batch(table.get_add_actions(flatten=True)).to_pylist()
+    bounds = sorted((a["num_records"], a["min.id"], a["max.id"], a["null_count.label"]) for a in actions)
+    check(name, "statistics of each file (records, min id, max id, null labels)", bounds,
+          [(1, 1, 1, 0), (1, 2, 2, 0), (2, 100, 101, 0)])
+    check(name, "commit operations", [h.get("operation") for h in table.history()], ["MERGE", "WRITE", "WRITE"])
+
+
+def check_keyed() -> None:
+    """An Upsert over a key held twice and a new one, then an Ignore of a key held and a new one."""
+    name = "keyed"
+    table = DeltaTable(str(ROOT / name))
+    check(name, "version", table.version(), 3)
+    check(name, "rows", [(r["id"], r["label"], r["amount"]) for r in rows(table)], [
+        (1, "a", decimal.Decimal("10.00")), (2, "B", decimal.Decimal("22.00")), (3, "c", decimal.Decimal("30.00")),
+        (4, "d", decimal.Decimal("40.00")), (5, "e", decimal.Decimal("50.00"))])
+    check(name, "version 2, after the Upsert", [(r["id"], r["label"]) for r in rows(DeltaTable(str(ROOT / name), version=2))],
+          [(1, "a"), (2, "B"), (3, "c"), (4, "d")])
+    history = table.history()
+    check(name, "commit operations", [h.get("operation") for h in history], ["MERGE", "MERGE", "WRITE", "WRITE"])
+    check(name, "MERGE predicate", history[0].get("operationParameters", {}).get("predicate"), "target.id = source.id")
+
+    name = "delete-insert"
+    table = DeltaTable(str(ROOT / name))
+    check(name, "version", table.version(), 1)
+    check(name, "rows", rows(table), [{"id": 3, "label": "c"}])
+    check(name, "active files", len(table.file_uris()), 1)
+
+
 def check_utc() -> None:
     """A wall clock written under --delta-wall-clock utc: the same digits, as an instant in UTC."""
     name = "utc"
@@ -167,7 +212,8 @@ def check_checkpoints() -> None:
     check("checkpointed", "_last_checkpoint (version, active files)", (last["version"], last["numOfAddFiles"]), (20, 11))
 
 
-for run in (check_types, check_utc, check_replaced, check_empty, check_checkpoints, check_concurrent):
+for run in (check_types, check_types_upserted, check_utc, check_replaced, check_keyed, check_empty, check_checkpoints,
+            check_concurrent):
     run()
 
 if FAILURES:

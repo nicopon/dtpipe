@@ -2,7 +2,8 @@
 # readback_delta.sh [--spark] — a third party reads back the Delta tables dtpipe writes.
 #
 # dtpipe writes tables into a temporary directory: every type its writer takes, a wall clock under each option, a
-# Truncate then a Recreate, a run with no row, and four processes appending at once. delta-rs (Python `deltalake`, in
+# Truncate then a Recreate, a run with no row, an Upsert, an Ignore and a DeleteThenInsert, and four processes
+# appending at once. delta-rs (Python `deltalake`, in
 # the pinned image generate_delta_fixtures.sh uses) reads each one back: its version, protocol, types and rows, and a
 # filter that skips files by their statistics. With --spark, Spark with Delta Lake reads them too.
 #
@@ -63,7 +64,27 @@ write types "SELECT * FROM (VALUES
      TIMESTAMPTZ '2262-04-11 23:47:16.854775+00', TIMESTAMP '0001-01-01 00:00:00', [NULL, 3], []::DECIMAL(10,2)[])
 ) t($COLUMNS)"
 
+# The same table, then an Upsert of id 2: the file of ids 1 and 2 is rewritten, and row 1 keeps every value.
+cp -r "$WORK/types" "$WORK/types-upserted"
+write types-upserted "SELECT * FROM (VALUES
+    (false, 1::TINYINT, 2::SMALLINT, 2, 3::BIGINT, 0.75::FLOAT, 0.125::DOUBLE, 1.00::DECIMAL(10,2),
+     2.5::DECIMAL(38,18), 'two', '\\x02'::BLOB, DATE '2024-03-01', TIMESTAMPTZ '2024-03-01 00:00:00+00',
+     TIMESTAMP '2024-03-01 00:00:00', [2], [2.00::DECIMAL(10,2)])
+) t($COLUMNS)" --strategy Upsert --key id
+
 write utc "SELECT 1 AS id, TIMESTAMP '2024-07-02 09:00:00.123456' AS local_at" --delta-wall-clock utc
+
+# An Upsert replaces both rows of a key the table holds twice and adds a new key; an Ignore adds only the key the
+# table lacks. A DeleteThenInsert is a Truncate.
+write keyed "SELECT * FROM (VALUES (1, 'a', 10.00::DECIMAL(10,2)), (2, 'b', 20.00), (3, 'c', 30.00)) t(id, label, amount)"
+write keyed "SELECT 2 AS id, 'b again' AS label, 21.00::DECIMAL(10,2) AS amount"
+write keyed "SELECT * FROM (VALUES (2, 'B', 22.00::DECIMAL(10,2)), (4, 'd', 40.00)) t(id, label, amount)" \
+    --strategy Upsert --key id
+write keyed "SELECT * FROM (VALUES (1, 'A', 11.00::DECIMAL(10,2)), (5, 'e', 50.00)) t(id, label, amount)" \
+    --strategy Ignore --key id
+
+write delete-insert "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) t(id, label)"
+write delete-insert "SELECT 3 AS id, 'c' AS label" --strategy DeleteThenInsert
 
 write replaced "SELECT * FROM (VALUES (1, 'a'), (2, 'b'), (3, 'c')) t(id, label)"
 write replaced "SELECT * FROM (VALUES (4, 'd'), (5, 'e')) t(id, label)" --strategy Truncate

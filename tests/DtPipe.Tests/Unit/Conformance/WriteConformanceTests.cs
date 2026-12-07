@@ -227,6 +227,130 @@ public sealed class WriteConformanceTests : IDisposable
         Judge(expected, await WriteOutcome.PlayAsync("delta", source, _dir, "--delta-wall-clock", option));
     }
 
+    /// <summary>
+    /// Every case a Delta table takes, with the wall-clock option it needs; a binary without its null, which the writer
+    /// refuses in a binary column. A dictionary arrives decoded, as the string case.
+    /// </summary>
+    public static TheoryData<string, string> DeltaUpsertCells()
+    {
+        var cells = new TheoryData<string, string>();
+        foreach (var row in Table.Where(r => !r.Delta.Expected.StartsWith("refused", StringComparison.Ordinal) && r.Delta.Expected != "named" && r.Case != "dictionary"))
+            cells.Add(row.Case, "");
+        cells.Add("binary", "");
+        cells.Add("fixedbinary(8)", "");
+        cells.Add("timestamp(us)", "ntz");
+        cells.Add("timestamp(us)", "utc");
+        return cells;
+    }
+
+    /// <summary>
+    /// A row an Upsert rewrites keeps its value, for every type a Delta table takes: keys 1 to 4 hold the case's value,
+    /// its null, the value and the null again, in one file; an Upsert of keys 3 and 5 rewrites that file without key 3,
+    /// and DuckDB reads keys 1, 2 and 4 as it read them before. The statistics of the rewrite are computed again, and
+    /// bound and count its rows as they did the file's.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DeltaUpsertCells))]
+    public async Task A_Delta_Upsert_Keeps_Every_Value_Of_A_Row_It_Rewrites(string name, string option)
+    {
+        var @case = ArrowTypeCases.Named(name);
+        var table = Path.Combine(_dir, Guid.NewGuid().ToString("N"));
+        string[] options = option == "" ? [] : ["--delta-wall-clock", option];
+        var first = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".arrow");
+        var second = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".arrow");
+        WriteKeyedIpc(first, @case, [1, 2, 3, 4]);
+        WriteKeyedIpc(second, @case, [3, 5]);
+
+        var created = await ConsoleSerialLock.CaptureAsync(() =>
+            Program.Main(["-i", $"arrow:{first}", "-o", $"delta:{table}", .. options, "--no-stats"]));
+        Assert.True(created.Item1 == 0, created.Item2);
+        var file = (await DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), TestContext.Current.CancellationToken))!.Files.Values.Single();
+        var before = ReadKeyed(table);
+
+        var upserted = await ConsoleSerialLock.CaptureAsync(() =>
+            Program.Main(["-i", $"arrow:{second}", "-o", $"delta:{table}", "--strategy", "Upsert", "--key", "k", .. options, "--no-stats"]));
+        Assert.True(upserted.Item1 == 0, upserted.Item2);
+
+        // Key 3 is the source's row now, which holds the value the table's held; key 5 is the source's second row.
+        var after = ReadKeyed(table);
+        Assert.Equal(before, after.Take(4));
+        Assert.Equal("5" + (IsBinary(@case) ? before[0] : before[1])[1..], after[4]);
+
+        var snapshot = (await DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), TestContext.Current.CancellationToken))!;
+        var rewrite = snapshot.Files.Values.Single(f => Bounds(f, "k") == "1..4");
+        Assert.Equal((Bounds(file, "v"), NullCount(file, "v")), (Bounds(rewrite, "v"), NullCount(rewrite, "v")));
+    }
+
+    private static bool IsBinary(ArrowTypeCase @case) => @case.Field.DataType.TypeId is ArrowTypeId.Binary or ArrowTypeId.FixedSizedBinary;
+
+    /// <summary>
+    /// A file of a key column <c>k</c> and the case's column <c>v</c>, whose rows alternate its value and its null, or
+    /// hold its value alone for a binary.
+    /// </summary>
+    private static void WriteKeyedIpc(string path, ArrowTypeCase @case, int[] keys)
+    {
+        var pairs = Enumerable.Range(0, (keys.Length + 1) / 2).Select(_ => @case.Build()).ToList();
+        IArrowArray values;
+        if (IsBinary(@case))
+        {
+            var value = ArrowTypeMapper.GetValueForField(pairs[0], @case.Field, 0);
+            var builder = ArrowTypeMapper.CreateBuilder(@case.Field.DataType);
+            foreach (var _ in keys) ArrowTypeMapper.AppendValue(builder, value);
+            values = ArrowTypeMapper.BuildArray(builder);
+        }
+        else
+        {
+            values = pairs.Count == 1 ? pairs[0] : ArrowArrayConcatenator.Concatenate(pairs);
+        }
+
+        var k = new Int32Array.Builder().AppendRange(keys).Build();
+        using var batch = new RecordBatch(new Schema([new Field("k", Int32Type.Default, false), @case.Field], null), [k, values], keys.Length);
+        using var stream = File.Create(path);
+        using var writer = new ArrowFileWriter(stream, batch.Schema);
+        writer.WriteRecordBatch(batch);
+        writer.WriteEnd();
+    }
+
+    /// <summary>Each row of the table as DuckDB reads its data files, by key: <c>k | type | value</c>.</summary>
+    private static List<string> ReadKeyed(string table)
+    {
+        var snapshot = DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), CancellationToken.None).GetAwaiter().GetResult()!;
+        var files = string.Join(", ", snapshot.Files.Keys.Select(f => $"'{Path.Combine(table, f)}'"));
+        using var duck = new DuckDBConnection("DataSource=:memory:");
+        duck.Open();
+        using var query = duck.CreateCommand();
+        query.CommandText = $"SET TimeZone = 'UTC'; SELECT k || ' | ' || typeof(v) || ' | ' || COALESCE(v::VARCHAR, 'null') FROM read_parquet([{files}]) ORDER BY k";
+        using var reader = query.ExecuteReader();
+        var rows = new List<string>();
+        while (reader.Read()) rows.Add(reader.GetString(0).Replace("-nan", "nan"));
+        return rows;
+    }
+
+    /// <summary>
+    /// A column's bounds in a file's statistics, <c>min..max</c>, or an empty text. A decimal bound is compared by its
+    /// value: a file the source wrote spells it at the scale the value came with, a rewrite at the column's.
+    /// </summary>
+    private static string Bounds(DeltaAddFile file, string column)
+    {
+        using var stats = System.Text.Json.JsonDocument.Parse(file.Stats!);
+        var root = stats.RootElement;
+        return root.GetProperty("minValues").TryGetProperty(column, out var min) && root.GetProperty("maxValues").TryGetProperty(column, out var max)
+            ? $"{Bound(min)}..{Bound(max)}"
+            : "";
+
+        static string Bound(System.Text.Json.JsonElement bound)
+            => bound.ValueKind == System.Text.Json.JsonValueKind.Number && bound.TryGetDecimal(out var value)
+                ? value.ToString("G29", System.Globalization.CultureInfo.InvariantCulture)
+                : bound.GetRawText();
+    }
+
+    /// <summary>A column's count of nulls in a file's statistics, or an empty text for a list, which has none.</summary>
+    private static string NullCount(DeltaAddFile file, string column)
+    {
+        using var stats = System.Text.Json.JsonDocument.Parse(file.Stats!);
+        return stats.RootElement.GetProperty("nullCount").TryGetProperty(column, out var count) ? count.GetRawText() : "";
+    }
+
     [Theory]
     [MemberData(nameof(GateCells))]
     public void A_Server_Writer_Answers_For_Every_Type(string name, string writer)

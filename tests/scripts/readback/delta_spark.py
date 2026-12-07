@@ -49,6 +49,19 @@ check("types", "values of row 1", [str(v) for v in types.where("id = 1").select(
     "12.34", "1.234560000000000000", "2024-02-29", "2024-07-02 09:00:00.123456", "2024-07-02 09:00:00.123456"])
 check("types", "rows the statistics keep for id >= 100", sorted(r.id for r in types.where("id >= 100").collect()), [100, 101])
 
+upserted = read("types-upserted")
+check("types-upserted", "rows", upserted.count(), 4)
+check("types-upserted", "values of row 1, rewritten", [str(v) for v in upserted.where("id = 1").select(
+    "flag", "tiny", "big", "amount", "precise", "label", "payload", "day", "instant", "local_at", "scores", "prices").first()], [
+    "True", "-5", "5000000000", "12.34", "1.234560000000000000", "héllo", "bytearray(b'\\x00\\x01')", "2024-02-29",
+    "2024-07-02 09:00:00.123456", "2024-07-02 09:00:00.123456", "[1, 2]", "[Decimal('4.29')]"])
+check("types-upserted", "label of row 2", upserted.where("id = 2").first().label, "two")
+
+keyed = read("keyed")
+check("keyed", "rows", sorted((r.id, r.label, str(r.amount)) for r in keyed.collect()), [
+    (1, "a", "10.00"), (2, "B", "22.00"), (3, "c", "30.00"), (4, "d", "40.00"), (5, "e", "50.00")])
+check("delete-insert", "rows", [tuple(r) for r in read("delete-insert").collect()], [(3, "c")])
+
 utc = read("utc")
 check("utc", "column types", [(f.name, f.dataType.simpleString()) for f in utc.schema.fields], [("id", "int"), ("local_at", "timestamp")])
 check("utc", "value", str(utc.first().local_at), "2024-07-02 09:00:00.123456")

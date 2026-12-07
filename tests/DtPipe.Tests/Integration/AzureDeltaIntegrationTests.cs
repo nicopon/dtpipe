@@ -11,8 +11,8 @@ namespace DtPipe.Tests.Integration;
 
 /// <summary>
 /// The delta writer on Azure Blob Storage, against Azurite and through the dtpipe binary: a table is created and
-/// appended to, two processes that race for a version both land their rows, and a run that is interrupted leaves no
-/// version.
+/// appended to, upserted into and ignored into, two processes that race for a version both land their rows, and a run
+/// that is interrupted leaves no version.
 /// </summary>
 public sealed class AzureDeltaIntegrationTests
 {
@@ -39,6 +39,10 @@ public sealed class AzureDeltaIntegrationTests
 
     /// <summary>The binary, started with the connection in its environment so no secret stands on the command line.</summary>
     private static Process Start(string table, int rows, params string[] more)
+        => StartFrom(["-i", $"generate:{rows}"], table, more);
+
+    /// <summary>The binary reading <paramref name="input"/> into the table.</summary>
+    private static Process StartFrom(string[] input, string table, params string[] more)
     {
         var info = new ProcessStartInfo("dotnet")
         {
@@ -48,21 +52,30 @@ public sealed class AzureDeltaIntegrationTests
         };
         info.Environment[ConnectionEnvironmentVariable] = DockerHelper.LocalAzuriteConnectionString;
         info.Environment["DTPIPE_NO_TUI"] = "1";
-        foreach (var arg in new[]
-        {
+        string[] args =
+        [
             Path.Combine(AppContext.BaseDirectory, "DtPipe.dll"),
-            "-i", $"generate:{rows}",
+            .. input,
             "-o", $"delta:{Location(table)}",
             "--azure-connection-string", "${{" + ConnectionEnvironmentVariable + "}}",
             "--no-stats",
-        }.Concat(more))
+            .. more,
+        ];
+        foreach (var arg in args)
             info.ArgumentList.Add(arg);
         return Process.Start(info)!;
     }
 
-    private static async Task<(int ExitCode, string Output)> RunAsync(string table, int rows, params string[] more)
+    private static Task<(int ExitCode, string Output)> RunAsync(string table, int rows, params string[] more)
+        => RunFromAsync(["-i", $"generate:{rows}"], table, more);
+
+    /// <summary>The ids <paramref name="from"/> to <paramref name="to"/> - 1 with a label, read by DuckDB.</summary>
+    private static string[] Ids(int from, int to, string label)
+        => ["-i", "duck::memory:", "-q", $"SELECT range AS id, '{label}' AS label FROM range({from}, {to})"];
+
+    private static async Task<(int ExitCode, string Output)> RunFromAsync(string[] input, string table, params string[] more)
     {
-        using var process = Start(table, rows, more);
+        using var process = StartFrom(input, table, more);
         var output = process.StandardError.ReadToEndAsync(Ct);
         var standard = process.StandardOutput.ReadToEndAsync(Ct);
         await process.WaitForExitAsync(Ct);
@@ -133,6 +146,49 @@ public sealed class AzureDeltaIntegrationTests
         exit.Should().Be(0, output);
         (await LogAsync(container, table)).Should().Equal(Version(0), Version(1));
         (await RowsAsync(container, table)).Should().Be(150);
+    }
+
+    /// <summary>Each active file of the table, by its statistics: rows, least and greatest id.</summary>
+    private static async Task<List<(long Rows, long Min, long Max)>> FilesAsync(BlobContainerClient container, string table)
+    {
+        var snapshot = await DeltaLogReplay.ReadLatestAsync(StoreOf(container, table), Ct);
+        return snapshot!.Files.Values.Select(f =>
+        {
+            using var stats = JsonDocument.Parse(f.Stats!);
+            var root = stats.RootElement;
+            return (root.GetProperty("numRecords").GetInt64(), root.GetProperty("minValues").GetProperty("id").GetInt64(),
+                root.GetProperty("maxValues").GetProperty("id").GetInt64());
+        }).Order().ToList();
+    }
+
+    [Fact]
+    public async Task An_Upsert_Rewrites_The_File_That_Holds_Its_Keys_In_One_Version()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        (await RunFromAsync(Ids(0, 100, "old"), table)).ExitCode.Should().Be(0);
+
+        var (exit, output) = await RunFromAsync(Ids(50, 150, "new"), table, "--strategy", "Upsert", "--key", "id");
+
+        exit.Should().Be(0, output);
+        (await LogAsync(container, table)).Should().Equal(Version(0), Version(1));
+        (await FilesAsync(container, table)).Should().Equal((50L, 0L, 49L), (100L, 50L, 149L));
+        (await DataFilesAsync(container, table)).Should().Be(3, "the file it rewrote stays until a vacuum deletes it");
+    }
+
+    [Fact]
+    public async Task An_Ignore_Adds_Only_The_Keys_The_Table_Lacks()
+    {
+        var container = await EnsureAzuriteAsync();
+        var table = NewTable();
+        (await RunFromAsync(Ids(0, 100, "old"), table)).ExitCode.Should().Be(0);
+
+        var (exit, output) = await RunFromAsync(Ids(50, 150, "new"), table, "--strategy", "Ignore", "--key", "id");
+
+        exit.Should().Be(0, output);
+        (await LogAsync(container, table)).Should().Equal(Version(0), Version(1));
+        (await FilesAsync(container, table)).Should().Equal((50L, 100L, 149L), (100L, 0L, 99L));
+        (await DataFilesAsync(container, table)).Should().Be(2, "the run's file that held kept keys is deleted once rewritten");
     }
 
     [Fact]
