@@ -232,7 +232,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
-| **Delta Lake** | — | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory; read one with `duck:`. See [Delta Lake](#delta-lake) |
+| **Delta Lake** | — | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob; read one with `duck:`. See [Delta Lake](#delta-lake) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -1056,11 +1056,14 @@ enrich:
 
 ### Delta Lake
 
-`delta:<directory>` writes a Delta Lake table into a local directory: Parquet data files, then one
-commit in `_delta_log/`. A directory that holds a `_delta_log` is recognised without the prefix. A
-location in object storage (`az://`, `azure://`, `abfss://`, `s3://`) is refused: it is not
+`delta:<directory>` writes a Delta Lake table into a local directory or an Azure Blob location
+(`az://`, `azure://`, `abfss://`): Parquet data files, then one commit in `_delta_log/`. A
+directory that holds a `_delta_log` is recognised without the prefix; an Azure location always needs
+it. An Azure location takes the `--azure-*` credential options of the
+[Azure Blob](#object-storage-s3-azure) provider, and a `s3://` location is refused: it is not
 supported yet. dtpipe has no Delta reader: `duck:` reads a table with DuckDB's `delta` extension,
-`--duck-init "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`.
+`--duck-init "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`; for
+Azure, see [Delta Lake](docs/connections/delta.md#reading-a-delta-table).
 
 | `--strategy` | Into an existing table | Where there is none |
 |:---|:---|:---|

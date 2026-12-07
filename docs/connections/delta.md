@@ -2,8 +2,8 @@
 
 [← Connections](README.md) · [Documentation](../README.md)
 
-`delta:` writes a Delta Lake table into a local directory: Parquet data files, then one commit in
-the table's log.
+`delta:` writes a Delta Lake table into a local directory or into Azure Blob Storage: Parquet data
+files, then one commit in the table's log.
 
 ```bash
 dtpipe -i sales.parquet -o delta:./lake/sales                      # creates the table, then appends
@@ -12,8 +12,28 @@ dtpipe -i sales.parquet -o delta:./lake/sales --strategy Recreate  # replaces th
 ```
 
 The first run creates the table from the source's columns. A directory that already holds a
-`_delta_log` is recognised without the prefix. A location in object storage (`az://`, `abfss://`,
-`s3://`) is refused: it is not supported yet.
+`_delta_log` is recognised without the prefix. A location in S3 (`s3://`) is refused: it is not
+supported yet.
+
+## A table in Azure Blob Storage
+
+The location is a directory of a container, as in `az://`, `azure://` and `abfss://` for the
+[Azure Blob](object-storage.md) provider. The prefix `delta:` is always needed there:
+
+```bash
+dtpipe -i sales.parquet -o delta:az://lake/tables/sales \
+  --azure-connection-string "${{keyring://azure-conn}}"
+dtpipe -i sales.parquet -o delta:abfss://lab@account.dfs.core.windows.net/tables/sales
+```
+
+The credential options are those of the Azure provider and resolve in the same order, down to
+`AZURE_*` variables and managed identity when none is given; see
+[Credentials](object-storage.md#credentials). Everything else on this page holds as it does
+locally: the strategies, the types, one version per run, and `--dry-run`.
+
+Two runs on two machines that append at once both succeed: the store creates a commit only if no
+blob has its name, so one of them takes the next version. An account with a hierarchical namespace
+works as any other.
 
 ## A run is one version
 
@@ -58,19 +78,39 @@ it again.
 
 ## Reading a Delta table
 
-dtpipe reads a Delta table through DuckDB and its `delta` extension:
+dtpipe has no Delta reader of its own yet: it reads a table through DuckDB and its `delta`
+extension.
 
 ```bash
 dtpipe -i duck::memory: --duck-init "INSTALL delta; LOAD delta" \
   --query "SELECT * FROM delta_scan('./lake/sales')" -o sales.csv
 ```
 
+For a table in Azure, DuckDB needs the `azure` extension and a secret. A service principal read
+from the credential store looks like this:
+
+```bash
+dtpipe -i duck::memory: \
+  --duck-init "INSTALL delta; LOAD delta; INSTALL azure; LOAD azure;
+    CREATE SECRET lake (TYPE azure, PROVIDER service_principal,
+      TENANT_ID '${{keyring://az-tenant}}', CLIENT_ID '${{keyring://az-client}}',
+      CLIENT_SECRET '${{keyring://az-secret}}', ACCOUNT_NAME 'account')" \
+  --query "SELECT * FROM delta_scan('abfss://lab@account.dfs.core.windows.net/tables/sales')" \
+  -o sales.csv
+```
+
+Add `SET azure_transport_option_type='curl'` to the `--duck-init` when the files fail with
+`Problem with the SSL CA cert`: DuckDB then uses the certificate store of the machine. This read
+is checked on Azure Data Lake Storage Gen2 only, not on OneLake. A native reader will replace it.
+
 ## Pitfalls
 
 - `--dry-run` refuses a column, an option or a table in the same words as the run.
 - A binary column that holds a null is refused, naming the column.
 - Hooks (`--pre-exec` and the others) are refused: a Delta table runs no command.
-- dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay on disk.
+- dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay in the
+  directory or the container.
+- An Azure location is a directory, never a pattern: `*` and `?` are refused.
 - A file system without hard links lets a reader catch a commit while it is being written.
 
 ---

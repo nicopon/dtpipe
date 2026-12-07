@@ -139,8 +139,11 @@ engine's compatibility report, whose tolerances are not the writer's.
 - **A store lists files only, in ordinal key order, and creates a commit only if absent**
   (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. The local store writes a commit
   whole under a temporary name, then links it (`link(2)`, a move on Windows): never `File.Move` on Unix, which tests
-  the name then renames, so two writers win. A store whose listing returns directories (Azure with a hierarchical
-  namespace) leaves them out.
+  the name then renames, so two writers win. The Azure store creates a commit by an upload with `If-None-Match: *`: a
+  refusal is a lost race for 412 and for 409 `BlobAlreadyExists` only. Its listing asks the service to start at the
+  key and leaves out the directories a hierarchical namespace lists (`hdi_isfolder`). The descriptor binds the
+  `azure` options beside its own for an Azure location (`OptionTypesFor` strips the `delta:` prefix first), and
+  `AzureBlobClientFactory` resolves them as for `azure:`.
 - **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
   `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
   reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.
@@ -155,8 +158,8 @@ engine's compatibility report, whose tolerances are not the writer's.
   column is refused, since that encoder writes it as an empty value.
 
 `[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests,
-DeltaDataWriterTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
-`[local: generate_delta_fixtures.sh, readback_delta.sh]` `[unchecked: a path that reads or writes a table without
+AzureDeltaStoreTests, DeltaDataWriterTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
+`[local: generate_delta_fixtures.sh, readback_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that reads or writes a table without
 judging its features]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
