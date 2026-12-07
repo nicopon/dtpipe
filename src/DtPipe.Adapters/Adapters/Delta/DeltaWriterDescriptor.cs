@@ -4,6 +4,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Expressions;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Delta;
 
@@ -50,7 +51,8 @@ public sealed class DeltaWriterDescriptor : IProviderDescriptor<IDataWriter>
         => Create(connectionString, options, new OptionsRegistry(), serviceProvider);
 
     public IDataWriter Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
-        => new DeltaDataWriter(OpenStore(connectionString, registry, serviceProvider), (DeltaWriterOptions)options);
+        => new DeltaDataWriter(OpenStore(connectionString, registry, serviceProvider), (DeltaWriterOptions)options,
+            serviceProvider?.GetService<ILogger<DeltaDataWriter>>());
 
     /// <exception cref="NotSupportedException">The location is neither a local directory nor an Azure one.</exception>
     private static IDeltaStore OpenStore(string location, OptionsRegistry registry, IServiceProvider serviceProvider)

@@ -7,6 +7,7 @@ using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using Microsoft.Extensions.Logging;
 using Parquet.Schema;
 
 namespace DtPipe.Adapters.Delta;
@@ -63,6 +64,7 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     private readonly DeltaWallClock? _wallClock;
     private readonly long _rowGroupBytes;
     private readonly long _targetFileBytes;
+    private readonly ILogger? _logger;
 
     private DeltaSnapshot? _snapshot;
     private DeltaWritePlan? _plan;
@@ -79,14 +81,15 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     private readonly List<DeltaAddFile> _added = [];
     private bool _completed;
 
-    public DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options)
-        : this(store, options, RowGroupBytes, TargetFileBytes)
+    public DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, ILogger? logger = null)
+        : this(store, options, RowGroupBytes, TargetFileBytes, logger)
     {
     }
 
     /// <summary>A writer whose row groups and files close at other sizes, for a test that needs several of each.</summary>
-    internal DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, long rowGroupBytes, long targetFileBytes)
+    internal DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, long rowGroupBytes, long targetFileBytes, ILogger? logger = null)
     {
+        _logger = logger;
         _store = store;
         _strategy = options.Strategy ?? DeltaWriteStrategy.Append;
         _wallClock = options.WallClock;
@@ -206,8 +209,9 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
         }
 
         ct.ThrowIfCancellationRequested();
-        await CommitAsync(ct).ConfigureAwait(false);
+        var version = await CommitAsync(ct).ConfigureAwait(false);
         _completed = true;
+        await CheckpointAsync(version, ct).ConfigureAwait(false);
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -389,7 +393,7 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             ? new DateTimeDataField(column.Name, DateTimeFormat.Timestamp, isAdjustedToUTC: false, unit: DateTimeTimeUnit.Micros, isNullable: true)
             : null;
 
-    private async ValueTask CommitAsync(CancellationToken ct)
+    private async ValueTask<long> CommitAsync(CancellationToken ct)
     {
         var version = (_snapshot?.Version ?? -1) + 1;
         for (var attempt = 1; ; attempt++)
@@ -397,7 +401,7 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             var content = DeltaLogJson.WriteActions(Actions(DateTimeOffset.UtcNow));
             // Not cancellable once begun: the version is created whole or not at all.
             if (await _store.CreateIfAbsentAsync(DeltaLogFile.CommitKey(version), content, CancellationToken.None).ConfigureAwait(false))
-                return;
+                return version;
 
             var (latest, changed) = await CommitsSinceAsync(version, ct).ConfigureAwait(false);
             var location = _store.Location;
@@ -420,6 +424,40 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
             ct.ThrowIfCancellationRequested();
             version = latest + 1;
+        }
+    }
+
+    /// <summary>
+    /// Writes the checkpoint of the version this run committed when it is one the table checkpoints. The commit is
+    /// made: a checkpoint that cannot be written is a warning, never a failure, and the next run that reaches a
+    /// multiple of the interval writes one. The table is replayed to the committed version, never to the latest, since a
+    /// writer that committed after this run is not part of what the checkpoint names.
+    /// </summary>
+    private async Task CheckpointAsync(long version, CancellationToken ct)
+    {
+        var metadata = _plan!.Metadata ?? _snapshot?.Metadata;
+        if (metadata is null || !DeltaCheckpointWriter.IsDue(metadata, version)) return;
+
+        try
+        {
+            var snapshot = await DeltaLogReplay.ReadAtAsync(_store, version, ct).ConfigureAwait(false);
+            if (snapshot is null || snapshot.Version != version) return;
+            if (DeltaCheckpointWriter.WhyNone(snapshot.Protocol, snapshot.Metadata) is { } why)
+            {
+                _logger?.LogWarning("No checkpoint written for version {Version} of the Delta table at '{Location}': {Why}.", version, _store.Location, why);
+                return;
+            }
+            await DeltaCheckpointWriter.WriteAsync(_store, snapshot, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(
+                "No checkpoint written for version {Version} of the Delta table at '{Location}': {Message} The run's commit is made and the table reads without it.",
+                version, _store.Location, ex.Message);
         }
     }
 
@@ -517,90 +555,6 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
            + (data.Dictionary is { } dictionary ? BufferBytes(dictionary) : 0);
 
     private sealed record DataFile(string Key, CountingOutput Output, ParquetDataWriter Writer, DeltaFileStats Stats);
-
-    /// <summary>An output that counts the bytes written to it: the size of a file, which a Delta log records.</summary>
-    private sealed class CountingOutput(WriterOutput inner) : WriterOutput
-    {
-        private CountingStream? _stream;
-
-        public long Written => _stream?.Written ?? 0;
-
-        public override bool IsLocal => inner.IsLocal;
-
-        public override string? LocalPath => inner.LocalPath;
-
-        public override Stream Open() => _stream = new CountingStream(inner.Open());
-
-        public override ValueTask CommitAsync(CancellationToken ct = default) => inner.CommitAsync(ct);
-
-        public override ValueTask AbandonAsync() => inner.AbandonAsync();
-
-        public override void Discard() => inner.Discard();
-    }
-
-    private sealed class CountingStream(Stream inner) : Stream
-    {
-        public long Written { get; private set; }
-
-        public override bool CanRead => false;
-        public override bool CanSeek => inner.CanSeek;
-        public override bool CanWrite => true;
-        public override long Length => inner.Length;
-
-        public override long Position
-        {
-            get => inner.Position;
-            set => inner.Position = value;
-        }
-
-        public override void Flush() => inner.Flush();
-        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
-        public override void SetLength(long value) => inner.SetLength(value);
-
-        public override void Write(byte[] buffer, int offset, int count)
-        {
-            inner.Write(buffer, offset, count);
-            Written += count;
-        }
-
-        public override void Write(ReadOnlySpan<byte> buffer)
-        {
-            inner.Write(buffer);
-            Written += buffer.Length;
-        }
-
-        public override void WriteByte(byte value)
-        {
-            inner.WriteByte(value);
-            Written++;
-        }
-
-        public override async Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
-        {
-            await inner.WriteAsync(buffer.AsMemory(offset, count), cancellationToken).ConfigureAwait(false);
-            Written += count;
-        }
-
-        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-            Written += buffer.Length;
-        }
-
-        protected override void Dispose(bool disposing)
-        {
-            if (disposing) inner.Dispose();
-            base.Dispose(disposing);
-        }
-
-        public override async ValueTask DisposeAsync()
-        {
-            await inner.DisposeAsync().ConfigureAwait(false);
-            await base.DisposeAsync().ConfigureAwait(false);
-        }
-    }
 }
 
 /// <summary>Another writer committed the version a run needed; the run committed nothing.</summary>

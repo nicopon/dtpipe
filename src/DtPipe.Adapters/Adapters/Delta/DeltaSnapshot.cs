@@ -9,7 +9,8 @@ internal sealed class DeltaSnapshot(
     DeltaStructType schema,
     IReadOnlyDictionary<string, DeltaAddFile> files,
     IReadOnlyDictionary<string, DeltaTransaction> transactions,
-    IReadOnlyDictionary<string, DeltaDomainMetadata> domains)
+    IReadOnlyDictionary<string, DeltaDomainMetadata> domains,
+    IReadOnlyDictionary<string, DeltaRemoveFile>? tombstones = null)
 {
     /// <summary>The store's <see cref="IDeltaStore.Location"/>.</summary>
     public string Location { get; } = location;
@@ -31,6 +32,13 @@ internal sealed class DeltaSnapshot(
 
     /// <summary>The table's domains, removed ones left out, by name.</summary>
     public IReadOnlyDictionary<string, DeltaDomainMetadata> Domains { get; } = domains;
+
+    /// <summary>
+    /// The <c>remove</c>s the replay met and no later <c>add</c> of the same file undid, each the latest of its file
+    /// (path and deletion vector). A checkpoint keeps those still inside the retention. Nothing reads them as state:
+    /// <see cref="Files"/> is what the table holds.
+    /// </summary>
+    public IReadOnlyDictionary<string, DeltaRemoveFile> Tombstones { get; } = tombstones ?? new Dictionary<string, DeltaRemoveFile>();
 
     public DeltaTableState State => new(Protocol, Metadata, Schema);
 

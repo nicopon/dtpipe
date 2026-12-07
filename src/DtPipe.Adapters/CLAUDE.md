@@ -134,7 +134,7 @@ engine's compatibility report, whose tolerances are not the writer's.
   (`ListAsync`'s `startFrom`); it lists the whole log only when that checkpoint is missing or incomplete. A missing
   commit stops it. A `remove` takes a file out only when it names the deletion vector of the file's `add`, and every
   `remove` of a commit applies before its `add`s. A path in an action is decoded once (`DeltaFilePath`).
-- **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class: Spark and delta-rs declare its
+- **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class (it is written from one): Spark and delta-rs declare its
   fields' nullability differently, and a class read fails on one of them.
 - **A store lists files only, in ordinal key order, and creates a commit only if absent**
   (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. The local store writes a commit
@@ -156,10 +156,17 @@ engine's compatibility report, whose tolerances are not the writer's.
   rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
   fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping; a null in a binary
   column is refused, since that encoder writes it as an empty value.
+- **A checkpoint follows a commit and never fails the run** (`DeltaDataWriter.CheckpointAsync`,
+  `DeltaCheckpointWriter`): written when the committed version is a multiple of `delta.checkpointInterval`, from a
+  replay **up to that version**, never the latest, since a later writer's commit is not part of what it names. It is
+  a classic V1 checkpoint through Parquet.Net's class serialization, every column optional, with the tombstones
+  inside `delta.deletedFileRetentionDuration` (`DeltaSnapshot.Tombstones`, which no reader of `Files` sees). A
+  failure is a warning; only the run's own cancellation propagates. A `remove` or `add` another engine's OPTIMIZE
+  leaves touches no `metaData` or `protocol`, so an Append's retry rule holds against it.
 
 `[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests,
-AzureDeltaStoreTests, DeltaDataWriterTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
-`[local: generate_delta_fixtures.sh, readback_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that reads or writes a table without
+AzureDeltaStoreTests, DeltaDataWriterTests, DeltaCheckpointTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
+`[local: generate_delta_fixtures.sh, readback_delta.sh, maintenance_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that reads or writes a table without
 judging its features]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)

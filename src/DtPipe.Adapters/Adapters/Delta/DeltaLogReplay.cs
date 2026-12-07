@@ -17,23 +17,39 @@ namespace DtPipe.Adapters.Delta;
 /// vector of the file's <c>add</c>: the <c>remove</c> of a DELETE that gives a file a deletion vector names the
 /// previous one, and must not take out the new <c>add</c> beside it.
 /// </para>
+/// <para>
+/// The <c>remove</c>s are kept as tombstones apart from the files (<see cref="DeltaSnapshot.Tombstones"/>): a
+/// checkpoint carries those the table's retention has not expired, and the files a reader sees are not their business.
+/// </para>
 /// </remarks>
 internal static class DeltaLogReplay
 {
     /// <summary>The table's latest snapshot, or null when the store holds no commit and no checkpoint.</summary>
     /// <exception cref="InvalidDataException">The log is incomplete or malformed.</exception>
     /// <exception cref="DeltaFeatureRefusedException">The checkpoint to start from is a V2 checkpoint.</exception>
-    public static async Task<DeltaSnapshot?> ReadLatestAsync(IDeltaStore store, CancellationToken ct)
+    public static Task<DeltaSnapshot?> ReadLatestAsync(IDeltaStore store, CancellationToken ct)
+        => ReadAsync(store, upTo: null, ct);
+
+    /// <summary>
+    /// The table as <paramref name="version"/> left it, though later versions exist: the files of the log past it are
+    /// not read. A checkpoint is written for the version a run committed, which another writer may have passed.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The log is incomplete or malformed.</exception>
+    /// <exception cref="DeltaFeatureRefusedException">The checkpoint to start from is a V2 checkpoint.</exception>
+    public static Task<DeltaSnapshot?> ReadAtAsync(IDeltaStore store, long version, CancellationToken ct)
+        => ReadAsync(store, version, ct);
+
+    private static async Task<DeltaSnapshot?> ReadAsync(IDeltaStore store, long? upTo, CancellationToken ct)
     {
         var hint = await store.ReadAllBytesAsync(DeltaLogFile.LastCheckpointKey, ct).ConfigureAwait(false) is { } bytes
             ? DeltaLogJson.ReadLastCheckpoint(bytes)
             : null;
 
-        var log = await ListAsync(store, hint is null ? DeltaLogFile.Directory : DeltaLogFile.VersionPrefix(hint.Version), ct).ConfigureAwait(false);
+        var log = await ListAsync(store, hint is null ? DeltaLogFile.Directory : DeltaLogFile.VersionPrefix(hint.Version), upTo, ct).ConfigureAwait(false);
         var checkpoint = NewestCheckpoint(store, log);
         if (hint is not null && checkpoint is null)
         {
-            log = await ListAsync(store, DeltaLogFile.Directory, ct).ConfigureAwait(false);
+            log = await ListAsync(store, DeltaLogFile.Directory, upTo, ct).ConfigureAwait(false);
             checkpoint = NewestCheckpoint(store, log);
         }
 
@@ -74,15 +90,15 @@ internal static class DeltaLogReplay
         var metadata = state.Metadata ?? throw new InvalidDataException($"The Delta log at '{store.Location}' holds no metaData action.");
         return new DeltaSnapshot(
             store.Location, last, protocol, metadata, DeltaSchema.Parse(metadata.SchemaString),
-            state.Files, state.Transactions, state.Domains);
+            state.Files, state.Transactions, state.Domains, state.Tombstones);
     }
 
-    private static async Task<List<DeltaLogFile>> ListAsync(IDeltaStore store, string startFrom, CancellationToken ct)
+    private static async Task<List<DeltaLogFile>> ListAsync(IDeltaStore store, string startFrom, long? upTo, CancellationToken ct)
     {
         var files = new List<DeltaLogFile>();
         await foreach (var entry in store.ListAsync(DeltaLogFile.Directory, startFrom, ct).ConfigureAwait(false))
         {
-            if (DeltaLogFile.Parse(entry.Key) is { } file)
+            if (DeltaLogFile.Parse(entry.Key) is { } file && (upTo is null || file.Version <= upTo))
                 files.Add(file);
         }
         return files;
@@ -127,6 +143,7 @@ internal static class DeltaLogReplay
         public Dictionary<string, DeltaAddFile> Files { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, DeltaTransaction> Transactions { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, DeltaDomainMetadata> Domains { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, DeltaRemoveFile> Tombstones { get; } = new(StringComparer.Ordinal);
 
         /// <summary>
         /// A checkpoint is reconciled already: its <c>add</c>s are the files, its <c>remove</c>s tombstones of files
@@ -140,6 +157,8 @@ internal static class DeltaLogReplay
             ApplyState(action);
             if (action.Add is { } add)
                 Files[add.Path] = add;
+            if (action.Remove is { } remove)
+                Tombstones[FileKey(remove.Path, remove.DeletionVector)] = remove;
         }
 
         public void ApplyCommit(IReadOnlyList<DeltaAction> actions)
@@ -147,18 +166,23 @@ internal static class DeltaLogReplay
             foreach (var action in actions)
             {
                 ApplyState(action);
-                if (action.Remove is { } remove
-                    && Files.TryGetValue(remove.Path, out var added)
+                if (action.Remove is not { } remove) continue;
+                Tombstones[FileKey(remove.Path, remove.DeletionVector)] = remove;
+                if (Files.TryGetValue(remove.Path, out var added)
                     && added.DeletionVector?.UniqueId == remove.DeletionVector?.UniqueId)
                     Files.Remove(remove.Path);
             }
 
             foreach (var action in actions)
             {
-                if (action.Add is { } add)
-                    Files[add.Path] = add;
+                if (action.Add is not { } add) continue;
+                Files[add.Path] = add;
+                Tombstones.Remove(FileKey(add.Path, add.DeletionVector));
             }
         }
+
+        private static string FileKey(string path, DeltaDeletionVector? deletionVector)
+            => deletionVector is null ? path : $"{path}\0{deletionVector.UniqueId}";
 
         private void ApplyState(DeltaAction action)
         {
