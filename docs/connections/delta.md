@@ -9,6 +9,7 @@ files, then one commit in the table's log.
 dtpipe -i sales.parquet -o delta:./lake/sales                      # creates the table, then appends
 dtpipe -i sales.parquet -o delta:./lake/sales --strategy Truncate  # replaces the rows, keeps the columns
 dtpipe -i sales.parquet -o delta:./lake/sales --strategy Recreate  # replaces the rows and the columns
+dtpipe -i sales.parquet -o delta:./lake/sales --strategy Upsert --key id  # replaces the rows by key
 ```
 
 The first run creates the table from the source's columns. A directory that already holds a
@@ -42,18 +43,45 @@ the commit that names them comes last, so a reader never sees part of a run. A r
 cancelled (exit `130`) adds no version and deletes the files it wrote. A file it could not delete
 is never read, since no commit names it.
 
-A run with no row still adds a version, except an `Append` into a table that exists. The first run
-creates version `0`, and a `Truncate` with no row empties the table.
+A run with no row still adds a version, except an `Append`, an `Upsert` or an `Ignore` into a
+table that exists. The first run creates version `0`, and a `Truncate` with no row empties the
+table. An `Upsert` or an `Ignore` with no row creates no table either.
 
 ## Writing into an existing table
 
-`Append` and `Truncate` write every column of the table, under the same names and types. A column
-missing, added or of another type is refused before anything is written, each one named. Columns
-do not evolve: `--strategy Recreate` gives the table the source's columns.
+Every strategy but `Recreate` writes every column of the table, under the same names and types. A
+column missing, added or of another type is refused before anything is written, each one named.
+Columns do not evolve: `--strategy Recreate` gives the table the source's columns.
+`DeleteThenInsert` is the same version as a `Truncate`.
 
 A table that uses a feature dtpipe does not honour is refused, naming the feature: column mapping,
 CHECK constraints, generated or identity columns, among others. A partitioned table takes only a
 `Recreate`, which makes it unpartitioned.
+
+## Upsert and Ignore
+
+```bash
+dtpipe -i customers.parquet -o delta:./lake/customers --strategy Upsert --key customer_id
+dtpipe -i orders.parquet -o delta:./lake/orders --strategy Ignore --key "order_id,line"
+```
+
+`Upsert` replaces the rows of the table whose key matches a row of the source and adds the others.
+A key the table holds twice has both rows replaced by the one of the source. `Ignore` adds only
+the rows whose key the table lacks, and changes no row of the table. Both need `--key`: a Delta
+table has no primary key to find.
+
+The run reads the files that may hold a key of the source. A file whose statistics bound a key of
+numbers, dates or timestamps away from every key of the source is skipped. A key of text has no
+bounds, so every file is read. An `Upsert` rewrites each file that holds a replaced row without
+it, in the same version as the new rows.
+
+The source's keys are held in memory, up to 512 MB. A null key, a key the source gives twice, and
+a source with more keys than that stop the run, which adds no version. Split such a source into
+several runs on ranges of the key, or replace the table with `Truncate`.
+
+An `Upsert` into a table with `delta.appendOnly` or a change data feed is refused, and so are an
+`Upsert` and an `Ignore` into a table whose files carry deletion vectors: run `REORG TABLE … APPLY
+(PURGE)` in Spark first.
 
 ## Timestamps without a time zone
 
@@ -72,9 +100,9 @@ and a `timestamp` column only with `utc`. An option the column contradicts is re
 
 ## Two runs at once
 
-Two runs that append to one table at the same time both succeed, one version each. A `Truncate` or
-a `Recreate` that another run beats to its version fails, names that version, and adds nothing: run
-it again.
+Two runs that append to one table at the same time both succeed, one version each. Any other
+strategy that another run beats to its version fails, names that version, and adds nothing: run it
+again.
 
 ## Checkpoints
 
@@ -87,9 +115,9 @@ asks for statistics as a struct, gets none, with a warning.
 ## Maintenance by another engine
 
 An `OPTIMIZE` or a `VACUUM` run by Spark or delta-rs while a run writes does not break it. An
-`Append` takes the next free version after an `OPTIMIZE`, and loses and duplicates no row. A
-`Truncate` or a `Recreate` that an `OPTIMIZE` beats to its version fails and names it, like any
-other writer: run it again. A `VACUUM` at the default retention (7 days) never deletes the files of
+`Append` takes the next free version after an `OPTIMIZE`, and loses and duplicates no row. Any
+other strategy that an `OPTIMIZE` beats to its version fails and names it, like any other writer:
+run it again. A `VACUUM` at the default retention (7 days) never deletes the files of
 a run in progress, which are minutes old.
 
 ## Reading a Delta table
@@ -121,8 +149,10 @@ is checked on Azure Data Lake Storage Gen2 only, not on OneLake. A native reader
 
 ## Pitfalls
 
-- `--dry-run` refuses a column, an option or a table in the same words as the run.
+- `--dry-run` refuses a column, an option, a key column or a table in the same words as the run.
+- `--dry-run` judges the key, the table and its features; the run alone judges the key's values.
 - A binary column that holds a null is refused, naming the column.
+- An `Upsert` that would rewrite a row whose binary is null, written by another engine, is refused.
 - Hooks (`--pre-exec` and the others) are refused: a Delta table runs no command.
 - A failed checkpoint is only a warning: read the run's output if a long log slows readers.
 - dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay in the

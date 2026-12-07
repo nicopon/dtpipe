@@ -462,7 +462,7 @@ DuckDB.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets and `delta:`** (`Append`, `Truncate`, `Recreate`) — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
+| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets and `delta:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
 | `--table` | `"users"` | Override target table name (default: `export`) |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
@@ -470,7 +470,7 @@ DuckDB.
 | `--csv-date-format` | `"dd/MM/yyyy"` | **(CSV only)** Format of a date (default: `yyyy-MM-dd`) |
 | `--csv-timestamp-format` | `"yyyy-MM-dd HH:mm:ss"` | **(CSV only)** Format of a timestamp (default: `yyyy-MM-dd HH:mm:ss.ffffff`) |
 | `--arrow-compression` | `zstd` | **(Arrow only)** Buffer compression: `none` (default), `lz4` or `zstd` |
-| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted |
+| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted; required by `delta:`, whose table declares none |
 | `--insert-mode` | `Bulk` | `Standard` or `Bulk` (high-speed batch insert for PG, Oracle, MSSQL) |
 | `--auto-migrate` | | `ALTER TABLE` to add missing columns automatically. See [Schema modes](#schema-modes) |
 | `--strict-schema` | | Abort the run on any schema incompatibility. See [Schema modes](#schema-modes) |
@@ -1069,27 +1069,41 @@ Azure, see [Delta Lake](docs/connections/delta.md#reading-a-delta-table).
 |:---|:---|:---|
 | `Append` (default) | Adds the rows | Creates the table from the source's columns |
 | `Truncate` | Removes every file, keeps the columns, adds the rows | Creates the table |
+| `DeleteThenInsert` | The same version as a `Truncate` | Creates the table |
 | `Recreate` | Removes every file and gives the table the source's columns, then adds the rows. The table keeps its identity, its properties and its history | Creates the table |
+| `Upsert` | Replaces the rows whose `--key` matches a row of the source, every one of a key the table holds twice, and adds the others | Creates the table, unless the run has no row |
+| `Ignore` | Adds the rows whose `--key` the table lacks; changes no row of the table | Creates the table, unless the run has no row |
 
-`DeleteThenInsert`, `Upsert` and `Ignore` are refused, and so are hooks (`--pre-exec` and the
-others).
+Hooks (`--pre-exec` and the others) are refused.
+
+**Upsert and Ignore.** `--key` names the columns, comma-separated, that the source and the table
+both hold; a list column cannot be one. The source's keys are held in memory, up to 512 MB: a null
+key, a key the source gives twice and a source past that bound stop the run, which commits nothing.
+The run reads each file of the table whose statistics may hold a key of the source: a key of
+numbers, dates or timestamps skips a file its bounds exclude, a key of text reads every file. An
+`Upsert` rewrites each file that holds a replaced row without it, with statistics of its own,
+removes it in the version that adds the rewrite and the source's rows, and commits a `MERGE`. An
+`Ignore` never rewrites a file of the table. `--dry-run` sees the refusals of the table and the
+key's columns; a null key, a repeated key and the memory bound are the run's alone.
 
 **One version per run.** A run commits at its end, once: the next version of the log is created
 only if no other writer created it first. A run that fails or is cancelled commits nothing, and
 deletes the data files it wrote as best it can; one left behind is never read, since no commit
-names it. A run with no row commits a version all the same, except an `Append` into a table that
-exists: the first run creates version `0` with no file, and a `Truncate` empties the table.
+names it. A run with no row commits a version all the same, except an `Append`, an `Upsert` or an
+`Ignore` into a table that exists: the first run creates version `0` with no file, and a `Truncate`
+empties the table. An `Upsert` or an `Ignore` with no row creates no table, and an `Ignore` whose
+every key the table holds commits nothing.
 
 **Two runs at once.** An `Append` that another writer beat to its version reads the versions in
 between and commits the next one, up to 10 times, unless one of them changed the table's columns or
-protocol. A `Truncate`, a `Recreate` and a run that creates the table fail instead, naming the
-version that won, and commit nothing.
+protocol. Any other strategy and a run that creates the table fail instead, naming the version that
+won, and commit nothing: an `Upsert` and an `Ignore` chose their rows from the version they read.
 
-**Into an existing table**, an `Append` or a `Truncate` writes every column of the table under the
-same name and type. A column missing, added or of another type is refused, each one named: the
+**Into an existing table**, every strategy but `Recreate` writes every column of the table under
+the same name and type. A column missing, added or of another type is refused, each one named: the
 columns do not evolve, and a decimal of another width is refused rather than rounded. These
-refusals, those of a table, and that of a timestamp without a time zone come before anything is
-written, and `--dry-run` gives them in the same words.
+refusals, those of a table and of a key, and that of a timestamp without a time zone come before
+anything is written, and `--dry-run` gives them in the same words.
 
 | Column | Delta type |
 |:---|:---|
@@ -1124,15 +1138,17 @@ space `,` `;` `{` `}` `(` `)` `=`, tab and newline, and two names that differ on
 refused. A table is judged before anything is written: one that uses a feature dtpipe does not
 honour (column mapping, CHECK constraints, generated or identity columns, row tracking, among
 others) is refused, naming each, and so is one above reader version 3 or writer version 7.
-`appendOnly` refuses a `Truncate` and a `Recreate`. A partitioned table refuses an `Append` and a
-`Truncate`; a `Recreate` makes it unpartitioned.
+`appendOnly` refuses a `Truncate`, a `DeleteThenInsert`, a `Recreate` and an `Upsert`, and a change
+data feed refuses an `Upsert`, whose change data files dtpipe does not write. A file that carries a
+deletion vector refuses an `Upsert` and an `Ignore`, which read rows dtpipe does not apply it to. A
+partitioned table refuses every strategy but `Recreate`, which makes it unpartitioned.
 
 **Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group gathers about
 64 MB of column data and a file closes past 512 MB. Each file's statistics carry its row count, its
 null counts and the bounds of its numbers, dates and timestamps. A file system without hard links
 creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
 
-In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy` and `wall-clock`.
+In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`.
 
 A run that commits a version that is a multiple of the table's `delta.checkpointInterval` (10 when
 unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint

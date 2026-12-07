@@ -22,7 +22,8 @@ dtpipe -i orders_update.csv \
 `--key` defaults to the target's primary key. Give it when the table does not exist yet, or when
 several unique indexes could match.
 
-A file or object storage target has no strategy: it is always replaced whole.
+A file or object storage target has no strategy: it is always replaced whole. A Delta table takes
+them all, matching by `--key` alone: see [Delta Lake](../connections/delta.md#upsert-and-ignore).
 
 ## When a run stops halfway
 
