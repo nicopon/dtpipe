@@ -150,7 +150,24 @@ def check_concurrent() -> None:
     check(name, "rows", sorted(ids), list(range(4001)))
 
 
-for run in (check_types, check_utc, check_replaced, check_empty, check_concurrent):
+def check_checkpoints() -> None:
+    """Versions 10 and 20 are checkpointed, their earlier commits deleted: the checkpoint is all a reader has."""
+    table = DeltaTable(str(ROOT / "checkpointed-10"))
+    check("checkpointed-10", "version", table.version(), 10)
+    check("checkpointed-10", "rows", [r["id"] for r in rows(table)], [100])
+    check("checkpointed-10", "active files", len(table.file_uris()), 1)
+
+    table = DeltaTable(str(ROOT / "checkpointed"))
+    check("checkpointed", "version", table.version(), 20)
+    check("checkpointed", "rows", [r["id"] for r in rows(table)], list(range(100, 111)))
+    check("checkpointed", "active files", len(table.file_uris()), 11)
+    check("checkpointed", "Delta types", types_of(table), {"id": "integer"})
+    check("checkpointed", "protocol", protocol(table), (1, 2, [], []))
+    last = json.loads((ROOT / "checkpointed" / "_delta_log" / "_last_checkpoint").read_text())
+    check("checkpointed", "_last_checkpoint (version, active files)", (last["version"], last["numOfAddFiles"]), (20, 11))
+
+
+for run in (check_types, check_utc, check_replaced, check_empty, check_checkpoints, check_concurrent):
     run()
 
 if FAILURES:

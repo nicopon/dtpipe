@@ -16,8 +16,8 @@ Rules of readers, writers and dialects. The root `CLAUDE.md` holds the rules eve
 test the images of a checkout), `validate_vitals` and `validate_xml` (2.7 GB of scratch). Run that
 set with the `dtpipe-prepush` skill, which derives it the same way. A new
 validator declares a database need by sourcing that file; never add an exclusion list.
-`readback_delta.sh` needs a container engine and the network, which declare no database, so its name
-keeps it out of the `validate_*.sh` loop and `dtpipe-prepush` runs it by name.
+`readback_delta.sh` and `maintenance_delta.sh` need a container engine and the network, which declare no
+database, so their names keep them out of the `validate_*.sh` loop and `dtpipe-prepush` runs them by name.
 
 **Run them before pushing any change to an adapter, a dialect, a type mapping or a cursor.** A green
 CI says nothing about them. `[unchecked]`
@@ -59,7 +59,7 @@ every server writer's gate; `Integration/Conformance/` holds the cells that need
 `validate_type_conformance.sh`. A cell known false names the lot that corrects it and turns red the
 day it reads right, so a correction enters the gate with its lot. A new `ArrowTypeId` without a case
 fails the table. A cell replaces a unit test of the same case, it does not add to it.
-`[CI: ReadConformanceTests, WriteConformanceTests]` `[local: validate_type_conformance.sh, readback_delta.sh]`
+`[CI: ReadConformanceTests, WriteConformanceTests]` `[local: validate_type_conformance.sh, readback_delta.sh, maintenance_delta.sh]`
 
 **A temporal value leaving a reader is never `DateTimeKind.Local`.** It would let the host's zone into
 the data path, which the cell's spelling shows even on a host in UTC. A driver's kind is the adapter's

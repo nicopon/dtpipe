@@ -72,6 +72,16 @@ write replaced "SELECT 7::BIGINT AS code" --strategy Recreate
 write empty "SELECT 1 AS id, 'a' AS label WHERE false"
 write empty "SELECT 1 AS id, 'a' AS label WHERE false"
 
+# Twenty versions: a checkpoint at 10, which a Truncate leaves tombstones in, and one at 20. The commits before each
+# checkpoint are then deleted, as a log cleanup does, so that a reader that ignored the checkpoint finds no table.
+for k in $(seq 0 9); do write checkpointed "SELECT $k AS id"; done
+write checkpointed "SELECT 100 AS id" --strategy Truncate
+cp -r "$WORK/checkpointed" "$WORK/checkpointed-10"
+for k in $(seq 101 109); do write checkpointed "SELECT $k AS id"; done
+write checkpointed "SELECT 110 AS id"
+for v in $(seq 0 9); do rm "$WORK/checkpointed-10/_delta_log/$(printf '%020d' "$v").json"; done
+for v in $(seq 0 19); do rm "$WORK/checkpointed/_delta_log/$(printf '%020d' "$v").json"; done
+
 write concurrent "SELECT 4000::BIGINT AS id"
 pids=()
 for k in 0 1 2 3; do

@@ -57,10 +57,11 @@ fi
 
 # A local check that needs a container engine and no database: its name keeps it out of build.yml's validate_*.sh loop.
 READBACK=tests/scripts/readback_delta.sh
+MAINTENANCE=tests/scripts/maintenance_delta.sh
 
 # What the host must hold, checked before anything starts: the tools the validators about to run declare (lib/require.sh),
 # the container engine, and a reused binary that starts here.
-TOOLS="$(sed -nE 's/^[[:space:]]*require_tools[[:space:]]+//p' "${SCRIPTS[@]}" "$READBACK" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+TOOLS="$(sed -nE 's/^[[:space:]]*require_tools[[:space:]]+//p' "${SCRIPTS[@]}" "$READBACK" "$MAINTENANCE" | tr ' ' '\n' | sort -u | tr '\n' ' ')"
 step "host" "$LOG_DIR/prepush_host.log" bash -c 'source tests/scripts/lib/require.sh && require_tools $1 && require_container_engine \
     && { [ "$2" = false ] || require_dtpipe dist/release/dtpipe; }' _ "$TOOLS" "$SKIP_BUILD" \
     || { echo "Host not ready; validators not run."; exit 1; }
@@ -82,6 +83,7 @@ done
 [ $vitals_status -ne 0 ] && failed=$((failed + 1))
 
 step "delta readback" "$LOG_DIR/prepush_delta_readback.log" bash "$READBACK"
+step "delta maintenance" "$LOG_DIR/prepush_delta_maintenance.log" bash "$MAINTENANCE"
 
 echo "---"
 if [ $failed -eq 0 ]; then echo "PREPUSH: PASS"; else echo "PREPUSH: FAIL ($failed step(s))"; exit 1; fi

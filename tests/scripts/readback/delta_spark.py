@@ -58,6 +58,9 @@ check("replaced", "rows after the Recreate", [tuple(r) for r in replaced.collect
 check("empty", "rows", read("empty").count(), 0)
 check("concurrent", "rows", read("concurrent").select("id").distinct().count(), 4001)
 
+check("checkpointed-10", "rows", sorted(r.id for r in read("checkpointed-10").collect()), [100])
+check("checkpointed", "rows", sorted(r.id for r in read("checkpointed").collect()), list(range(100, 111)))
+
 if FAILURES:
     print(f"{len(FAILURES)} check(s) failed: " + "; ".join(FAILURES))
     sys.exit(1)
