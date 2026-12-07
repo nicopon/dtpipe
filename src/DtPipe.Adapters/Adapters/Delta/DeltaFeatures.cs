@@ -1,11 +1,15 @@
 namespace DtPipe.Adapters.Delta;
 
-/// <summary>What is done to a table. <see cref="Overwrite"/> is any access that removes data: a Truncate, a Recreate.</summary>
+/// <summary>
+/// What is done to a table. <see cref="Overwrite"/> removes whole files: a Truncate, a Recreate. <see cref="Rewrite"/>
+/// rewrites files without some of their rows, which changes rows rather than files: an Upsert.
+/// </summary>
 internal enum DeltaAccess
 {
     Read,
     Append,
     Overwrite,
+    Rewrite,
 }
 
 internal enum DeltaFeatureDecision
@@ -13,8 +17,11 @@ internal enum DeltaFeatureDecision
     /// <summary>dtpipe does what the feature asks while it is in force.</summary>
     Honored,
 
-    /// <summary>Honored by refusing an <see cref="DeltaAccess.Overwrite"/>, which would remove data.</summary>
+    /// <summary>Honored by refusing an <see cref="DeltaAccess.Overwrite"/> and a <see cref="DeltaAccess.Rewrite"/>, which remove data.</summary>
     RefusesOverwrite,
+
+    /// <summary>Honored by refusing a <see cref="DeltaAccess.Rewrite"/>, which would need what dtpipe does not write.</summary>
+    RefusesRewrite,
 
     /// <summary>A table where the feature is in force is refused, naming it.</summary>
     Refused,
@@ -106,7 +113,7 @@ internal static class DeltaFeatures
             s => s.Metadata.IsEnabled("delta.enableChangeDataFeed") ? "delta.enableChangeDataFeed is true" : null,
             "nothing: a cdc action does not change the table's state",
             "write change data files for an operation that updates rows; one that only adds or removes whole files writes none",
-            DeltaFeatureDecision.Honored),
+            DeltaFeatureDecision.RefusesRewrite),
         new("columnMapping", true, 2, 5,
             s => s.Metadata.Configuration.TryGetValue("delta.columnMapping.mode", out var mode) && mode is "name" or "id"
                 ? $"delta.columnMapping.mode is {mode}" : null,
@@ -216,7 +223,8 @@ internal static class DeltaFeatures
             var refuses = feature.Decision switch
             {
                 DeltaFeatureDecision.Refused => true,
-                DeltaFeatureDecision.RefusesOverwrite => access == DeltaAccess.Overwrite,
+                DeltaFeatureDecision.RefusesOverwrite => access is DeltaAccess.Overwrite or DeltaAccess.Rewrite,
+                DeltaFeatureDecision.RefusesRewrite => access == DeltaAccess.Rewrite,
                 _ => false
             };
             if (refuses)
@@ -238,6 +246,7 @@ internal static class DeltaFeatures
         {
             DeltaAccess.Read => "read",
             DeltaAccess.Append => "append to",
+            DeltaAccess.Rewrite => "rewrite rows of",
             _ => "overwrite"
         };
         var detail = string.Join("; ", refusals.Select(r => $"'{r.Feature}' ({r.Reason})"));

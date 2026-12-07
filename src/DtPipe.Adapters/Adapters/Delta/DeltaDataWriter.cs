@@ -5,6 +5,7 @@ using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -13,29 +14,43 @@ using Parquet.Schema;
 namespace DtPipe.Adapters.Delta;
 
 /// <summary>
-/// Writes a run into a Delta table: Parquet data files under the table's root, then one commit that adds them.
+/// Writes a run into a Delta table: Parquet data files under the table's root, then one commit that adds them, and for
+/// an Upsert removes the files it rewrote.
 /// </summary>
 /// <remarks>
 /// <para>
 /// <b>The table is judged before anything is written, by the sample as by the run.</b>
-/// <see cref="RefuseAgainstTargetAsync"/> reads the log, judges the table's features, its partitions, the columns and
-/// the wall-clock option (<see cref="DeltaWritePlan"/>), and creates nothing, a table that does not exist included; what
-/// it read is kept for <see cref="InitializeAsync"/>, which judges again only when it was not asked. A refusal that
-/// needs the schema alone is <see cref="RefuseColumns"/>'s.
+/// <see cref="RefuseAgainstTargetAsync"/> reads the log, judges the table's features, its partitions, the columns, the
+/// key and the wall-clock option (<see cref="DeltaWritePlan"/>), and creates nothing, a table that does not exist
+/// included; what it read is kept for <see cref="InitializeAsync"/>, which judges again only when it was not asked. A
+/// refusal that needs the schema alone is <see cref="RefuseColumns"/>'s.
 /// </para>
 /// <para>
 /// <b>A run creates at most one version.</b> The data files are written first, unseen by any reader since no commit
 /// names them. <see cref="CompleteAsync"/> closes them and creates the next version only if no other
 /// writer has (<see cref="IDeltaStore.CreateIfAbsentAsync"/>): that is the run's one publication, never made on a flush
 /// or a disposal. A failed or cancelled run commits nothing, and <see cref="DisposeAsync"/> deletes its files as best
-/// it can. An Append with no row into an existing table creates no version; any other run creates exactly one.
+/// it can. An Append with no row into an existing table creates no version, nor does an Upsert or an Ignore that adds
+/// and removes nothing; any other run creates exactly one.
 /// </para>
 /// <para>
 /// <b>Conflicts.</b> The version a run commits is the one after the version it read. When another writer has taken
 /// it, the commits in between are read: an Append, which reads none of the table's data, tries the next version, up
 /// to <see cref="MaxCommitAttempts"/> times, as long as none of them changed the protocol or the metadata, which its
-/// files were written against. A run that creates the table, a Truncate and a Recreate fail, naming the version that
-/// won: each removes or replaces what another writer may have just added.
+/// files were written against. Every other run fails, naming the version that won: a run that creates the table, a
+/// Truncate and a Recreate remove or replace what another writer may have just added, and an Upsert or an Ignore
+/// decided which rows to replace or leave out from the version it read.
+/// </para>
+/// <para>
+/// <b>Upsert and Ignore</b> match rows by the key <c>--key</c> names. The source's rows go to data files as they come,
+/// as an Append's do, and their keys into a set held in memory, which refuses a null key, a key given twice and a set
+/// past <see cref="KeyBudgetBytes"/>, each stopping the run. Once the source has ended, the table's files whose
+/// statistics may hold one of those keys are read (<see cref="DeltaKeySet.MayHold"/>, <see cref="DeltaDataFiles"/>).
+/// An Upsert rewrites each that holds one without the rows of those keys, every row of a key included, and removes it
+/// in the version that adds its rewrite and the source's rows. An Ignore notes the keys the table holds already and
+/// rewrites its own files, which no commit names yet, without the source's rows of those keys; the table's files are
+/// never rewritten. A candidate is read once up to its first matching row before it is rewritten, so a file that holds
+/// none is read and left.
 /// </para>
 /// <para>
 /// <b>Files.</b> Batches gather into a row group until they hold <see cref="RowGroupBytes"/> of Arrow buffers, and a
@@ -49,7 +64,7 @@ namespace DtPipe.Adapters.Delta;
 /// <see cref="DeltaWritePlan"/> before a value could be rounded. No hook runs: a Delta table has no command to run.
 /// </para>
 /// </remarks>
-internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate
+internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate, IKeyValidator
 {
     /// <summary>The Arrow buffers a row group gathers before it is written.</summary>
     internal const long RowGroupBytes = 64L * 1024 * 1024;
@@ -59,11 +74,19 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
     internal const int MaxCommitAttempts = 10;
 
+    /// <summary>
+    /// The memory the keys of an Upsert's or an Ignore's source may take, as <see cref="DeltaKeyColumns.Footprint"/>
+    /// counts it. A source past it stops the run: the keys are held whole, never spilled to disk.
+    /// </summary>
+    internal const long KeyBudgetBytes = 512L * 1024 * 1024;
+
     private readonly IDeltaStore _store;
     private readonly DeltaWriteStrategy _strategy;
     private readonly DeltaWallClock? _wallClock;
+    private readonly string? _key;
     private readonly long _rowGroupBytes;
     private readonly long _targetFileBytes;
+    private readonly long _keyBudgetBytes;
     private readonly ILogger? _logger;
 
     private DeltaSnapshot? _snapshot;
@@ -74,11 +97,13 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     private bool _firstBatchChecked;
     private long _rowsReceived;
 
-    private readonly List<RecordBatch> _pending = [];
-    private long _pendingBytes;
-    private DataFile? _file;
+    private DeltaKeySet? _keys;
+    private long _keyBytes;
+
+    private readonly List<FileSink> _sinks = [];
+    private FileSink? _sink;
     private readonly List<string> _written = [];
-    private readonly List<DeltaAddFile> _added = [];
+    private readonly List<DeltaAddFile> _removed = [];
     private bool _completed;
 
     public DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, ILogger? logger = null)
@@ -86,15 +111,22 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     {
     }
 
-    /// <summary>A writer whose row groups and files close at other sizes, for a test that needs several of each.</summary>
-    internal DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, long rowGroupBytes, long targetFileBytes, ILogger? logger = null)
+    /// <summary>
+    /// A writer whose row groups and files close at other sizes, and whose keys take another budget, for a test that
+    /// needs several of each or a budget it can pass.
+    /// </summary>
+    internal DeltaDataWriter(
+        IDeltaStore store, DeltaWriterOptions options, long rowGroupBytes, long targetFileBytes, ILogger? logger = null,
+        long keyBudgetBytes = KeyBudgetBytes)
     {
         _logger = logger;
         _store = store;
         _strategy = options.Strategy ?? DeltaWriteStrategy.Append;
         _wallClock = options.WallClock;
+        _key = options.Key;
         _rowGroupBytes = rowGroupBytes;
         _targetFileBytes = targetFileBytes;
+        _keyBudgetBytes = keyBudgetBytes;
     }
 
     public bool RequiresTargetInspection => false;
@@ -125,9 +157,16 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema) => DeltaColumns.RefuseColumns(schema);
 
+    public string? GetWriteStrategy() => _strategy.ToString();
+
+    public IReadOnlyList<string>? GetRequestedPrimaryKeys() => KeyHelper.ParseKeySpec(_key);
+
+    public bool RequiresPrimaryKey() => DeltaWritePlan.IsKeyed(_strategy);
+
     /// <summary>
     /// What the table, as it stands, refuses of a run that brings <paramref name="schema"/>: a feature in force, a
-    /// partitioning, a column name, a column missing, added or of another type, a wall clock with no way to be stored.
+    /// partitioning, a column name, a column missing, added or of another type, a wall clock with no way to be stored, a
+    /// key missing or of a list, a file whose deletion vector a keyed run would have to apply.
     /// Reads the log alone and creates nothing. When it refuses nothing, the table it read and the plan it made are kept
     /// for <see cref="InitializeAsync"/>.
     /// </summary>
@@ -143,7 +182,7 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             return [new TargetRefusal(null, refused.Message)];
         }
 
-        var (plan, refusals) = DeltaWritePlan.Judge(snapshot, schema, _strategy, _wallClock, DateTimeOffset.UtcNow);
+        var (plan, refusals) = DeltaWritePlan.Judge(snapshot, schema, _strategy, GetRequestedPrimaryKeys(), _wallClock, DateTimeOffset.UtcNow);
         (_snapshot, _plan, _judged) = (snapshot, plan, plan is null ? null : schema);
         return refusals;
     }
@@ -162,6 +201,10 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
         _sourceTypes = _judged!.FieldsList.Select(DeltaColumns.TypeOf).ToList();
         _fileColumns = DeltaColumns.ToPipeColumns(_plan!.Schema);
+        _removed.AddRange(_plan.Removed);
+        _sink = NewSink();
+        if (DeltaWritePlan.IsKeyed(_strategy))
+            _keys = new DeltaKeySet(new DeltaKeyColumns(_plan.Schema, _plan.Key));
     }
 
     public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
@@ -188,28 +231,47 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
         }
         if (!ReferenceEquals(ordered, batch)) batch.Dispose();
 
+        try
+        {
+            if (_keys is not null) AddKeys(ordered);
+        }
+        catch
+        {
+            ordered.Dispose();
+            throw;
+        }
+
         _rowsReceived += ordered.Length;
-        _pending.Add(ordered);
-        _pendingBytes += ordered.Arrays.Sum(a => BufferBytes(a.Data));
-        if (_pendingBytes >= _rowGroupBytes)
-            await FlushRowGroupAsync(ct).ConfigureAwait(false);
+        await _sink!.AddAsync(ordered, ct).ConfigureAwait(false);
     }
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
         if (_plan is null) throw new InvalidOperationException("Call InitializeAsync first.");
 
-        await FlushRowGroupAsync(ct).ConfigureAwait(false);
-        if (_file is not null) await CloseFileAsync(ct).ConfigureAwait(false);
+        await _sink!.CloseAsync(ct).ConfigureAwait(false);
 
-        if (_strategy == DeltaWriteStrategy.Append && !_plan.CreatesTable && _added.Count == 0)
+        if (_keys is not null && _rowsReceived > 0 && !_plan.CreatesTable)
+        {
+            if (_strategy == DeltaWriteStrategy.Upsert) await ReplaceMatchedRowsAsync(ct).ConfigureAwait(false);
+            else await LeaveOutMatchedRowsAsync(ct).ConfigureAwait(false);
+        }
+
+        var added = Added();
+        var changesNothing = _strategy switch
+        {
+            DeltaWriteStrategy.Append => !_plan.CreatesTable && added.Count == 0,
+            DeltaWriteStrategy.Upsert or DeltaWriteStrategy.Ignore => added.Count == 0 && _removed.Count == 0,
+            _ => false
+        };
+        if (changesNothing)
         {
             _completed = true;
             return;
         }
 
         ct.ThrowIfCancellationRequested();
-        var version = await CommitAsync(ct).ConfigureAwait(false);
+        var version = await CommitAsync(added, ct).ConfigureAwait(false);
         _completed = true;
         await CheckpointAsync(version, ct).ConfigureAwait(false);
     }
@@ -219,15 +281,8 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var batch in _pending) batch.Dispose();
-        _pending.Clear();
-
-        if (_file is not null)
-        {
-            try { await _file.Writer.DisposeAsync().ConfigureAwait(false); }
-            catch { /* the file is deleted below */ }
-            _file = null;
-        }
+        foreach (var sink in _sinks)
+            await sink.DisposeAsync().ConfigureAwait(false);
 
         if (_completed) return;
         foreach (var key in _written)
@@ -308,79 +363,277 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
         return new RecordBatch(new Schema(fields, batch.Schema.Metadata), arrays, batch.Length);
     }
 
-    private async ValueTask FlushRowGroupAsync(CancellationToken ct)
+    /// <summary>
+    /// Adds the keys of a batch in the table's columns to the source's set: a null key, a key the set holds already and
+    /// a set past the budget stop the run before the batch is written.
+    /// </summary>
+    private void AddKeys(RecordBatch batch)
     {
-        if (_pending.Count == 0) return;
+        var columns = _keys!.Columns;
+        var keys = columns.Read(batch);
+        for (var row = 0; row < keys.Length; row++)
+        {
+            var record = _rowsReceived + row + 1;
+            if (keys[row].Key is not { } key)
+            {
+                var column = columns.Fields[keys[row].NullColumn];
+                var position = _plan!.Key[keys[row].NullColumn];
+                throw new ColumnValueRefusedException($"Record {record}", column.Name,
+                    ColumnValueRefusedException.TypeOf(batch.Schema.GetFieldByIndex(position)),
+                    $"holds a null in a column of --key, which matches no row: {Article} {_strategy} needs a key in every row",
+                    "Filter out the rows whose key is null in --sql before the writer, or give them a key.");
+            }
 
-        RecordBatch rowGroup;
-        if (_pending.Count == 1)
-        {
-            rowGroup = _pending[0];
+            if (!_keys.Add(key))
+                throw new DeltaKeyRefusedException(
+                    $"Record {record} carries the key of an earlier record of the source, in --key {columns.Names}: {Article} {_strategy} " +
+                    "takes one row per key, since each of two would match the same rows of the table, and this run committed nothing. " +
+                    $"Keep one row per key in --sql before the writer, as in QUALIFY row_number() OVER (PARTITION BY {string.Join(", ", columns.Fields.Select(f => f.Name))}) = 1.");
+
+            _keyBytes += DeltaKeyColumns.Footprint(key, columns.Fields.Count);
+            if (_keyBytes > _keyBudgetBytes)
+                throw new DeltaKeyRefusedException(
+                    $"The keys of the source, in --key {columns.Names}, take more than {Size(_keyBudgetBytes)} by record {record}, " +
+                    $"the memory {Article} {_strategy} holds them in, and this run committed nothing. Split the source into runs of fewer " +
+                    "keys, a range of the key in --sql each, or replace the table's rows with --strategy Truncate.");
         }
-        else
+    }
+
+    private static string Size(long bytes) => bytes % (1024 * 1024) == 0 ? $"{bytes / (1024 * 1024)} MB" : $"{bytes} bytes";
+
+    private string Article => _strategy == DeltaWriteStrategy.Upsert || _strategy == DeltaWriteStrategy.Ignore ? "an" : "a";
+
+    /// <summary>
+    /// An Upsert's match: each file of the table that holds a key of the source is rewritten without the rows of those
+    /// keys, and removed in the run's version.
+    /// </summary>
+    private async Task ReplaceMatchedRowsAsync(CancellationToken ct)
+    {
+        var rewrite = NewSink();
+        foreach (var file in _snapshot!.Files.Values)
         {
-            var columns = new IArrowArray[_pending[0].ColumnCount];
-            for (var c = 0; c < columns.Length; c++)
-                columns[c] = ArrowArrayConcatenator.Concatenate(_pending.Select(b => b.Column(c)).ToList());
-            rowGroup = new RecordBatch(_pending[0].Schema, columns, _pending.Sum(b => b.Length));
+            if (!_keys!.MayHold(file) || !await HoldsAnyAsync(file, _keys, ct).ConfigureAwait(false)) continue;
+            await RewriteWithoutAsync(file, _keys, rewrite, ct).ConfigureAwait(false);
+            _removed.Add(file);
+        }
+        await rewrite.CloseAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// An Ignore's match: the keys of the source the table holds already are noted from its files, then the run's own
+    /// files, which no version names yet, are rewritten without the rows of those keys. No file of the table changes.
+    /// </summary>
+    private async Task LeaveOutMatchedRowsAsync(CancellationToken ct)
+    {
+        var present = new DeltaKeySet(_keys!.Columns);
+        foreach (var file in _snapshot!.Files.Values)
+        {
+            if (!_keys.MayHold(file)) continue;
+            await foreach (var batch in DeltaDataFiles.ReadAsync(_store, file, _plan!.Schema, ct).ConfigureAwait(false))
+            {
+                using (batch)
+                {
+                    foreach (var (key, _) in _keys.Columns.Read(batch))
+                        if (key is { } k && _keys.Contains(k)) present.Add(k);
+                }
+            }
+        }
+        if (present.Count == 0) return;
+
+        var rewrite = NewSink();
+        foreach (var own in _sink!.Added.ToList())
+        {
+            if (!present.MayHold(own) || !await HoldsAnyAsync(own, present, ct).ConfigureAwait(false)) continue;
+            await RewriteWithoutAsync(own, present, rewrite, ct).ConfigureAwait(false);
+            _sink.Added.Remove(own);
+            await _store.DeleteAsync(own.Path, ct).ConfigureAwait(false);
+        }
+        await rewrite.CloseAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>True when a row of <paramref name="file"/> has a key of <paramref name="keys"/>; reads up to the first.</summary>
+    private async Task<bool> HoldsAnyAsync(DeltaAddFile file, DeltaKeySet keys, CancellationToken ct)
+    {
+        await foreach (var batch in DeltaDataFiles.ReadAsync(_store, file, _plan!.Schema, ct).ConfigureAwait(false))
+        {
+            using (batch)
+            {
+                foreach (var (key, _) in keys.Columns.Read(batch))
+                    if (key is { } k && keys.Contains(k)) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Writes the rows of <paramref name="file"/> whose key <paramref name="keys"/> does not hold into <paramref name="sink"/>.</summary>
+    private async Task RewriteWithoutAsync(DeltaAddFile file, DeltaKeySet keys, FileSink sink, CancellationToken ct)
+    {
+        await foreach (var batch in DeltaDataFiles.ReadAsync(_store, file, _plan!.Schema, ct).ConfigureAwait(false))
+        {
+            bool[] drop;
+            try
+            {
+                drop = keys.Columns.Read(batch).Select(r => r.Key is { } k && keys.Contains(k)).ToArray();
+            }
+            catch
+            {
+                batch.Dispose();
+                throw;
+            }
+            if (DeltaDataFiles.Keep(batch, drop) is not { } kept) continue;
+            try
+            {
+                RefuseNullBinaries(kept, file.Path);
+            }
+            catch
+            {
+                kept.Dispose();
+                throw;
+            }
+            await sink.AddAsync(kept, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// A null in a binary column of a rewritten row: dtpipe's Parquet encoder would write it as an empty binary, so the
+    /// row would not keep its value.
+    /// </summary>
+    private void RefuseNullBinaries(RecordBatch batch, string path)
+    {
+        for (var c = 0; c < _plan!.Schema.Fields.Count; c++)
+        {
+            var column = _plan.Schema.Fields[c];
+            if (column.Type is not DeltaPrimitiveType { Name: "binary" } || batch.Column(c).NullCount == 0) continue;
+            throw new ColumnValueRefusedException($"Data file '{path}' of the table", column.Name,
+                ColumnValueRefusedException.TypeOf(batch.Schema.GetFieldByIndex(c)),
+                $"holds a null in a row {Article} {_strategy} would rewrite, which dtpipe's Parquet encoder writes as an empty binary",
+                "This run committed nothing. Replace the table's rows with --strategy Truncate, or rewrite those rows with the engine that wrote them.");
+        }
+    }
+
+    /// <summary>Every file the run adds: the source's and those rewritten from another.</summary>
+    private List<DeltaAddFile> Added() => _sinks.SelectMany(s => s.Added).ToList();
+
+    private FileSink NewSink()
+    {
+        var sink = new FileSink(this);
+        _sinks.Add(sink);
+        return sink;
+    }
+
+    /// <summary>
+    /// Batches of the table's columns gathered into row groups and data files: each batch is taken, and disposed once
+    /// written; each file closed is an <c>add</c> of <see cref="Added"/>.
+    /// </summary>
+    private sealed class FileSink(DeltaDataWriter writer) : IAsyncDisposable
+    {
+        private readonly List<RecordBatch> _pending = [];
+        private long _pendingBytes;
+        private DataFile? _file;
+
+        public List<DeltaAddFile> Added { get; } = [];
+
+        public async ValueTask AddAsync(RecordBatch batch, CancellationToken ct)
+        {
+            _pending.Add(batch);
+            _pendingBytes += batch.Arrays.Sum(a => BufferBytes(a.Data));
+            if (_pendingBytes >= writer._rowGroupBytes)
+                await FlushRowGroupAsync(ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask CloseAsync(CancellationToken ct)
+        {
+            await FlushRowGroupAsync(ct).ConfigureAwait(false);
+            if (_file is not null) await CloseFileAsync(ct).ConfigureAwait(false);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
             foreach (var batch in _pending) batch.Dispose();
-        }
-        _pending.Clear();
-        _pendingBytes = 0;
+            _pending.Clear();
 
-        DataFile file;
-        try
-        {
-            file = _file ??= await OpenFileAsync(ct).ConfigureAwait(false);
-            file.Stats.Add(rowGroup);
-        }
-        catch
-        {
-            rowGroup.Dispose();
-            throw;
+            if (_file is not null)
+            {
+                try { await _file.Writer.DisposeAsync().ConfigureAwait(false); }
+                catch { /* the writer deletes the file */ }
+                _file = null;
+            }
         }
 
-        // The Parquet writer takes the batch and disposes it.
-        await file.Writer.WriteRecordBatchAsync(rowGroup, ct).ConfigureAwait(false);
-        if (file.Output.Written >= _targetFileBytes)
-            await CloseFileAsync(ct).ConfigureAwait(false);
-    }
-
-    private async ValueTask<DataFile> OpenFileAsync(CancellationToken ct)
-    {
-        var key = $"part-{_written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
-        _written.Add(key);
-        var output = new CountingOutput(_store.OpenWrite(key));
-        var writer = new ParquetDataWriter(output, DeltaDataField);
-        var file = new DataFile(key, output, writer, new DeltaFileStats(_plan!.Schema));
-        try
+        private async ValueTask FlushRowGroupAsync(CancellationToken ct)
         {
-            await writer.InitializeAsync(_fileColumns!, ct).ConfigureAwait(false);
+            if (_pending.Count == 0) return;
+
+            RecordBatch rowGroup;
+            if (_pending.Count == 1)
+            {
+                rowGroup = _pending[0];
+            }
+            else
+            {
+                var columns = new IArrowArray[_pending[0].ColumnCount];
+                for (var c = 0; c < columns.Length; c++)
+                    columns[c] = ArrowArrayConcatenator.Concatenate(_pending.Select(b => b.Column(c)).ToList());
+                rowGroup = new RecordBatch(_pending[0].Schema, columns, _pending.Sum(b => b.Length));
+                foreach (var batch in _pending) batch.Dispose();
+            }
+            _pending.Clear();
+            _pendingBytes = 0;
+
+            DataFile file;
+            try
+            {
+                file = _file ??= await OpenFileAsync(ct).ConfigureAwait(false);
+                file.Stats.Add(rowGroup);
+            }
+            catch
+            {
+                rowGroup.Dispose();
+                throw;
+            }
+
+            // The Parquet writer takes the batch and disposes it.
+            await file.Writer.WriteRecordBatchAsync(rowGroup, ct).ConfigureAwait(false);
+            if (file.Output.Written >= writer._targetFileBytes)
+                await CloseFileAsync(ct).ConfigureAwait(false);
         }
-        catch
+
+        private async ValueTask<DataFile> OpenFileAsync(CancellationToken ct)
         {
-            await writer.DisposeAsync().ConfigureAwait(false);
-            throw;
+            var key = $"part-{writer._written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
+            writer._written.Add(key);
+            var output = new CountingOutput(writer._store.OpenWrite(key));
+            var parquet = new ParquetDataWriter(output, DeltaDataField);
+            var file = new DataFile(key, output, parquet, new DeltaFileStats(writer._plan!.Schema));
+            try
+            {
+                await parquet.InitializeAsync(writer._fileColumns!, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                await parquet.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            return file;
         }
-        return file;
-    }
 
-    private async ValueTask CloseFileAsync(CancellationToken ct)
-    {
-        var file = _file!;
-        await file.Writer.CompleteAsync(ct).ConfigureAwait(false);
-        _file = null;
-        await file.Writer.DisposeAsync().ConfigureAwait(false);
-
-        _added.Add(new DeltaAddFile
+        private async ValueTask CloseFileAsync(CancellationToken ct)
         {
-            Path = file.Key,
-            PartitionValues = new Dictionary<string, string?>(),
-            Size = file.Output.Written,
-            ModificationTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-            DataChange = true,
-            Stats = file.Stats.ToJson(),
-        });
+            var file = _file!;
+            await file.Writer.CompleteAsync(ct).ConfigureAwait(false);
+            _file = null;
+            await file.Writer.DisposeAsync().ConfigureAwait(false);
+
+            Added.Add(new DeltaAddFile
+            {
+                Path = file.Key,
+                PartitionValues = new Dictionary<string, string?>(),
+                Size = file.Output.Written,
+                ModificationTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                DataChange = true,
+                Stats = file.Stats.ToJson(),
+            });
+        }
     }
 
     /// <summary>
@@ -393,12 +646,12 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             ? new DateTimeDataField(column.Name, DateTimeFormat.Timestamp, isAdjustedToUTC: false, unit: DateTimeTimeUnit.Micros, isNullable: true)
             : null;
 
-    private async ValueTask<long> CommitAsync(CancellationToken ct)
+    private async ValueTask<long> CommitAsync(IReadOnlyList<DeltaAddFile> added, CancellationToken ct)
     {
         var version = (_snapshot?.Version ?? -1) + 1;
         for (var attempt = 1; ; attempt++)
         {
-            var content = DeltaLogJson.WriteActions(Actions(DateTimeOffset.UtcNow));
+            var content = DeltaLogJson.WriteActions(Actions(added, DateTimeOffset.UtcNow));
             // Not cancellable once begun: the version is created whole or not at all.
             if (await _store.CreateIfAbsentAsync(DeltaLogFile.CommitKey(version), content, CancellationToken.None).ConfigureAwait(false))
                 return version;
@@ -411,8 +664,8 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
                     "and this run committed nothing. Run it again to write into the table that writer created.");
             if (_strategy != DeltaWriteStrategy.Append)
                 throw new DeltaCommitConflictException(
-                    $"Another writer committed version {version} of the Delta table at '{location}' first, and a {_strategy} " +
-                    "removes what it may have added: this run committed nothing. Run it again.");
+                    $"Another writer committed version {version} of the Delta table at '{location}' first, and {Article} {_strategy} " +
+                    $"{ConflictReason}: this run committed nothing. Run it again.");
             if (changed is { } at)
                 throw new DeltaCommitConflictException(
                     $"Another writer committed version {at} of the Delta table at '{location}', which changes its schema or " +
@@ -483,29 +736,20 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
         return (latest, null);
     }
 
-    private List<DeltaAction> Actions(DateTimeOffset now)
+    private string ConflictReason => _strategy switch
+    {
+        DeltaWriteStrategy.Upsert => "chose the rows it replaces from the version before it",
+        DeltaWriteStrategy.Ignore => "chose the rows it leaves out from the version before it",
+        _ => "removes what it may have added"
+    };
+
+    private List<DeltaAction> Actions(IReadOnlyList<DeltaAddFile> added, DateTimeOffset now)
     {
         var plan = _plan!;
-        var actions = new List<DeltaAction>
-        {
-            new()
-            {
-                CommitInfo = new DeltaCommitInfo
-                {
-                    Timestamp = now.ToUnixTimeMilliseconds(),
-                    Operation = "WRITE",
-                    OperationParameters = new Dictionary<string, JsonElement>
-                    {
-                        ["mode"] = JsonSerializer.SerializeToElement(_strategy == DeltaWriteStrategy.Append ? "Append" : "Overwrite"),
-                    },
-                    IsBlindAppend = _strategy == DeltaWriteStrategy.Append,
-                    EngineInfo = EngineInfo,
-                },
-            },
-        };
+        var actions = new List<DeltaAction> { new() { CommitInfo = CommitInfo(now) } };
         if (plan.Protocol is { } protocol) actions.Add(new DeltaAction { Protocol = protocol });
         if (plan.Metadata is { } metadata) actions.Add(new DeltaAction { Metadata = metadata });
-        foreach (var file in plan.Removed)
+        foreach (var file in _removed)
         {
             actions.Add(new DeltaAction
             {
@@ -524,8 +768,44 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
                 },
             });
         }
-        actions.AddRange(_added.Select(add => new DeltaAction { Add = add }));
+        actions.AddRange(added.Select(add => new DeltaAction { Add = add }));
         return actions;
+    }
+
+    /// <summary>
+    /// What the version says of the run: a <c>WRITE</c> in its mode for a strategy that matches no row, a <c>MERGE</c>
+    /// on the key's equality for an Upsert and an Ignore, as Spark and delta-rs spell theirs.
+    /// </summary>
+    private DeltaCommitInfo CommitInfo(DateTimeOffset now)
+    {
+        if (!DeltaWritePlan.IsKeyed(_strategy))
+            return new DeltaCommitInfo
+            {
+                Timestamp = now.ToUnixTimeMilliseconds(),
+                Operation = "WRITE",
+                OperationParameters = new Dictionary<string, JsonElement>
+                {
+                    ["mode"] = JsonSerializer.SerializeToElement(_strategy == DeltaWriteStrategy.Append ? "Append" : "Overwrite"),
+                },
+                IsBlindAppend = _strategy == DeltaWriteStrategy.Append,
+                EngineInfo = EngineInfo,
+            };
+
+        var key = _keys!.Columns.Fields.Select(f => $"target.{f.Name} = source.{f.Name}");
+        return new DeltaCommitInfo
+        {
+            Timestamp = now.ToUnixTimeMilliseconds(),
+            Operation = "MERGE",
+            OperationParameters = new Dictionary<string, JsonElement>
+            {
+                ["predicate"] = JsonSerializer.SerializeToElement(string.Join(" AND ", key)),
+                ["matchedPredicates"] = JsonSerializer.SerializeToElement(
+                    _strategy == DeltaWriteStrategy.Upsert ? """[{"actionType":"update"}]""" : "[]"),
+                ["notMatchedPredicates"] = JsonSerializer.SerializeToElement("""[{"actionType":"insert"}]"""),
+            },
+            IsBlindAppend = false,
+            EngineInfo = EngineInfo,
+        };
     }
 
     private static readonly string EngineInfo = "dtpipe/" +
@@ -559,3 +839,6 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
 /// <summary>Another writer committed the version a run needed; the run committed nothing.</summary>
 internal sealed class DeltaCommitConflictException(string message) : InvalidOperationException(message);
+
+/// <summary>The source's keys cannot be matched: a key given twice, or more keys than the writer holds.</summary>
+internal sealed class DeltaKeyRefusedException(string message) : InvalidOperationException(message);

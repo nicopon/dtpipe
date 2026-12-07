@@ -24,7 +24,7 @@ public sealed class DeltaDataWriterTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
     }
 
-    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+    internal static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly PipeColumnInfo[] IdLabel = [new("id", typeof(int), true), new("label", typeof(string), true)];
 
@@ -341,7 +341,7 @@ public sealed class DeltaDataWriterTests : IDisposable
 
         refusals.Select(r => (r.Column, r.Reason.Split('.')[0])).Should().Equal(
             ("label", "the table has this column, which the source lacks"),
-            ("extra", "the source has this column, which the table lacks, and a Delta table does not gain a column on an Append or a Truncate: leave it out in --sql, or --strategy Recreate to give the table the source's columns"));
+            ("extra", "the source has this column, which the table lacks, and a Delta table gains a column only by a Recreate: leave it out in --sql, or --strategy Recreate to give the table the source's columns"));
         Log(table).Should().ContainSingle();
     }
 
@@ -720,7 +720,7 @@ public sealed class DeltaDataWriterTests : IDisposable
     }
 
     /// <summary>A batch as the engine hands one over: its fields are those of the columns, its values the rows'.</summary>
-    private static RecordBatch Batch(IReadOnlyList<PipeColumnInfo> columns, params object?[][] rows)
+    internal static RecordBatch Batch(IReadOnlyList<PipeColumnInfo> columns, params object?[][] rows)
     {
         var schema = ArrowSchemaFactory.Create(columns);
         var builders = schema.FieldsList.Select(f => ArrowTypeMapper.CreateBuilder(f.DataType)).ToList();
@@ -730,7 +730,7 @@ public sealed class DeltaDataWriterTests : IDisposable
         return new RecordBatch(schema, builders.Select(ArrowTypeMapper.BuildArray), rows.Length);
     }
 
-    private static string[] Log(string table)
+    internal static string[] Log(string table)
     {
         var log = Path.Combine(table, "_delta_log");
         return Directory.Exists(log)
@@ -738,22 +738,25 @@ public sealed class DeltaDataWriterTests : IDisposable
             : [];
     }
 
-    private static string[] Parquet(string table)
+    internal static string[] Parquet(string table)
         => Directory.Exists(table) ? Directory.GetFiles(table, "*.parquet").Select(f => Path.GetFileName(f)).ToArray() : [];
 
-    private static IReadOnlyList<DeltaAction> Commit(string table, long version)
+    internal static IReadOnlyList<DeltaAction> Commit(string table, long version)
         => DeltaLogJson.ReadActions(File.ReadAllBytes(Path.Combine(table, DeltaLogFile.CommitKey(version))), "test");
 
-    private static Task<DeltaSnapshot?> Replay(string table) => DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), Ct);
+    internal static Task<DeltaSnapshot?> Replay(string table) => DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(table), Ct);
 
-    /// <summary>The rows of the table's active files as DuckDB reads them, ordered by the first column, cells joined by <c> | </c>.</summary>
-    private static async Task<List<string>> Rows(string table, string select = "*")
+    /// <summary>
+    /// The rows of the table's active files as DuckDB reads them, ordered by the first column, cells joined by <c> | </c>.
+    /// Columns are matched by name: Spark leaves a column of its own in a file it writes under a change data feed.
+    /// </summary>
+    internal static async Task<List<string>> Rows(string table, string select = "*")
     {
         var files = await ActiveFiles(table);
         if (files.Count == 0) return [];
         using var duck = Duck();
         using var command = duck.CreateCommand();
-        command.CommandText = $"SELECT {select} FROM read_parquet([{string.Join(", ", files.Select(f => $"'{f}'"))}]) ORDER BY 1";
+        command.CommandText = $"SELECT {select} FROM read_parquet([{string.Join(", ", files.Select(f => $"'{f}'"))}], union_by_name = true) ORDER BY 1";
         using var reader = command.ExecuteReader();
         var rows = new List<string>();
         while (reader.Read())
@@ -784,10 +787,10 @@ public sealed class DeltaDataWriterTests : IDisposable
         return (string)command.ExecuteScalar()!;
     }
 
-    private static async Task<List<string>> ActiveFiles(string table)
+    internal static async Task<List<string>> ActiveFiles(string table)
         => (await Replay(table))!.Files.Keys.Select(k => Path.Combine(table, k)).ToList();
 
-    private static DuckDBConnection Duck()
+    internal static DuckDBConnection Duck()
     {
         var duck = new DuckDBConnection("DataSource=:memory:");
         duck.Open();

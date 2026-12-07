@@ -21,11 +21,14 @@ public sealed class DeltaFeatureTableTests
     [InlineData("timestamp_ntz", "Overwrite", "")]
     [InlineData("deletion_vectors", "Read", "")]
     [InlineData("deletion_vectors", "Overwrite", "")]
+    [InlineData("deletion_vectors", "Rewrite", "")]
     [InlineData("change_data_feed", "Append", "")]
     [InlineData("change_data_feed", "Overwrite", "")]
+    [InlineData("change_data_feed", "Rewrite", "changeDataFeed")]
     [InlineData("append_only", "Read", "")]
     [InlineData("append_only", "Append", "")]
     [InlineData("append_only", "Overwrite", "appendOnly")]
+    [InlineData("append_only", "Rewrite", "appendOnly")]
     [InlineData("column_mapping", "Read", "columnMapping")]
     [InlineData("column_mapping", "Append", "columnMapping")]
     [InlineData("check_constraint", "Read", "")]
@@ -130,11 +133,15 @@ public sealed class DeltaFeatureTableTests
     [Theory]
     [InlineData("deletionVectors")]
     [InlineData("timestampNtz")]
-    [InlineData("changeDataFeed")]
     [InlineData("domainMetadata")]
     [InlineData("vacuumProtocolCheck")]
     public void A_Feature_Implemented_Is_Honored(string name)
         => DeltaFeatures.Find(name)!.Decision.Should().Be(DeltaFeatureDecision.Honored);
+
+    /// <summary>A change data feed asks for change data files of an access that changes rows, which dtpipe does not write.</summary>
+    [Fact]
+    public void A_Change_Data_Feed_Is_Honored_By_Whole_Files_And_Refuses_A_Rewrite()
+        => DeltaFeatures.Find("changeDataFeed")!.Decision.Should().Be(DeltaFeatureDecision.RefusesRewrite);
 
     private static string[] Refused(DeltaTableState state, string access)
         => DeltaFeatures.Refusals(state, Enum.Parse<DeltaAccess>(access)).Select(r => r.Feature).ToArray();

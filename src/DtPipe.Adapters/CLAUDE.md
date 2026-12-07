@@ -148,14 +148,22 @@ engine's compatibility report, whose tolerances are not the writer's.
   `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
   reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.
 - **The writer judges the table in its `ITargetGate`**: `DeltaDataWriter.RefuseAgainstTargetAsync` reads the log and
-  hands `DeltaWritePlan.Judge` the features, the partitions, the columns and the wall-clock option, and keeps the plan
-  for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection` stays false:
-  the compatibility report would skip a column or widen a number, which a Delta table refuses.
+  hands `DeltaWritePlan.Judge` the features, the partitions, the columns, the key and the wall-clock option, and keeps
+  the plan for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection`
+  stays false: the compatibility report would skip a column or widen a number, which a Delta table refuses.
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
   disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
   rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
   fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping; a null in a binary
   column is refused, since that encoder writes it as an empty value.
+- **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into a
+  `DeltaKeySet` bounded by `DeltaDataWriter.KeyBudgetBytes`, never spilled; a null key, a repeated key and the bound
+  stop the run. The table's files are read through `ParquetStreamReader` as it is (`DeltaDataFiles`), mapped to the
+  table's columns by name, and only those whose min/max statistics may hold a key (`DeltaKeySet.MayHold`): a bound is
+  trusted only for a type whose order it states. An Upsert rewrites a file that holds a key without its rows and
+  removes it; an Ignore rewrites its own uncommitted files, never the table's. Both fail on a lost commit race, since
+  the rows they chose come from the version they read. A file with a deletion vector refuses both: dtpipe does not
+  apply one to what it reads. A rewritten row keeps its values: nothing in this path converts a type the table holds.
 - **A checkpoint follows a commit and never fails the run** (`DeltaDataWriter.CheckpointAsync`,
   `DeltaCheckpointWriter`): written when the committed version is a multiple of `delta.checkpointInterval`, from a
   replay **up to that version**, never the latest, since a later writer's commit is not part of what it names. It is
@@ -165,7 +173,8 @@ engine's compatibility report, whose tolerances are not the writer's.
   leaves touches no `metaData` or `protocol`, so an Append's retry rule holds against it.
 
 `[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests,
-AzureDeltaStoreTests, DeltaDataWriterTests, DeltaCheckpointTests, DeltaSampleTests, WriteConformanceTests, validate_cancellation.sh]`
+AzureDeltaStoreTests, DeltaDataWriterTests, DeltaKeyedWriteTests, DeltaCheckpointTests, DeltaSampleTests,
+WriteConformanceTests, validate_cancellation.sh]`
 `[local: generate_delta_fixtures.sh, readback_delta.sh, maintenance_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that reads or writes a table without
 judging its features]`
 

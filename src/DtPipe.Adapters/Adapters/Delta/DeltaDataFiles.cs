@@ -1,0 +1,179 @@
+using System.Runtime.CompilerServices;
+using System.Globalization;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
+using DtPipe.Adapters.Parquet;
+using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
+
+namespace DtPipe.Adapters.Delta;
+
+/// <summary>
+/// The rows of a table's data files, read back as batches of the table's columns in its order, and the batches a
+/// rewrite keeps of them. A value is never converted: a column is taken from the file as the Parquet reader gives it
+/// when it holds the column's Delta type, and only two storages are brought to it, each value kept.
+/// </summary>
+/// <remarks>
+/// A column is found in a file by its name, the physical name of a table without column mapping. A nullable column a
+/// file lacks (written before the column was added) reads as nulls. A <c>timestamp</c> column stored as INT96, Spark's
+/// default, reads as a wall clock holding the instant's UTC digits, and is retyped as the instant it is; an integer
+/// stored at another width than its column's is brought to it. Any other storage refuses the file, naming it.
+/// </remarks>
+internal static class DeltaDataFiles
+{
+    /// <summary>The batches of the data file <paramref name="file"/> names, in the table's columns.</summary>
+    /// <exception cref="NotSupportedException">The file is named by an absolute path, or stores a column as another type.</exception>
+    public static async IAsyncEnumerable<RecordBatch> ReadAsync(
+        IDeltaStore store, DeltaAddFile file, DeltaStructType schema, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var key = DeltaFilePath.RelativeKey(file.Path)
+                  ?? throw new NotSupportedException(
+                      $"The Delta table at '{store.Location}' names a data file by an absolute path, which dtpipe does not read: '{file.Path}'.");
+
+        await using var reader = new ParquetStreamReader(store.OpenRead(key));
+        await reader.OpenAsync(ct).ConfigureAwait(false);
+        await foreach (var batch in reader.ReadRecordBatchesAsync(ct).ConfigureAwait(false))
+        {
+            RecordBatch columns;
+            using (batch)
+                columns = InTableColumns(batch, schema, store.Location, key);
+            yield return columns;
+        }
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="batch"/> that <paramref name="drop"/> leaves, as one batch; the batch itself when it
+    /// drops none, and null when it drops them all. Takes the batch and disposes it unless it returns it.
+    /// </summary>
+    public static RecordBatch? Keep(RecordBatch batch, IReadOnlyList<bool> drop)
+    {
+        var runs = new List<(int Start, int Length)>();
+        for (var row = 0; row < batch.Length;)
+        {
+            if (drop[row]) { row++; continue; }
+            var start = row;
+            while (row < batch.Length && !drop[row]) row++;
+            runs.Add((start, row - start));
+        }
+
+        if (runs is [(0, var whole)] && whole == batch.Length) return batch;
+
+        using (batch)
+        {
+            if (runs.Count == 0) return null;
+            // A slice holds its own reference to the buffers, so it outlives the batch it was cut from.
+            if (runs is [var only]) return batch.SliceShared(only.Start, only.Length);
+
+            var slices = runs.Select(r => batch.SliceShared(r.Start, r.Length)).ToList();
+            try
+            {
+                var arrays = new IArrowArray[batch.ColumnCount];
+                for (var c = 0; c < arrays.Length; c++)
+                    arrays[c] = ArrowArrayConcatenator.Concatenate(slices.Select(s => s.Column(c)).ToList());
+                return new RecordBatch(batch.Schema, arrays, runs.Sum(r => r.Length));
+            }
+            finally
+            {
+                foreach (var slice in slices) slice.Dispose();
+            }
+        }
+    }
+
+    private static RecordBatch InTableColumns(RecordBatch batch, DeltaStructType schema, string location, string key)
+    {
+        var fields = new List<Field>(schema.Fields.Count);
+        var arrays = new List<IArrowArray>(schema.Fields.Count);
+        try
+        {
+            foreach (var column in schema.Fields)
+            {
+                var position = Position(batch.Schema, column.Name);
+                var array = position < 0
+                    ? Nulls(column, batch.Length, location, key)
+                    : Stored(batch.Column(position), batch.Schema.GetFieldByIndex(position), column, location, key);
+                arrays.Add(array);
+                fields.Add(new Field(column.Name, array.Data.DataType, true));
+            }
+        }
+        catch
+        {
+            foreach (var array in arrays) array.Dispose();
+            throw;
+        }
+        return new RecordBatch(new Schema(fields, null), arrays, batch.Length);
+    }
+
+    private static int Position(Schema schema, string name)
+    {
+        var fields = schema.FieldsList;
+        for (var i = 0; i < fields.Count; i++)
+            if (fields[i].Name == name) return i;
+        for (var i = 0; i < fields.Count; i++)
+            if (string.Equals(fields[i].Name, name, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
+    }
+
+    /// <summary>The file's column as the table's column holds it, sharing the file's buffers when nothing is brought.</summary>
+    private static IArrowArray Stored(IArrowArray array, Field stored, DeltaStructField column, string location, string key)
+    {
+        DeltaType? type = null;
+        try { type = DeltaColumns.TypeOf(stored); }
+        catch (NotSupportedException) { }
+
+        if (type is not null && SameType(type, column.Type)) return ArrowOwnership.RetainArray(array);
+
+        var expected = DeltaColumns.ToArrowField(column);
+        return (type, column.Type) switch
+        {
+            // The wall clock's digits are the instant's in UTC: the same count from the epoch, under the instant's type.
+            (DeltaPrimitiveType { Name: "timestamp_ntz" }, DeltaPrimitiveType { Name: "timestamp" }) when array is TimestampArray clocks
+                => Rebuild(clocks, expected, i => clocks.GetTimestamp(i)),
+            (DeltaPrimitiveType { Name: "byte" or "short" or "integer" or "long" }, DeltaPrimitiveType { Name: "byte" or "short" or "integer" or "long" } target)
+                => Rebuild(array, expected, Integer(array, stored, target.Name)),
+            _ => throw new NotSupportedException(
+                $"The data file '{key}' of the Delta table at '{location}' stores column '{column.Name}' as " +
+                $"{ArrowTypeMap.Spell(stored.DataType)}, where the table's column is {column.Type.Spell()}: dtpipe does not rewrite it."),
+        };
+    }
+
+    /// <exception cref="OverflowException">A value falls outside the column's width.</exception>
+    private static Func<int, object?> Integer(IArrowArray array, Field stored, string target)
+    {
+        var read = ArrowTypeMap.CompileValueReader(array, stored);
+        return i => read(i) is { } value
+            ? target switch
+            {
+                "byte" => Convert.ToSByte(value, CultureInfo.InvariantCulture),
+                "short" => Convert.ToInt16(value, CultureInfo.InvariantCulture),
+                "integer" => Convert.ToInt32(value, CultureInfo.InvariantCulture),
+                _ => Convert.ToInt64(value, CultureInfo.InvariantCulture),
+            }
+            : null;
+    }
+
+    private static IArrowArray Rebuild(IArrowArray array, Field expected, Func<int, object?> value)
+    {
+        var builder = ArrowTypeMapper.CreateBuilder(expected.DataType);
+        for (var i = 0; i < array.Length; i++)
+            ArrowTypeMapper.AppendValue(builder, value(i));
+        return ArrowTypeMapper.BuildArray(builder);
+    }
+
+    private static IArrowArray Nulls(DeltaStructField column, int length, string location, string key)
+    {
+        if (!column.Nullable)
+            throw new NotSupportedException(
+                $"The data file '{key}' of the Delta table at '{location}' lacks column '{column.Name}', which the table declares not nullable.");
+        var builder = ArrowTypeMapper.CreateBuilder(DeltaColumns.ToArrowField(column).DataType);
+        for (var i = 0; i < length; i++)
+            ArrowTypeMapper.AppendNull(builder);
+        return ArrowTypeMapper.BuildArray(builder);
+    }
+
+    private static bool SameType(DeltaType stored, DeltaType column) => (stored, column) switch
+    {
+        // An array's containsNull is the table's to declare; the values are what they are.
+        (DeltaArrayType s, DeltaArrayType t) => SameType(s.ElementType, t.ElementType),
+        _ => stored == column
+    };
+}
