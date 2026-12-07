@@ -2,10 +2,12 @@
 
 [← Connections](README.md) · [Documentation](../README.md)
 
-`delta:` writes a Delta Lake table into a local directory or into Azure Blob Storage: Parquet data
-files, then one commit in the table's log.
+`delta:` reads and writes a Delta Lake table in a local directory or in Azure Blob Storage:
+Parquet data files, and a log of commits that says which of them make the table.
 
 ```bash
+dtpipe -i delta:./lake/sales -o sales.csv                      # reads the latest version
+dtpipe -i delta:./lake/sales --delta-version 3 -o sales.csv    # reads version 3
 dtpipe -i sales.parquet -o delta:./lake/sales                      # creates the table, then appends
 dtpipe -i sales.parquet -o delta:./lake/sales --strategy Truncate  # replaces the rows, keeps the columns
 dtpipe -i sales.parquet -o delta:./lake/sales --strategy Recreate  # replaces the rows and the columns
@@ -13,8 +15,32 @@ dtpipe -i sales.parquet -o delta:./lake/sales --strategy Upsert --key id  # repl
 ```
 
 The first run creates the table from the source's columns. A directory that already holds a
-`_delta_log` is recognised without the prefix. A location in S3 (`s3://`) is refused: it is not
-supported yet.
+`_delta_log` is recognised without the prefix, to read and to write. A location in S3 (`s3://`) is
+refused: it is not supported yet.
+
+## Reading a table
+
+```bash
+dtpipe -i delta:./lake/sales -o sales.parquet
+dtpipe -i delta:./lake/sales --delta-version 12 -o sales_v12.parquet
+dtpipe -i delta:./lake/sales -o csv:- --dry-run 10
+```
+
+A read gives the rows of the table's latest version, or of the version `--delta-version` names.
+A row that Spark or delta-rs deleted through a deletion vector is not read. Reading writes nothing
+under the table.
+
+The table's schema decides each column's type. A `timestamp` reads as an instant in UTC, a
+`timestamp_ntz` as a time with no zone, and a decimal keeps its width. A column added after a file
+was written reads as null in that file's rows. A partition column takes the value of its file's
+partition, null included. A table with column mapping by name gives each column its name in the
+table.
+
+A version the table never had is refused, and so is one whose commits the table's log retention
+has deleted. A version whose data files a `VACUUM` deleted fails at the first missing file. There
+is no reading by date.
+
+Rows come file after file, in the order the files were written.
 
 ## A table in Azure Blob Storage
 
@@ -24,13 +50,13 @@ The location is a directory of a container, as in `az://`, `azure://` and `abfss
 ```bash
 dtpipe -i sales.parquet -o delta:az://lake/tables/sales \
   --azure-connection-string "${{keyring://azure-conn}}"
-dtpipe -i sales.parquet -o delta:abfss://lab@account.dfs.core.windows.net/tables/sales
+dtpipe -i delta:abfss://lab@account.dfs.core.windows.net/tables/sales -o sales.parquet
 ```
 
 The credential options are those of the Azure provider and resolve in the same order, down to
 `AZURE_*` variables and managed identity when none is given; see
 [Credentials](object-storage.md#credentials). Everything else on this page holds as it does
-locally: the strategies, the types, one version per run, and `--dry-run`.
+locally: reading, the strategies, the types, one version per run, and `--dry-run`.
 
 Two runs on two machines that append at once both succeed: the store creates a commit only if no
 blob has its name, so one of them takes the next version. An account with a hierarchical namespace
@@ -54,9 +80,9 @@ column missing, added or of another type is refused before anything is written, 
 Columns do not evolve: `--strategy Recreate` gives the table the source's columns.
 `DeleteThenInsert` is the same version as a `Truncate`.
 
-A table that uses a feature dtpipe does not honour is refused, naming the feature: column mapping,
-CHECK constraints, generated or identity columns, among others. A partitioned table takes only a
-`Recreate`, which makes it unpartitioned.
+A table that uses a feature dtpipe does not honour in a write is refused, naming the feature:
+column mapping, V2 checkpoints, CHECK constraints, generated or identity columns, among others. A
+partitioned table takes only a `Recreate`, which makes it unpartitioned.
 
 ## Upsert and Ignore
 
@@ -79,9 +105,9 @@ The source's keys are held in memory, up to 512 MB. A null key, a key the source
 a source with more keys than that stop the run, which adds no version. Split such a source into
 several runs on ranges of the key, or replace the table with `Truncate`.
 
-An `Upsert` into a table with `delta.appendOnly` or a change data feed is refused, and so are an
+An `Upsert` into a table with `delta.appendOnly` or a change data feed is refused. So are an
 `Upsert` and an `Ignore` into a table whose files carry deletion vectors: run `REORG TABLE … APPLY
-(PURGE)` in Spark first.
+(PURGE)` in Spark first, or replace the rows with `Truncate`.
 
 ## Timestamps without a time zone
 
@@ -120,10 +146,17 @@ other strategy that an `OPTIMIZE` beats to its version fails and names it, like 
 run it again. A `VACUUM` at the default retention (7 days) never deletes the files of
 a run in progress, which are minutes old.
 
-## Reading a Delta table
+## A table dtpipe refuses to read
 
-dtpipe has no Delta reader of its own yet: it reads a table through DuckDB and its `delta`
-extension.
+```text
+Error: -> DeltaFeatureRefusedException: dtpipe cannot read the Delta table at './lake/sales':
+'typeWidening' (…). To read it anyway, go through DuckDB's delta extension: …
+```
+
+A table that uses a feature a reader must honour and dtpipe does not is refused before a row is
+read, naming the feature: type widening, variant columns, a table a catalog manages, column mapping
+by id, among others. So is a struct, a map, or a list of text or binary. DuckDB's `delta` extension
+reads such a table:
 
 ```bash
 dtpipe -i duck::memory: --duck-init "INSTALL delta; LOAD delta" \
@@ -144,12 +177,13 @@ dtpipe -i duck::memory: \
 ```
 
 Add `SET azure_transport_option_type='curl'` to the `--duck-init` when the files fail with
-`Problem with the SSL CA cert`: DuckDB then uses the certificate store of the machine. This read
-is checked on Azure Data Lake Storage Gen2 only, not on OneLake. A native reader will replace it.
+`Problem with the SSL CA cert`: DuckDB then uses the certificate store of the machine.
 
 ## Pitfalls
 
 - `--dry-run` refuses a column, an option, a key column or a table in the same words as the run.
+- A read of a table with a feature dtpipe does not honour fails at `--dry-run` as at the run.
+- A partition of timestamps written without a zone stops a read at its first file.
 - `--dry-run` judges the key, the table and its features; the run alone judges the key's values.
 - A binary column that holds a null is refused, naming the column.
 - An `Upsert` that would rewrite a row whose binary is null, written by another engine, is refused.
@@ -162,4 +196,4 @@ is checked on Azure Data Lake Storage Gen2 only, not on OneLake. A native reader
 
 ---
 
-Types, strategies and the option: [REFERENCE.md](../../REFERENCE.md#delta-lake)
+Types, features, strategies and the options: [REFERENCE.md](../../REFERENCE.md#delta-lake)

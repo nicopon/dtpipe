@@ -232,7 +232,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
-| **Delta Lake** | — | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob; read one with `duck:`. See [Delta Lake](#delta-lake) |
+| **Delta Lake** | ✅ | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob. See [Delta Lake](#delta-lake) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -482,6 +482,7 @@ DuckDB.
 | `--prefix` | `"staging_"` | Table name prefix applied to all DB writers |
 | `--duck-init` | `"LOAD azure"` | **(DuckDB only)** SQL executed after connection open. See [Value Resolution](#value-resolution) |
 | `--delta-wall-clock` | `ntz` | **(Delta only)** How a timestamp without a time zone is stored: `ntz` or `utc`. See [Delta Lake](#delta-lake) |
+| `--delta-version` | `12` | **(Delta reader only)** Reads the table as this version left it. See [Delta Lake](#delta-lake) |
 
 > `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
 > file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
@@ -1056,14 +1057,37 @@ enrich:
 
 ### Delta Lake
 
-`delta:<directory>` writes a Delta Lake table into a local directory or an Azure Blob location
-(`az://`, `azure://`, `abfss://`): Parquet data files, then one commit in `_delta_log/`. A
-directory that holds a `_delta_log` is recognised without the prefix; an Azure location always needs
-it. An Azure location takes the `--azure-*` credential options of the
-[Azure Blob](#object-storage-s3-azure) provider, and a `s3://` location is refused: it is not
-supported yet. dtpipe has no Delta reader: `duck:` reads a table with DuckDB's `delta` extension,
-`--duck-init "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`; for
-Azure, see [Delta Lake](docs/connections/delta.md#reading-a-delta-table).
+`delta:<directory>` reads and writes a Delta Lake table in a local directory or an Azure Blob
+location (`az://`, `azure://`, `abfss://`): Parquet data files, and the commits of `_delta_log/`
+that name them. A directory that holds a `_delta_log` is recognised without the prefix, by the
+reader and the writer; an Azure location always needs it. An Azure location takes the `--azure-*`
+credential options of the [Azure Blob](#object-storage-s3-azure) provider, and a `s3://` location
+is refused: it is not supported yet.
+
+**Reading.** `-i delta:<directory>` reads the table's latest version; `--delta-version <n>` (YAML:
+`version`) reads version `n`. A version the table never had, or whose commits its log retention
+deleted, is refused, naming it; a version whose files a `VACUUM` deleted fails at the first missing
+file. There is no reading by timestamp. The reader replays the log from the last checkpoint up to
+that version (classic, multi-part, or V2 with its sidecar files), then reads the active files one
+after the other, in the order they were written. It writes nothing under the table, and
+`--dry-run N` reads `N` rows at most.
+
+- A row a deletion vector deletes (inline, or in a file of the table) is not read. A deletion
+  vector whose size, checksum or row count disagrees with the log stops the read.
+- The table's schema decides each column's type, never a file: `timestamp` reads as an instant in
+  UTC, `timestamp_ntz` as a wall clock, `decimal(p,s)` at its width, and a Spark INT96 as an
+  instant. A column a file lacks reads as null; a column of a file the schema lacks is not read.
+- A partition column takes its file's value, typed as its column, and null when empty. A
+  `timestamp` partition value written without a time zone stops the read at its file.
+- Column mapping by name gives each column its name in the table. Column mapping by id is refused.
+- Refused before a row is read, naming it, at `--dry-run` as at the run: a feature a reader must
+  honour that dtpipe does not (type widening, variant columns, a catalog-managed table, any feature
+  the protocol does not name), a reader version above 3, a struct, a map, and a list of text or
+  binary. Each refusal gives the way out, DuckDB's `delta` extension: `-i duck::memory: --duck-init
+  "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`; for Azure, see
+  [Delta Lake](docs/connections/delta.md#a-table-dtpipe-refuses-to-read).
+
+**Writing.** `-o delta:<directory>` writes Parquet data files, then one commit.
 
 | `--strategy` | Into an existing table | Where there is none |
 |:---|:---|:---|
@@ -1136,11 +1160,12 @@ An instant into an existing `timestamp_ntz` column is refused.
 **Names and features.** Without column mapping, a column name holds none of the characters
 space `,` `;` `{` `}` `(` `)` `=`, tab and newline, and two names that differ only by case are
 refused. A table is judged before anything is written: one that uses a feature dtpipe does not
-honour (column mapping, CHECK constraints, generated or identity columns, row tracking, among
-others) is refused, naming each, and so is one above reader version 3 or writer version 7.
+honour in a write (column mapping, V2 checkpoints, CHECK constraints, generated or identity
+columns, row tracking, among others) is refused, naming each, and so is one above reader version 3
+or writer version 7.
 `appendOnly` refuses a `Truncate`, a `DeleteThenInsert`, a `Recreate` and an `Upsert`, and a change
 data feed refuses an `Upsert`, whose change data files dtpipe does not write. A file that carries a
-deletion vector refuses an `Upsert` and an `Ignore`, which read rows dtpipe does not apply it to. A
+deletion vector refuses an `Upsert` and an `Ignore`, which read the table's files without it. A
 partitioned table refuses every strategy but `Recreate`, which makes it unpartitioned.
 
 **Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group gathers about
@@ -1148,7 +1173,8 @@ partitioned table refuses every strategy but `Recreate`, which makes it unpartit
 null counts and the bounds of its numbers, dates and timestamps. A file system without hard links
 creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
 
-In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`.
+In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`;
+`delta` (or `delta-reader`) takes `version` for a read.
 
 A run that commits a version that is a multiple of the table's `delta.checkpointInterval` (10 when
 unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint

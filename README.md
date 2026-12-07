@@ -40,7 +40,7 @@ A first pipeline in six steps, with no database to set up:
 | Databases | `pg:`, `mysql:`, `sqlite:`, `duck:`, `mssql:`, `ora:` |
 | Files | `csv:`, `jsonl:`, `parquet:`, `arrow:`, `xml:`, or just the file extension |
 | Object storage | `s3://bucket/key.parquet`, `azure://container/blob.csv` |
-| Table formats | `delta:` (writes a local Delta Lake table) |
+| Table formats | `delta:` (reads and writes a Delta Lake table, local or in Azure Blob) |
 | Test endpoints | `generate:N` (a source), `null:` and `checksum:` (sinks) |
 
 `dtpipe providers` lists what your binary carries.
