@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text;
 using System.Numerics;
 
 namespace Apache.Arrow.Serialization.Mapping;
@@ -24,30 +25,41 @@ public static class ArrowOpaqueCodec
     /// <summary>The vendor and type name an <c>arrow.opaque</c> field gives an unsigned 128-bit integer.</summary>
     public const string UHugeIntMetadata = "{\"type_name\":\"uhugeint\",\"vendor_name\":\"DuckDB\"}";
 
+    /// <summary>Decodes one opaque payload, or returns null when the payload does not have the layout of its type.</summary>
+    public delegate object? Decoder(ReadOnlySpan<byte> payload);
+
     /// <summary>
-    /// Decodes an opaque payload into the value it holds, or null when the pair is unknown.
+    /// The decoder of a vendor/type pair, or null when the pair is unknown. A reader that decodes a
+    /// column resolves it once and calls it per cell, so no cell pays the vendor and type lookup.
     /// </summary>
-    /// <remarks>
-    /// A 128-bit integer decodes to <see cref="Int128"/> or <see cref="UInt128"/>, so a writer sees an
-    /// integer and writes it as one or refuses it; never a number spelled as text. The other pairs
-    /// have no CLR type and decode to their exact text form, which the row-mode DuckDB reader also
-    /// produces for them, so the two read paths agree.
-    /// </remarks>
-    public static object? TryDecode(string vendorName, string typeName, ReadOnlySpan<byte> payload)
+    public static Decoder? Resolve(string vendorName, string typeName)
     {
         if (!string.Equals(vendorName, "DuckDB", StringComparison.OrdinalIgnoreCase))
             return null;
 
         return typeName.ToLowerInvariant() switch
         {
-            "hugeint" => payload.Length == 16 ? BinaryPrimitives.ReadInt128LittleEndian(payload) : null,
-            "uhugeint" => payload.Length == 16 ? BinaryPrimitives.ReadUInt128LittleEndian(payload) : null,
-            "time_tz" => DecodeTimeTz(payload),
-            "bit" => DecodeBit(payload),
-            "bignum" => DecodeBignum(payload),
+            "hugeint" => static payload => payload.Length == 16 ? BinaryPrimitives.ReadInt128LittleEndian(payload) : null,
+            "uhugeint" => static payload => payload.Length == 16 ? BinaryPrimitives.ReadUInt128LittleEndian(payload) : null,
+            "time_tz" => DecodeTimeTz,
+            "bit" => DecodeBit,
+            "bignum" => DecodeBignum,
             _ => null
         };
     }
+
+    /// <summary>
+    /// Decodes an opaque payload into the value it holds, or null when the pair is unknown.
+    /// </summary>
+    /// <remarks>
+    /// A 128-bit integer decodes to <see cref="Int128"/> or <see cref="UInt128"/>, so a writer sees an
+    /// integer and writes it as one or refuses it; never a number spelled as text. The other pairs
+    /// have no CLR type and decode to the text DuckDB itself prints for the value (<c>CAST(v AS VARCHAR)</c>),
+    /// so a column reads as it does in DuckDB. This resolves the pair on every call: a reader of a
+    /// whole column uses <see cref="Resolve"/> once.
+    /// </remarks>
+    public static object? TryDecode(string vendorName, string typeName, ReadOnlySpan<byte> payload)
+        => Resolve(vendorName, typeName)?.Invoke(payload);
 
     /// <summary>The CLR type a vendor/type pair decodes to, or null when it has none; used to type the column.</summary>
     public static Type? DecodedType(string vendorName, string typeName)
@@ -83,7 +95,11 @@ public static class ArrowOpaqueCodec
     // 64 bits little-endian: microseconds since midnight in the upper 40, and an offset in the
     // low 24 stored as (MaxOffsetSeconds - actual), so a larger stored value is a westward zone.
     private const int MaxOffsetSeconds = 57599; // ±15:59:59, the range DuckDB accepts
+    private const long MicrosPerSecond = 1_000_000;
 
+    // DuckDB's text: HH:MM:SS, then the fraction without trailing zeros when there is one, then the
+    // offset as +HH, with :MM when it has minutes or seconds and :SS when it has seconds. A time of
+    // 24:00:00 keeps its hour.
     private static string? DecodeTimeTz(ReadOnlySpan<byte> payload)
     {
         if (payload.Length != 8) return null;
@@ -92,13 +108,24 @@ public static class ArrowOpaqueCodec
         var micros = (long)(raw >> 24);
         var offsetSeconds = MaxOffsetSeconds - (int)(raw & 0xFFFFFF);
 
-        var time = TimeSpan.FromTicks(micros * (TimeSpan.TicksPerMillisecond / 1000));
-        var offset = TimeSpan.FromSeconds(offsetSeconds);
-        var sign = offsetSeconds < 0 ? '-' : '+';
-        var abs = offset.Duration();
+        var seconds = micros / MicrosPerSecond;
+        var fraction = micros % MicrosPerSecond;
 
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{time.Hours:D2}:{time.Minutes:D2}:{time.Seconds:D2}{sign}{abs.Hours:D2}:{abs.Minutes:D2}");
+        var text = new StringBuilder(32);
+        text.Append(CultureInfo.InvariantCulture, $"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}");
+        if (fraction != 0)
+            text.Append('.').Append(fraction.ToString("D6", CultureInfo.InvariantCulture).TrimEnd('0'));
+
+        var abs = Math.Abs(offsetSeconds);
+        text.Append(offsetSeconds < 0 ? '-' : '+').Append(CultureInfo.InvariantCulture, $"{abs / 3600:D2}");
+        if (abs % 3600 != 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $":{abs / 60 % 60:D2}");
+            if (abs % 60 != 0)
+                text.Append(CultureInfo.InvariantCulture, $":{abs % 60:D2}");
+        }
+
+        return text.ToString();
     }
 
     // First byte is the count of padding bits; the bit string is the trailing

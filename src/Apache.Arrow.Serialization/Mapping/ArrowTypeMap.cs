@@ -385,13 +385,22 @@ public static class ArrowTypeMap
         return CompileStorageReader(array, field);
     }
 
-    /// <summary>A payload the codec does not decode reads as its storage, as it does in <see cref="GetValue"/>.</summary>
-    private static Func<int, object?> CompileOpaqueReader(IArrowArray array, string vendor, string type, Func<int, object?> storage) => array switch
+    /// <summary>
+    /// A payload the codec does not decode reads as its storage, as it does in <see cref="GetValue"/>.
+    /// The vendor/type pair resolves to its decoder once, here, and not per cell.
+    /// </summary>
+    private static Func<int, object?> CompileOpaqueReader(IArrowArray array, string vendor, string type, Func<int, object?> storage)
     {
-        FixedSizeBinaryArray a => i => a.IsNull(i) ? null : ArrowOpaqueCodec.TryDecode(vendor, type, a.GetBytes(i)) ?? storage(i),
-        BinaryArray a => i => a.IsNull(i) ? null : ArrowOpaqueCodec.TryDecode(vendor, type, a.GetBytes(i)) ?? storage(i),
-        _ => i => array.IsNull(i) ? null : ArrowOpaqueCodec.TryDecode(vendor, type, ReadOnlySpan<byte>.Empty) ?? storage(i)
-    };
+        var decode = ArrowOpaqueCodec.Resolve(vendor, type);
+        if (decode is null) return storage;
+
+        return array switch
+        {
+            FixedSizeBinaryArray a => i => a.IsNull(i) ? null : decode(a.GetBytes(i)) ?? storage(i),
+            BinaryArray a => i => a.IsNull(i) ? null : decode(a.GetBytes(i)) ?? storage(i),
+            _ => i => array.IsNull(i) ? null : decode(ReadOnlySpan<byte>.Empty) ?? storage(i)
+        };
+    }
 
     private static Func<int, object?> CompileStorageReader(IArrowArray array, Field field)
     {

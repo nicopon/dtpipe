@@ -178,7 +178,7 @@ public sealed class ReadConformanceTests : IDisposable
         new("duck", "", "binary", "'abc'::BLOB", "Bytes:616263"),
         new("duck", "", "date", "DATE '2024-01-02'", "DateOnly:2024-01-02"),
         new("duck", "", "time", "TIME '10:11:12.123456'", "TimeOnly:10:11:12.1234560"),
-        new("duck", "", "timetz", "TIMETZ '10:11:12+02'", "String:10:11:12+02:00"),
+        new("duck", "", "timetz", "TIMETZ '12:34:56.789+02:30:15'", "String:12:34:56.789+02:30:15"),
         new("duck", "", "timestamp", "TIMESTAMP '2024-01-02 03:04:05.123456'", "DateTime:2024-01-02T03:04:05.1234560"),
         new("duck", "", "timestamp_s", "TIMESTAMP_S '2024-01-02 03:04:05'", "DateTime:2024-01-02T03:04:05.0000000"),
         new("duck", "", "timestamp_ms", "TIMESTAMP_MS '2024-01-02 03:04:05.123'", "DateTime:2024-01-02T03:04:05.1230000"),
