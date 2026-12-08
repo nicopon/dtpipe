@@ -16,6 +16,7 @@ let plan = null;
 let armable = false;     // whether Deploy can make the plan deployable: the server decides, never the page
 let runner = null;       // the runner a launch would use now, if one passes
 let edgeProtections = []; // the server's judgment of each edge of the plan, drawn and never made here; empty when the answer has none
+let missingFlows = [];    // the pairs of groups the matrix lacks for the plan's refused edges, as the server judged them
 let brickOfUnit = {};
 let offers = {};          // alias -> the nodes that offer the brick of that branch
 let draft = {};           // alias -> the node and mode drafted on the page, saved or not
@@ -50,7 +51,7 @@ export function mount(el, params) {
   reads++; visit++;
   clearTimeout(planTimer);
   busy = false;
-  doc = null; plan = null; edgeProtections = [];
+  doc = null; plan = null; edgeProtections = []; missingFlows = [];
   draft = {}; taken = sorted(draft);
   journaled = null; journalError = "";
   cursors = null; cursorError = ""; cursorDraft = {}; launchValues = {};
@@ -131,6 +132,7 @@ async function loadPlan(pipeline, mine) {
   runner = answer.runner;
   // A coordinator that predates the field, a plan it refuses and a plan with no edge all say nothing here.
   edgeProtections = Array.isArray(answer.edgeProtections) ? answer.edgeProtections : [];
+  missingFlows = Array.isArray(answer.missingFlows) ? answer.missingFlows : [];
   brickOfUnit = answer.bricks || {};
   offers = answer.offers || {};
   return true;
@@ -264,15 +266,11 @@ function render() {
   const input = typing === undefined ? null : [...host.querySelectorAll("input[data-cursor-value]")].find((i) => i.dataset.cursorValue === typing);
   if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
 }
-// The edges between groups the plan needs and the flow matrix does not allow, read from the plan's refused edges: each group of
-// the sender to each group of the receiver. An administrator allows them here, beside what the matrix allows already; anyone
-// else is told who can.
+// The edges between groups the plan needs and the flow matrix does not allow: the server's `missingFlows`, judged by the rule a
+// transfer is judged by (a runner's groups open included), never by the page. An administrator allows them here, beside what the
+// matrix allows already; anyone else is told who can.
 function missingEdges() {
-  const reaches = (from, to) => (store.matrix[from] || []).some((t) => t === "*" || t.toLowerCase() === to.toLowerCase());
-  const allowed = (from, to) => reaches(from, to) || reaches("*", to);
-  const pairs = plan.edges.filter((e) => !e.allowed).flatMap((e) => e.producerGroups.flatMap((from) => e.consumerGroups.map((to) => ({ from, to }))));
-  const seen = new Set();
-  return pairs.filter(({ from, to }) => !allowed(from, to) && !seen.has(`${from}\n${to}`) && seen.add(`${from}\n${to}`));
+  return missingFlows.map(({ from, to }) => ({ from, to }));
 }
 
 function missingEdgesCard() {

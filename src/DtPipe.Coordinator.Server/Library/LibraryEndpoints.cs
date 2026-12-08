@@ -83,13 +83,15 @@ internal static class LibraryEndpoints
 
         // The plan a launch would make now, from the job and the bindings the library holds: nothing is written. The runner it names
         // is the one a launch would pick at this moment. edgeProtections judges each edge of a deployable plan by the rule arming
-        // applies (Launch.EdgeProtections); the page shows it and never compares levels itself.
-        api.MapGet("/library/{id}/plan", async (string id, PipelineLibrary library, AutoPlacer placer, DeploymentManager deployments, CancellationToken ct) =>
+        // applies (Launch.EdgeProtections); the page shows it and never compares levels itself. missingFlows is what the matrix
+        // lacks for the edges it refused, pair of groups by pair (RightsStore.MissingFlows), which the page offers to allow as it is.
+        api.MapGet("/library/{id}/plan", async (string id, PipelineLibrary library, AutoPlacer placer, DeploymentManager deployments, RightsStore rights, CancellationToken ct) =>
         {
             var doc = await library.GetAsync(id, ct);
             if (doc is null) return Results.NotFound(new { error = $"'{id}' is not in the library." });
             var launch = await deployments.PlanLaunchAsync(id, doc.Yaml, doc.Bindings, ct);
-            return Results.Ok(new { plan = launch.Plan, armable = LibraryArming.Armable(launch.Plan.Deployable, doc.BindingProblems), runner = launch.Runner, bricks = placer.BrickAliases(doc.Yaml), offers = placer.Offers(doc.Yaml), edgeProtections = launch.EdgeProtections ?? [] });
+            var missingFlows = rights.MissingFlows(launch.Plan.Edges.Where(e => !e.Allowed).Select(e => (e.ProducerGroups, e.ConsumerGroups)));
+            return Results.Ok(new { plan = launch.Plan, armable = LibraryArming.Armable(launch.Plan.Deployable, doc.BindingProblems), runner = launch.Runner, bricks = placer.BrickAliases(doc.Yaml), offers = placer.Offers(doc.Yaml), edgeProtections = launch.EdgeProtections ?? [], missingFlows });
         });
         // The edges of a job text the library need not hold, judged as a launch would judge them now (Launch.EdgeProtections, the rule
         // arming applies): nothing is saved or kept. A text has no pin, which only a check writes, so each reference to a brick the

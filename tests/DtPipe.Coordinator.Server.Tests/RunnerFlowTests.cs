@@ -51,6 +51,21 @@ public sealed class RunnerFlowTests : IDisposable
     }
 
     [Fact]
+    public void What_The_Matrix_Lacks_For_An_Edge_Leaving_A_Runner_Is_Its_Origin_Alone()
+    {
+        _rights.AddIdentity(new Identity("sink", "sink", "", ["warehouse"]));
+        IReadOnlyList<string> leaving = ["run", "data"], arriving = ["warehouse"];
+
+        Assert.Equal([new GroupEdge("data", "warehouse")], _rights.MissingFlows([(leaving, arriving)]));
+        Assert.Equal([new GroupEdge("data", "warehouse"), new GroupEdge("warehouse", "data")],
+            _rights.MissingFlows([(leaving, arriving), (arriving, leaving), (leaving, arriving)]));
+
+        _rights.AllowEdges([new GroupEdge("data", "warehouse")]);
+
+        Assert.Empty(_rights.MissingFlows([(leaving, arriving)]));
+    }
+
+    [Fact]
     public void An_Edge_To_Or_From_A_Runner_Writes_No_Row_Because_It_Is_Allowed_Already()
     {
         _rights.AllowEdges([new GroupEdge("data", "run"), new GroupEdge("run", "data")]);
