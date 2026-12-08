@@ -56,14 +56,15 @@ public class TemporalReadTests
     {
         var value = new TimeSpan(0, 23, 59, 59, 999).Add(TimeSpan.FromTicks(7));
 
-        foreach (var consumer in new Func<IAdoConsumer>[]
-                 { () => new DurationConsumer(0), () => new Time32Consumer(0), () => new Time64Consumer(0) })
+        foreach (var type in new IArrowType[]
+                 { DurationType.Microsecond, new Time32Type(TimeUnit.Millisecond), new Time64Type(TimeUnit.Microsecond) })
         {
             var typed = Declaring(typeof(TimeSpan));
             typed.Setup(r => r.GetFieldValue<TimeSpan>(0)).Returns(value);
-            typed.Setup(r => r.GetName(0)).Returns("opens_at");
 
-            Assert.Equal(Cell(consumer(), Boxed(value)), Cell(consumer(), typed.Object));
+            Assert.Equal(
+                Cell(AdoConsumerFactory.Create(type, 0), Boxed(value)),
+                Cell(AdoConsumerFactory.Create(type, 0), typed.Object));
         }
     }
 
@@ -74,7 +75,7 @@ public class TemporalReadTests
         typed.Setup(r => r.GetFieldValue<TimeSpan>(0)).Returns(TimeSpan.FromHours(25));
         typed.Setup(r => r.GetName(0)).Returns("opens_at");
 
-        var error = Assert.Throws<InvalidDataException>(() => new Time64Consumer(0).Consume(typed.Object));
+        var error = Assert.Throws<InvalidDataException>(() => new Time64Consumer(0, new Time64Type(TimeUnit.Microsecond)).Consume(typed.Object));
 
         Assert.Contains("'opens_at'", error.Message);
     }

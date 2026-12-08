@@ -38,9 +38,9 @@ public static class AdoConsumerFactory
             Date32Type => new Date32Consumer(columnIndex),
             Date64Type => new Date64Consumer(columnIndex),
             TimestampType t => new TimestampConsumer(columnIndex, t),
-            DurationType => new DurationConsumer(columnIndex),
-            Time32Type => new Time32Consumer(columnIndex),
-            Time64Type => new Time64Consumer(columnIndex),
+            DurationType t => new DurationConsumer(columnIndex, t),
+            Time32Type t => new Time32Consumer(columnIndex, t),
+            Time64Type t => new Time64Consumer(columnIndex, t),
             Decimal128Type t => new Decimal128Consumer(columnIndex, t),
             Decimal256Type t => new Decimal256Consumer(columnIndex, t),
             _ => throw new NotSupportedException($"No default consumer for Arrow type: {arrowType.Name}")

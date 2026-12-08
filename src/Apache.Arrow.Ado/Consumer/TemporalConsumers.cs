@@ -13,7 +13,10 @@ internal enum TemporalRead : byte
     DateTime,
     DateTimeOffset,
     TimeSpan,
-    /// <summary><see cref="DbDataReader.GetValue"/>, whose result the consumer inspects cell by cell.</summary>
+    /// <summary>
+    /// <see cref="DbDataReader.GetValue"/>, whose result the consumer inspects cell by cell: a value of a type it
+    /// does not take is refused by its column, never written as a null, which would lose the cell and report success.
+    /// </summary>
     Boxed,
 }
 
@@ -37,6 +40,37 @@ internal static class TemporalReads
             : TemporalRead.Boxed;
         return read;
     }
+
+    /// <summary>The cell as a <see cref="TimeSpan"/>, through the accessor resolved for its column.</summary>
+    public static TimeSpan ReadTimeSpan(ref TemporalRead read, DbDataReader reader, int ordinal, string readAs)
+    {
+        if (Resolve(ref read, reader, ordinal) == TemporalRead.TimeSpan)
+            return reader.GetFieldValue<TimeSpan>(ordinal);
+
+        var value = reader.GetValue(ordinal);
+        return value is TimeSpan span ? span : throw CannotRead(value, readAs);
+    }
+
+    /// <summary>The fault of a value of another type: it names the type, never the value.</summary>
+    public static InvalidCastException CannotRead(object value, string readAs)
+        => new($"A {value.GetType().Name} cannot be read as {readAs}.");
+}
+
+/// <summary>
+/// The ticks of a <see cref="TimeSpan"/> as a count of an Arrow time unit, truncated toward zero as Arrow's own
+/// conversion truncates them. A count the unit cannot hold throws <see cref="OverflowException"/>, which refuses
+/// the cell by its column: nanoseconds overflow past about 292 years, and Arrow's conversion wraps them unseen.
+/// </summary>
+internal static class TemporalUnits
+{
+    public static long FromTicks(long ticks, TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => ticks / TimeSpan.TicksPerSecond,
+        TimeUnit.Millisecond => ticks / TimeSpan.TicksPerMillisecond,
+        TimeUnit.Microsecond => ticks / TimeSpan.TicksPerMicrosecond,
+        TimeUnit.Nanosecond => checked(ticks * TimeSpan.NanosecondsPerTick),
+        _ => throw new NotSupportedException($"No conversion to the time unit {unit}."),
+    };
 }
 
 public sealed class Date32Consumer : BaseAdoConsumer<Date32Array.Builder, Date32Array, Date32Type>
@@ -82,86 +116,72 @@ public sealed class TimestampConsumer : BaseAdoConsumer<TimestampArray.Builder, 
             // Not new DateTimeOffset(dt): it resolves a zone-less value against the local zone.
             Builder.Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(dt));
         else
-            Builder.AppendNull();
-    }
-}
-
-public sealed class DurationConsumer : BaseAdoConsumer<DurationArray.Builder, DurationArray, DurationType>
-{
-    private TemporalRead _read;
-
-    public DurationConsumer(int columnIndex) : base(columnIndex, DurationType.Millisecond, new DurationArray.Builder(DurationType.Millisecond)) { }
-    protected override void ConsumeValue(DbDataReader reader)
-    {
-        if (TemporalReads.Resolve(ref _read, reader, ColumnIndex) == TemporalRead.TimeSpan)
-        {
-            Builder.Append(reader.GetFieldValue<TimeSpan>(ColumnIndex).Ticks / TimeSpan.TicksPerMillisecond);
-            return;
-        }
-
-        var obj = reader.GetValue(ColumnIndex);
-        if (obj is TimeSpan ts)
-            Builder.Append(ts.Ticks / TimeSpan.TicksPerMillisecond);
-        else
-            Builder.AppendNull();
-    }
-}
-
-public sealed class Time32Consumer : BaseAdoConsumer<Time32Array.Builder, Time32Array, Time32Type>
-{
-    private TemporalRead _read;
-
-    public Time32Consumer(int columnIndex) : base(columnIndex, new Time32Type(TimeUnit.Millisecond), new Time32Array.Builder(new Time32Type(TimeUnit.Millisecond))) { }
-    protected override void ConsumeValue(DbDataReader reader)
-    {
-        if (TemporalReads.Resolve(ref _read, reader, ColumnIndex) == TemporalRead.TimeSpan)
-        {
-            Builder.Append((int)(reader.GetFieldValue<TimeSpan>(ColumnIndex).Ticks / TimeSpan.TicksPerMillisecond));
-            return;
-        }
-
-        var obj = reader.GetValue(ColumnIndex);
-        if (obj is TimeSpan ts)
-            Builder.Append((int)(ts.Ticks / TimeSpan.TicksPerMillisecond));
-        else
-            Builder.AppendNull();
+            throw TemporalReads.CannotRead(obj, "a timestamp");
     }
 }
 
 /// <summary>
-/// A time of day as microseconds since midnight. The driver's <see cref="TimeSpan"/> is a clock reading only
-/// inside [0, 24h): a value outside it (MySQL <c>TIME</c> reaches 838 hours and may be negative) is an elapsed
-/// time, not a time of day, and is refused by column name rather than written as a wrong hour.
+/// An elapsed time in the unit its column declares. A value finer than the unit is truncated toward zero, as
+/// a timestamp's is; a value the unit cannot hold is refused by its column.
+/// </summary>
+public sealed class DurationConsumer : BaseAdoConsumer<DurationArray.Builder, DurationArray, DurationType>
+{
+    private TemporalRead _read;
+
+    public DurationConsumer(int columnIndex, DurationType type)
+        : base(columnIndex, type, new DurationArray.Builder(type)) { }
+    protected override void ConsumeValue(DbDataReader reader)
+    {
+        var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a duration");
+        Builder.Append(TemporalUnits.FromTicks(value.Ticks, ArrowTypeInstance.Unit));
+    }
+}
+
+/// <summary>A time of day in seconds or milliseconds since midnight, as its column declares; what it refuses is <see cref="Time64Consumer"/>'s.</summary>
+public sealed class Time32Consumer : BaseAdoConsumer<Time32Array.Builder, Time32Array, Time32Type>
+{
+    private TemporalRead _read;
+
+    public Time32Consumer(int columnIndex, Time32Type type)
+        : base(columnIndex, type, new Time32Array.Builder(type)) { }
+    protected override void ConsumeValue(DbDataReader reader)
+    {
+        var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a time of day");
+        Builder.Append(checked((int)Time64Consumer.SinceMidnight(value, ArrowTypeInstance.Unit, reader, ColumnIndex)));
+    }
+}
+
+/// <summary>
+/// A time of day in microseconds or nanoseconds since midnight, as its column declares. The driver's
+/// <see cref="TimeSpan"/> is a clock reading only inside [0, 24h): a value outside it (MySQL <c>TIME</c> reaches
+/// 838 hours and may be negative) is an elapsed time, not a time of day, and is refused by column name rather
+/// than written as a wrong hour.
 /// </summary>
 public sealed class Time64Consumer : BaseAdoConsumer<Time64Array.Builder, Time64Array, Time64Type>
 {
     private TemporalRead _read;
 
-    public Time64Consumer(int columnIndex) : base(columnIndex, new Time64Type(TimeUnit.Microsecond), new Time64Array.Builder(new Time64Type(TimeUnit.Microsecond))) { }
+    public Time64Consumer(int columnIndex, Time64Type type)
+        : base(columnIndex, type, new Time64Array.Builder(type)) { }
     protected override void ConsumeValue(DbDataReader reader)
     {
-        if (TemporalReads.Resolve(ref _read, reader, ColumnIndex) == TemporalRead.TimeSpan)
-        {
-            Builder.Append(ToMicroseconds(reader.GetFieldValue<TimeSpan>(ColumnIndex), reader.GetName(ColumnIndex)));
-            return;
-        }
-
-        var obj = reader.GetValue(ColumnIndex);
-        if (obj is TimeSpan ts)
-            Builder.Append(ToMicroseconds(ts, reader.GetName(ColumnIndex)));
-        else
-            Builder.AppendNull();
+        var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a time of day");
+        Builder.Append(SinceMidnight(value, ArrowTypeInstance.Unit, reader, ColumnIndex));
     }
 
     /// <summary>Microseconds since midnight; a value outside one day is refused naming <paramref name="columnName"/>.</summary>
     public static long ToMicroseconds(TimeSpan value, string columnName)
-    {
-        if (value < TimeSpan.Zero || value >= TimeSpan.FromDays(1))
-            throw new InvalidDataException(
-                $"Column '{columnName}' holds {value}, which is not a time of day (0 to 24 hours). " +
-                "Cast the column to text in the query to read it.");
-        return value.Ticks / TimeSpan.TicksPerMicrosecond;
-    }
+        => IsTimeOfDay(value) ? value.Ticks / TimeSpan.TicksPerMicrosecond : throw NotATimeOfDay(value, columnName);
+
+    /// <summary>A count of <paramref name="unit"/> since midnight; the column is named only to refuse a value outside one day.</summary>
+    internal static long SinceMidnight(TimeSpan value, TimeUnit unit, DbDataReader reader, int ordinal)
+        => IsTimeOfDay(value) ? TemporalUnits.FromTicks(value.Ticks, unit) : throw NotATimeOfDay(value, reader.GetName(ordinal));
+
+    private static bool IsTimeOfDay(TimeSpan value) => value >= TimeSpan.Zero && value < TimeSpan.FromDays(1);
+
+    private static InvalidDataException NotATimeOfDay(TimeSpan value, string columnName)
+        => new($"Column '{columnName}' holds {value}, which is not a time of day (0 to 24 hours). " +
+               "Cast the column to text in the query to read it.");
 }
 
 public sealed class Decimal128Consumer : BaseAdoConsumer<Decimal128Array.Builder, Decimal128Array, Decimal128Type>

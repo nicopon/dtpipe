@@ -24,7 +24,7 @@ public class TimeConsumerTests
     [Fact]
     public void ATimeOfDay_KeepsItsMicroseconds()
     {
-        var consumer = new Time64Consumer(0);
+        var consumer = new Time64Consumer(0, new Time64Type(TimeUnit.Microsecond));
 
         consumer.Consume(ReaderOf(new TimeSpan(23, 59, 59) + TimeSpan.FromTicks(1_234_560)).Object);
         var array = (Time64Array)consumer.BuildArray();
@@ -38,7 +38,7 @@ public class TimeConsumerTests
     [InlineData(838, 59, 59)]
     public void AValueBeyondOneDay_IsRefusedByColumnName(int hours, int minutes, int seconds)
     {
-        var consumer = new Time64Consumer(0);
+        var consumer = new Time64Consumer(0, new Time64Type(TimeUnit.Microsecond));
 
         var error = Assert.Throws<InvalidDataException>(
             () => consumer.Consume(ReaderOf(new TimeSpan(hours, minutes, seconds)).Object));
@@ -49,7 +49,7 @@ public class TimeConsumerTests
     [Fact]
     public void ANegativeValue_IsRefusedByColumnName()
     {
-        var consumer = new Time64Consumer(0);
+        var consumer = new Time64Consumer(0, new Time64Type(TimeUnit.Microsecond));
 
         var error = Assert.Throws<InvalidDataException>(() => consumer.Consume(ReaderOf(TimeSpan.FromHours(-1)).Object));
 

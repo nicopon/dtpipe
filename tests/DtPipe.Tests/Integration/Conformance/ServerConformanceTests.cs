@@ -88,6 +88,7 @@ public sealed class ServerConformanceTests : IDisposable
         ("ora", "CAST(4.29 AS NUMBER(38,5))", "4.29000", null),
         ("ora", "'x'", "x", null),
         ("ora", "TIMESTAMP '2024-01-02 03:04:05'", "2024-01-02T03:04:05.0000000", null),
+        ("ora", "INTERVAL '1 02:03:04.123456' DAY TO SECOND", "1.02:03:04.1234560", null),
     ];
 
     /// <summary>What a server gives back of a column it was handed, as a JSONL value.</summary>
