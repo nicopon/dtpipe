@@ -47,6 +47,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\Shared\ArrowBatchAssert.cs" Link="Shared\ArrowBatchAssert.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\DtPipe\DtPipe.csproj" />
     <ProjectReference Include="..\..\src\DtPipe.Core\DtPipe.Core.csproj" />
     <ProjectReference Include="..\..\src\DtPipe.Adapters\DtPipe.Adapters.csproj" />

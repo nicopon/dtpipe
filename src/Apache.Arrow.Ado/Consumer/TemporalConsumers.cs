@@ -143,7 +143,11 @@ public sealed class Time32Consumer : BaseAdoConsumer<Time32Array.Builder, Time32
     private TemporalRead _read;
 
     public Time32Consumer(int columnIndex, Time32Type type)
-        : base(columnIndex, type, new Time32Array.Builder(type)) { }
+        : base(columnIndex, type, new Time32Array.Builder(type))
+    {
+        if (type.Unit is not (TimeUnit.Second or TimeUnit.Millisecond))
+            throw new ArgumentException($"A 32-bit time of day counts seconds or milliseconds, not {type.Unit}.", nameof(type));
+    }
     protected override void ConsumeValue(DbDataReader reader)
     {
         var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a time of day");
@@ -162,7 +166,11 @@ public sealed class Time64Consumer : BaseAdoConsumer<Time64Array.Builder, Time64
     private TemporalRead _read;
 
     public Time64Consumer(int columnIndex, Time64Type type)
-        : base(columnIndex, type, new Time64Array.Builder(type)) { }
+        : base(columnIndex, type, new Time64Array.Builder(type))
+    {
+        if (type.Unit is not (TimeUnit.Microsecond or TimeUnit.Nanosecond))
+            throw new ArgumentException($"A 64-bit time of day counts microseconds or nanoseconds, not {type.Unit}.", nameof(type));
+    }
     protected override void ConsumeValue(DbDataReader reader)
     {
         var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a time of day");

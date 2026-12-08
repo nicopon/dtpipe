@@ -1,10 +1,12 @@
 using System;
+using System.Data;
 using System.Data.Common;
 using System.IO;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
 using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Types;
+using DtPipe.Tests.Shared;
 using Moq;
 using Xunit;
 
@@ -19,6 +21,20 @@ public class TimeConsumerTests
         reader.Setup(r => r.GetValue(0)).Returns(value);
         reader.Setup(r => r.GetName(0)).Returns("opens_at");
         return reader;
+    }
+
+    [Fact]
+    public void ADurationColumn_HoldsTheUnitItsFieldAnnounces()
+    {
+        using var table = new DataTable();
+        table.Columns.Add("elapsed", typeof(TimeSpan));
+        table.Rows.Add(TimeSpan.FromTicks(15_015));
+
+        using var reader = table.CreateDataReader();
+        var batch = Assert.Single(AdoToArrow.ReadToArrowBatches(reader));
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(batch);
+        Assert.Equal(1_501L, ((DurationArray)batch.Column(0)).GetValue(0));
     }
 
     [Fact]
