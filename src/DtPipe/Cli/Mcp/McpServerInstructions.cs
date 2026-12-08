@@ -59,7 +59,9 @@ internal static class McpServerInstructions
         'dry-run' refuse such a job, and the coordinator's read tools refuse too, each saying so; only
         the person can restart the server, never you. With it, 'list-bricks', 'preview-brick',
         'list-library', 'read-library-job' and 'check-edges' read the coordinator. Nothing here
-        publishes, deploys or starts a distributed run.
+        publishes, deploys or starts a distributed run. In such a job every source and every target
+        is a brick, and its other branches run on a runner, which reaches no file and no database, so
+        'validate-yaml-job' and 'dry-run' refuse a job that also reads or writes through an adapter.
 
         When a call comes back wrong, say what it told you and what you will change. An unknown YAML
         key is refused, never ignored, and the refusal names the key, its line and the legal ones.

@@ -700,7 +700,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   group belongs to runners alone (`CheckRunnerGroups`, on every write and every load), and a host that announces data under a
   runner's identity is refused at the announcement. Never add a second matrix. The matrix changes whole
   (`PUT /api/rights/matrix`) or by edges added beside it, which revoke nothing, so two administrators who add at once keep both:
-  `POST /api/rights/matrix/edges` (the page sends the pairs of groups a plan's refused edges lack), and `exchangeWithRunners` on a
+  `POST /api/rights/matrix/edges` (the page sends the pairs of groups a plan's refused edges lack, which `GET
+  /api/library/{id}/plan` gives as `missingFlows`, judged by `RightsStore.MissingFlows` with the rule a transfer is judged by, a
+  runner's groups open included: the page never judges the matrix, and a copy of the rule that forgot the runners listed open pairs as
+  missing), and `exchangeWithRunners` on a
   node added or accepted, in the same change as the identity, both ways between its groups and those the rights give every runner the
   inventory knows (a runner of the rights needs no edge and is left out; for any other the inventory says which node is a runner, its
   announcement does; no runner known refuses the request).

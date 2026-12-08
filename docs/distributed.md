@@ -58,6 +58,12 @@ write:
 
 A version published to the library runs only once it is deployed.
 
+A runner holds no data: it reads and writes only the steps wired to it. Every source and every
+output of a pipeline is therefore a brick. A step that reads or writes through an adapter is
+refused at publication, and the studio marks its card as soon as the job uses a brick. A target
+no node offers yet becomes a brick of a node that holds it
+([Declare the node](guides/distributed-first-pipeline.md#4-declare-the-node)).
+
 ## Who may send rows where
 
 - **Hosts.** Every node and runner signs in under an identity of **Access**, with a key or through

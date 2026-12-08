@@ -222,6 +222,14 @@ Encryption (AES-GCM) does not buy confidentiality at rest — the key is on the 
 properties of the **store as a whole**: an inert copy, and a purge made reliable by destroying the
 key. One cleartext session would void both for every session, retroactively.
 
+**The session's bookkeeping is the run's, and never fails a branch.** The purge of expired sessions, the stamp of
+`session.json` and the opt-in notice are done once per run and per session, by the first branch that materialises
+(`SessionHousekeeping`, armed by `JobExecutor`), the others waiting for it; a writer of artefacts only makes sure the store
+exists (`EnsureExists`). `SessionStore.Update` reads and writes the file as one step per path in the process and writes it
+whole through a file it renames; a write that fails is a warning and the branch goes on. Two processes that stamp one session
+at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, SessionHousekeepingTests, OptInNoticeTests]`
+`[unchecked: two processes on Windows]`
+
 **A row-mode pipeline gets a bridge, not a refusal.** When materialising and the last segment is not
 columnar, `ExecuteSegmentedPipelineAsync` appends an *empty* columnar segment — the device used for a
 row reader feeding a columnar writer — so the chain reaches Arrow at the writer boundary, tees, and
@@ -255,12 +263,14 @@ and closes it at the stop. `McpCoordinator` is this host's `ICoordinatorReadHost
 each call that needs one refuses with `McpCoordinator.NoCoordinator`, which tells the model the person restarts the server with
 both flags. A job in which a branch references a brick reaches `validate-yaml-job` and `dry-run` through
 `DtPipeMcpTools.ValidateBoundAsync` and `SampleBoundAsync`, which the studio's agent calls with its own host: one wording of a
-refusal, one floor of rows. The server lives long, so a catalog that lacks a brick a job or a preview names is read again
+refusal, one floor of rows. Both refuse first, signed in or not, a job whose other branches reach what a runner cannot
+(`RunnerReachRefusal`, by `RunnerReach` of `DtPipe.Jobs`): it can be neither published nor run here, so a check that passed it
+would vouch for a job that works nowhere. The server lives long, so a catalog that lacks a brick a job or a preview names is read again
 (`CoordinatorLink.CatalogHoldingAsync`). A sample's sink brick writes to a folder of its call
 (`dtpipe-mcp-<process>-…`, owner-only, deleted when it ends); `McpCoordinator.PurgeSamples` removes at start the folders of a
 process that is gone. `execute-yaml-job` refuses such a job by name before anything runs: it runs no distributed job. A
 library job that holds a credential as a value is withheld here: nobody watches the server to agree to send it.
-`[CI: McpCoordinatorTests, StudioAgentTests]`
+`[CI: McpCoordinatorTests, StudioAgentTests, RunnerReachTests]`
 
 **`Cli/Coordinator/` is the coordinator's client, and names neither host.** `CoordinatorLink`, `CoordinatorFlags`,
 `CoordinatorReads` (the five read tools, one table both hosts answer through) and `BrickSampling` (a brick job's judgment and

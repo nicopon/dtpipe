@@ -12,12 +12,26 @@ namespace DtPipe.Sessions;
 /// </summary>
 public static class OptInNotice
 {
+    /// <summary>
+    /// Stamps the session as used and, the first time, shows the notice: one update of its metadata, so two branches
+    /// of a run never both show it. A silenced call stamps alone and leaves the showing for a run that can be seen.
+    /// A stamp that cannot be written is said as a warning, and the run goes on.
+    /// </summary>
     public static void ShowOnce(SessionStore session, IExportObserver observer, bool silenced)
     {
-        if (silenced) return;
+        var show = false;
+        var (meta, written) = session.Update(m =>
+        {
+            m.LastUsedAt = DateTime.UtcNow.ToString("O");
+            if (!silenced && !m.NoticeShown) show = m.NoticeShown = true;
+            return true;
+        });
 
-        var meta = session.EnsureCreated();
-        if (meta.NoticeShown) return;
+        if (!written && !silenced)
+            observer.LogWarning(
+                $"dtpipe could not record this session's use in {session.MetadataPath}; the run goes on, and the purge " +
+                "reads the session's last recorded use.");
+        if (!show) return;
 
         observer.LogMessage("dtpipe is materialising pipeline data on disk.", MessageTone.Notice);
         observer.LogMessage(
@@ -26,8 +40,5 @@ public static class OptInNotice
             $"   encryption: AES-GCM; the key is held apart, in {UserStatePaths.KeysDirectory()}{Environment.NewLine}" +
             $"   retention : {meta.TtlDays} days, then purged automatically{Environment.NewLine}" +
             $"   remove now: dtpipe session purge {session.Identity.Name}", MessageTone.Detail);
-
-        meta.NoticeShown = true;
-        session.WriteMetadata(meta);
     }
 }

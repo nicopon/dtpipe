@@ -105,6 +105,28 @@ public sealed class McpCoordinatorTests : IAsyncLifetime
         Assert.Equal(0, _fakes.KeyExchanges);
     }
 
+    /// <summary>
+    /// A job that reads a brick and writes through an adapter works nowhere: its sink would run on a runner, which reaches no file.
+    /// Both checks refuse it by that reason before anything is bound, signed in or not, and name the branch, never its target.
+    /// </summary>
+    [Fact]
+    public async Task A_brick_job_that_also_writes_through_an_adapter_is_refused_for_what_a_runner_cannot_reach()
+    {
+        const string mixed = "src:\n  input: brick:n1/orders\nout:\n  from: src\n  output: \"csv:secret-place.csv\"\n";
+        var mcp = Serving(null);
+
+        foreach (var answer in new[] { await mcp.ValidateYamlJobAsync(mixed, Ct), await mcp.DryRun(mixed, ct: Ct) })
+        {
+            var verdict = JsonDocument.Parse(answer).RootElement;
+            Assert.False(verdict.GetProperty("success").GetBoolean(), answer);
+            var reason = verdict.GetProperty("errors")[0].GetString()!;
+            Assert.Contains("'out' writes its own output", reason);
+            Assert.Contains("runner", reason);
+            Assert.DoesNotContain("secret-place", reason);
+            Assert.DoesNotContain(McpCoordinator.NoCoordinator, reason);
+        }
+    }
+
     [Fact]
     public async Task Signed_in_with_a_key_no_answer_no_line_and_no_output_holds_the_key_or_a_token()
     {

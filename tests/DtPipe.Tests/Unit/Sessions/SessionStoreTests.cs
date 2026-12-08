@@ -84,6 +84,46 @@ public class SessionStoreTests : IDisposable
     }
 
     [Fact]
+    public void Stamps_Made_At_Once_Create_One_Session_And_Leave_A_Readable_File()
+    {
+        var store = NewStore();
+
+        var stamps = new System.Collections.Concurrent.ConcurrentBag<SessionMetadata>();
+        Parallel.For(0, 32, new ParallelOptions { MaxDegreeOfParallelism = 16 }, _ => stamps.Add(NewStore().EnsureCreated()));
+
+        stamps.Select(m => m.CreatedAt).Distinct().Should().ContainSingle(
+            "the branches of a run stamp one session: the first creates it, the others prolong it");
+        store.ReadMetadata().Should().NotBeNull();
+        Directory.EnumerateFiles(store.SessionPath).Select(Path.GetFileName).Should().BeEquivalentTo(["session.json"],
+            "a write goes through a file of its own, renamed, and leaves none behind");
+    }
+
+    [Fact]
+    public void A_Metadata_File_That_Cannot_Be_Written_Does_Not_Fail_The_Stamp()
+    {
+        var store = NewStore();
+        Directory.CreateDirectory(store.MetadataPath);
+
+        var act = () => store.EnsureCreated();
+
+        act.Should().NotThrow("the metadata is bookkeeping: a run that materialises goes on without it");
+        store.Update(_ => true).Written.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Exists_Creates_A_Missing_Session_And_Stamps_An_Existing_One_No_More()
+    {
+        var store = NewStore();
+        store.EnsureExists();
+        var first = store.ReadMetadata()!;
+
+        Thread.Sleep(10);
+        store.EnsureExists();
+
+        store.ReadMetadata()!.LastUsedAt.Should().Be(first.LastUsedAt, "a writer of artefacts leaves the stamp to the run");
+    }
+
+    [Fact]
     public void Sessions_Are_Isolated_From_Each_Other()
     {
         NewStore("alpha").EnsureCreated();

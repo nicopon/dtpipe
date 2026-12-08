@@ -133,8 +133,11 @@ the control plane, over each replica's node channel; TransportR carries the data
   reads no file and no variable of the host; the node starts it with the host's environment cut to what `EdgesOnlyEnvironment`
   keeps, and none of the node's variables.
   Every fragment's child works with a run directory of its own as its temp directory, removed once it has ended; a runner's
-  child also works in it. `[CI: Server.Tests PlanRightsTests; Hosting.Tests FragmentIntakeTests; PipelineNode.Tests
-  FragmentIsolationTests; DtPipe.Tests EdgesOnlyRuleTests, DuckDBSqlProcessorEdgesOnlyTests]` `[unchecked: Windows]`
+  child also works in it. What a branch keeps on the host is one list, `RunnerReach` (`DtPipe.Jobs`), which `RunnerEndpoints`
+  reads and by which the studio's composition and the agent's checks judge a job before it leaves the machine: in a job that
+  references a brick, every other branch runs on a runner. `[CI: Server.Tests PlanRightsTests; Hosting.Tests
+  FragmentIntakeTests; PipelineNode.Tests FragmentIsolationTests; DtPipe.Tests EdgesOnlyRuleTests,
+  DuckDBSqlProcessorEdgesOnlyTests, RunnerReachTests]` `[unchecked: Windows]`
 - **A runner of the rights is open without a row, and only the rights say who is one.** A node identity flagged `Runner` hosts no
   data and serves every group: `RightsStore.Allowed` allows any flow to or from a group it holds, and the closure of origins
   still decides what crosses it. The flag is an administrator's word kept in the rights, never a host's announcement, so a group of

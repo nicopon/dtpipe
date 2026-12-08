@@ -173,6 +173,7 @@ textarea { width: 100%; resize: vertical; }
 }
 .dcard.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
 .dcard:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.dcard.runner-refusal { border-color: var(--warn); border-style: dashed; }
 .dcard.problem { border-color: var(--bad); }
 .dcard-head { display: flex; gap: 6px; align-items: baseline; padding: 4px 10px 0; }
 .dcard-head .kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

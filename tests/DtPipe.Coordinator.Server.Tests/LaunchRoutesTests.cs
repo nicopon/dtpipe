@@ -120,8 +120,9 @@ public sealed class LaunchRoutesTests : IDisposable
     }
 
     /// <summary>
-    /// A plan the matrix refuses names each refused edge with the groups of both its ends, which the page reads to propose what to
-    /// allow, and a Deploy is refused naming them; once they are allowed beside the matrix, the next plan's edge passes it.
+    /// A plan the matrix refuses names each refused edge with the groups of both its ends, and the answer the pairs the matrix lacks
+    /// (missingFlows), which the page proposes to allow as they are; a Deploy is refused naming them, and once they are allowed beside
+    /// the matrix the next plan's edge passes it and nothing is missing.
     /// </summary>
     [Fact]
     public async Task A_Refused_Edge_Names_The_Groups_Of_Its_Ends_And_Allowing_Them_Lets_The_Next_Plan_Through_The_Matrix()
@@ -133,8 +134,10 @@ public sealed class LaunchRoutesTests : IDisposable
         using var emptied = await _admin.PutAsJsonAsync("/api/rights/matrix", new { matrix = new Dictionary<string, string[]>() }, Web, Ct);
         emptied.EnsureSuccessStatusCode();
 
-        var refused = (await PlanAsync()).GetProperty("plan");
+        var answer = await PlanAsync();
+        var refused = answer.GetProperty("plan");
         var edge = Assert.Single(refused.GetProperty("edges").EnumerateArray());
+        var missing = Assert.Single(answer.GetProperty("missingFlows").EnumerateArray());
         using var deploy = await _admin.PostAsync("/api/library/orders/deploy", null, Ct);
         using var allowed = await _admin.PostAsJsonAsync("/api/rights/matrix/edges", new { edges = new[] { new { from = "crm", to = "run" } } }, Web, Ct);
 
@@ -142,12 +145,15 @@ public sealed class LaunchRoutesTests : IDisposable
         Assert.False(edge.GetProperty("allowed").GetBoolean());
         Assert.Equal(["crm"], edge.GetProperty("producerGroups").EnumerateArray().Select(g => g.GetString()));
         Assert.Equal(["run"], edge.GetProperty("consumerGroups").EnumerateArray().Select(g => g.GetString()));
+        Assert.Equal(("crm", "run"), (missing.GetProperty("from").GetString(), missing.GetProperty("to").GetString()));
         Assert.Equal(HttpStatusCode.Conflict, deploy.StatusCode);
         Assert.Contains("(crm -> run)", await deploy.Content.ReadAsStringAsync(Ct));
         allowed.EnsureSuccessStatusCode();
-        var after = (await PlanAsync()).GetProperty("plan");
+        var afterAnswer = await PlanAsync();
+        var after = afterAnswer.GetProperty("plan");
         Assert.True(Assert.Single(after.GetProperty("edges").EnumerateArray()).GetProperty("allowed").GetBoolean());
         Assert.Equal(JsonValueKind.Null, after.GetProperty("flowRejection").ValueKind);
+        Assert.Empty(afterAnswer.GetProperty("missingFlows").EnumerateArray());
     }
 
     /// <summary>A brick branch with no node names the nodes that offer it; a binding on an absent node is a problem and refuses the deployment.</summary>

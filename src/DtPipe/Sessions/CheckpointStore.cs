@@ -62,7 +62,7 @@ public sealed class CheckpointStore
     /// </summary>
     public CheckpointWriter BeginWrite(string checkpointKey)
     {
-        _session.EnsureCreated();
+        _session.EnsureExists();
         var key = SessionKeyStore.GetOrCreateKey(_session.Identity.Name);
         Directory.CreateDirectory(_session.CheckpointPath(checkpointKey));
         return new CheckpointWriter(PathFor(checkpointKey), key);

@@ -205,6 +205,24 @@ public sealed class RightsStore
     }
 
     /// <summary>
+    /// The pairs of groups the matrix does not allow, among each producer group of an edge to each of its consumer groups, by
+    /// the rule <see cref="CanSend"/> applies: what an administrator must add for those edges to pass. Each pair once, in
+    /// the order the edges give them; none for an edge whose ends name no group, which no row can open.
+    /// </summary>
+    public IReadOnlyList<GroupEdge> MissingFlows(IEnumerable<(IReadOnlyList<string> From, IReadOnlyList<string> To)> edges)
+    {
+        var state = _state;
+        var missing = new List<GroupEdge>();
+        var seen = new HashSet<(string, string)>();
+        foreach (var (from, to) in edges)
+            foreach (var f in from)
+                foreach (var t in to)
+                    if (!Allowed(state.Doc, state.RunnerGroups, f, t) && seen.Add((f, t)))
+                        missing.Add(new GroupEdge(f, t));
+        return missing;
+    }
+
+    /// <summary>
     /// The groups of the identities that are runners: a flow to or from one is allowed without a row. They belong to runners alone
     /// (<see cref="CheckIdentities"/>), so no data node is opened by sharing one.
     /// </summary>
