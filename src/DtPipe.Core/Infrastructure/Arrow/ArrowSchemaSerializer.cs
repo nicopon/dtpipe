@@ -7,17 +7,24 @@ namespace DtPipe.Core.Infrastructure.Arrow;
 
 /// <summary>
 /// Serializes and deserializes an Apache Arrow <see cref="Schema"/> to/from a compact,
-/// human-readable JSON representation. Handles the full type tree (scalars, nested
-/// structs, lists, maps, timestamps with timezone, decimals, fixed-size binaries, …).
+/// human-readable JSON representation. A schema read back is the schema written: every field keeps
+/// its name, nullability and metadata, at every depth.
 ///
 /// Type name encoding (the "type" string in JSON):
-///   Scalars  : "utf8", "binary", "largeutf8", "largebinary", "bool", "null"
+///   Scalars  : "utf8", "largeutf8", "stringview", "binary", "largebinary", "binaryview", "bool", "null"
 ///              "int8/16/32/64", "uint8/16/32/64", "float16/32/64"
 ///              "date32", "date64"
-///   Parameterised: "fixedsizebinary:16", "decimal128:38:18", "decimal256:76:18"
+///   Parameterised: "fixedsizebinary:16", "decimal32:9:2", "decimal64:18:2", "decimal128:38:18", "decimal256:76:18"
 ///                  "timestamp:us", "timestamp:us:UTC"
 ///                  "time32:ms", "time64:ns", "duration:us"
-///   Nested   : "list", "largelist", "struct", "map"  — child fields in "children"
+///                  "interval:ym", "interval:dt", "interval:mdn"
+///                  "dictionary:int32", "dictionary:int32:ordered"
+///   Nested   : "list", "largelist", "listview", "largelistview", "fixedsizelist:3", "struct",
+///              "map", "map:sorted", "union:sparse:0,1", "union:dense:0,1", "runendencoded"
+///              — child fields in "children"; a dictionary's one child is its values.
+///
+/// A type this form cannot spell is refused by name when written, and a name it does not know is
+/// refused when read: neither is ever replaced by another type.
 /// </summary>
 public static class ArrowSchemaSerializer
 {
@@ -49,20 +56,21 @@ public static class ArrowSchemaSerializer
         var node = new JsonObject();
         var fieldsArr = new JsonArray();
         foreach (var field in schema.FieldsList)
-            fieldsArr.Add(FieldToNode(field));
+            fieldsArr.Add(FieldToNode(field, null));
         node["fields"] = fieldsArr;
         if (schema.Metadata?.Count > 0)
             node["metadata"] = MetadataToNode(schema.Metadata);
         return node;
     }
 
-    private static JsonObject FieldToNode(Field field)
+    private static JsonObject FieldToNode(Field field, string? parentPath)
     {
+        var path = PathOf(parentPath, field.Name);
         var node = new JsonObject();
         node["name"] = field.Name;
         node["nullable"] = field.IsNullable;
 
-        var (typeName, children) = TypeToString(field.DataType);
+        var (typeName, children) = TypeToString(field.DataType, path);
         node["type"] = typeName;
 
         if (children is { Count: > 0 })
@@ -78,46 +86,59 @@ public static class ArrowSchemaSerializer
         return node;
     }
 
+    private static string PathOf(string? parentPath, string name)
+        => parentPath is null ? name : parentPath + "." + name;
+
+    private static List<JsonObject> Children(string path, params Field[] fields)
+        => fields.Select(f => FieldToNode(f, path)).ToList();
+
     /// <summary>Returns (typeString, childFieldNodes?) for an Arrow type.</summary>
-    private static (string type, List<JsonObject>? children) TypeToString(IArrowType t)
+    private static (string type, List<JsonObject>? children) TypeToString(IArrowType t, string path)
     {
-        // CRITICAL: Decimal128/256 inherit from FixedSizeBinaryType — check them first.
+        // Every decimal type inherits FixedSizeBinaryType: check them before it.
+        if (t is Decimal32Type d32) return ($"decimal32:{d32.Precision}:{d32.Scale}", null);
+        if (t is Decimal64Type d64) return ($"decimal64:{d64.Precision}:{d64.Scale}", null);
         if (t is Decimal128Type d128) return ($"decimal128:{d128.Precision}:{d128.Scale}", null);
         if (t is Decimal256Type d256) return ($"decimal256:{d256.Precision}:{d256.Scale}", null);
         if (t is FixedSizeBinaryType fsb) return ($"fixedsizebinary:{fsb.ByteWidth}", null);
 
         if (t is TimestampType ts)
         {
-            var u = UnitStr(ts.Unit);
+            var u = UnitStr(ts.Unit, path);
             return string.IsNullOrEmpty(ts.Timezone)
                 ? ($"timestamp:{u}", null)
                 : ($"timestamp:{u}:{ts.Timezone}", null);
         }
-        if (t is Time32Type t32) return ($"time32:{UnitStr(t32.Unit)}", null);
-        if (t is Time64Type t64) return ($"time64:{UnitStr(t64.Unit)}", null);
-        if (t is DurationType dur) return ($"duration:{UnitStr(dur.Unit)}", null);
+        if (t is Time32Type t32) return ($"time32:{UnitStr(t32.Unit, path)}", null);
+        if (t is Time64Type t64) return ($"time64:{UnitStr(t64.Unit, path)}", null);
+        if (t is DurationType dur) return ($"duration:{UnitStr(dur.Unit, path)}", null);
+        if (t is IntervalType iv) return ($"interval:{IntervalStr(iv.Unit, path)}", null);
 
-        if (t is ListType lst)
+        if (t is DictionaryType dict)
         {
-            // ValueDataType gives the element type; name it "item" (Arrow convention).
-            var childField = new Field("item", lst.ValueDataType, true);
-            return ("list", new List<JsonObject> { FieldToNode(childField) });
+            var (index, _) = TypeToString(dict.IndexType, path);
+            var name = dict.Ordered ? $"dictionary:{index}:ordered" : $"dictionary:{index}";
+            return (name, Children(path, new Field("values", dict.ValueType, true)));
         }
-        if (t is LargeListType llst)
-        {
-            var childField = new Field("item", llst.ValueDataType, true);
-            return ("largelist", new List<JsonObject> { FieldToNode(childField) });
-        }
-        if (t is StructType st)
-        {
-            var children = st.Fields.Select(FieldToNode).ToList();
-            return ("struct", children);
-        }
+
+        if (t is ListType lst) return ("list", Children(path, lst.ValueField));
+        if (t is LargeListType llst) return ("largelist", Children(path, llst.ValueField));
+        if (t is ListViewType lv) return ("listview", Children(path, lv.ValueField));
+        if (t is LargeListViewType llv) return ("largelistview", Children(path, llv.ValueField));
+        if (t is FixedSizeListType fsl) return ($"fixedsizelist:{fsl.ListSize}", Children(path, fsl.ValueField));
+        if (t is StructType st) return ("struct", st.Fields.Select(f => FieldToNode(f, path)).ToList());
         if (t is MapType mt)
         {
             // Map children: [keyField, valueField] (Arrow convention)
-            return ("map", new List<JsonObject> { FieldToNode(mt.KeyField), FieldToNode(mt.ValueField) });
+            return (mt.KeySorted ? "map:sorted" : "map", Children(path, mt.KeyField, mt.ValueField));
         }
+        if (t is UnionType un)
+        {
+            var mode = un.Mode == UnionMode.Sparse ? "sparse" : "dense";
+            var ids = string.Join(",", un.TypeIds);
+            return ($"union:{mode}:{ids}", un.Fields.Select(f => FieldToNode(f, path)).ToList());
+        }
+        if (t is RunEndEncodedType ree) return ("runendencoded", Children(path, ree.RunEndsField, ree.ValuesField));
 
         return t switch
         {
@@ -135,12 +156,15 @@ public static class ArrowSchemaSerializer
             DoubleType => ("float64", null),
             StringType => ("utf8", null),
             LargeStringType => ("largeutf8", null),
+            StringViewType => ("stringview", null),
             BinaryType => ("binary", null),
             LargeBinaryType => ("largebinary", null),
+            BinaryViewType => ("binaryview", null),
             Date32Type => ("date32", null),
             Date64Type => ("date64", null),
             NullType => ("null", null),
-            _ => ("utf8", null)   // safe fallback
+            _ => throw new NotSupportedException(
+                $"Schema field '{path}': the Arrow type '{t.Name}' ({t.GetType().Name}) has no spelling in a schema.")
         };
     }
 
@@ -169,24 +193,26 @@ public static class ArrowSchemaSerializer
         var fields = new List<Field>();
         if (root["fields"] is JsonArray arr)
             foreach (var item in arr)
-                if (item != null) fields.Add(ParseField(item));
+                if (item != null) fields.Add(ParseField(item, null));
 
         IReadOnlyDictionary<string, string>? meta = ParseMetadata(root["metadata"]);
         return new Schema(fields, meta);
     }
 
-    private static Field ParseField(JsonNode node)
+    private static Field ParseField(JsonNode node, string? parentPath)
     {
         var name = node["name"]?.GetValue<string>() ?? "";
+        var path = PathOf(parentPath, name);
         var nullable = node["nullable"]?.GetValue<bool>() ?? true;
-        var typeName = node["type"]?.GetValue<string>() ?? "utf8";
+        var typeName = node["type"]?.GetValue<string>()
+            ?? throw Refuse(path, "it has no type");
 
         var children = new List<Field>();
         if (node["children"] is JsonArray arr)
             foreach (var item in arr)
-                if (item != null) children.Add(ParseField(item));
+                if (item != null) children.Add(ParseField(item, path));
 
-        var arrowType = ParseArrowType(typeName, children);
+        var arrowType = ParseArrowType(typeName, children, path);
         var meta = ParseMetadata(node["metadata"]);
 
         return meta?.Count > 0
@@ -194,42 +220,67 @@ public static class ArrowSchemaSerializer
             : new Field(name, arrowType, nullable);
     }
 
-    private static IArrowType ParseArrowType(string typeName, List<Field> children)
+    private static InvalidOperationException Refuse(string path, string reason)
+        => new($"Schema field '{path}': {reason}.");
+
+    private static int Number(string part, string typeName, string path)
+        => int.TryParse(part, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? n
+            : throw Refuse(path, $"'{part}' in the type '{typeName}' is not a number");
+
+    private static Field Only(List<Field> children, string typeName, string path)
+        => children.Count == 1
+            ? children[0]
+            : throw Refuse(path, $"the type '{typeName}' names its element as one child field, and has {children.Count}");
+
+    private static IArrowType ParseArrowType(string typeName, List<Field> children, string path)
     {
-        if (typeName.StartsWith("decimal128:", StringComparison.Ordinal))
+        var p = typeName.Split(':');
+        switch (p[0])
         {
-            var p = typeName.Split(':');
-            return new Decimal128Type(int.Parse(p[1]), int.Parse(p[2]));
-        }
-        if (typeName.StartsWith("decimal256:", StringComparison.Ordinal))
-        {
-            var p = typeName.Split(':');
-            return new Decimal256Type(int.Parse(p[1]), int.Parse(p[2]));
-        }
-        if (typeName.StartsWith("fixedsizebinary:", StringComparison.Ordinal))
-        {
-            return new FixedSizeBinaryType(int.Parse(typeName.Split(':')[1]));
-        }
-        if (typeName.StartsWith("timestamp:", StringComparison.Ordinal))
-        {
-            var p = typeName.Split(':');
-            var u = ParseUnit(p[1]);
-            var tz = p.Length > 2 ? string.Join(":", p[2..]) : null; // handle "America/New_York"
-            return new TimestampType(u, tz);
-        }
-        if (typeName.StartsWith("time32:", StringComparison.Ordinal))
-            return new Time32Type(ParseUnit(typeName.Split(':')[1]));
-        if (typeName.StartsWith("time64:", StringComparison.Ordinal))
-            return new Time64Type(ParseUnit(typeName.Split(':')[1]));
-        if (typeName.StartsWith("duration:", StringComparison.Ordinal))
-        {
-            return ParseUnit(typeName.Split(':')[1]) switch
-            {
-                TimeUnit.Second => DurationType.Second,
-                TimeUnit.Millisecond => DurationType.Millisecond,
-                TimeUnit.Nanosecond => DurationType.Nanosecond,
-                _ => DurationType.Microsecond
-            };
+            case "decimal32" when p.Length == 3:
+                return new Decimal32Type(Number(p[1], typeName, path), Number(p[2], typeName, path));
+            case "decimal64" when p.Length == 3:
+                return new Decimal64Type(Number(p[1], typeName, path), Number(p[2], typeName, path));
+            case "decimal128" when p.Length == 3:
+                return new Decimal128Type(Number(p[1], typeName, path), Number(p[2], typeName, path));
+            case "decimal256" when p.Length == 3:
+                return new Decimal256Type(Number(p[1], typeName, path), Number(p[2], typeName, path));
+            case "fixedsizebinary" when p.Length == 2:
+                return new FixedSizeBinaryType(Number(p[1], typeName, path));
+            case "timestamp" when p.Length >= 2:
+                // The zone may itself hold ':' ("America/New_York" never does, an offset zone can).
+                return new TimestampType(ParseUnit(p[1], path), p.Length > 2 ? string.Join(":", p[2..]) : null);
+            case "time32" when p.Length == 2:
+                return new Time32Type(ParseUnit(p[1], path));
+            case "time64" when p.Length == 2:
+                return new Time64Type(ParseUnit(p[1], path));
+            case "duration" when p.Length == 2:
+                return ParseUnit(p[1], path) switch
+                {
+                    TimeUnit.Second => DurationType.Second,
+                    TimeUnit.Millisecond => DurationType.Millisecond,
+                    TimeUnit.Microsecond => DurationType.Microsecond,
+                    _ => DurationType.Nanosecond
+                };
+            case "interval" when p.Length == 2:
+                return p[1] switch
+                {
+                    "ym" => IntervalType.YearMonth,
+                    "dt" => IntervalType.DayTime,
+                    "mdn" => IntervalType.MonthDayNanosecond,
+                    _ => throw Refuse(path, $"unknown interval unit '{p[1]}'")
+                };
+            case "dictionary" when p.Length is 2 or 3 && (p.Length == 2 || p[2] == "ordered"):
+                var index = ParseArrowType(p[1], [], path);
+                if (index is not (Int8Type or Int16Type or Int32Type or Int64Type or UInt8Type or UInt16Type or UInt32Type or UInt64Type))
+                    throw Refuse(path, $"a dictionary is indexed by an integer, not '{p[1]}'");
+                return new DictionaryType(index, Only(children, typeName, path).DataType, p.Length == 3);
+            case "fixedsizelist" when p.Length == 2:
+                return new FixedSizeListType(Only(children, typeName, path), Number(p[1], typeName, path));
+            case "union" when p.Length == 3 && p[1] is "sparse" or "dense":
+                var ids = p[2].Length == 0 ? [] : p[2].Split(',').Select(i => Number(i, typeName, path)).ToArray();
+                return new UnionType(children, ids, p[1] == "sparse" ? UnionMode.Sparse : UnionMode.Dense);
         }
 
         return typeName switch
@@ -248,26 +299,29 @@ public static class ArrowSchemaSerializer
             "float64" => DoubleType.Default,
             "utf8" => StringType.Default,
             "largeutf8" => LargeStringType.Default,
+            "stringview" => StringViewType.Default,
             "binary" => BinaryType.Default,
             "largebinary" => LargeBinaryType.Default,
+            "binaryview" => BinaryViewType.Default,
             "date32" => Date32Type.Default,
             "date64" => Date64Type.Default,
             "null" => NullType.Default,
-            // Use the IArrowType constructor (not Field) to match the path taken by InferListType,
-            // so ArrowSerializer.SerializeAsync sees the same type structure.
-            "list" => children.Count > 0
-                                 ? new ListType(children[0].DataType)
-                                 : new ListType(StringType.Default),
-            "largelist" => children.Count > 0
-                                 ? new LargeListType(children[0].DataType)
-                                 : new LargeListType(StringType.Default),
+            "list" => new ListType(Only(children, typeName, path)),
+            "largelist" => new LargeListType(Only(children, typeName, path)),
+            "listview" => new ListViewType(Only(children, typeName, path)),
+            "largelistview" => new LargeListViewType(Only(children, typeName, path)),
             "struct" => new StructType(children),
-            "map" => children.Count >= 2
-                                 ? new MapType(children[0], children[1])
-                                 : new MapType(StringType.Default, StringType.Default),
-            _ => StringType.Default
+            "map" => Map(children, false, typeName, path),
+            "map:sorted" => Map(children, true, typeName, path),
+            "runendencoded" when children.Count == 2 => new RunEndEncodedType(children[0], children[1]),
+            _ => throw Refuse(path, $"unknown type '{typeName}'")
         };
     }
+
+    private static IArrowType Map(List<Field> children, bool keysSorted, string typeName, string path)
+        => children.Count == 2
+            ? new MapType(children[0], children[1], keysSorted)
+            : throw Refuse(path, $"the type '{typeName}' names its key and its value as two child fields, and has {children.Count}");
 
     private static IReadOnlyDictionary<string, string>? ParseMetadata(JsonNode? node)
     {
@@ -277,21 +331,29 @@ public static class ArrowSchemaSerializer
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private static string UnitStr(TimeUnit u) => u switch
+    private static string UnitStr(TimeUnit u, string path) => u switch
     {
         TimeUnit.Second => "s",
         TimeUnit.Millisecond => "ms",
         TimeUnit.Microsecond => "us",
         TimeUnit.Nanosecond => "ns",
-        _ => "us"
+        _ => throw new NotSupportedException($"Schema field '{path}': the time unit {u} has no spelling in a schema.")
     };
 
-    private static TimeUnit ParseUnit(string s) => s switch
+    private static string IntervalStr(IntervalUnit u, string path) => u switch
+    {
+        IntervalUnit.YearMonth => "ym",
+        IntervalUnit.DayTime => "dt",
+        IntervalUnit.MonthDayNanosecond => "mdn",
+        _ => throw new NotSupportedException($"Schema field '{path}': the interval unit {u} has no spelling in a schema.")
+    };
+
+    private static TimeUnit ParseUnit(string s, string path) => s switch
     {
         "s" => TimeUnit.Second,
         "ms" => TimeUnit.Millisecond,
         "us" => TimeUnit.Microsecond,
         "ns" => TimeUnit.Nanosecond,
-        _ => TimeUnit.Microsecond
+        _ => throw Refuse(path, $"unknown time unit '{s}'")
     };
 }
