@@ -72,13 +72,19 @@ internal sealed class CompositeAdoConsumer : IDisposable
         }
     }
 
-    public RecordBatch BuildBatch(int rowCount)
+    /// <summary>
+    /// Builds the batch of the rows consumed so far, then resets every consumer for the next batch. The
+    /// consumers keep their builders, and the capacity those reached: an Arrow builder copies its contents
+    /// into buffers the array owns, so the batch returned shares no memory with what is consumed next.
+    /// </summary>
+    public RecordBatch BuildBatchAndReset(int rowCount)
     {
         var arrays = new IArrowArray[_consumers.Length];
         for (int i = 0; i < _consumers.Length; i++)
         {
             arrays[i] = _consumers[i].BuildArray();
         }
+        Reset();
         return new RecordBatch(_schema, arrays, rowCount);
     }
 

@@ -135,12 +135,26 @@ public sealed class BooleanConsumer : BaseAdoConsumer<BooleanArray.Builder, Bool
 
 public sealed class StringConsumer : BaseAdoConsumer<StringArray.Builder, StringArray, StringType>
 {
-    public StringConsumer(int columnIndex) : base(columnIndex, StringType.Default, new StringArray.Builder()) { }
+    private readonly PayloadTrackingBuilder _payload;
+
+    public StringConsumer(int columnIndex) : this(columnIndex, new PayloadTrackingBuilder()) { }
+
+    private StringConsumer(int columnIndex, PayloadTrackingBuilder builder)
+        : base(columnIndex, StringType.Default, builder) => _payload = builder;
+
     protected override void ConsumeValue(DbDataReader reader)
     {
-        var s = reader.GetString(ColumnIndex);
-        Builder.Append(s);
-        AddVariableByteSize(System.Text.Encoding.UTF8.GetByteCount(s));
+        // The builder counts a string's UTF-8 bytes to encode it in place; the growth of its payload hands
+        // that count back, where counting again would walk every string a second time.
+        int before = _payload.PayloadBytes;
+        Builder.Append(reader.GetString(ColumnIndex));
+        AddVariableByteSize(_payload.PayloadBytes - before);
+    }
+
+    /// <summary>A string builder that exposes the UTF-8 bytes of the values appended since its last clear.</summary>
+    private sealed class PayloadTrackingBuilder : StringArray.Builder
+    {
+        public int PayloadBytes => Offset;
     }
 }
 

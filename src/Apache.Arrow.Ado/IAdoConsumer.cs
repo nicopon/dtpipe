@@ -24,13 +24,15 @@ public interface IAdoConsumer : IDisposable
     void Consume(DbDataReader reader);
 
     /// <summary>
-    /// Builds and returns the <see cref="IArrowArray"/> from the accumulated values.
+    /// Builds and returns the <see cref="IArrowArray"/> from the accumulated values. The array owns its
+    /// memory: <see cref="AdoToArrow"/> resets the same consumer and fills it with the next batch while
+    /// the array is still in use, so an array that shared its builder's buffers would change under its reader.
     /// </summary>
     /// <returns>The constructed Arrow array.</returns>
     IArrowArray BuildArray();
 
     /// <summary>
-    /// Resets the internal builder for a new batch.
+    /// Resets the internal builder for a new batch, after <see cref="BuildArray"/>.
     /// </summary>
     void Reset();
 

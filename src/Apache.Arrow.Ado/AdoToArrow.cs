@@ -36,26 +36,31 @@ public static class AdoToArrow
         long record = 0;
         CompositeAdoConsumer? compositeConsumer = null;
 
-        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+        try
         {
-            if (compositeConsumer == null)
-                compositeConsumer = new CompositeAdoConsumer(reader, schema, consumerFactory);
-
-            compositeConsumer.ConsumeRow(reader, ++record);
-            rowsInBuffer++;
-
-            if (rowsInBuffer >= config.TargetBatchSize
-                || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
+            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                yield return compositeConsumer.BuildBatch(rowsInBuffer);
-                compositeConsumer = null; // Fresh consumer for next batch to avoid buffer reuse
-                rowsInBuffer = 0;
+                compositeConsumer ??= new CompositeAdoConsumer(reader, schema, consumerFactory);
+
+                compositeConsumer.ConsumeRow(reader, ++record);
+                rowsInBuffer++;
+
+                if (rowsInBuffer >= config.TargetBatchSize
+                    || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
+                {
+                    yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
+                    rowsInBuffer = 0;
+                }
+            }
+
+            if (rowsInBuffer > 0 && compositeConsumer != null)
+            {
+                yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
             }
         }
-
-        if (rowsInBuffer > 0 && compositeConsumer != null)
+        finally
         {
-            yield return compositeConsumer.BuildBatch(rowsInBuffer);
+            compositeConsumer?.Dispose();
         }
     }
 
@@ -78,26 +83,31 @@ public static class AdoToArrow
         long record = 0;
         CompositeAdoConsumer? compositeConsumer = null;
 
-        while (reader.Read())
+        try
         {
-            if (compositeConsumer == null)
-                compositeConsumer = new CompositeAdoConsumer(reader, schema, consumerFactory);
-
-            compositeConsumer.ConsumeRow(reader, ++record);
-            rowsInBuffer++;
-
-            if (rowsInBuffer >= config.TargetBatchSize
-                || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
+            while (reader.Read())
             {
-                yield return compositeConsumer.BuildBatch(rowsInBuffer);
-                compositeConsumer = null; // Fresh consumer
-                rowsInBuffer = 0;
+                compositeConsumer ??= new CompositeAdoConsumer(reader, schema, consumerFactory);
+
+                compositeConsumer.ConsumeRow(reader, ++record);
+                rowsInBuffer++;
+
+                if (rowsInBuffer >= config.TargetBatchSize
+                    || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
+                {
+                    yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
+                    rowsInBuffer = 0;
+                }
+            }
+
+            if (rowsInBuffer > 0 && compositeConsumer != null)
+            {
+                yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
             }
         }
-
-        if (rowsInBuffer > 0 && compositeConsumer != null)
+        finally
         {
-            yield return compositeConsumer.BuildBatch(rowsInBuffer);
+            compositeConsumer?.Dispose();
         }
     }
 }

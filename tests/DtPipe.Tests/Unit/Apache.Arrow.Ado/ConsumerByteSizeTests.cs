@@ -56,6 +56,25 @@ public class ConsumerByteSizeTests
         Assert.Equal(0, consumer.EstimatedByteSize);
     }
 
+    [Fact]
+    public void StringConsumer_CountsThePayloadAgainAfterReset()
+    {
+        var reader = new Mock<DbDataReader>();
+        reader.Setup(r => r.IsDBNull(0)).Returns(false);
+        reader.SetupSequence(r => r.GetString(0))
+              .Returns("hello")
+              .Returns("€");  // '€' → 3 bytes UTF-8
+
+        var consumer = new StringConsumer(0);
+        consumer.Consume(reader.Object);
+        consumer.Reset();
+        consumer.Consume(reader.Object);
+
+        // 1 offset slot (4) + 3 payload, nothing left of the value before the reset
+        Assert.Equal(7, consumer.EstimatedByteSize);
+        Assert.Equal("€", ((StringArray)consumer.BuildArray()).GetString(0));
+    }
+
     [Theory]
     [InlineData(typeof(BooleanType), 1)]
     [InlineData(typeof(Int32Type), 4)]
