@@ -242,6 +242,21 @@ public partial class McpAdapterHelpTests
     }
 
     /// <summary>
+    /// In a job with a brick every other branch runs on a runner, which reaches no file and no database: the help says what such a
+    /// branch may not hold from the one list the check refuses, so a model writes a job the check then passes.
+    /// </summary>
+    [Fact]
+    public void The_General_Help_Says_What_A_Branch_Beside_A_Brick_May_Not_Hold()
+    {
+        var help = _help.GetGeneralHelp();
+
+        Assert.Contains("every source and every target is a brick", help);
+        foreach (var place in DtPipe.Jobs.RunnerReach.Places.Append(DtPipe.Jobs.RunnerReach.InitScript))
+            Assert.Contains($"'{place}'", help);
+        Assert.Contains("dtpipe node -o", help);
+    }
+
+    /// <summary>
     /// Both roles carry their own notes and example. Emitting only the reader's left the writer's
     /// semantics — MySQL's unique-index requirement for upsert, its bulk-load prerequisite —
     /// unreachable, while the writer's options were still listed as if freely usable.

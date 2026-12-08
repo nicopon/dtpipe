@@ -43,9 +43,12 @@ public sealed record DesignModel(
 /// <summary>
 /// What the designer shows for a step besides the step itself: its brick, its node, and the branch
 /// of the composed job that runs it (<see cref="Branch"/>, its own alias unless a chain was joined).
+/// <see cref="RunnerRefusal"/> says why the step cannot be part of the job when the job uses a brick: what it reaches that a
+/// runner does not (<see cref="RunnerReach"/>).
 /// </summary>
 public sealed record StepInfo(
-    string Alias, string? Node, string? BrickVersion, string? BrickTitle, IReadOnlyList<string> DependsOn, string? Branch = null);
+    string Alias, string? Node, string? BrickVersion, string? BrickTitle, IReadOnlyList<string> DependsOn, string? Branch = null,
+    string? RunnerRefusal = null);
 
 public sealed record DesignResult(
     DesignModel Model, string Yaml, IReadOnlyList<StepInfo> Steps, IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)
@@ -189,9 +192,16 @@ public sealed partial class DesignService(IBrickLookup bricks, IEndpointRules? e
             if (!consumed.Contains(alias) && !JobYaml.Has(branch, JobKeys.Output))
                 errors.Add($"'{alias}' leads nowhere: connect it to a sink, or remove it.");
         }
+        // A job that uses a brick runs its other steps on a runner: each card that reaches the host is judged before the chains are
+        // joined, so the warning and the mark name the card that does it.
+        var reaches = RunnerReach.OfJob(branches.Select(b => (b.Alias, b.Branch)));
+        if (reaches.Count > 0) warnings.Add(RunnerReach.Sentence(reaches));
+        var refusalOf = reaches.GroupBy(r => r.Alias, StringComparer.Ordinal).ToDictionary(g => g.Key,
+            g => $"Cannot run in a job that uses a brick: it {string.Join(" and ", g.Select(r => RunnerReach.What(r.Key)))}, and a runner of the coordinator reaches only the branches wired to it.",
+            StringComparer.Ordinal);
         var branchOf = infos.ToDictionary(i => i.Alias, i => i.Alias, StringComparer.Ordinal);
         var ordered = Join(TopologicalOrder(branches, infos, errors), joinable, branchOf);
-        infos = infos.Select(i => i with { Branch = branchOf[i.Alias] }).ToList();
+        infos = infos.Select(i => i with { Branch = branchOf[i.Alias], RunnerRefusal = refusalOf.GetValueOrDefault(i.Alias) }).ToList();
         JudgeParameters(ordered, errors);
 
         var text = new StringBuilder(JobYaml.FormatComments(model.Header));

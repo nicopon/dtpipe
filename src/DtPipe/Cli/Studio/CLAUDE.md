@@ -147,7 +147,12 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   (`BrickRef.Misuse`, the coordinator's own judge: one that reads a brick and says more), through `RunnableHere`, which
   `/api/design/compose` asks too: its refusal is a warning of the composition, so Problems says it before a run. The catalog carries no schema, which depends on the rows: a brick card
   reads its node's first rows when a person asks (`POST /api/bricks/preview`, `CoordinatorLink.PreviewAsync`), kept nowhere.
-  `[CI: StudioBrickTests, StudioRunTests]`
+  **Beside a brick, a card that reaches this machine is said at once, never refused**: every other branch of such a job runs on
+  a runner, which holds no data, so `DesignService.Compose` warns of each card whose own branch has an input, an output, a place
+  on the host or an init script (`RunnerReach`, the list a runner's fragment is refused by) and gives it as
+  `StepInfo.RunnerRefusal`, which the page draws on the card; the palette says it above its sources and outputs while the job
+  uses a brick. The page's preview still samples such a job, while the agent's checks refuse it (`src/DtPipe/CLAUDE.md`).
+  `[CI: StudioBrickTests, StudioRunTests, DesignServiceTests, RunnerReachTests]` `[unchecked: the card's mark and the palette's line]`
 - **A brick samples here through the run's own binding.** `BrickSampling` turns a source brick's
   branch into `input: arrow:-` and a sink brick's into `output: arrow:-`; `SampleAsync` binds them as
   `--bind-input`/`--bind-output` do (`AliasBindingApplier`, before validation): never a second

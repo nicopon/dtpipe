@@ -14,9 +14,6 @@ public static class RunnerEndpoints
 {
     private const string Why = "a runner's fragment reads and writes its arrow: edges and nothing else";
 
-    // What a branch keeps on the host's disk beside its reader and writer, as the job file names it.
-    private static readonly string[] Places = ["checkpoint", "from-checkpoint", "contract-save", "from-contract", "metrics-path", "cursor", "state"];
-
     /// <summary>
     /// The first endpoint of the fragment <paramref name="yaml"/> that is no edge of <paramref name="edges"/>, naming its
     /// branch and the endpoint, or <c>null</c> when every input and output is <c>arrow:-</c> on an edge of its alias and
@@ -50,11 +47,11 @@ public static class RunnerEndpoints
             else if (JobYaml.Has(branch, JobKeys.Output) && JobYaml.Scalar(branch, JobKeys.Output) is null)
                 refusals.Add($"'{alias}' writes something other than an edge: {Why}.");
 
-            foreach (var key in Places.Where(k => JobYaml.Has(branch, k)))
+            // What a branch keeps on the host is the one list the job is judged by before it is published (RunnerReach).
+            foreach (var key in RunnerReach.Places.Where(k => JobYaml.Has(branch, k)))
                 refusals.Add($"'{alias}' sets {key}: {Why}.");
 
-            if (JobYaml.Mapping(branch, JobKeys.ProviderOptions) is { } options
-                && JobYaml.Mapping(options, "sql") is { } sql && JobYaml.Has(sql, "duck-init"))
+            if (RunnerReach.RunsInitScript(branch))
                 refusals.Add($"'{alias}' runs a duck-init script, which reaches what its edges do not: {Why}.");
         }
         return refusals;

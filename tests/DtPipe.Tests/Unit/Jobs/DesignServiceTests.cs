@@ -80,6 +80,27 @@ public sealed class DesignServiceTests
         Assert.Null(BrickRef.Of("masked", (YamlMappingNode)job["masked"]));
     }
 
+    /// <summary>
+    /// Beside a brick, every other card runs on a runner, which reaches no file and no database: a card that writes an output of
+    /// its own composes, with a warning that names it and a mark on its card, and a job with no brick carries neither.
+    /// </summary>
+    [Fact]
+    public void A_Card_That_Reaches_This_Machine_Beside_A_Brick_Is_Warned_And_Marked()
+    {
+        DesignStep Copy() => new("copy", StepKinds.Sink, From: ["people"], Yaml: "output: sqlite:out.db");
+
+        var mixed = WithBricks.Compose(new DesignModel(null, [new DesignStep("people", StepKinds.Source, "a/people"), Copy()]));
+        var local = WithBricks.Compose(new DesignModel(null, [new DesignStep("people", StepKinds.Source, Yaml: "input: generate:3"), Copy()]));
+
+        Assert.Empty(mixed.Errors);
+        Assert.Contains(mixed.Warnings, w => w.Contains("'copy' writes its own output") && !w.Contains("sqlite:"));
+        Assert.Contains("writes its own output", mixed.Steps.Single(s => s.Alias == "copy").RunnerRefusal);
+        Assert.Null(mixed.Steps.Single(s => s.Alias == "people").RunnerRefusal);
+        Assert.Empty(local.Errors);
+        Assert.DoesNotContain(local.Warnings, w => w.Contains("runner"));
+        Assert.All(local.Steps, s => Assert.Null(s.RunnerRefusal));
+    }
+
     [Fact]
     public void A_Composed_Job_Decomposes_Into_The_Same_Cards()
     {

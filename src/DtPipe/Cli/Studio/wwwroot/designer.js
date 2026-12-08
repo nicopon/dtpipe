@@ -275,6 +275,7 @@ export async function compose() {
     if (!composing.stale(seq)) cards.result = { yaml: "", steps: [], errors: [e.message], warnings: [] };
   }
   invalidate("canvas", "drawer", "bar");
+  if (usesBricks() !== paletteWithBricks) invalidate("palette");
   // With no wire and no step selected the inspector shows the job's summary; skip redrawing while typing in its comments.
   if (!cards.selected?.edge && !(cards.selected?.alias && cards.model && stepOf(cards.selected.alias)) && document.activeElement?.id !== "i-header")
     invalidate("inspector");
@@ -626,6 +627,13 @@ function renderPalette() {
       el("span", {}, b.title || b.id), el("button", { class: "small ghost", "data-add": true, "aria-label": `Add ${b.title || b.id} to the canvas`, title: "Add to the canvas" }, "+"));
     return node;
   };
+  // A job that uses a brick runs its other steps on a runner, which reaches no file and no database: the composition warns of
+  // each card that does, and the palette says it before one is added.
+  paletteWithBricks = usesBricks();
+  const local = () => paletteWithBricks
+    ? el("p", { class: "hint warn" }, "This job uses a brick: a source or an output of this machine cannot join it. ",
+      info("Each step that is not a brick runs on a runner of the coordinator, which holds no data. Use bricks for every source and output, or leave the bricks out to run the job here."))
+    : null;
   const nodes = state.catalog.nodes.filter((n) => state.catalog.bricks.some((b) => b.node === n.name));
   const bricks = state.catalog.bricks.length ? [
     el("h3", {}, "Bricks ", el("span", { class: "hint" }, "of the coordinator's nodes")),
@@ -636,12 +644,12 @@ function renderPalette() {
   ] : null;
   fill(view,
     bricks,
-    el("h3", {}, "Sources"), endpoints(state.components.readers, "source"),
+    el("h3", {}, "Sources"), local(), endpoints(state.components.readers, "source"),
     el("h3", {}, "Steps"),
     item("transform", "Transform", "An ordered list of transformers over one input"),
     item("sql", "SQL", "A DuckDB query over one main input, joined to others as ref"),
     item("merge", "Merge", "UNION ALL of several inputs with the same schema"),
-    el("h3", {}, "Outputs"), endpoints(state.components.writers, "sink"),
+    el("h3", {}, "Outputs"), local(), endpoints(state.components.writers, "sink"),
     el("p", { class: "hint" }, "Wire output (right) → input (left). ", info("Drag a wire end to another input to move it, or off the ports to remove it.")),
     versions());
 }
@@ -679,8 +687,13 @@ function cardInfo(step) {
   else subtitle = "branch, as written";
   // A card the server joined into another branch says which: the job dtpipe runs has that branch.
   const branch = info?.branch && info.branch !== step.alias ? `in branch ${info.branch}` : "";
-  return { subtitle, branch };
+  // In a job that uses a brick, a card that reaches this machine cannot run with it: the server says why, the page shows it.
+  return { subtitle, branch, runnerRefusal: info?.runnerRefusal || null };
 }
+
+/** Whether the open job uses a brick: its other steps then run on a runner, and the palette says what that leaves out. */
+const usesBricks = () => !!cards.model?.steps.some((s) => s.brick);
+let paletteWithBricks = false;
 
 function renderCanvas() {
   const inner = $("d-inner");
@@ -697,9 +710,10 @@ function renderCanvas() {
   let width = 900, height = 520;
   for (const step of cards.model.steps) {
     const pos = cards.model.layout[step.alias] || { x: 20, y: 20 };
-    const { subtitle, branch } = cardInfo(step);
+    const { subtitle, branch, runnerRefusal } = cardInfo(step);
     const card = el("div", {
-      class: `dcard kind-${step.kind} ${cards.selected?.alias === step.alias ? "selected" : ""} ${problems.has(step.alias) ? "problem" : ""}`,
+      class: `dcard kind-${step.kind} ${cards.selected?.alias === step.alias ? "selected" : ""} ${problems.has(step.alias) ? "problem" : ""} ${runnerRefusal ? "runner-refusal" : ""}`,
+      title: runnerRefusal, "aria-description": runnerRefusal,
       "data-alias": step.alias, tabindex: "0", role: "group", "aria-label": `${KIND_LABEL[step.kind] || step.kind} ${step.alias}`,
       "aria-current": cards.selected?.alias === step.alias ? "true" : null,
     },

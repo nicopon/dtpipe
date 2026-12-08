@@ -94,6 +94,8 @@ feedback) for diagnostics.
   to the coordinator: the preview is the page's own, the node's first rows reach the model like any
   source's and a sink brick writes a throwaway file. Signed out, `validate-yaml-job` and `dry-run`
   refuse and name the brick. Running it for real is the page's.
+- A job that uses a brick and also reads or writes through an adapter is refused by both checks:
+  its other steps run on a runner, which reaches no file and no database.
 - Switching folders in the header starts a new conversation and is blocked while a turn is running.
 - Small models can loop or invent YAML keys; check `dry-run` plans before saving.
 

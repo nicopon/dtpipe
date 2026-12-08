@@ -263,12 +263,14 @@ and closes it at the stop. `McpCoordinator` is this host's `ICoordinatorReadHost
 each call that needs one refuses with `McpCoordinator.NoCoordinator`, which tells the model the person restarts the server with
 both flags. A job in which a branch references a brick reaches `validate-yaml-job` and `dry-run` through
 `DtPipeMcpTools.ValidateBoundAsync` and `SampleBoundAsync`, which the studio's agent calls with its own host: one wording of a
-refusal, one floor of rows. The server lives long, so a catalog that lacks a brick a job or a preview names is read again
+refusal, one floor of rows. Both refuse first, signed in or not, a job whose other branches reach what a runner cannot
+(`RunnerReachRefusal`, by `RunnerReach` of `DtPipe.Jobs`): it can be neither published nor run here, so a check that passed it
+would vouch for a job that works nowhere. The server lives long, so a catalog that lacks a brick a job or a preview names is read again
 (`CoordinatorLink.CatalogHoldingAsync`). A sample's sink brick writes to a folder of its call
 (`dtpipe-mcp-<process>-…`, owner-only, deleted when it ends); `McpCoordinator.PurgeSamples` removes at start the folders of a
 process that is gone. `execute-yaml-job` refuses such a job by name before anything runs: it runs no distributed job. A
 library job that holds a credential as a value is withheld here: nobody watches the server to agree to send it.
-`[CI: McpCoordinatorTests, StudioAgentTests]`
+`[CI: McpCoordinatorTests, StudioAgentTests, RunnerReachTests]`
 
 **`Cli/Coordinator/` is the coordinator's client, and names neither host.** `CoordinatorLink`, `CoordinatorFlags`,
 `CoordinatorReads` (the five read tools, one table both hosts answer through) and `BrickSampling` (a brick job's judgment and

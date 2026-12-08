@@ -97,6 +97,13 @@ public class McpHelpService : IMcpHelpService
         // names no tool of a host, since this help is served by every host.
         sw.WriteLine($"  A branch can read or write a brick that a node of a distributed pipeline exposes: a source is 'input: {BrickRef.Format("<node>", "<brick>")}' alone,");
         sw.WriteLine($"  a sink is 'output: {BrickRef.Format("<node>", "<brick>")}' with the one branch it reads in 'from'. The node composes the rest of the branch, so it carries no other key.");
+        // What a runner refuses is RunnerReach's list, so the help cannot name a key the check does not refuse, or miss one.
+        sw.WriteLine("  In a job that reads or writes a brick, every source and every target is a brick: each other branch runs on a runner");
+        sw.WriteLine("  of the coordinator, which holds no data. Such a branch reads only 'from'/'ref', writes only to the branches that read it,");
+        sw.WriteLine($"  and has no 'input', 'output', {string.Join(", ", RunnerReach.Places.Select(p => $"'{p}'"))} or '{RunnerReach.InitScript}' of its own.");
+        sw.WriteLine("  A source or a target no node offers yet is declared by whoever runs a node that holds it, under a node identity a");
+        sw.WriteLine("  coordinator administrator grants: 'dtpipe node -o <adapter>:<target> --alias <brick> --coordinator <url>' (a sink),");
+        sw.WriteLine("  '-i' for a source. A job with no brick runs on the machine that runs it.");
         WriteStreamProcessors(sw);
         sw.WriteLine();
         sw.WriteLine("VALUE RESOLUTION & INLINE INTERPOLATION:");
