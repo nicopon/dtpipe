@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -60,56 +61,132 @@ public sealed class SessionStore
 
     /// <summary>
     /// Creates the store if needed and stamps the session as used. Call this at the moment of
-    /// materialisation, never before.
+    /// materialisation, never before. A stamp that cannot be written leaves the session as it was:
+    /// the file is bookkeeping, and the run that materialises goes on.
     /// </summary>
-    public SessionMetadata EnsureCreated()
+    public SessionMetadata EnsureCreated() => Update(meta =>
+    {
+        meta.LastUsedAt = DateTime.UtcNow.ToString("O");
+        return true;
+    }).Meta;
+
+    /// <summary>
+    /// Creates the store if needed, the metadata included, and stamps nothing when it exists already: what a
+    /// writer of artefacts asks once the run has stamped the session.
+    /// </summary>
+    public void EnsureExists()
+    {
+        if (!File.Exists(MetadataPath)) EnsureCreated();
+    }
+
+    /// <summary>
+    /// Reads the metadata, or a new session's, applies <paramref name="change"/> and writes the result when it says
+    /// something changed, as one step per file in the process: the branches of a run reach one session at once, and
+    /// two of them interleaving a read and a write lose a change, or meet the file held on Windows.
+    /// <c>Written</c> is false when the write failed; the change is then in <c>Meta</c> alone.
+    /// </summary>
+    public (SessionMetadata Meta, bool Written) Update(Func<SessionMetadata, bool> change)
     {
         EnsureIgnored(RootPath);
         Directory.CreateDirectory(SessionPath);
-
-        var meta = ReadMetadata() ?? new SessionMetadata
+        lock (GateOf(MetadataPath))
         {
-            CreatedAt = DateTime.UtcNow.ToString("O"),
-            TtlDays = ConfiguredTtlDays()
-        };
-
-        meta.LastUsedAt = DateTime.UtcNow.ToString("O");
-        WriteMetadata(meta);
-        return meta;
+            var meta = ReadMetadata() ?? new SessionMetadata
+            {
+                CreatedAt = DateTime.UtcNow.ToString("O"),
+                TtlDays = ConfiguredTtlDays()
+            };
+            var written = !change(meta) || WriteMetadata(meta);
+            return (meta, written);
+        }
     }
 
     /// <summary>
     /// Writes <c>.dtpipe/.gitignore</c> containing <c>*</c> when the root is created, so the store
-    /// ignores itself whatever the project's own .gitignore says. Verified on 2026-08-28 that
-    /// .dtpipe/ is not ignored in this repository — leaving that to each project's discipline is
-    /// how a checkpoint ends up in a commit.
+    /// ignores itself whatever the project's own .gitignore says: leaving that to each project's
+    /// discipline is how a checkpoint ends up in a commit. Created only where none exists, so a
+    /// person's own file stays, and a creator that finds one made meanwhile keeps it.
     /// </summary>
     public static void EnsureIgnored(string rootPath)
     {
         Directory.CreateDirectory(rootPath);
         var gitignore = Path.Combine(rootPath, ".gitignore");
-        if (!File.Exists(gitignore)) File.WriteAllText(gitignore, "*\n");
+        if (File.Exists(gitignore)) return;
+        try
+        {
+            using var file = new FileStream(gitignore, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            file.Write("*\n"u8);
+        }
+        catch (IOException) when (File.Exists(gitignore))
+        {
+        }
     }
 
+    /// <summary>
+    /// The metadata, or <c>null</c> for a session that has none or whose file cannot be read: a corrupt file must
+    /// not fail a run, and the session is then treated as new and rewritten. There is nothing here that cannot be
+    /// regenerated. A file held by another writer is read again a few times first, so a session is not taken for
+    /// new because another process was writing it.
+    /// </summary>
     public SessionMetadata? ReadMetadata()
     {
         if (!File.Exists(MetadataPath)) return null;
         try
         {
-            return JsonSerializer.Deserialize<SessionMetadata>(File.ReadAllText(MetadataPath), SerializerOptions);
+            var text = Retrying(() => File.ReadAllText(MetadataPath));
+            return JsonSerializer.Deserialize<SessionMetadata>(text, SerializerOptions);
         }
         catch
         {
-            // A corrupt metadata file must not fail a run: the session is treated as new and
-            // rewritten. There is nothing here that cannot be regenerated.
             return null;
         }
     }
 
-    public void WriteMetadata(SessionMetadata meta)
+    /// <summary>
+    /// Writes the metadata whole, through a file of its own renamed over the old one, so a reader in another process
+    /// reads the old text or the new one and never a part. Returns false when it could not, the file being held past
+    /// a few attempts or the directory refusing it: a stamp is bookkeeping, and no caller fails a run on it.
+    /// </summary>
+    public bool WriteMetadata(SessionMetadata meta)
     {
-        Directory.CreateDirectory(SessionPath);
-        File.WriteAllText(MetadataPath, JsonSerializer.Serialize(meta, SerializerOptions));
+        string? staged = null;
+        try
+        {
+            Directory.CreateDirectory(SessionPath);
+            staged = Path.Combine(SessionPath, $".session.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(staged, JsonSerializer.Serialize(meta, SerializerOptions));
+            Retrying(() => { File.Move(staged, MetadataPath, overwrite: true); return true; });
+            staged = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (staged is not null) try { File.Delete(staged); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    // One gate per metadata file in the process, by its full path: two stores of one session share it.
+    private static readonly ConcurrentDictionary<string, object> Gates = new(StringComparer.Ordinal);
+
+    private static object GateOf(string path) => Gates.GetOrAdd(Path.GetFullPath(path), _ => new object());
+
+    // Another process may hold the file for the moment of its own read or write: Windows then refuses to share it, and to
+    // replace it says access is denied. A few short attempts outlast that, and what is left is the caller's failure to handle.
+    private static T Retrying<T>(Func<T> action)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try { return action(); }
+            catch (Exception ex) when (attempt < 10 && ex is UnauthorizedAccessException
+                or IOException and not FileNotFoundException and not DirectoryNotFoundException)
+            {
+                Thread.Sleep(15 * attempt);
+            }
+        }
     }
 
     /// <summary>Where one checkpoint's artefacts live, addressed by content.</summary>

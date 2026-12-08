@@ -67,6 +67,8 @@ public class JobExecutor
         using var userCts = new CancellationTokenSource();
         using var hosted = host.BeginRun(globals, userCts);
         using var edgesOnly = globals.EdgesOnly ? DtPipe.Cli.Expressions.EdgesOnlyScope.Arm() : null;
+        // The session store's housekeeping is the run's, once, never each branch's (SessionHousekeeping).
+        using var sessions = DtPipe.Sessions.SessionHousekeeping.Arm();
 
         var resultsCollector = new System.Collections.Concurrent.ConcurrentQueue<DtPipe.Feedback.BranchSummary>();
 

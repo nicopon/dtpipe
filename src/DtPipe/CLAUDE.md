@@ -222,6 +222,14 @@ Encryption (AES-GCM) does not buy confidentiality at rest — the key is on the 
 properties of the **store as a whole**: an inert copy, and a purge made reliable by destroying the
 key. One cleartext session would void both for every session, retroactively.
 
+**The session's bookkeeping is the run's, and never fails a branch.** The purge of expired sessions, the stamp of
+`session.json` and the opt-in notice are done once per run and per session, by the first branch that materialises
+(`SessionHousekeeping`, armed by `JobExecutor`), the others waiting for it; a writer of artefacts only makes sure the store
+exists (`EnsureExists`). `SessionStore.Update` reads and writes the file as one step per path in the process and writes it
+whole through a file it renames; a write that fails is a warning and the branch goes on. Two processes that stamp one session
+at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, SessionHousekeepingTests, OptInNoticeTests]`
+`[unchecked: two processes on Windows]`
+
 **A row-mode pipeline gets a bridge, not a refusal.** When materialising and the last segment is not
 columnar, `ExecuteSegmentedPipelineAsync` appends an *empty* columnar segment — the device used for a
 row reader feeding a columnar writer — so the chain reaches Arrow at the writer boundary, tees, and

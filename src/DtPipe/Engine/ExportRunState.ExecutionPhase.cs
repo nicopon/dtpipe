@@ -328,15 +328,13 @@ internal sealed partial class ExportRunState
             if (!string.IsNullOrEmpty(Options.Checkpoint))
             {
                 var session = DtPipe.Sessions.SessionStore.Resolve(Options.Session);
-                // The TTL purge runs here and nowhere else: the store is being touched, so this
-                // is the first moment housekeeping is owed. An ordinary run never reaches it.
-                DtPipe.Sessions.SessionPurge.PurgeExpired(session.RootPath);
                 checkpointStore = new DtPipe.Sessions.CheckpointStore(session);
                 CheckpointKey = ComputeCheckpointKey();
                 var storeRef = checkpointStore;
                 var keyRef = CheckpointKey;
                 materialise = src => DtPipe.Sessions.CheckpointTee.TeeAsync(src, storeRef, keyRef, effectiveCt);
-                DtPipe.Sessions.OptInNotice.ShowOnce(session, Observer, SilenceInternal);
+                // Purge, stamp and notice: once per run, whatever the number of branches that materialise.
+                DtPipe.Sessions.SessionHousekeeping.Touch(session, Observer, SilenceInternal);
             }
 
             // The contract reads the same materialised stream, composed onto whatever is already

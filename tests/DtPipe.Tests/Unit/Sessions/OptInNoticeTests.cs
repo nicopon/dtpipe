@@ -68,16 +68,41 @@ public class OptInNoticeTests : IDisposable
         _observer.Notices.Should().Be(1, "being silenced must not consume the one showing");
     }
 
+    [Fact]
+    public void Branches_Reaching_One_Session_At_Once_Show_The_Notice_Once()
+    {
+        Parallel.For(0, 32, new ParallelOptions { MaxDegreeOfParallelism = 16 },
+            _ => OptInNotice.ShowOnce(_session, _observer, silenced: false));
+
+        _observer.Notices.Should().Be(1, "the branches of a run reach the store together, and one of them shows it");
+        _observer.Warnings.Should().BeEmpty();
+        _session.ReadMetadata()!.NoticeShown.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_Stamp_That_Cannot_Be_Written_Is_A_Warning_And_The_Run_Goes_On()
+    {
+        Directory.CreateDirectory(_session.MetadataPath);
+
+        var act = () => OptInNotice.ShowOnce(_session, _observer, silenced: false);
+
+        act.Should().NotThrow("the metadata is bookkeeping, never a reason to fail the branch that materialises");
+        _observer.Warnings.Should().ContainSingle().Which.Should().Contain(_session.MetadataPath);
+        _observer.Notices.Should().Be(1);
+    }
+
     private sealed class RecordingObserver : IExportObserver
     {
+        private readonly object _gate = new();
         public List<(string Text, MessageTone Tone)> Messages { get; } = new();
-        public int Notices => Messages.Count(m => m.Tone == MessageTone.Notice);
-        public void LogMessage(string message, MessageTone tone) => Messages.Add((message, tone));
+        public List<string> Warnings { get; } = new();
+        public int Notices { get { lock (_gate) return Messages.Count(m => m.Tone == MessageTone.Notice); } }
+        public void LogMessage(string message, MessageTone tone) { lock (_gate) Messages.Add((message, tone)); }
         public void ShowIntro(string provider, string output) { }
         public void ShowConnectionStatus(bool connected, int? columnCount) { }
         public void ShowPipeline(IEnumerable<string> transformerNames) { }
         public void ShowTarget(string provider, string output) { }
-        public void LogWarning(string message) { }
+        public void LogWarning(string message) { lock (_gate) Warnings.Add(message); }
         public void LogError(Exception ex) { }
         public void OnHookExecuting(string hookName, string command) { }
         public IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<(string Name, bool IsColumnar)> transformerModes, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false) => null!;
