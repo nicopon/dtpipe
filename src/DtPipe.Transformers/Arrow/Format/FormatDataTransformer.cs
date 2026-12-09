@@ -5,6 +5,7 @@ using DtPipe.Core.Options;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Format;
 
@@ -198,6 +199,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
                         var val = ArrowTypeMapper.GetValueForField(batch.Column(segment.ColumnIndex), batch.Schema.GetFieldByIndex(segment.ColumnIndex), i);
                         if (val != null)
                         {
+                            if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(colIdx, segment, val);
                             if (segment.Format != null)
                             {
                                 try { sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, $"{{0:{segment.Format}}}", val); }
@@ -276,6 +278,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
                         var val = workingRow[segment.ColumnIndex];
                         if (val != null)
                         {
+                            if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(idx, segment, val);
                             if (segment.Format != null)
                             {
                                 try
@@ -299,6 +302,19 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         }
 
         return workingRow;
+    }
+
+    /// <summary>
+    /// The refusal of a value with no text form under a placeholder: <c>sb.Append</c> would write the name of
+    /// its type. <paramref name="target"/> indexes the produced column, in the output schema.
+    /// </summary>
+    private InvalidCastException NoTextForm(int target, TemplateSegment segment, object value)
+    {
+        var placeholder = segment.Format is null ? $"{{{segment.SourceColumnName}}}" : $"{{{segment.SourceColumnName}:{segment.Format}}}";
+        return new InvalidCastException(
+            $"Column '{_outputSchema!.GetFieldByIndex(target).Name}' is produced by --format, and the placeholder {placeholder} " +
+            $"reads a value of type {value.GetType().Name}, which has no text form: its text would be the name of its type. " +
+            "Write it as text first, with --compute, or convert it in the SQL query.");
     }
 
     private TemplateSegment[] ParseTemplate(string template)

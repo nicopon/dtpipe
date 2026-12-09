@@ -1,7 +1,10 @@
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Transformers.Arrow.Format;
+using Apache.Arrow;
+using Apache.Arrow.Types;
 using AwesomeAssertions;
 using Xunit;
 
@@ -206,5 +209,82 @@ public class FormatDataTransformerTests
 
         // Case 3: Mixed -> Formatted
         result[2]![2].Should().Be("-ValB");
+    }
+
+    public static TheoryData<string, string> ValuesWithNoTextForm() => new()
+    {
+        { "binary", "{C}" },
+        { "binary", "{C:X}" },
+        { "struct", "{C}" },
+        { "struct", "{C:X}" },
+        { "list", "{C}" },
+        { "list", "{C:X}" },
+    };
+
+    // The column is declared as text for a struct: the engine refuses a struct column beside --format before
+    // a value reaches a template, and the rule under test is the transformer's own.
+    private static (Type Declared, object Value, IArrowArray Array) ValueWithNoTextForm(string kind)
+    {
+        switch (kind)
+        {
+            case "binary":
+                return (typeof(byte[]), new byte[] { 1, 2 }, new BinaryArray.Builder().Append(new byte[] { 1, 2 }.AsSpan()).Build());
+            case "list":
+                var lists = new ListArray.Builder(Int32Type.Default);
+                var items = (Int32Array.Builder)lists.ValueBuilder;
+                lists.Append();
+                items.Append(1).Append(2);
+                return (ArrowTypeMapper.GetClrTypeFromField(new Field("C", new ListType(Int32Type.Default), true)),
+                    new List<object?> { 1, 2 }, lists.Build());
+            default:
+                var structType = new StructType([new Field("a", Int32Type.Default, true)]);
+                var child = new Int32Array.Builder().Append(1).Build();
+                return (typeof(string), new Dictionary<string, object?> { ["a"] = 1 },
+                    new StructArray(structType, 1, [child], ArrowBuffer.Empty));
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ValuesWithNoTextForm))]
+    public async Task Transform_ShouldRefuseAValueWithNoTextForm_OnTheRowPath(string kind, string placeholder)
+    {
+        var (declared, value, _) = ValueWithNoTextForm(kind);
+        var transformer = new FormatDataTransformer(new FormatOptions { Format = new[] { $"Z:x{placeholder}" } });
+        var columns = new List<PipeColumnInfo> { new("C", declared, true), new("Z", typeof(string), true) };
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        transformer.CanProcessColumnar.Should().BeFalse();
+
+        var act = () => transformer.Transform(new object?[] { value, "Old" });
+
+        act.Should().Throw<InvalidCastException>().Which.Message
+            .Should().Contain("'Z'").And.Contain(placeholder).And.Contain(value.GetType().Name)
+            .And.Contain("--compute").And.Contain("SQL");
+    }
+
+    [Theory]
+    [MemberData(nameof(ValuesWithNoTextForm))]
+    public async Task Transform_ShouldRefuseAValueWithNoTextForm_OnTheArrowPath(string kind, string placeholder)
+    {
+        var (declared, _, array) = ValueWithNoTextForm(kind);
+        var transformer = new FormatDataTransformer(new FormatOptions { Format = new[] { $"C:x{placeholder}" } });
+        await transformer.InitializeAsync(new List<PipeColumnInfo> { new("C", declared, true) }, TestContext.Current.CancellationToken);
+        transformer.CanProcessColumnar.Should().BeTrue();
+        var batch = new RecordBatch(new Schema([new Field("C", array.Data.DataType, true)], null), [array], 1);
+
+        var act = async () => await transformer.TransformBatchAsync(batch);
+
+        (await act.Should().ThrowAsync<InvalidCastException>()).Which.Message
+            .Should().Contain("'C'").And.Contain(placeholder).And.Contain("of type")
+            .And.Contain("--compute").And.Contain("SQL");
+    }
+
+    [Fact]
+    public async Task Transform_ShouldWriteNull_ForANullBinary()
+    {
+        var transformer = new FormatDataTransformer(new FormatOptions { Format = new[] { "Z:x{C}" } });
+        var columns = new List<PipeColumnInfo> { new("C", typeof(byte[]), true), new("Z", typeof(string), true) };
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+
+        transformer.Transform(new object?[] { null, "Old" })![1].Should().Be("x");
     }
 }
