@@ -60,7 +60,8 @@ public sealed class DuckDbArrowResultReader : IDisposable
             var errPtr = DuckDbArrowNative.DuckDBPrepareError(stmt);
             var msg = errPtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(errPtr) : "unknown error";
             stmt.Dispose();
-            throw new InvalidOperationException($"DuckDB prepare failed for query: {_query}. Error: {msg}");
+            // The cause alone: a person reads a message's first line, and DuckDB's own text carries the line of the query and its caret.
+            throw new InvalidOperationException($"DuckDB refused the query: {msg}");
         }
         _statement = stmt;
 
@@ -88,7 +89,7 @@ public sealed class DuckDbArrowResultReader : IDisposable
     {
         var count = DuckDbArrowNative.DuckDBPreparedStatementColumnCount(_statement!);
         if (count == 0)
-            throw new InvalidOperationException($"Prepared statement returned 0 columns for query: {_query}");
+            throw new InvalidOperationException("The query returns no column: a statement that yields no rows cannot be read.");
 
         var logicalTypes = new DuckDBLogicalType[count];
         var namePointers = new IntPtr[count];
