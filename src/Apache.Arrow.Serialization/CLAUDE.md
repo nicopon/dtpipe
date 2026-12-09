@@ -17,14 +17,20 @@ a UUID. `[CI: LogicalTypeRoundTripTests]`
 cell, returning what `GetValue` returns for every index. Change the two together; a caller that walks a
 column compiles, a caller that reads one cell calls `GetValue`. A decimal column past 28 digits refuses,
 on both, a cell no `decimal` reads without loss or past its precision (`DecimalWidth.HoldsCell`):
-Apache.Arrow's own reading rounds or truncates it.
-`[CI: CompileValueReaderTests — the conformance catalogue, linked from DtPipe.Tests, whole and sliced]`
+Apache.Arrow's own reading rounds or truncates it. `ArrowDeserializer` reads through it, each column
+bound to the property of its name, and so does a binder of `Apache.Arrow.Ado` that reads a cell through
+`CanonicalCell`: neither keeps a reading of its own.
+`[CI: CompileValueReaderTests — the conformance catalogue, linked from DtPipe.Tests, whole and sliced;
+SerializationTests, ArrowBinderTests]`
 
 `CompileAppender` (`ArrowAppender`) is the writing that mirrors it: a value `CompileValueReader` reads
 appends back to the same value, one that widens without loss is written, any other is refused naming
 the column. `HasAppender` names the types it writes; any other is refused when the column is compiled,
-never at its first value. The dynamic accessors of `ArrowSerializer` write through it.
-`[CI: CompileAppenderTests — the conformance catalogue, through the appender and the serializer]`
+never at its first value. Both modes of `ArrowSerializer` write through it: an object's properties bind
+to a schema's fields by name, each written at its field's type, and an enum enters as the integer it is
+declared over.
+`[CI: CompileAppenderTests — the conformance catalogue, through the appender and the serializer;
+SerializationTests]`
 
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core
 consumes it by project reference. `ArrowSerializer` / `ArrowDeserializer` usage: `EXTENDING.md`.

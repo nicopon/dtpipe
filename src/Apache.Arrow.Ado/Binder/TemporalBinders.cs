@@ -21,37 +21,74 @@ public sealed class Date64Binder : BaseArrowBinder<Date64Array>
         => p.Value = a.GetDateTime(row);
 }
 
-/// <summary>Timestamp Arrow → DbParameter binder. Returns <see cref="DateTimeOffset"/>.</summary>
+/// <summary>
+/// Timestamp Arrow → DbParameter binder, in the unit and zone of its column. A cell binds as the canonical reading
+/// reads it: a zone-less column holds a wall clock, bound as a <see cref="DateTime"/> of no kind
+/// (<see cref="Apache.Arrow.Serialization.Mapping.TemporalNormalization"/>), typed <see cref="System.Data.DbType.DateTime2"/>;
+/// a zoned one an instant, bound as a <see cref="DateTimeOffset"/> in UTC, typed <see cref="System.Data.DbType.DateTimeOffset"/>.
+/// </summary>
 public sealed class TimestampBinder : BaseArrowBinder<TimestampArray>
 {
-    public TimestampBinder() : base(TimestampType.Default, (int)System.Data.DbType.DateTimeOffset) { }
+    private readonly CanonicalCell _cell = new();
+
+    /// <summary>The binder of a column of <see cref="TimestampType.Default"/>.</summary>
+    public TimestampBinder() : this(TimestampType.Default) { }
+
+    /// <summary>The binder of a column of <paramref name="type"/>.</summary>
+    public TimestampBinder(TimestampType type)
+        : base(type, string.IsNullOrEmpty(type.Timezone) ? (int)System.Data.DbType.DateTime2 : (int)System.Data.DbType.DateTimeOffset) { }
+
     protected override void BindValue(TimestampArray a, int row, DbParameter p)
-    {
-        var ts = a.GetTimestamp(row);
-        p.Value = ts.HasValue ? (object)ts.Value : DBNull.Value;
-    }
+        => p.Value = _cell.Read(a, row, p);
+
+    public override void Dispose() => _cell.Release();
 }
 
-/// <summary>Duration Arrow → DbParameter binder. Returns <see cref="TimeSpan"/> in milliseconds.</summary>
+/// <summary>
+/// Duration Arrow → DbParameter binder, in the unit of its column. A cell binds as the span it measures, a
+/// <see cref="TimeSpan"/> as the canonical reading reads it, typed <see cref="System.Data.DbType.Time"/>.
+/// </summary>
 public sealed class DurationBinder : BaseArrowBinder<DurationArray>
 {
-    public DurationBinder() : base(DurationType.Millisecond, (int)System.Data.DbType.Int64) { }
+    private readonly CanonicalCell _cell = new();
+
+    /// <summary>The binder of a column of <see cref="DurationType.Millisecond"/>.</summary>
+    public DurationBinder() : this(DurationType.Millisecond) { }
+
+    /// <summary>The binder of a column of <paramref name="type"/>.</summary>
+    public DurationBinder(DurationType type) : base(type, (int)System.Data.DbType.Time) { }
+
     protected override void BindValue(DurationArray a, int row, DbParameter p)
-        => p.Value = a.GetValue(row)!.Value;
+        => p.Value = _cell.Read(a, row, p);
+
+    public override void Dispose() => _cell.Release();
 }
 
-/// <summary>Decimal128 Arrow → DbParameter binder.</summary>
+/// <summary>
+/// Decimal128 Arrow → DbParameter binder. A cell binds as the canonical reading reads it: a value no
+/// <see cref="decimal"/> holds without loss is refused naming the parameter, never rounded.
+/// </summary>
 public sealed class Decimal128Binder : BaseArrowBinder<Decimal128Array>
 {
+    private readonly CanonicalCell _cell = new();
+
     public Decimal128Binder(Decimal128Type type) : base(type, (int)System.Data.DbType.Decimal) { }
+
     protected override void BindValue(Decimal128Array a, int row, DbParameter p)
-        => p.Value = a.GetValue(row);
+        => p.Value = _cell.Read(a, row, p);
+
+    public override void Dispose() => _cell.Release();
 }
 
-/// <summary>Decimal256 Arrow → DbParameter binder (down-cast to decimal).</summary>
+/// <summary>Decimal256 Arrow → DbParameter binder: what <see cref="Decimal128Binder"/> binds and refuses.</summary>
 public sealed class Decimal256Binder : BaseArrowBinder<Decimal256Array>
 {
+    private readonly CanonicalCell _cell = new();
+
     public Decimal256Binder(Decimal256Type type) : base(type, (int)System.Data.DbType.Decimal) { }
+
     protected override void BindValue(Decimal256Array a, int row, DbParameter p)
-        => p.Value = a.GetValue(row);
+        => p.Value = _cell.Read(a, row, p);
+
+    public override void Dispose() => _cell.Release();
 }

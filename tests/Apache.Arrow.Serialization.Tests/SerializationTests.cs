@@ -3,7 +3,9 @@ using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Serialization.Reflection;
+using Apache.Arrow.Types;
 using AwesomeAssertions;
+using DtPipe.Tests.Shared;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -359,6 +361,197 @@ public class SerializationTests
         valCol.IsNull(1).Should().BeTrue();
     }
 
+    public class Pair
+    {
+        public string? A { get; set; }
+        public int B { get; set; }
+    }
+
+    /// <summary>A given schema is held: each column in its place, at its field's type, a value that widens written.</summary>
+    [Fact]
+    public async Task A_Poco_Under_A_Given_Schema_Is_Written_At_Each_Field_And_In_Its_Order()
+    {
+        var schema = new Schema([new Field("B", Int64Type.Default, false), new Field("A", StringType.Default, true)], null);
+
+        using var batch = await ArrowSerializer.SerializeAsync(new[] { new Pair { A = "x", B = 2 }, new Pair { A = null, B = -3 } }, schema);
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(batch);
+        ((Int64Array)batch.Column(0)).Values.ToArray().Should().Equal(2L, -3L);
+        ((StringArray)batch.Column(1)).GetString(0).Should().Be("x");
+        batch.Column(1).IsNull(1).Should().BeTrue();
+    }
+
+    /// <summary>A field a property's value cannot enter is refused naming the field, never written as an array of another type.</summary>
+    [Fact]
+    public async Task A_Poco_Value_Its_Field_Cannot_Take_Is_Refused_Naming_The_Field()
+    {
+        var schema = new Schema([new Field("A", StringType.Default, true), new Field("B", StringType.Default, true)], null);
+
+        var refusal = await FluentActions.Awaiting(() => ArrowSerializer.SerializeAsync(new[] { new Pair { A = "x", B = 2 } }, schema))
+            .Should().ThrowAsync<ArrowValueException>();
+
+        refusal.Which.Column.Should().Be("B");
+    }
+
+    /// <summary>A schema and a type that do not name the same members are refused naming the one left over.</summary>
+    [Theory]
+    [InlineData("C")]
+    [InlineData("B")]
+    public async Task A_Poco_And_A_Schema_That_Differ_By_A_Member_Are_Refused_Naming_It(string leftOver)
+    {
+        var fields = new List<Field> { new("A", StringType.Default, true) };
+        if (leftOver == "C") fields.AddRange([new Field("B", Int32Type.Default, false), new Field("C", Int32Type.Default, true)]);
+
+        var refusal = await FluentActions.Awaiting(() => ArrowSerializer.SerializeAsync(new[] { new Pair { A = "x", B = 2 } }, new Schema(fields, null)))
+            .Should().ThrowAsync<InvalidOperationException>();
+
+        refusal.Which.Message.Should().Contain($"'{leftOver}'");
+    }
+
+    /// <summary>A column binds to the property of its name, whatever its place in the batch.</summary>
+    [Fact]
+    public void A_Column_Is_Read_Into_The_Property_Of_Its_Name()
+    {
+        var b = new Int32Array.Builder().Append(2).Append(-3).Build();
+        var a = new StringArray.Builder().Append("x").AppendNull().Build();
+        using var batch = new RecordBatch(new Schema([new Field("B", Int32Type.Default, false), new Field("A", StringType.Default, true)], null), [b, a], 2);
+
+        var pairs = ArrowDeserializer.Deserialize<Pair>(batch).ToList();
+
+        pairs.Select(p => (p.A, p.B)).Should().Equal(("x", 2), (null, -3));
+    }
+
+    public static TheoryData<string, string> Mismatches() => new()
+    {
+        { "a property with no column", "B" },
+        { "a column with no property", "C" },
+        { "a column that does not read into its property", "B" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Mismatches))]
+    public void A_Batch_That_Does_Not_Bind_To_The_Type_Is_Refused_Naming_The_Column(string mismatch, string column)
+    {
+        var a = new Field("A", StringType.Default, true);
+        var (fields, arrays) = mismatch switch
+        {
+            "a property with no column" => (new[] { a }, new IArrowArray[] { Strings("x") }),
+            "a column with no property" => (new[] { a, new Field("B", Int32Type.Default, false), new Field("C", Int32Type.Default, false) },
+                new IArrowArray[] { Strings("x"), new Int32Array.Builder().Append(2).Build(), new Int32Array.Builder().Append(3).Build() }),
+            _ => (new[] { a, new Field("B", StringType.Default, true) }, new IArrowArray[] { Strings("x"), Strings("2") }),
+        };
+        using var batch = new RecordBatch(new Schema(fields, null), arrays, 1);
+
+        var refusal = FluentActions.Invoking(() => ArrowDeserializer.Deserialize<Pair>(batch).ToList())
+            .Should().Throw<InvalidOperationException>();
+
+        refusal.Which.Message.Should().Contain($"'{column}'");
+    }
+
+    public class Amount
+    {
+        public decimal? Value { get; set; }
+    }
+
+    /// <summary>A cell reads as the canonical reading reads it: a decimal no <see cref="decimal"/> holds is refused, never rounded.</summary>
+    [Fact]
+    public void A_Decimal_No_Decimal_Holds_Is_Refused_Naming_The_Column_Never_Rounded()
+    {
+        var @case = DtPipe.Tests.Unit.Conformance.ArrowTypeCases.Unheld.Single(c => c.Name == "30 digits in decimal(38,18)");
+        var column = @case.Build();
+        using var batch = new RecordBatch(new Schema([new Field("Value", @case.Field.DataType, true)], null), [column], column.Length);
+
+        var refusal = FluentActions.Invoking(() => ArrowDeserializer.Deserialize<Amount>(batch).ToList())
+            .Should().Throw<ArrowValueException>();
+
+        refusal.Which.Column.Should().Be("Value");
+        refusal.Which.Record.Should().Be(2);
+    }
+
+    public enum Huge : long { Big = 5_000_000_000 }
+    public enum Small : byte { One = 1, Max = 255 }
+
+    public class Sized
+    {
+        public Huge Size { get; set; }
+        public Small? Rank { get; set; }
+        public List<Small> Ranks { get; set; } = new();
+        public Dictionary<string, Huge> Limits { get; set; } = new();
+    }
+
+    /// <summary>An enum is written in the integer type it is declared over, and read back from it, in a list or a map too.</summary>
+    [Fact]
+    public async Task An_Enum_Travels_In_The_Integer_Type_It_Is_Declared_Over()
+    {
+        var data = new[]
+        {
+            new Sized { Size = Huge.Big, Rank = Small.Max, Ranks = [Small.One, Small.Max], Limits = new() { ["x"] = Huge.Big } },
+            new Sized { Size = Huge.Big, Rank = null },
+        };
+
+        using var batch = await ArrowSerializer.SerializeAsync(data);
+        var read = ArrowDeserializer.Deserialize<Sized>(batch).ToList();
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(batch);
+        batch.Schema.GetFieldByName("Size").DataType.Should().BeOfType<Int64Type>();
+        batch.Schema.GetFieldByName("Rank").DataType.Should().BeOfType<UInt8Type>();
+        read.Should().BeEquivalentTo(data);
+    }
+
+    /// <summary>A struct's fields bind to a nested object's properties by name, written and read in the schema's order.</summary>
+    [Fact]
+    public async Task A_Nested_Object_Binds_To_Its_Struct_By_Name()
+    {
+        var inner = new StructType([
+            new Field("Value", DoubleType.Default, false), new Field("Name", StringType.Default, true),
+            new Field("IsActive", BooleanType.Default, false), new Field("Id", Int32Type.Default, false)]);
+        var schema = new Schema([new Field("Title", StringType.Default, true), new Field("Inner", inner, true)], null);
+        var data = new[]
+        {
+            new NestedPoco { Title = "t", Inner = new SimplePoco { Id = 7, Name = "n", Value = 1.5, IsActive = true } },
+            new NestedPoco { Title = null, Inner = null },
+        };
+
+        using var batch = await ArrowSerializer.SerializeAsync(data, schema);
+        var read = ArrowDeserializer.Deserialize<NestedPoco>(batch).ToList();
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(batch);
+        read.Should().BeEquivalentTo(data);
+    }
+
+    /// <summary>A nested value its field cannot take is refused under its struct's name.</summary>
+    [Fact]
+    public async Task A_Nested_Value_Its_Field_Cannot_Take_Is_Refused_Under_Its_Struct()
+    {
+        var inner = new StructType([
+            new Field("Id", Int32Type.Default, false), new Field("IsActive", BooleanType.Default, false),
+            new Field("Name", Int32Type.Default, true), new Field("Value", DoubleType.Default, false)]);
+        var schema = new Schema([new Field("Inner", inner, true), new Field("Title", StringType.Default, true)], null);
+
+        var refusal = await FluentActions.Awaiting(() => ArrowSerializer.SerializeAsync(
+                new[] { new NestedPoco { Title = "t", Inner = new SimplePoco { Name = "n" } } }, schema))
+            .Should().ThrowAsync<ArrowValueException>();
+
+        refusal.Which.Column.Should().Be("Inner.Name");
+    }
+
+    /// <summary>A decimal is written at the width its field declares: one past it is refused, never written whole.</summary>
+    [Fact]
+    public async Task A_Poco_Decimal_Past_Its_Column_Width_Is_Refused_Naming_The_Column()
+    {
+        var refusal = await FluentActions.Awaiting(() => ArrowSerializer.SerializeAsync(new[] { new Amount { Value = 1e20m } }))
+            .Should().ThrowAsync<ArrowValueException>();
+
+        refusal.Which.Column.Should().Be("Value");
+    }
+
+    private static StringArray Strings(params string?[] values)
+    {
+        var builder = new StringArray.Builder();
+        foreach (var value in values) builder.Append(value);
+        return builder.Build();
+    }
+
     /// <summary>
     /// The schema is inferred from the first object, and a later object may carry keys it does not
     /// have. Serialization skips those keys rather than failing: sparse and heterogeneous sources
@@ -439,18 +632,26 @@ public class GuidByteOrderTests
         // Simulate a RecordBatch where the UUID column was written via the handler path
         // (RFC 4122 big-endian bytes), then verify ArrowDeserializer reads it correctly.
         var expected = new Guid("550e8400-e29b-41d4-a716-446655440000");
-        var rfcBytes = ArrowTypeMap.ToArrowUuidBytes(expected);
-
-        var builder = new FixedSizeBinaryArrayBuilder(16);
-        builder.Append(rfcBytes);
-        var array = builder.Build();
-
-        var schema = new Schema(
-            new List<Apache.Arrow.Field> { new("Id", new Apache.Arrow.Types.FixedSizeBinaryType(16), false) },
-            null);
-        var batch = new RecordBatch(schema, new[] { array }, 1);
+        var batch = UuidBytes(ArrowTypeMap.GetField("Id", ArrowTypeMap.GetLogicalType(typeof(Guid)), false), expected);
 
         var result = await ArrowDeserializer.DeserializeAsync<GuidPoco>(batch).FirstAsync();
         result.Id.Should().Be(expected);
+    }
+
+    /// <summary>A bare sixteen-byte column reads as its bytes: nothing says which of three byte orders a UUID would take.</summary>
+    [Fact]
+    public void Deserialize_A_Bare_Sixteen_Byte_Column_Into_A_Guid_Is_Refused_Naming_The_Column()
+    {
+        var batch = UuidBytes(new Apache.Arrow.Field("Id", new Apache.Arrow.Types.FixedSizeBinaryType(16), false), Guid.NewGuid());
+
+        FluentActions.Invoking(() => ArrowDeserializer.Deserialize<GuidPoco>(batch).ToList())
+            .Should().Throw<InvalidOperationException>().WithMessage("*'Id'*");
+    }
+
+    private static RecordBatch UuidBytes(Apache.Arrow.Field field, Guid value)
+    {
+        var builder = new FixedSizeBinaryArrayBuilder(16);
+        builder.Append(ArrowTypeMap.ToArrowUuidBytes(value));
+        return new RecordBatch(new Schema([field], null), [builder.Build()], 1);
     }
 }

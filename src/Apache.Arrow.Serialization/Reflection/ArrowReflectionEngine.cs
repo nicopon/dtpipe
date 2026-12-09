@@ -80,12 +80,9 @@ public static class ArrowReflectionEngine
         if (type == typeof(object) || type.Name == "JsonObject")
             return new ArrowTypeResult(StringType.Default);
 
+        // A scalar, an enum included, is the map's.
         if (ArrowTypeMap.TryGetLogicalType(type, out var scalar))
             return scalar;
-
-        if (type.IsEnum) return new ArrowTypeResult(Int32Type.Default);
-        var underlyingType = Nullable.GetUnderlyingType(type);
-        if (underlyingType?.IsEnum == true) return new ArrowTypeResult(Int32Type.Default);
 
         if (type.GetInterface("IDictionary") != null)
         {

@@ -35,8 +35,8 @@ public static class ArrowBinderFactory
         BinaryType => new BinaryBinder(),
         Date32Type => new Date32Binder(),
         Date64Type => new Date64Binder(),
-        TimestampType => new TimestampBinder(),
-        DurationType => new DurationBinder(),
+        TimestampType t => new TimestampBinder(t),
+        DurationType t => new DurationBinder(t),
         Decimal128Type t => new Decimal128Binder(t),
         Decimal256Type t => new Decimal256Binder(t),
         _ => throw new NotSupportedException(

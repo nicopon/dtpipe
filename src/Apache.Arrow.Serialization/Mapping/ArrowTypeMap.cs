@@ -78,10 +78,9 @@ public static class ArrowTypeMap
         if (type == typeof(byte[])) return new ArrowTypeResult(BinaryType.Default);
         if (type == typeof(object)) return new ArrowTypeResult(StringType.Default); // Placeholder for dynamic/complex types
 
-        // Enums mapping to Int32
-        if (type.IsEnum) return new ArrowTypeResult(Int32Type.Default);
-        var underlyingType = Nullable.GetUnderlyingType(type);
-        if (underlyingType?.IsEnum == true) return new ArrowTypeResult(Int32Type.Default);
+        // An enum is the integer type it is declared over: an enum : long past an int's range has no Int32.
+        var enumType = Nullable.GetUnderlyingType(type) ?? type;
+        if (enumType.IsEnum) return GetLogicalType(Enum.GetUnderlyingType(enumType));
 
         throw new NotSupportedException($"Type {type.FullName} is not a valid scalar type supported by ArrowTypeMap.");
     }

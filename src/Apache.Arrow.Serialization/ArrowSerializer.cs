@@ -17,6 +17,11 @@ public static class ArrowSerializer
 {
     private static readonly ConcurrentDictionary<Type, object> _cache = new();
 
+    /// <summary>
+    /// The items as one batch. An object's type gives the schema: a field per public property, in the order of
+    /// their names, of the type <see cref="ArrowTypeMap.GetLogicalType(Type)"/> names for it. A dictionary or a
+    /// JSON object takes its schema from the first item.
+    /// </summary>
     public static async Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, MemoryAllocator? allocator = null)
     {
         if (typeof(T) == typeof(object))
@@ -29,6 +34,14 @@ public static class ArrowSerializer
         return await Task.Run(() => serializer.Serialize(data, allocator));
     }
 
+    /// <summary>
+    /// The items as one batch of <paramref name="schema"/>, each column written at its field's type through
+    /// <see cref="ArrowTypeMap.CompileAppender"/>: a value of the field's type or one that widens to it without
+    /// loss enters, any other is refused with an <see cref="ArrowValueException"/> naming the field. An object's
+    /// properties bind to the fields by name, a nested object's to its struct's fields: a field with no property,
+    /// or a property with no field, is refused naming it.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>
     public static async Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, Schema schema, MemoryAllocator? allocator = null)
     {
         var s = new TypedSerializer<T>(schema);
@@ -55,7 +68,7 @@ public static class ArrowSerializer
             if (!_isDynamic)
             {
                 _schema = ArrowReflectionEngine.GetSchema(typeof(T));
-                _rootAccessor = TypeAccessor.Create(typeof(T));
+                _rootAccessor = new StructTypeAccessor(typeof(T), _schema.FieldsList, path: null);
             }
         }
 
@@ -67,7 +80,7 @@ public static class ArrowSerializer
             _schema = schema;
             _rootAccessor = _isDynamic
                 ? (TypeAccessor)new DynamicStructTypeAccessor(schema)
-                : TypeAccessor.Create(typeof(T));
+                : new StructTypeAccessor(typeof(T), schema.FieldsList, path: null);
         }
 
         public RecordBatch Serialize(IEnumerable<T> data, MemoryAllocator? allocator = null)
@@ -203,38 +216,6 @@ public static class ArrowSerializer
         }
     }
 
-    internal static void Reserve(IArrowArrayBuilder builder, int count)
-    {
-        if (builder == null || count <= 0) return;
-        switch (builder)
-        {
-            case BooleanArray.Builder b: b.Reserve(count); break;
-            case Int8Array.Builder b: b.Reserve(count); break;
-            case Int16Array.Builder b: b.Reserve(count); break;
-            case Int32Array.Builder b: b.Reserve(count); break;
-            case Int64Array.Builder b: b.Reserve(count); break;
-            case UInt8Array.Builder b: b.Reserve(count); break;
-            case UInt16Array.Builder b: b.Reserve(count); break;
-            case UInt32Array.Builder b: b.Reserve(count); break;
-            case UInt64Array.Builder b: b.Reserve(count); break;
-            case FloatArray.Builder b: b.Reserve(count); break;
-            case DoubleArray.Builder b: b.Reserve(count); break;
-            case StringArray.Builder b: b.Reserve(count); break;
-            case BinaryArray.Builder b: b.Reserve(count); break;
-            case Decimal128Array.Builder b: b.Reserve(count); break;
-            case Decimal256Array.Builder b: b.Reserve(count); break;
-            case TimestampArray.Builder b: b.Reserve(count); break;
-            case DurationArray.Builder b: b.Reserve(count); break;
-            case Date32Array.Builder b: b.Reserve(count); break;
-            case Date64Array.Builder b: b.Reserve(count); break;
-            case Time32Array.Builder b: b.Reserve(count); break;
-            case Time64Array.Builder b: b.Reserve(count); break;
-            case FixedSizeBinaryArrayBuilder b: b.Reserve(count); break;
-                // List/Map/Struct manual builders don't have a native Reserve yet, 
-                // but their internal lists are already pre-dimensioned in their constructors.
-        }
-    }
-
     internal abstract class TypeAccessor
     {
         public abstract IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity);
@@ -242,21 +223,30 @@ public static class ArrowSerializer
         public abstract IArrowArray Build(IArrowArrayBuilder builder);
         public virtual void CollectCapacity(object? value, CapacityInfo info) { }
 
-        public static TypeAccessor Create(Type type)
-            => Create(type, ArrowReflectionEngine.GetLogicalType(type).ArrowType);
-
         /// <summary>
-        /// Builds an accessor for a CLR type against an already-resolved Arrow type. Callers that
-        /// hold both must pass both: resolving from the Arrow type alone loses the CLR identity and
-        /// silently yields the dictionary-shaped dynamic accessors.
+        /// The accessor of a member of CLR type <paramref name="type"/> written into <paramref name="field"/>. The
+        /// field decides the column; the CLR type only how a member's value is reached. A scalar is written through
+        /// <see cref="ArrowTypeMap.CompileAppender"/>, a struct binds its fields to the type's properties by name, a
+        /// list its element field to the element type, a map its key and value fields to the dictionary's. A member
+        /// of no CLR type of its own (<see cref="object"/>) is written as dynamic mode writes it.
         /// </summary>
-        public static TypeAccessor Create(Type type, IArrowType arrowType)
+        /// <param name="path">Where the field lies under the batch's columns, to name a refusal; null at the top.</param>
+        public static TypeAccessor For(Type type, Field field, string? path)
         {
-            if (arrowType is MapType mt) return new MapTypeAccessor(type, mt);
-            if (arrowType is StructType st) return new StructTypeAccessor(type, st);
-            if (arrowType is ListType lt) return new ListTypeAccessor(type, lt);
-            return new ScalarTypeAccessor(type, arrowType);
+            var member = Nullable.GetUnderlyingType(type) ?? type;
+            if (member == typeof(object)) return CreateFromField(field);
+            return field.DataType switch
+            {
+                MapType mt => new MapTypeAccessor(member, mt, Named(path, field.Name)),
+                StructType st => new StructTypeAccessor(member, st.Fields, Named(path, field.Name), st),
+                ListType lt => new ListTypeAccessor(member, lt, Named(path, field.Name)),
+                _ when member.IsEnum => new EnumTypeAccessor(field, member),
+                _ => new FieldTypeAccessor(field),
+            };
         }
+
+        /// <summary>A field's place under the batch's columns: its name, under its parent's.</summary>
+        public static string Named(string? path, string name) => path is null ? name : $"{path}.{name}";
 
         /// <summary>
         /// Dynamic mode: the accessor of a field, whose CLR type is <see cref="ArrowTypeMap.GetClrTypeFromField"/>'s
@@ -273,9 +263,9 @@ public static class ArrowSerializer
     }
 
     /// <summary>
-    /// Dynamic mode's scalar: a value is written by <see cref="ArrowTypeMap.CompileAppender"/>, the writing every
-    /// step shares, so a dictionary's value takes the column's type or widens to it without loss, and any
-    /// other is refused naming the column. A conversion of its own here wrote what the others refused.
+    /// A scalar, in either mode: a value is written by <see cref="ArrowTypeMap.CompileAppender"/>, the writing every
+    /// step shares, so a value takes the column's type or widens to it without loss, and any other is refused
+    /// naming the column. A conversion of its own here wrote what the others refused.
     /// </summary>
     internal sealed class FieldTypeAccessor(Field field) : TypeAccessor
     {
@@ -287,253 +277,30 @@ public static class ArrowSerializer
         public override IArrowArray Build(IArrowArrayBuilder builder) => ((ArrowAppender)builder).Build();
     }
 
-    private class ScalarTypeAccessor : TypeAccessor
+    /// <summary>
+    /// An enum member: its value is the integer it is declared over, which the column's appender then writes as
+    /// it writes any integer. The appender takes no enum: an enum is no integer to a type test.
+    /// </summary>
+    internal sealed class EnumTypeAccessor : TypeAccessor
     {
-        private readonly Type _type;
-        private readonly IArrowType _arrowType;
-        private readonly Action<object, IArrowArrayBuilder> _appendDelegate;
+        private readonly Field _field;
+        private readonly Func<object, object> _integer;
 
-        /// <param name="type">The CLR type the column stands for.</param>
-        /// <param name="arrowType">The type the batch's schema declares, which the array must carry.</param>
-        public ScalarTypeAccessor(Type type, IArrowType arrowType)
+        public EnumTypeAccessor(Field field, Type enumType)
         {
-            _type = type;
-            _arrowType = arrowType;
-            _appendDelegate = CompileAppendDelegate();
+            _field = field;
+            var value = Expression.Parameter(typeof(object), "value");
+            var integer = Expression.Convert(Expression.Convert(value, enumType), Enum.GetUnderlyingType(enumType));
+            _integer = Expression.Lambda<Func<object, object>>(Expression.Convert(integer, typeof(object)), value).Compile();
         }
-
-        private Action<object, IArrowArrayBuilder> CompileAppendDelegate()
-        {
-            var valueParam = Expression.Parameter(typeof(object), "value");
-            var builderParam = Expression.Parameter(typeof(IArrowArrayBuilder), "builder");
-            var underlyingType = Nullable.GetUnderlyingType(_type) ?? _type;
-
-            if (underlyingType == typeof(Guid))
-            {
-                return (val, builder) => ((FixedSizeBinaryArrayBuilder)builder).Append(ArrowTypeMap.ToArrowUuidBytes((Guid)val));
-            }
-            if (underlyingType == typeof(Int128))
-                return (val, builder) => ((FixedSizeBinaryArrayBuilder)builder).Append(Mapping.ArrowOpaqueCodec.Encode((Int128)val));
-            if (underlyingType == typeof(UInt128))
-                return (val, builder) => ((FixedSizeBinaryArrayBuilder)builder).Append(Mapping.ArrowOpaqueCodec.Encode((UInt128)val));
-            if (underlyingType.IsEnum)
-            {
-                return (val, builder) => ((Int32Array.Builder)builder).Append(Convert.ToInt32(val));
-            }
-            if (underlyingType == typeof(decimal))
-            {
-                return _arrowType is Decimal256Type
-                    ? (val, builder) => ((Decimal256Array.Builder)builder).Append(ToDecimal(val))
-                    : (val, builder) => ((Decimal128Array.Builder)builder).Append(ToDecimal(val));
-            }
-            if (_arrowType is TimestampType)
-            {
-                // Either kind fits either field: an offset names an instant, and a DateTime goes
-                // through the one rule that never lets the host's time zone into the value.
-                return (val, builder) => ((TimestampArray.Builder)builder).Append(
-                    val is DateTimeOffset offset ? offset : Mapping.TemporalNormalization.ToOffset((DateTime)val));
-            }
-            if (_arrowType is Date32Type)
-                return (val, builder) => AppendDate((Date32Array.Builder)builder, val);
-            if (_arrowType is Date64Type)
-                return (val, builder) => AppendDate((Date64Array.Builder)builder, val);
-#if NET6_0_OR_GREATER
-            if (_arrowType is Time32Type)
-                return (val, builder) => ((Time32Array.Builder)builder).Append(ToTimeOfDay(val));
-            if (_arrowType is Time64Type)
-                return (val, builder) => ((Time64Array.Builder)builder).Append(ToTimeOfDay(val));
-#endif
-            if (_arrowType is BinaryType)
-                return (val, builder) => ((BinaryArray.Builder)builder).Append(((byte[])val).AsSpan());
-            if (_arrowType is FixedSizeBinaryType)
-            {
-                // A Guid given for a bare 16-byte field writes the bytes the map writes for a UUID.
-                return (val, builder) => ((FixedSizeBinaryArrayBuilder)builder).Append(
-                    val is Guid guid ? ArrowTypeMap.ToArrowUuidBytes(guid) : (byte[])val);
-            }
-            if (underlyingType == typeof(TimeSpan))
-            {
-                return (val, builder) => ((DurationArray.Builder)builder).Append((TimeSpan)val);
-            }
-
-            // Numeric types: use Convert.ToXxx to safely coerce across numeric widths/kinds
-            // (e.g. long→double, int→long) without the InvalidCastException that unbox-then-cast
-            // throws when the boxed type differs from the target type.
-            if (underlyingType == typeof(double))
-                return (val, builder) => ((DoubleArray.Builder)builder).Append(Convert.ToDouble(val));
-            if (underlyingType == typeof(float))
-                return (val, builder) => ((FloatArray.Builder)builder).Append(Convert.ToSingle(val));
-            if (underlyingType == typeof(long))
-                return (val, builder) => ((Int64Array.Builder)builder).Append(Convert.ToInt64(val));
-            if (underlyingType == typeof(int))
-                return (val, builder) => ((Int32Array.Builder)builder).Append(Convert.ToInt32(val));
-            if (underlyingType == typeof(short))
-                return (val, builder) => ((Int16Array.Builder)builder).Append(Convert.ToInt16(val));
-            if (underlyingType == typeof(byte))
-                return (val, builder) => ((UInt8Array.Builder)builder).Append(Convert.ToByte(val));
-            if (underlyingType == typeof(sbyte))
-                return (val, builder) => ((Int8Array.Builder)builder).Append(Convert.ToSByte(val));
-            if (underlyingType == typeof(ushort))
-                return (val, builder) => ((UInt16Array.Builder)builder).Append(Convert.ToUInt16(val));
-            if (underlyingType == typeof(uint))
-                return (val, builder) => ((UInt32Array.Builder)builder).Append(Convert.ToUInt32(val));
-            if (underlyingType == typeof(ulong))
-                return (val, builder) => ((UInt64Array.Builder)builder).Append(Convert.ToUInt64(val));
-
-            var builderType = GetBuilderType(_arrowType);
-            if (builderType == null) throw new NotSupportedException($"No builder found for {_arrowType.GetType().Name}");
-
-            var castedBuilder = Expression.Convert(builderParam, builderType);
-            var castedValue = Expression.Convert(valueParam, _type);
-
-            if (_type == typeof(string))
-            {
-                var stringMethod = builderType.GetMethod("Append", new[] { typeof(string), typeof(System.Text.Encoding) });
-                if (stringMethod != null)
-                {
-                    var call = Expression.Call(castedBuilder, stringMethod, castedValue, Expression.Constant(System.Text.Encoding.UTF8));
-                    return Expression.Lambda<Action<object, IArrowArrayBuilder>>(call, valueParam, builderParam).Compile();
-                }
-            }
-
-            var method = builderType.GetMethods().FirstOrDefault(m => m.Name == "Append" && m.GetParameters().Length == 1 && m.GetParameters()[0].ParameterType.IsAssignableFrom(_type));
-            if (method != null)
-            {
-                var call = Expression.Call(castedBuilder, method, castedValue);
-                return Expression.Lambda<Action<object, IArrowArrayBuilder>>(call, valueParam, builderParam).Compile();
-            }
-
-            return (val, builder) =>
-            {
-                var m = builder.GetType().GetMethod("Append", new[] { val.GetType() });
-                if (m == null) throw new NotSupportedException($"Builder {builder.GetType().Name} does not have Append({val.GetType().Name})");
-                m.Invoke(builder, new[] { val });
-            };
-        }
-
-        /// <summary>A decimal, or a number of another kind widened to one. A text is not a number: a parser reads it first.</summary>
-        private static decimal ToDecimal(object val) => val switch
-        {
-            decimal d => d,
-            string => throw new InvalidCastException("Unable to cast object of type 'System.String' to type 'System.Decimal'."),
-            _ => Convert.ToDecimal(val)
-        };
-
-        private static void AppendDate<TUnderlying, TArray, TBuilder>(DateArrayBuilder<TUnderlying, TArray, TBuilder> builder, object val)
-            where TUnderlying : struct
-            where TArray : IArrowArray
-            where TBuilder : class, IArrowArrayBuilder<TArray>
-        {
-            switch (val)
-            {
-#if NET6_0_OR_GREATER
-                case DateOnly date: builder.Append(date); break;
-#endif
-                case DateTimeOffset offset: builder.Append(offset); break;
-                default: builder.Append((DateTime)val); break;
-            }
-        }
-
-#if NET6_0_OR_GREATER
-        private static TimeOnly ToTimeOfDay(object val)
-            => val is TimeSpan span ? TimeOnly.FromTimeSpan(span) : (TimeOnly)val;
-#endif
 
         public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
-        {
-            IArrowArrayBuilder builder = _arrowType switch
-            {
-                Int8Type => new Int8Array.Builder(),
-                Int16Type => new Int16Array.Builder(),
-                Int32Type => new Int32Array.Builder(),
-                Int64Type => new Int64Array.Builder(),
-                UInt8Type => new UInt8Array.Builder(),
-                UInt16Type => new UInt16Array.Builder(),
-                UInt32Type => new UInt32Array.Builder(),
-                UInt64Type => new UInt64Array.Builder(),
-                StringType => new StringArray.Builder(),
-                DoubleType => new DoubleArray.Builder(),
-                FloatType => new FloatArray.Builder(),
-                BooleanType => new BooleanArray.Builder(),
-                // Before FixedSizeBinaryType, which both decimal types derive from.
-                Decimal128Type t => new Decimal128Array.Builder(t),
-                Decimal256Type t => new Decimal256Array.Builder(t),
-                TimestampType t => new TimestampArray.Builder(t),
-                DurationType t => new DurationArray.Builder(t),
-                Date32Type => new Date32Array.Builder(),
-                Date64Type => new Date64Array.Builder(),
-                Time32Type t => new Time32Array.Builder(t),
-                Time64Type t => new Time64Array.Builder(t),
-                BinaryType => new BinaryArray.Builder(),
-                FixedSizeBinaryType ft => new FixedSizeBinaryArrayBuilder(ft.ByteWidth),
-                _ => throw new NotSupportedException($"Builder for {_arrowType.GetType().Name} not implemented.")
-            };
-            if (capacity != null && capacity.Count > 0)
-            {
-                ArrowSerializer.Reserve(builder, capacity.Count);
-            }
-            return builder;
-        }
+            => ArrowTypeMap.CompileAppender(_field);
 
         public override void Append(object? value, IArrowArrayBuilder builder)
-        {
-            if (value == null) { ArrowSerializer.AppendNull(builder); return; }
-            _appendDelegate(value, builder);
-        }
+            => ((ArrowAppender)builder).Append(value is null ? null : _integer(value));
 
-        public override IArrowArray Build(IArrowArrayBuilder builder)
-        {
-            return builder switch
-            {
-                BooleanArray.Builder b => b.Build(),
-                Int8Array.Builder b => b.Build(),
-                Int16Array.Builder b => b.Build(),
-                Int32Array.Builder b => b.Build(),
-                Int64Array.Builder b => b.Build(),
-                UInt8Array.Builder b => b.Build(),
-                UInt16Array.Builder b => b.Build(),
-                UInt32Array.Builder b => b.Build(),
-                UInt64Array.Builder b => b.Build(),
-                FloatArray.Builder b => b.Build(),
-                DoubleArray.Builder b => b.Build(),
-                StringArray.Builder b => b.Build(),
-                BinaryArray.Builder b => b.Build(),
-                Decimal128Array.Builder b => b.Build(),
-                Decimal256Array.Builder b => b.Build(),
-                FixedSizeBinaryArrayBuilder b => b.Build(),
-                TimestampArray.Builder b => b.Build(),
-                DurationArray.Builder b => b.Build(),
-                Date32Array.Builder b => b.Build(),
-                Date64Array.Builder b => b.Build(),
-                Time32Array.Builder b => b.Build(),
-                Time64Array.Builder b => b.Build(),
-                _ => throw new NotSupportedException()
-            };
-        }
-
-        private static Type? GetBuilderType(IArrowType type)
-        {
-            return type switch
-            {
-                Int8Type => typeof(Int8Array.Builder),
-                Int16Type => typeof(Int16Array.Builder),
-                Int32Type => typeof(Int32Array.Builder),
-                Int64Type => typeof(Int64Array.Builder),
-                UInt8Type => typeof(UInt8Array.Builder),
-                UInt16Type => typeof(UInt16Array.Builder),
-                UInt32Type => typeof(UInt32Array.Builder),
-                UInt64Type => typeof(UInt64Array.Builder),
-                StringType => typeof(StringArray.Builder),
-                DoubleType => typeof(DoubleArray.Builder),
-                FloatType => typeof(FloatArray.Builder),
-                BooleanType => typeof(BooleanArray.Builder),
-                Decimal128Type => typeof(Decimal128Array.Builder),
-                TimestampType => typeof(TimestampArray.Builder),
-                DurationType => typeof(DurationArray.Builder),
-                FixedSizeBinaryType => typeof(FixedSizeBinaryArrayBuilder),
-                _ => null
-            };
-        }
+        public override IArrowArray Build(IArrowArrayBuilder builder) => ((ArrowAppender)builder).Build();
     }
 
     internal abstract class StructTypeAccessorBase : TypeAccessor
@@ -543,41 +310,44 @@ public static class ArrowSerializer
         public abstract void AppendChildren(object value, List<IArrowArrayBuilder> builders);
     }
 
+    /// <summary>
+    /// An object written as a struct, or as a batch's columns at the top: each field binds to the public property of
+    /// its name, and the field's accessor writes the property's value. A field with no property, or a property with
+    /// no field, is refused naming it when the accessor is built, never written as nulls or left out.
+    /// </summary>
     internal class StructTypeAccessor : StructTypeAccessorBase
     {
-        private readonly Type _type;
         private readonly StructType _structType;
-        public override List<TypeAccessor> ChildAccessors { get; } = new();
-        private readonly Action<object, List<IArrowArrayBuilder>> _appendChildrenDelegate;
+        private readonly string[] _names;
+        private readonly Func<object, object?>[] _getters;
+        public override List<TypeAccessor> ChildAccessors { get; }
 
-        public StructTypeAccessor(Type type, StructType structType)
+        /// <param name="path">The struct's own place under the batch's columns, null for the batch itself.</param>
+        /// <param name="structType">The struct's type; null for the batch itself, whose fields it is made of.</param>
+        public StructTypeAccessor(Type type, IReadOnlyList<Field> fields, string? path, StructType? structType = null)
         {
-            _type = type;
-            _structType = structType;
-            var props = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name).ToArray();
-            ChildAccessors = props.Select(p => TypeAccessor.Create(p.PropertyType)).ToList();
-            _appendChildrenDelegate = CompileAppendChildrenDelegate(props);
-            _collectCapacityDelegate = CompileCollectCapacityDelegate(props);
+            _structType = structType ?? new StructType(fields.ToList());
+            var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.GetIndexParameters().Length == 0)
+                .ToDictionary(p => p.Name, StringComparer.Ordinal);
+
+            foreach (var name in properties.Keys.Where(name => !fields.Any(f => f.Name == name)))
+                throw new InvalidOperationException($"Property '{Named(path, name)}' of {type.Name} has no field in the schema.");
+
+            var bound = fields.Select(field => properties.TryGetValue(field.Name, out var property)
+                ? (field, property)
+                : throw new InvalidOperationException($"Field '{Named(path, field.Name)}' of the schema names no property of {type.Name}.")).ToArray();
+
+            _names = bound.Select(b => b.field.Name).ToArray();
+            ChildAccessors = bound.Select(b => TypeAccessor.For(b.property.PropertyType, b.field, path)).ToList();
+            _getters = bound.Select(b => CompileGetter(type, b.property)).ToArray();
         }
 
-        private Action<object, CapacityInfo> CompileCollectCapacityDelegate(PropertyInfo[] props)
+        private static Func<object, object?> CompileGetter(Type type, PropertyInfo property)
         {
-            var valueParam = Expression.Parameter(typeof(object), "value");
-            var infoParam = Expression.Parameter(typeof(CapacityInfo), "info");
-            var castedValue = Expression.Convert(valueParam, _type);
-
-            var body = new List<Expression>();
-            for (int i = 0; i < props.Length; i++)
-            {
-                var prop = props[i];
-                var accessor = ChildAccessors[i];
-                var childInfoExpr = Expression.Call(typeof(StructTypeAccessor).GetMethod("GetOrAddChildInfo", BindingFlags.NonPublic | BindingFlags.Static)!, infoParam, Expression.Constant(prop.Name));
-
-                var propAccess = Expression.Property(castedValue, prop);
-                var collectMethod = typeof(TypeAccessor).GetMethod("CollectCapacity")!;
-                body.Add(Expression.Call(Expression.Constant(accessor), collectMethod, Expression.Convert(propAccess, typeof(object)), childInfoExpr));
-            }
-            return Expression.Lambda<Action<object, CapacityInfo>>(Expression.Block(body), valueParam, infoParam).Compile();
+            var value = Expression.Parameter(typeof(object), "value");
+            var read = Expression.Property(Expression.Convert(value, type), property);
+            return Expression.Lambda<Func<object, object?>>(Expression.Convert(read, typeof(object)), value).Compile();
         }
 
         internal static CapacityInfo GetOrAddChildInfo(CapacityInfo parent, string name)
@@ -590,58 +360,24 @@ public static class ArrowSerializer
             return child;
         }
 
-        private readonly Action<object, CapacityInfo> _collectCapacityDelegate;
-
         public override void CollectCapacity(object? value, CapacityInfo info)
         {
             if (value == null) return;
             info.Count++;
-            _collectCapacityDelegate(value, info);
-        }
-
-        private Action<object, List<IArrowArrayBuilder>> CompileAppendChildrenDelegate(PropertyInfo[] props)
-        {
-            var valueParam = Expression.Parameter(typeof(object), "value");
-            var buildersParam = Expression.Parameter(typeof(List<IArrowArrayBuilder>), "builders");
-            var castedValue = Expression.Convert(valueParam, _type);
-
-            var body = new List<Expression>();
-            for (int i = 0; i < props.Length; i++)
-            {
-                var propAccess = Expression.Property(castedValue, props[i]);
-                var builderAccess = Expression.Call(buildersParam, typeof(List<IArrowArrayBuilder>).GetMethod("get_Item")!, Expression.Constant(i));
-
-                var childAccessor = ChildAccessors[i];
-                var appendMethod = typeof(TypeAccessor).GetMethod("Append")!;
-                body.Add(Expression.Call(Expression.Constant(childAccessor), appendMethod, Expression.Convert(propAccess, typeof(object)), builderAccess));
-            }
-
-            var block = Expression.Block(body);
-            return Expression.Lambda<Action<object, List<IArrowArrayBuilder>>>(block, valueParam, buildersParam).Compile();
+            for (var i = 0; i < _getters.Length; i++)
+                ChildAccessors[i].CollectCapacity(_getters[i](value), GetOrAddChildInfo(info, _names[i]));
         }
 
         public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
-        {
-            var builders = new List<IArrowArrayBuilder>();
-            var props = _type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name).ToArray();
-            for (int i = 0; i < ChildAccessors.Count; i++)
-            {
-                var propName = props[i].Name;
-                CapacityInfo? childCap = null;
-                capacity?.Children.TryGetValue(propName, out childCap);
-                builders.Add(ChildAccessors[i].CreateBuilder(allocator, childCap));
-            }
-            return new StructArrayManualBuilder(_structType, ChildAccessors, builders, this, capacity?.Count ?? 0);
-        }
+            => new StructArrayManualBuilder(_structType, ChildAccessors, CreateChildBuilders(allocator, capacity), this, capacity?.Count ?? 0);
 
         public override List<IArrowArrayBuilder> CreateChildBuilders(MemoryAllocator? allocator, CapacityInfo? capacity)
         {
-            var builders = new List<IArrowArrayBuilder>();
-            var props = _type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name).ToArray();
+            var builders = new List<IArrowArrayBuilder>(ChildAccessors.Count);
             for (int i = 0; i < ChildAccessors.Count; i++)
             {
                 CapacityInfo? childCap = null;
-                capacity?.Children.TryGetValue(props[i].Name, out childCap);
+                capacity?.Children.TryGetValue(_names[i], out childCap);
                 builders.Add(ChildAccessors[i].CreateBuilder(allocator, childCap));
             }
             return builders;
@@ -649,7 +385,18 @@ public static class ArrowSerializer
 
         public override void AppendChildren(object value, List<IArrowArrayBuilder> builders)
         {
-            _appendChildrenDelegate(value, builders);
+            for (var i = 0; i < _getters.Length; i++)
+            {
+                try
+                {
+                    ChildAccessors[i].Append(_getters[i](value), builders[i]);
+                }
+                catch (ArrowValueException fault)
+                {
+                    // A scalar child's appender names the child already; a struct or a list names what lies under it.
+                    throw ChildAccessors[i] is FieldTypeAccessor or EnumTypeAccessor ? fault : fault.Under(_names[i]);
+                }
+            }
         }
 
         public override void Append(object? value, IArrowArrayBuilder builder)
@@ -667,7 +414,8 @@ public static class ArrowSerializer
         private readonly ListType _listType;
         private readonly TypeAccessor _elementAccessor;
 
-        public ListTypeAccessor(Type type, ListType listType)
+        /// <param name="path">The list's place under the batch's columns, to name a refusal under it.</param>
+        public ListTypeAccessor(Type type, ListType listType, string? path = null)
         {
             _type = type;
             _listType = listType;
@@ -678,7 +426,7 @@ public static class ArrowSerializer
             // reports the right length over empty children, and reading it throws out of range.
             var elementType = GetElementType(type);
             _elementAccessor = elementType is not null && elementType != typeof(object)
-                ? TypeAccessor.Create(elementType, listType.ValueDataType)
+                ? TypeAccessor.For(elementType, listType.ValueField, path)
                 : TypeAccessor.CreateFromField(listType.ValueField);
         }
 
@@ -737,12 +485,23 @@ public static class ArrowSerializer
         private readonly TypeAccessor _keyAccessor;
         private readonly TypeAccessor _valueAccessor;
 
-        public MapTypeAccessor(Type type, MapType mapType)
+        /// <param name="path">The map's place under the batch's columns, to name a refusal under it.</param>
+        public MapTypeAccessor(Type type, MapType mapType, string? path = null)
         {
             _type = type;
             _mapType = mapType;
-            _keyAccessor = TypeAccessor.CreateFromField(mapType.KeyField);
-            _valueAccessor = TypeAccessor.CreateFromField(mapType.ValueField);
+
+            // A typed dictionary's key and value keep their CLR types, as a typed list's element does: an enum
+            // or an object reached through the field alone would be refused, or taken for a dictionary.
+            var entry = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IDictionary<,>)
+                ? type
+                : type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>));
+            _keyAccessor = entry is null
+                ? TypeAccessor.CreateFromField(mapType.KeyField)
+                : TypeAccessor.For(entry.GetGenericArguments()[0], mapType.KeyField, path);
+            _valueAccessor = entry is null
+                ? TypeAccessor.CreateFromField(mapType.ValueField)
+                : TypeAccessor.For(entry.GetGenericArguments()[1], mapType.ValueField, path);
         }
 
         public override void CollectCapacity(object? value, CapacityInfo info)
