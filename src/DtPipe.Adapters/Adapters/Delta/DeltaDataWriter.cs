@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DeltaLake;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
@@ -603,7 +604,7 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             var key = $"part-{writer._written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
             writer._written.Add(key);
             var output = new CountingOutput(writer._store.OpenWrite(key));
-            var parquet = new ParquetDataWriter(output, DeltaDataField);
+            var parquet = new ParquetDataWriter(output.AsWriterOutput(), DeltaDataField);
             var file = new DataFile(key, output, parquet, new DeltaFileStats(writer._plan!.Schema));
             try
             {

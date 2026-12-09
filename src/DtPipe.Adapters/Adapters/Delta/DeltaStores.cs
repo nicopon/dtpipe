@@ -1,3 +1,4 @@
+using DeltaLake;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Expressions;

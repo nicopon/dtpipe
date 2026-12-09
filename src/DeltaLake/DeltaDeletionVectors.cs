@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// Loads the rows a deletion vector descriptor removes: inline in the log (<c>i</c>, Z85 text), in a file named by a
@@ -8,7 +8,7 @@ namespace DtPipe.Adapters.Delta;
 /// size and its CRC-32, and the rows counted against the descriptor's cardinality, so a damaged vector stops the read
 /// rather than return rows the table removed.
 /// </summary>
-internal static class DeltaDeletionVectors
+public static class DeltaDeletionVectors
 {
     private const string Z85Alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#";
     private const int UuidTextLength = 20;
@@ -82,7 +82,7 @@ internal static class DeltaDeletionVectors
         }
 
         throw new NotSupportedException(
-            $"The Delta table at '{store.Location}' names a deletion vector file by a path outside the table, which dtpipe does not read: '{path}'.");
+            $"The Delta table at '{store.Location}' names a deletion vector file by a path outside the table, which is not read: '{path}'.");
     }
 
     /// <summary>A location with <c>/</c> separators: a local one made absolute, a <c>file:</c> URI as its path.</summary>
@@ -104,7 +104,7 @@ internal static class DeltaDeletionVectors
         var version = new byte[1];
         await stream.ReadExactlyAsync(version, ct).ConfigureAwait(false);
         if (version[0] != 1)
-            throw new InvalidDataException($"The deletion vector file '{key}' of the Delta table at '{store.Location}' has format version {version[0]}, where dtpipe reads 1.");
+            throw new InvalidDataException($"The deletion vector file '{key}' of the Delta table at '{store.Location}' has format version {version[0]}, where version 1 alone is read.");
 
         // A store hands back seekable streams.
         stream.Seek(offset, SeekOrigin.Begin);

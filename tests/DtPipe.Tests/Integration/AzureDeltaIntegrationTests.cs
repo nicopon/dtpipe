@@ -3,6 +3,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using DeltaLake;
 using DtPipe.Adapters.Delta;
 using DtPipe.Tests.Helpers;
 using Xunit;

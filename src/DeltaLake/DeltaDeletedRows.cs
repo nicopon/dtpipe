@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// The rows of a data file a deletion vector removes: a set of 64-bit row positions, counted from zero in the file,
@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.Delta;
 /// The bitmap stays in the form it was written in, a sorted array, a bit set or runs per 16-bit block, so a lookup
 /// costs a search in one block and nothing is expanded to a list of positions.
 /// </remarks>
-internal sealed class DeltaDeletedRows
+public sealed class DeltaDeletedRows
 {
     /// <summary>The first four bytes of a deletion vector, little endian: the format's magic number.</summary>
     public const int MagicNumber = 1681511377;

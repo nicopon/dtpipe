@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <Description>Reads and writes the log of a Delta Lake table: snapshot replay, protocol features, checkpoints, deletion vectors and atomic commits over a store.</Description>
+    <!-- Not published: DtPipe.Adapters carries DeltaLake.dll inside its own package. It depends on Parquet.Net and
+         the base library alone: never on a DtPipe project or package, Apache.Arrow.Serialization included. -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DeltaLake.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Parquet.Net" Version="6.1.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text;
 using AwesomeAssertions;
+using DeltaLake;
+using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
 using Xunit;
 

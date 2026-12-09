@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
 using AwesomeAssertions;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>
 /// The pieces of a deletion vector: Z85 text, the CRC-32, the portable RoaringBitmap in each of its three block forms,

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// Rebuilds a table's latest snapshot from its log: the newest complete checkpoint, then every commit after it.
@@ -29,7 +29,7 @@ namespace DtPipe.Adapters.Delta;
 /// table would read as having no file.
 /// </para>
 /// </remarks>
-internal static class DeltaLogReplay
+public static class DeltaLogReplay
 {
     /// <summary>The table's latest snapshot, or null when the store holds no commit and no checkpoint.</summary>
     /// <exception cref="InvalidDataException">The log is incomplete or malformed.</exception>
@@ -38,7 +38,7 @@ internal static class DeltaLogReplay
 
     /// <summary>
     /// The table as <paramref name="version"/> left it, though later versions exist: the files of the log past it are
-    /// not read. A checkpoint is written for the version a run committed, which another writer may have passed.
+    /// not read. A checkpoint is written for the version a writer committed, which another writer may have passed.
     /// </summary>
     /// <exception cref="InvalidDataException">The log is incomplete or malformed.</exception>
     public static Task<DeltaSnapshot?> ReadAtAsync(IDeltaStore store, long version, CancellationToken ct)

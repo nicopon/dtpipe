@@ -1,12 +1,12 @@
 using System.Text.Json;
 using AwesomeAssertions;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>
-/// The feature table judges a table before anything touches it: a feature in force that dtpipe does not honor refuses
+/// The feature table judges a table before anything touches it: a feature in force that the library does not honor refuses
 /// the access, naming the feature, and a feature listed but not in force refuses nothing.
 /// </summary>
 public sealed class DeltaFeatureTableTests
@@ -107,7 +107,7 @@ public sealed class DeltaFeatureTableTests
 
         var refusal = refuse.Should().Throw<DeltaFeatureRefusedException>();
         refusal.Which.Features.Should().Equal("catalogManaged", "typeWidening");
-        refusal.WithMessage("dtpipe cannot read the Delta table at '/data/sales': 'catalogManaged' (it is supported: a reader must ask the managing catalog*'typeWidening'*");
+        refusal.WithMessage("Cannot read the Delta table at '/data/sales': 'catalogManaged' (it is supported: a reader must ask the managing catalog*'typeWidening'*");
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class DeltaFeatureTableTests
     public void A_Feature_Implemented_Is_Honored(string name)
         => DeltaFeatures.Find(name)!.Decision.Should().Be(DeltaFeatureDecision.Honored);
 
-    /// <summary>A reader honors these; a writer would have to do what dtpipe's writer does not.</summary>
+    /// <summary>A reader honors these; a writer would have to do what the library's writer does not.</summary>
     [Theory]
     [InlineData("columnMapping")]
     [InlineData("v2Checkpoint")]
@@ -163,7 +163,7 @@ public sealed class DeltaFeatureTableTests
         Refused(state, "Read").Should().Equal(Names(refused));
     }
 
-    /// <summary>A change data feed asks for change data files of an access that changes rows, which dtpipe does not write.</summary>
+    /// <summary>A change data feed asks for change data files of an access that changes rows, which the library does not write.</summary>
     [Fact]
     public void A_Change_Data_Feed_Is_Honored_By_Whole_Files_And_Refuses_A_Rewrite()
         => DeltaFeatures.Find("changeDataFeed")!.Decision.Should().Be(DeltaFeatureDecision.RefusesRewrite);

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AwesomeAssertions;
+using DeltaLake.Tests;
 using DtPipe.Cli;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;

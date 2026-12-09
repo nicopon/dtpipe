@@ -1,8 +1,8 @@
 using AwesomeAssertions;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>
 /// The replay of a log into its latest snapshot, over tables delta-rs and Spark wrote, and over logs a test changes to
@@ -10,7 +10,7 @@ namespace DtPipe.Tests.Unit.Adapters.Delta;
 /// </summary>
 public sealed class DeltaLogReplayTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("dtpipe-delta-replay-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("deltalake-replay-").FullName;
 
     public void Dispose()
     {

@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// One action of a Delta log: one line of a commit, or one row of a checkpoint. Exactly one property is set on an
@@ -9,7 +9,7 @@ namespace DtPipe.Adapters.Delta;
 /// The field names are the protocol's, spelled by <see cref="JsonPropertyNameAttribute"/>; a field the model does
 /// not name is ignored on read, as the protocol requires of a client.
 /// </summary>
-internal sealed class DeltaAction
+public sealed class DeltaAction
 {
     [JsonPropertyName("protocol")] public DeltaProtocol? Protocol { get; init; }
 
@@ -37,7 +37,7 @@ internal sealed class DeltaAction
     [JsonPropertyName("checkpointMetadata")] public JsonElement? CheckpointMetadata { get; init; }
 }
 
-internal sealed class DeltaProtocol
+public sealed class DeltaProtocol
 {
     [JsonPropertyName("minReaderVersion")] public int MinReaderVersion { get; init; }
 
@@ -50,14 +50,14 @@ internal sealed class DeltaProtocol
     [JsonPropertyName("writerFeatures")] public IReadOnlyList<string>? WriterFeatures { get; init; }
 }
 
-internal sealed class DeltaFormat
+public sealed class DeltaFormat
 {
     [JsonPropertyName("provider")] public string Provider { get; init; } = "parquet";
 
     [JsonPropertyName("options")] public IReadOnlyDictionary<string, string?> Options { get; init; } = new Dictionary<string, string?>();
 }
 
-internal sealed class DeltaMetadata
+public sealed class DeltaMetadata
 {
     [JsonPropertyName("id")] public string Id { get; init; } = "";
 
@@ -86,7 +86,7 @@ internal sealed class DeltaMetadata
 /// <see cref="UniqueId"/>, so a <c>remove</c> takes a file out only when it carries the same descriptor as the
 /// <c>add</c> that put it in.
 /// </summary>
-internal sealed class DeltaDeletionVector
+public sealed class DeltaDeletionVector
 {
     [JsonPropertyName("storageType")] public string StorageType { get; init; } = "";
 
@@ -104,7 +104,7 @@ internal sealed class DeltaDeletionVector
         : $"{StorageType}{PathOrInlineDv}";
 }
 
-internal sealed class DeltaAddFile
+public sealed class DeltaAddFile
 {
     /// <summary>A URI: relative to the table's root or absolute, encoded (<see cref="DeltaFilePath"/> decodes it).</summary>
     [JsonPropertyName("path")] public string Path { get; init; } = "";
@@ -132,7 +132,7 @@ internal sealed class DeltaAddFile
     [JsonPropertyName("clusteringProvider")] public string? ClusteringProvider { get; init; }
 }
 
-internal sealed class DeltaRemoveFile
+public sealed class DeltaRemoveFile
 {
     [JsonPropertyName("path")] public string Path { get; init; } = "";
 
@@ -158,7 +158,7 @@ internal sealed class DeltaRemoveFile
 }
 
 /// <summary>An application's progress, recorded with the commit that made it: the latest per <see cref="AppId"/> wins.</summary>
-internal sealed class DeltaTransaction
+public sealed class DeltaTransaction
 {
     [JsonPropertyName("appId")] public string AppId { get; init; } = "";
 
@@ -168,7 +168,7 @@ internal sealed class DeltaTransaction
 }
 
 /// <summary>A named configuration kept by the table, which a writer preserves without reading it.</summary>
-internal sealed class DeltaDomainMetadata
+public sealed class DeltaDomainMetadata
 {
     [JsonPropertyName("domain")] public string Domain { get; init; } = "";
 
@@ -181,7 +181,7 @@ internal sealed class DeltaDomainMetadata
 /// What a commit says about itself. The protocol lets a writer store any JSON here, so every field this model
 /// does not name is kept in <see cref="Other"/> and written back.
 /// </summary>
-internal sealed class DeltaCommitInfo
+public sealed class DeltaCommitInfo
 {
     [JsonPropertyName("timestamp")] public long? Timestamp { get; init; }
 
@@ -198,7 +198,7 @@ internal sealed class DeltaCommitInfo
     [JsonExtensionData] public Dictionary<string, JsonElement>? Other { get; init; }
 }
 
-internal sealed class DeltaCdcFile
+public sealed class DeltaCdcFile
 {
     [JsonPropertyName("path")] public string Path { get; init; } = "";
 

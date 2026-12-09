@@ -6,7 +6,7 @@ using Parquet;
 using Parquet.Serialization;
 using System.Text.Json.Serialization;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// Writes the classic checkpoint of a table's snapshot, <c>_delta_log/&lt;version&gt;.checkpoint.parquet</c>, then
@@ -26,8 +26,8 @@ namespace DtPipe.Adapters.Delta;
 /// </para>
 /// <para>
 /// <b>What it does not write.</b> A table whose checkpoints follow the V2 spec, or that asks for its statistics as a
-/// struct (<c>delta.checkpoint.writeStatsAsStruct</c>), gets none: <see cref="WhyNone"/> says why, and the run
-/// warns. No sidecar, no multi-part checkpoint.
+/// struct (<c>delta.checkpoint.writeStatsAsStruct</c>), gets none: <see cref="WhyNone"/> says why, for the caller
+/// to warn. No sidecar, no multi-part checkpoint.
 /// </para>
 /// <para>
 /// A checkpoint is replaced by whoever writes the same version last, which the protocol allows: both hold the same
@@ -35,12 +35,12 @@ namespace DtPipe.Adapters.Delta;
 /// directory, where a concurrent local reader can meet it half written.
 /// </para>
 /// </remarks>
-internal static partial class DeltaCheckpointWriter
+public static partial class DeltaCheckpointWriter
 {
     /// <summary>The versions between two checkpoints when the table sets no <c>delta.checkpointInterval</c>.</summary>
-    internal const int DefaultInterval = 10;
+    public const int DefaultInterval = 10;
 
-    internal static readonly TimeSpan DefaultTombstoneRetention = TimeSpan.FromDays(7);
+    public static readonly TimeSpan DefaultTombstoneRetention = TimeSpan.FromDays(7);
 
     /// <summary>True when <paramref name="version"/> is one the table checkpoints: a multiple of its interval, never 0.</summary>
     public static bool IsDue(DeltaMetadata metadata, long version)
@@ -51,13 +51,13 @@ internal static partial class DeltaCheckpointWriter
     {
         if ((protocol.ReaderFeatures ?? []).Concat(protocol.WriterFeatures ?? []).Contains("v2Checkpoint")
             || string.Equals(Setting(metadata, "delta.checkpointPolicy"), "v2", StringComparison.OrdinalIgnoreCase))
-            return "the table's checkpoints follow the V2 spec, which dtpipe does not write";
+            return "the table's checkpoints follow the V2 spec, which this writer does not write";
         if (metadata.IsEnabled("delta.checkpoint.writeStatsAsStruct"))
-            return "the table asks for its statistics as a struct (delta.checkpoint.writeStatsAsStruct), which dtpipe does not write";
+            return "the table asks for its statistics as a struct (delta.checkpoint.writeStatsAsStruct), which this writer does not write";
         return null;
     }
 
-    internal static int IntervalOf(DeltaMetadata metadata)
+    public static int IntervalOf(DeltaMetadata metadata)
         => int.TryParse(Setting(metadata, "delta.checkpointInterval"), NumberStyles.None, CultureInfo.InvariantCulture, out var interval) && interval > 0
             ? interval
             : DefaultInterval;
@@ -66,7 +66,7 @@ internal static partial class DeltaCheckpointWriter
     /// How long a tombstone stays in a checkpoint: <c>delta.deletedFileRetentionDuration</c>, written as Delta does
     /// (<c>interval 1 week</c>, <c>interval 36 hours</c>), or a week when the table sets none or sets one this cannot read.
     /// </summary>
-    internal static TimeSpan RetentionOf(DeltaMetadata metadata)
+    public static TimeSpan RetentionOf(DeltaMetadata metadata)
     {
         var text = Setting(metadata, "delta.deletedFileRetentionDuration");
         if (text is null) return DefaultTombstoneRetention;

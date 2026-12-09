@@ -3,6 +3,8 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
+using DeltaLake;
+using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
 using DtPipe.Core.Models;
 using Xunit;

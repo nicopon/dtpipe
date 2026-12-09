@@ -3,6 +3,7 @@ using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Blobs.Specialized;
+using DeltaLake;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Common;
 
@@ -110,14 +111,14 @@ internal sealed class AzureDeltaStore : IDeltaStore
         }
     }
 
-    public ReaderInput OpenRead(string key)
-        => new AzureBlobReaderInput(_container.GetBlobClient(_root + key), Display(key), _redact);
+    public DeltaStoreInput OpenRead(string key)
+        => new AzureBlobReaderInput(_container.GetBlobClient(_root + key), Display(key), _redact).AsStoreInput();
 
-    public WriterOutput OpenWrite(string key)
+    public DeltaStoreOutput OpenWrite(string key)
     {
         var blob = _container.GetBlockBlobClient(_root + key);
         var display = Display(key);
-        return new ObjectWriterOutput(() => new BlockBlobWriteStream(blob, display, _redact));
+        return new ObjectWriterOutput(() => new BlockBlobWriteStream(blob, display, _redact)).AsStoreOutput();
     }
 
     public async Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct)

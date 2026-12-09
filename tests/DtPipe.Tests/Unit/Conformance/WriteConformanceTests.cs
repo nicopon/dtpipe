@@ -6,6 +6,7 @@ using Apache.Arrow.Ipc;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
+using DeltaLake;
 using DtPipe.Adapters.Delta;
 using DtPipe.Adapters.MySql;
 using DtPipe.Adapters.Oracle;

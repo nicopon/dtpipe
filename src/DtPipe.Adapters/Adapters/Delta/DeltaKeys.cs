@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
+using DeltaLake;
 
 namespace DtPipe.Adapters.Delta;
 

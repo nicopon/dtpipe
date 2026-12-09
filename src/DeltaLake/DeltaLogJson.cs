@@ -3,13 +3,13 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// The JSON of a Delta log: a commit is newline-delimited, one action per line. A line ends with <c>\n</c> or with
 /// the file, since writers differ on the last one.
 /// </summary>
-internal static class DeltaLogJson
+public static class DeltaLogJson
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -20,7 +20,7 @@ internal static class DeltaLogJson
     /// A log is read by Delta engines, never embedded in HTML: a quote inside a string (the schema, the statistics) is
     /// written <c>\"</c> and a letter outside ASCII as itself, as Spark and delta-rs write them.
     /// </summary>
-    internal static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    public static readonly JsonWriterOptions WriterOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>The actions of a commit or of a JSON checkpoint, in file order.</summary>
     /// <exception cref="InvalidDataException">A line is not an action, or the file holds none: a commit always holds one.</exception>
@@ -89,7 +89,7 @@ internal static class DeltaLogJson
 }
 
 /// <summary>The fields of <c>_last_checkpoint</c> a replay reads.</summary>
-internal sealed class DeltaLastCheckpoint
+public sealed class DeltaLastCheckpoint
 {
     [JsonPropertyName("version")] public long Version { get; init; }
 

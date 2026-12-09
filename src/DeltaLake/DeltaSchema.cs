@@ -3,10 +3,10 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>A Delta column type, as the schema serialization of the protocol (Spark's JSON StructType) spells it.</summary>
-internal abstract record DeltaType
+public abstract record DeltaType
 {
     /// <summary>The type as a schema spells a primitive, or its kind for a nested one: what a message names.</summary>
     public abstract string Spell();
@@ -17,27 +17,27 @@ internal abstract record DeltaType
 /// <c>double</c>, <c>boolean</c>, <c>binary</c>, <c>date</c>, <c>timestamp</c>, <c>timestamp_ntz</c>, and any name
 /// the protocol adds (<c>variant</c>, <c>void</c>), kept as read so the mapping can refuse it by name.
 /// </summary>
-internal sealed record DeltaPrimitiveType(string Name) : DeltaType
+public sealed record DeltaPrimitiveType(string Name) : DeltaType
 {
     public override string Spell() => Name;
 }
 
-internal sealed record DeltaDecimalType(int Precision, int Scale) : DeltaType
+public sealed record DeltaDecimalType(int Precision, int Scale) : DeltaType
 {
     public override string Spell() => string.Create(CultureInfo.InvariantCulture, $"decimal({Precision},{Scale})");
 }
 
-internal sealed record DeltaArrayType(DeltaType ElementType, bool ContainsNull) : DeltaType
+public sealed record DeltaArrayType(DeltaType ElementType, bool ContainsNull) : DeltaType
 {
     public override string Spell() => $"array<{ElementType.Spell()}>";
 }
 
-internal sealed record DeltaMapType(DeltaType KeyType, DeltaType ValueType, bool ValueContainsNull) : DeltaType
+public sealed record DeltaMapType(DeltaType KeyType, DeltaType ValueType, bool ValueContainsNull) : DeltaType
 {
     public override string Spell() => $"map<{KeyType.Spell()},{ValueType.Spell()}>";
 }
 
-internal sealed record DeltaStructType(IReadOnlyList<DeltaStructField> Fields) : DeltaType
+public sealed record DeltaStructType(IReadOnlyList<DeltaStructField> Fields) : DeltaType
 {
     public override string Spell() => "struct";
 
@@ -67,7 +67,7 @@ internal sealed record DeltaStructType(IReadOnlyList<DeltaStructField> Fields) :
 /// <see cref="DeltaSchema.GenerationExpressionKey"/>, <see cref="DeltaSchema.IdentityKeyPrefix"/>,
 /// <see cref="DeltaSchema.DefaultKey"/>, <see cref="DeltaSchema.TypeChangesKey"/>.
 /// </summary>
-internal sealed record DeltaStructField(string Name, DeltaType Type, bool Nullable, IReadOnlyDictionary<string, JsonElement> Metadata)
+public sealed record DeltaStructField(string Name, DeltaType Type, bool Nullable, IReadOnlyDictionary<string, JsonElement> Metadata)
 {
     public DeltaStructField(string name, DeltaType type, bool nullable)
         : this(name, type, nullable, new Dictionary<string, JsonElement>())
@@ -84,7 +84,7 @@ internal sealed record DeltaStructField(string Name, DeltaType Type, bool Nullab
 }
 
 /// <summary>Reads and writes <c>metaData.schemaString</c>.</summary>
-internal static partial class DeltaSchema
+public static partial class DeltaSchema
 {
     public const string PhysicalNameKey = "delta.columnMapping.physicalName";
     public const string InvariantsKey = "delta.invariants";

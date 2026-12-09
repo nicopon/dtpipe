@@ -4,6 +4,7 @@ using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
+using DeltaLake;
 
 namespace DtPipe.Adapters.Delta;
 

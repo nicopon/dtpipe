@@ -122,44 +122,26 @@ engine's compatibility report, whose tolerances are not the writer's.
 
 ## A Delta table is judged before it is touched
 
-`Adapters/Delta/` reads a table's log over an `IDeltaStore` and decides what may be done to the table.
+`Adapters/Delta/` is the `delta:` reader and writer over the `DeltaLake` library, whose rules (the feature table, the
+replay, the store, the deletion vectors, the checkpoint, the fixtures) are in `src/DeltaLake/CLAUDE.md`. The adapter
+brings the Azure store, the data files, the columns, the keys and the gates.
 
-- **`DeltaFeatures` judges the table before its data is read or anything is written**
-  (`DeltaSnapshot.EnsureSupported`): a feature in force that dtpipe does not honor, a feature the table does not
-  know, or a protocol version above reader 3 / writer 7 refuses the access, naming each
-  (`DeltaFeatureRefusedException.Features`). A feature merely listed refuses nothing: Spark lists `appendOnly` and
-  `invariants` on tables that use neither. A feature enters the table with its in-force rule and what it asks of a
-  reader and of a writer, read from the `PROTOCOL.md` revision its source names. A feature honoured by a read alone
-  (`ReadOnly`) refuses every other access, and its `ReadObstacle` names a mode no read honours (column mapping by id).
-- **The replay starts at the checkpoint `_last_checkpoint` names** and lists the log from that version on
-  (`ListAsync`'s `startFrom`); it lists the whole log only when that checkpoint is missing or incomplete. A missing
-  commit stops it. A `remove` takes a file out only when it names the deletion vector of the file's `add`, and every
-  `remove` of a commit applies before its `add`s. A path in an action is decoded once (`DeltaFilePath`). A V2
-  checkpoint (UUID-named, JSON or Parquet) applies the file actions of the sidecars it names, which only a read
-  meets: a writer refuses `v2Checkpoint`. A sidecar it names and the store lacks stops the replay.
-- **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class (it is written from one): Spark and delta-rs declare its
-  fields' nullability differently, and a class read fails on one of them.
-- **A store lists files only, in ordinal key order, and creates a commit only if absent**
-  (`CreateIfAbsentAsync`), so two writers racing for one version never both win it. The local store writes a commit
-  whole under a temporary name, then links it (`link(2)`, a move on Windows): never `File.Move` on Unix, which tests
-  the name then renames, so two writers win. The Azure store creates a commit by an upload with `If-None-Match: *`: a
-  refusal is a lost race for 412 and for 409 `BlobAlreadyExists` only. Its listing asks the service to start at the
-  key and leaves out the directories a hierarchical namespace lists (`hdi_isfolder`). The reader's and the writer's
-  descriptors claim a location and open its store through `DeltaStores`, and bind the `azure` options beside their
-  own for an Azure location (`OptionTypesFor` strips the `delta:` prefix first); `AzureBlobClientFactory` resolves
-  them as for `azure:`.
-- **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
-  `tests/DtPipe.Tests/Data/Source/delta/`. Never hand-make one: a hand-made table tests the reader against its own
-  reading of the protocol. A cell that needs a log no engine leaves behind builds it in its own temporary directory.
+- **A store's files meet the adapters' through `DeltaStoreFiles`**: a store's input and output are the `ReaderInput`
+  and `WriterOutput` the Parquet reader and writer take, and an object store's input and output are a store's files.
+  Each view passes every call through, the display name included, so a message prints what the store redacted.
+- **The Azure store creates a commit by an upload with `If-None-Match: *`**: a refusal is a lost race for 412 and for
+  409 `BlobAlreadyExists` only. Its listing asks the service to start at the key and leaves out the directories a
+  hierarchical namespace lists (`hdi_isfolder`). The reader's and the writer's descriptors claim a location and open
+  its store through `DeltaStores`, and bind the `azure` options beside their own for an Azure location
+  (`OptionTypesFor` strips the `delta:` prefix first); `AzureBlobClientFactory` resolves them as for `azure:`.
 - **The reader judges the table in `OpenAsync`, before a row is read** (`DeltaStreamReader`): the features for a read,
   then each list column `ParquetStreamReader.ReadsListOf` refuses, so `--dry-run` refuses as the run does; each
   refusal names the way out through DuckDB's `delta_scan`. `--delta-version` replays up to that version, and a version
   the log no longer reaches is refused, naming it. The table's schema decides each column's type, never a file. Each
   active file is read through `DeltaDataFiles`, as the keyed writer reads one, with the physical names of column
   mapping, the partition values (`DeltaPartitionValues`, the protocol's serialization, refused through
-  `ColumnValueRefusedException` without the value) and the rows its deletion vector deletes (`DeltaDeletionVectors`:
-  the descriptor's three storage forms, the file's size and CRC-32 and the log's cardinality checked; the portable
-  64-bit RoaringBitmap in `DeltaDeletedRows`, written here rather than taken from a package).
+  `ColumnValueRefusedException` without the value) and the rows its deletion vector deletes (the library's
+  `DeltaDeletionVectors`).
 - **The writer judges the table in its `ITargetGate`**: `DeltaDataWriter.RefuseAgainstTargetAsync` reads the log and
   hands `DeltaWritePlan.Judge` the features, the partitions, the columns, the key and the wall-clock option, and keeps
   the plan for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection`
@@ -167,8 +149,8 @@ engine's compatibility report, whose tolerances are not the writer's.
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
   disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
   rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
-  fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping; a null in a binary
-  column is refused, since that encoder writes it as an empty value.
+  fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping, and their statistics
+  through `DeltaFileStats`; a null in a binary column is refused, since that encoder writes it as an empty value.
 - **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into a
   `DeltaKeySet` bounded by `DeltaDataWriter.KeyBudgetBytes`, never spilled; a null key, a repeated key and the bound
   stop the run. The table's files are read through `ParquetStreamReader` as it is (`DeltaDataFiles`), mapped to the
@@ -177,20 +159,17 @@ engine's compatibility report, whose tolerances are not the writer's.
   removes it; an Ignore rewrites its own uncommitted files, never the table's. Both fail on a lost commit race, since
   the rows they chose come from the version they read. A file with a deletion vector refuses both: their read of a
   file does not apply it. A rewritten row keeps its values: nothing in this path converts a type the table holds.
-- **A checkpoint follows a commit and never fails the run** (`DeltaDataWriter.CheckpointAsync`,
+- **A checkpoint follows a commit and never fails the run** (`DeltaDataWriter.CheckpointAsync`, through the library's
   `DeltaCheckpointWriter`): written when the committed version is a multiple of `delta.checkpointInterval`, from a
-  replay **up to that version**, never the latest, since a later writer's commit is not part of what it names. It is
-  a classic V1 checkpoint through Parquet.Net's class serialization, every column optional, with the tombstones
-  inside `delta.deletedFileRetentionDuration` (`DeltaSnapshot.Tombstones`, which no reader of `Files` sees). A
+  replay **up to that version**, never the latest, since a later writer's commit is not part of what it names. A
   failure is a warning; only the run's own cancellation propagates. A `remove` or `add` another engine's OPTIMIZE
   leaves touches no `metaData` or `protocol`, so an Append's retry rule holds against it.
 
-`[CI: DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, DeltaColumnsTests, LocalDeltaStoreTests,
-AzureDeltaStoreTests, DeltaDataWriterTests, DeltaKeyedWriteTests, DeltaCheckpointTests, DeltaSampleTests,
-DeltaReaderTests, DeltaReaderDescriptorTests, DeltaReadSampleTests, DeltaDeletionVectorTests, DeltaRoundTripTests,
+`[CI: DeltaColumnsTests, AzureDeltaStoreTests, DeltaDataWriterTests, DeltaKeyedWriteTests, DeltaCheckpointTests,
+DeltaSampleTests, DeltaReaderTests, DeltaReaderDescriptorTests, DeltaReadSampleTests, DeltaRoundTripTests,
 ReadConformanceTests, WriteConformanceTests, validate_cancellation.sh]`
-`[local: generate_delta_fixtures.sh, readback_delta.sh, maintenance_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that reads or writes a table without
-judging its features]`
+`[local: readback_delta.sh, maintenance_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that
+reads or writes a table without judging its features]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

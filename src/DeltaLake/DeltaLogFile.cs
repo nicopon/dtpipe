@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
-internal enum DeltaLogFileKind
+public enum DeltaLogFileKind
 {
     Commit,
 
@@ -22,7 +22,7 @@ internal enum DeltaLogFileKind
 /// log compactions (<c>.compacted.json</c>), <c>_last_checkpoint</c> and the subdirectories (<c>_sidecars/</c>,
 /// <c>_staged_commits/</c>), which a replay that took them for commits would apply twice or out of order.
 /// </summary>
-internal sealed partial record DeltaLogFile(string Key, long Version, DeltaLogFileKind Kind, int Part = 0, int Parts = 0)
+public sealed partial record DeltaLogFile(string Key, long Version, DeltaLogFileKind Kind, int Part = 0, int Parts = 0)
 {
     public const string Directory = "_delta_log/";
 

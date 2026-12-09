@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# generate_delta_fixtures.sh — writes the Delta tables under tests/DtPipe.Tests/Data/Source/delta/.
+# generate_delta_fixtures.sh — writes the Delta tables under tests/DeltaLake.Tests/Data/delta/.
 #
 # Every table comes from a real engine in a pinned image: delta-rs (Python `deltalake`) and Spark with Delta Lake.
 # None is written by hand: a replay test is worth what an engine wrote, never what its author believes the
@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/../lib/require.sh"
 require_tools docker
 require_container_engine
 
-DEST="$ROOT_DIR/tests/DtPipe.Tests/Data/Source/delta"
+DEST="$ROOT_DIR/tests/DeltaLake.Tests/Data/delta"
 GENERATORS="$SCRIPT_DIR/delta"
 
 PYTHON_IMAGE="docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"

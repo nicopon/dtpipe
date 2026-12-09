@@ -20,7 +20,20 @@
     <ProjectReference Include="../DtPipe.Core/DtPipe.Core.csproj" />
     <ProjectReference Include="../DtPipe.Adapters.Shared/DtPipe.Adapters.Shared.csproj" />
     <ProjectReference Include="../Apache.Arrow.Ado/Apache.Arrow.Ado.csproj" />
+    <!-- DeltaLake has no package of its own: its assembly ships inside this one (IncludeDeltaLake), and the package
+         declares no dependency on it. Its one dependency, Parquet.Net, is this package's already. -->
+    <ProjectReference Include="../DeltaLake/DeltaLake.csproj" PrivateAssets="all" />
   </ItemGroup>
+
+  <PropertyGroup>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeDeltaLake</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+
+  <Target Name="IncludeDeltaLake" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' And '%(ReferenceCopyLocalPaths.Filename)' == 'DeltaLake'" />
+    </ItemGroup>
+  </Target>
 
   <ItemGroup>
     <PackageReference Include="Apache.Arrow" Version="23.0.0" />

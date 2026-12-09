@@ -149,7 +149,7 @@ a run in progress, which are minutes old.
 ## A table dtpipe refuses to read
 
 ```text
-Error: -> DeltaFeatureRefusedException: dtpipe cannot read the Delta table at './lake/sales':
+Error: -> DeltaFeatureRefusedException: Cannot read the Delta table at './lake/sales':
 'typeWidening' (…). To read it anyway, go through DuckDB's delta extension: …
 ```
 

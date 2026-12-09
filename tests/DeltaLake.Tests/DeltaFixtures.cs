@@ -1,16 +1,15 @@
 using System.Text.Json;
-using DtPipe.Adapters.Common;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>
-/// The Delta tables under Data/Source/delta, which real engines wrote (tests/scripts/fixtures/generate_delta_fixtures.sh).
+/// The Delta tables under Data/delta, which real engines wrote (tests/scripts/fixtures/generate_delta_fixtures.sh).
 /// </summary>
 internal static class DeltaFixtures
 {
-    public static string PathOf(string table) => Path.Combine(AppContext.BaseDirectory, "Data", "Source", "delta", table);
+    public static string PathOf(string table) => Path.Combine(AppContext.BaseDirectory, "Data", "delta", table);
 
     public static LocalDeltaStore Store(string table) => new(PathOf(table));
 
@@ -57,13 +56,13 @@ internal sealed class RecordingDeltaStore(IDeltaStore inner) : IDeltaStore
         return inner.ReadAllBytesAsync(key, ct);
     }
 
-    public ReaderInput OpenRead(string key)
+    public DeltaStoreInput OpenRead(string key)
     {
         Read.Add(key);
         return inner.OpenRead(key);
     }
 
-    public WriterOutput OpenWrite(string key) => inner.OpenWrite(key);
+    public DeltaStoreOutput OpenWrite(string key) => inner.OpenWrite(key);
 
     public Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct)
         => inner.CreateIfAbsentAsync(key, content, ct);

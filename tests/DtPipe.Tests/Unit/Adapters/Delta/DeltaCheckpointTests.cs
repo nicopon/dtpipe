@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Apache.Arrow;
 using AwesomeAssertions;
+using DeltaLake;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Delta;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -300,9 +301,9 @@ public sealed class DeltaCheckpointTests : IDisposable
         public string Location => inner.Location;
         public IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string startFrom, CancellationToken ct) => inner.ListAsync(prefix, startFrom, ct);
         public Task<byte[]?> ReadAllBytesAsync(string key, CancellationToken ct) => inner.ReadAllBytesAsync(key, ct);
-        public ReaderInput OpenRead(string key) => inner.OpenRead(key);
+        public DeltaStoreInput OpenRead(string key) => inner.OpenRead(key);
 
-        public WriterOutput OpenWrite(string key)
+        public DeltaStoreOutput OpenWrite(string key)
             => key.Contains(".checkpoint.") ? throw new IOException("the disk refused the checkpoint") : inner.OpenWrite(key);
 
         public Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct) => inner.CreateIfAbsentAsync(key, content, ct);

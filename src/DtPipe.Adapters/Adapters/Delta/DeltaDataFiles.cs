@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Globalization;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
+using DeltaLake;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -52,7 +53,7 @@ internal static class DeltaDataFiles
                   ?? throw new NotSupportedException(
                       $"The Delta table at '{store.Location}' names a data file by an absolute path, which dtpipe does not read: '{file.Path}'.");
 
-        await using var reader = new ParquetStreamReader(store.OpenRead(key));
+        await using var reader = new ParquetStreamReader(store.OpenRead(key).AsReaderInput());
         try
         {
             await reader.OpenAsync(ct).ConfigureAwait(false);

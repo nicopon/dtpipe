@@ -1,8 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using DtPipe.Adapters.Common;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// A Delta table in a directory of the local file system.
@@ -24,7 +23,7 @@ namespace DtPipe.Adapters.Delta;
 /// </remarks>
 /// <param name="root">The table's directory.</param>
 /// <param name="hardLinks">False to create every file as on a file system that takes no hard link, for a test of that path.</param>
-internal sealed class LocalDeltaStore(string root, bool hardLinks = true) : IDeltaStore
+public sealed class LocalDeltaStore(string root, bool hardLinks = true) : IDeltaStore
 {
     private static readonly EnumerationOptions AllFiles = new()
     {
@@ -74,9 +73,9 @@ internal sealed class LocalDeltaStore(string root, bool hardLinks = true) : IDel
         }
     }
 
-    public ReaderInput OpenRead(string key) => ReaderInput.ForLocalFile(PathOf(key));
+    public DeltaStoreInput OpenRead(string key) => new LocalInput(PathOf(key));
 
-    public WriterOutput OpenWrite(string key) => WriterOutput.ForLocalFile(PathOf(key), createDirectory: true);
+    public DeltaStoreOutput OpenWrite(string key) => new LocalOutput(PathOf(key));
 
     public Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct)
     {
@@ -170,6 +169,38 @@ internal sealed class LocalDeltaStore(string root, bool hardLinks = true) : IDel
         if (key.Length == 0 || key.StartsWith('/') || key.Split('/').Any(segment => segment is ".." or "."))
             throw new ArgumentException($"'{key}' is not a key of the Delta table at '{_root}'.", nameof(key));
         return Path.Combine(_root, key.Replace('/', Path.DirectorySeparatorChar));
+    }
+
+    /// <summary>A file opened for reading under <see cref="FileShare.Read"/>, so a writer that holds it refuses the read.</summary>
+    private sealed class LocalInput(string path) : DeltaStoreInput
+    {
+        public override string DisplayName => path;
+
+        public override Task<Stream> OpenReadAsync(CancellationToken ct = default)
+            => Task.FromResult<Stream>(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));
+    }
+
+    /// <summary>
+    /// A file written in place under <see cref="FileShare.None"/>, its directory created first. Committing it publishes
+    /// nothing more; <see cref="Discard"/> deletes the file it created.
+    /// </summary>
+    private sealed class LocalOutput(string path) : DeltaStoreOutput
+    {
+        private bool _created;
+
+        public override Stream Open()
+        {
+            var directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None);
+            _created = true;
+            return stream;
+        }
+
+        public override void Discard()
+        {
+            if (_created && File.Exists(path)) File.Delete(path);
+        }
     }
 }
 

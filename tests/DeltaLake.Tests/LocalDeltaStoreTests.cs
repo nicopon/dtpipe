@@ -1,9 +1,9 @@
 using System.Text;
 using AwesomeAssertions;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>
 /// The local store: a file is created once, a listing holds files only in key order from a key on, and a key never
@@ -11,7 +11,7 @@ namespace DtPipe.Tests.Unit.Adapters.Delta;
 /// </summary>
 public sealed class LocalDeltaStoreTests : IDisposable
 {
-    private readonly string _dir = Directory.CreateTempSubdirectory("dtpipe-delta-store-").FullName;
+    private readonly string _dir = Directory.CreateTempSubdirectory("deltalake-store-").FullName;
 
     public void Dispose()
     {

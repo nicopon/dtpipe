@@ -1,17 +1,11 @@
-using DtPipe.Adapters.Common;
-
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>An output that counts the bytes written to it: the size of a file, which a Delta log records.</summary>
-internal sealed class CountingOutput(WriterOutput inner) : WriterOutput
+public sealed class CountingOutput(DeltaStoreOutput inner) : DeltaStoreOutput
 {
     private CountingStream? _stream;
 
     public long Written => _stream?.Written ?? 0;
-
-    public override bool IsLocal => inner.IsLocal;
-
-    public override string? LocalPath => inner.LocalPath;
 
     public override Stream Open() => _stream = new CountingStream(inner.Open());
 
@@ -22,7 +16,7 @@ internal sealed class CountingOutput(WriterOutput inner) : WriterOutput
     public override void Discard() => inner.Discard();
 }
 
-internal sealed class CountingStream(Stream inner) : Stream
+public sealed class CountingStream(Stream inner) : Stream
 {
     public long Written { get; private set; }
 

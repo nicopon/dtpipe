@@ -3,8 +3,8 @@ set -e
 
 # validate_core_boundary.sh
 # F10 — source-level boundary guard: no concrete SQL/dialect/cursor-persistence classes
-# in DtPipe.Core; standalone Arrow libraries stay DtPipe-free; the Arrow bridge inside Core
-# sees only the two DtPipe types it needs.
+# in DtPipe.Core; standalone Arrow libraries and DeltaLake stay DtPipe-free; the Arrow bridge
+# inside Core sees only the two DtPipe types it needs.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -36,6 +36,16 @@ if grep -rqE 'ProjectReference Include="[^"]*DtPipe' "$PROJECT_ROOT/src/Apache.A
     fail "Apache.Arrow.Ado references DtPipe"
 fi
 pass "standalone Arrow libraries remain DtPipe-free"
+
+# 2b. DeltaLake references no project of this repository, Apache.Arrow.Serialization included (it ships as a
+# DtPipe package), and no DtPipe package; its tests reference the library alone.
+if grep -qE '<ProjectReference|PackageReference Include="DtPipe' "$PROJECT_ROOT/src/DeltaLake/DeltaLake.csproj" \
+   || grep -rq "using DtPipe\." "$PROJECT_ROOT/src/DeltaLake/" "$PROJECT_ROOT/tests/DeltaLake.Tests/" --include="*.cs" 2>/dev/null \
+   || grep -E '<ProjectReference|PackageReference Include="DtPipe' "$PROJECT_ROOT/tests/DeltaLake.Tests/DeltaLake.Tests.csproj" \
+        | grep -vE 'src[\\/]DeltaLake[\\/]DeltaLake\.csproj' | grep -q .; then
+    fail "DeltaLake or its tests reference DtPipe"
+fi
+pass "DeltaLake remains DtPipe-free"
 
 # 3. Temporal hygiene: nothing may invent a time zone for a zone-less DateTime.
 #

@@ -2,6 +2,8 @@ using System.Globalization;
 using System.Text.Json;
 using AwesomeAssertions;
 using Apache.Arrow;
+using DeltaLake;
+using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;

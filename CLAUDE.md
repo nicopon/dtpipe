@@ -10,8 +10,8 @@ on a file of that area. Each area also has a nested `CLAUDE.md` with the mechani
 editing it, loaded when you read a file under it: `src/DtPipe/`, `src/DtPipe/Cli/Studio/`,
 `src/DtPipe.Core/`, `src/DtPipe.Transformers/`, `src/DtPipe.Adapters/`,
 `src/DtPipe.Adapters.Shared/`, `src/DtPipe.Processors/`, `src/Apache.Arrow.Serialization/`,
-`src/DtPipe.Coordinator/`, `src/DtPipe.PipelineNode/`, `src/DtPipe.PipelineNode.Hosting/`,
-`src/DtPipe.Coordinator.Server/`.
+`src/DeltaLake/`, `src/DtPipe.Coordinator/`, `src/DtPipe.PipelineNode/`,
+`src/DtPipe.PipelineNode.Hosting/`, `src/DtPipe.Coordinator.Server/`.
 
 Each rule ends with its guard: `[CI: check]`, `[local: check]` (runs only when someone runs it), or
 `[unchecked]` (this file is the only defence).
@@ -114,6 +114,7 @@ What the site shows, what `REFERENCE.md` enumerates and the checks its pages pas
 | `src/DtPipe.Processors` | SQL stream processors (DuckDB, Merge) |
 | `src/Apache.Arrow.Ado` | Standalone ADO.NET → Arrow; depends on `Apache.Arrow.Serialization` only |
 | `src/Apache.Arrow.Serialization` | Standalone CLR↔Arrow type map + POCO serializer |
+| `src/DeltaLake` | Standalone Delta Lake log: replay, features, checkpoints, deletion vectors, commits over a store; depends on Parquet.Net only |
 | `src/DtPipe.Jobs` | A job file as a YAML tree (`JobYaml`), the designer's cards (`DesignService`, used by `dtpipe studio`), the coordinator's API the studio calls (`Coordinator/`) |
 | `src/DtPipe.Coordinator*`, `src/DtPipe.PipelineNode*`, `deploy` | The distributed family: coordinator, nodes, their hosts and images (`.claude/rules/distributed-pipelines.md`) |
 | `tests/DtPipe.Tests` | xunit.v3 unit and integration tests |

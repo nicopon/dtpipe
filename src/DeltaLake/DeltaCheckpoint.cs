@@ -6,7 +6,7 @@ using System.Text.Json;
 using Parquet;
 using Parquet.Serialization;
 
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
 /// Reads a Parquet checkpoint (a classic one, or one part of a multi-part one) into the actions of the JSON model,
@@ -20,7 +20,7 @@ namespace DtPipe.Adapters.Delta;
 /// dictionary, whose entries are reached through <see cref="IDictionary"/>, and a string inside one is a
 /// <see cref="ReadOnlyMemory{T}"/> of chars.
 /// </remarks>
-internal static class DeltaCheckpoint
+public static class DeltaCheckpoint
 {
     public static async IAsyncEnumerable<DeltaAction> ReadAsync(IDeltaStore store, string key, [EnumeratorCancellation] CancellationToken ct)
     {

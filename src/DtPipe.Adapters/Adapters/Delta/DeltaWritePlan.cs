@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using DeltaLake;
 using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.Delta;

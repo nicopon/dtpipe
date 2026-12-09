@@ -1,10 +1,10 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
-using DtPipe.Adapters.Delta;
+using DeltaLake;
 using Xunit;
 
-namespace DtPipe.Tests.Unit.Adapters.Delta;
+namespace DeltaLake.Tests;
 
 /// <summary>The JSON of the log, the names of its files and the paths its actions name.</summary>
 public sealed class DeltaLogJsonTests

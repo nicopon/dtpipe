@@ -48,6 +48,9 @@
 
   <ItemGroup>
     <Compile Include="..\Shared\ArrowBatchAssert.cs" Link="Shared\ArrowBatchAssert.cs" />
+    <!-- The Delta library's fixtures and their helpers, which the adapter's tests read as the library's own do. -->
+    <Compile Include="..\DeltaLake.Tests\DeltaFixtures.cs" Link="Unit\Adapters\Delta\DeltaFixtures.cs" />
+    <None Include="..\DeltaLake.Tests\Data\delta\**\*" LinkBase="Data\delta" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

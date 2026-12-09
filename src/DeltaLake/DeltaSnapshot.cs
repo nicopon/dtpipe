@@ -1,7 +1,7 @@
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>A table at one version: what the replay of its log gives.</summary>
-internal sealed class DeltaSnapshot(
+public sealed class DeltaSnapshot(
     string location,
     long version,
     DeltaProtocol protocol,

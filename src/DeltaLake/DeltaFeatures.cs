@@ -1,10 +1,10 @@
-namespace DtPipe.Adapters.Delta;
+namespace DeltaLake;
 
 /// <summary>
-/// What is done to a table. <see cref="Overwrite"/> removes whole files: a Truncate, a Recreate. <see cref="Rewrite"/>
-/// rewrites files without some of their rows, which changes rows rather than files: an Upsert.
+/// What is done to a table. <see cref="Overwrite"/> removes whole files: the table emptied or replaced. <see cref="Rewrite"/>
+/// rewrites files without some of their rows, which changes rows rather than files: a merge by key.
 /// </summary>
-internal enum DeltaAccess
+public enum DeltaAccess
 {
     Read,
     Append,
@@ -12,15 +12,15 @@ internal enum DeltaAccess
     Rewrite,
 }
 
-internal enum DeltaFeatureDecision
+public enum DeltaFeatureDecision
 {
-    /// <summary>dtpipe does what the feature asks while it is in force.</summary>
+    /// <summary>This library does what the feature asks while it is in force.</summary>
     Honored,
 
     /// <summary>Honored by refusing an <see cref="DeltaAccess.Overwrite"/> and a <see cref="DeltaAccess.Rewrite"/>, which remove data.</summary>
     RefusesOverwrite,
 
-    /// <summary>Honored by refusing a <see cref="DeltaAccess.Rewrite"/>, which would need what dtpipe does not write.</summary>
+    /// <summary>Honored by refusing a <see cref="DeltaAccess.Rewrite"/>, which would need what this library does not write.</summary>
     RefusesRewrite,
 
     /// <summary>A table where the feature is in force is refused, naming it.</summary>
@@ -31,7 +31,7 @@ internal enum DeltaFeatureDecision
 }
 
 /// <summary>The parts of a table's state its features are judged on.</summary>
-internal readonly record struct DeltaTableState(DeltaProtocol Protocol, DeltaMetadata Metadata, DeltaStructType Schema);
+public readonly record struct DeltaTableState(DeltaProtocol Protocol, DeltaMetadata Metadata, DeltaStructType Schema);
 
 /// <summary>A table feature of the protocol.</summary>
 /// <param name="Name">The name a protocol action lists it under.</param>
@@ -46,11 +46,11 @@ internal readonly record struct DeltaTableState(DeltaProtocol Protocol, DeltaMet
 /// </param>
 /// <param name="Reader">What the protocol asks of a reader of the table, the replay included.</param>
 /// <param name="Writer">What the protocol asks of a writer that appends or overwrites.</param>
-/// <param name="Decision">What dtpipe does with a table where the feature is in force.</param>
+/// <param name="Decision">What this library does with a table where the feature is in force.</param>
 /// <param name="ReadObstacle">
-/// Why a read of this table is refused though the feature is honored by a read, or null: a mode of it dtpipe does not read.
+/// Why a read of this table is refused though the feature is honored by a read, or null: a mode of it this library does not read.
 /// </param>
-internal sealed record DeltaFeature(
+public sealed record DeltaFeature(
     string Name,
     bool ReaderFeature,
     int? SinceReaderVersion,
@@ -61,10 +61,10 @@ internal sealed record DeltaFeature(
     DeltaFeatureDecision Decision,
     Func<DeltaTableState, string?>? ReadObstacle = null);
 
-internal sealed record DeltaFeatureRefusal(string Feature, string Reason);
+public sealed record DeltaFeatureRefusal(string Feature, string Reason);
 
-/// <summary>A table refused for a feature, or a protocol version, dtpipe does not honor.</summary>
-internal sealed class DeltaFeatureRefusedException(IReadOnlyList<string> features, string message) : NotSupportedException(message)
+/// <summary>A table refused for a feature, or a protocol version, this library does not honor.</summary>
+public sealed class DeltaFeatureRefusedException(IReadOnlyList<string> features, string message) : NotSupportedException(message)
 {
     /// <summary>The features the refusal names, in the order of the feature table.</summary>
     public IReadOnlyList<string> Features { get; } = features;
@@ -72,7 +72,7 @@ internal sealed class DeltaFeatureRefusedException(IReadOnlyList<string> feature
 
 /// <summary>
 /// The feature table: every table feature and legacy protocol version of the Delta protocol, read from
-/// <c>PROTOCOL.md</c> of <c>delta-io/delta</c> at tag <c>v4.4.1</c>, with what each asks and dtpipe's decision.
+/// <c>PROTOCOL.md</c> of <c>delta-io/delta</c> at tag <c>v4.4.1</c>, with what each asks and this library's decision.
 /// A table is judged before anything is written to it; a feature this table does not name is refused, since nothing
 /// says what it asks.
 /// </summary>
@@ -83,7 +83,7 @@ internal sealed class DeltaFeatureRefusedException(IReadOnlyList<string> feature
 /// 4 adds <c>changeDataFeed</c> and <c>generatedColumns</c>, 5 <c>columnMapping</c>, 6 <c>identityColumns</c>. A
 /// reader version above 3 or a writer version above 7 is refused: the protocol defines neither.
 /// </remarks>
-internal static class DeltaFeatures
+public static class DeltaFeatures
 {
     public const int MaxReaderVersion = 3;
     public const int MaxWriterVersion = 7;
@@ -128,7 +128,7 @@ internal static class DeltaFeatures
             "write data files under physical names and field ids, and assign both to a new column",
             DeltaFeatureDecision.ReadOnly,
             s => s.Metadata.Configuration.TryGetValue("delta.columnMapping.mode", out var mode) && mode == "id"
-                ? "delta.columnMapping.mode is id: dtpipe reads the data files by column name only"
+                ? "delta.columnMapping.mode is id: the data files are read by column name only"
                 : s.Schema.Fields.FirstOrDefault(f => f.PhysicalName is null) is { } bare
                     ? $"column '{bare.Name}' has no physical name, which the mode name requires"
                     : null),
@@ -222,9 +222,9 @@ internal static class DeltaFeatures
         var refusals = new List<DeltaFeatureRefusal>();
 
         if (protocol.MinReaderVersion is < 1 or > MaxReaderVersion)
-            refusals.Add(new($"minReaderVersion {protocol.MinReaderVersion}", $"dtpipe reads reader versions 1 to {MaxReaderVersion}"));
+            refusals.Add(new($"minReaderVersion {protocol.MinReaderVersion}", $"reader versions 1 to {MaxReaderVersion} are read"));
         if (access != DeltaAccess.Read && protocol.MinWriterVersion is < 1 or > MaxWriterVersion)
-            refusals.Add(new($"minWriterVersion {protocol.MinWriterVersion}", $"dtpipe writes writer versions 1 to {MaxWriterVersion}"));
+            refusals.Add(new($"minWriterVersion {protocol.MinWriterVersion}", $"writer versions 1 to {MaxWriterVersion} are written"));
         if (refusals.Count > 0) return refusals;
 
         var supported = Supported(protocol, access);
@@ -247,7 +247,7 @@ internal static class DeltaFeatures
         }
 
         foreach (var unknown in supported.Order(StringComparer.Ordinal))
-            refusals.Add(new(unknown, "dtpipe does not know what it asks"));
+            refusals.Add(new(unknown, "not a feature of the protocol known here, so nothing says what it asks"));
         return refusals;
     }
 
@@ -267,7 +267,7 @@ internal static class DeltaFeatures
         var detail = string.Join("; ", refusals.Select(r => $"'{r.Feature}' ({r.Reason})"));
         throw new DeltaFeatureRefusedException(
             refusals.Select(r => r.Feature).ToList(),
-            $"dtpipe cannot {verb} the Delta table at '{location}': {detail}.");
+            $"Cannot {verb} the Delta table at '{location}': {detail}.");
     }
 
     /// <summary>The names of the features the protocol makes a client of this access implement.</summary>
