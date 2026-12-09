@@ -6,6 +6,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
+using Apache.Arrow.Serialization;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using Microsoft.Extensions.Logging;
@@ -36,13 +38,18 @@ public sealed partial class PostgreSqlDataWriter
     private void WriteColumnarToCopy(NpgsqlBinaryImporter writer, RecordBatch batch, CancellationToken ct = default)
     {
         // A vendor's opaque column is stored as bytes but declared as the value its codec decodes:
-        // it is read through its field, never by its storage type.
+        // it is read through its field, never by its storage type. A decimal column is read through the
+        // canonical reading of its column, which refuses a cell no decimal holds naming the column: the
+        // array's own reading rounds it.
         var opaque = new Field?[_targetToSourceMap!.Length];
+        var decimals = new Func<int, object?>?[opaque.Length];
         for (int j = 0; j < opaque.Length; j++)
         {
             var field = batch.Schema.GetFieldByIndex(_targetToSourceMap[j]);
             if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext) && ext == "arrow.opaque")
                 opaque[j] = field;
+            else if (_columnTypes![j] == NpgsqlTypes.NpgsqlDbType.Numeric && batch.Column(_targetToSourceMap[j]) is Decimal128Array decimalColumn)
+                decimals[j] = ArrowTypeMap.CompileValueReader(decimalColumn, field);
         }
 
         for (int row = 0; row < batch.Length; row++)
@@ -56,6 +63,8 @@ public sealed partial class PostgreSqlDataWriter
                     writer.WriteNull();  // sync, no allocation
                 else if (opaque[j] is { } field)
                     writer.Write(ArrowTypeMapper.GetValueForField(array, field, row)!, _columnTypes![j]);
+                else if (decimals[j] is { } readDecimal)
+                    writer.Write((decimal)readDecimal(row)!, NpgsqlTypes.NpgsqlDbType.Numeric);
                 else
                     _arrowColumnWriters![j](array, row, writer);  // sync, zero-boxing
             }
@@ -108,7 +117,7 @@ public sealed partial class PostgreSqlDataWriter
 
     // The writer of one target column; `sourceColumn` is the name the query gives its source, which a
     // refusal quotes.
-    private Action<IArrowArray, int, NpgsqlBinaryImporter> BuildNpgsqlColumnWriter(
+    internal Action<IArrowArray, int, NpgsqlBinaryImporter> BuildNpgsqlColumnWriter(
         NpgsqlTypes.NpgsqlDbType npgsqlType, string sourceColumn) => npgsqlType switch
         {
             // A canonical bool8 is an int8 whose non-zero values mean true.
@@ -130,8 +139,9 @@ public sealed partial class PostgreSqlDataWriter
             NpgsqlTypes.NpgsqlDbType.Double =>
                 static (arr, row, w) => w.Write(((DoubleArray)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Double),
 
+            // A Decimal128 column is read by WriteColumnarToCopy; any other array has no value the writer would pick.
             NpgsqlTypes.NpgsqlDbType.Numeric =>
-                static (arr, row, w) => w.Write(((Decimal128Array)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Numeric),
+                (arr, row, w) => throw ColumnMismatch(sourceColumn, "numeric", arr, null, "a decimal type"),
 
             NpgsqlTypes.NpgsqlDbType.Text or NpgsqlTypes.NpgsqlDbType.Varchar
                 or NpgsqlTypes.NpgsqlDbType.Char or NpgsqlTypes.NpgsqlDbType.Name =>
@@ -200,11 +210,25 @@ public sealed partial class PostgreSqlDataWriter
             // Fallback: box through object (covers InternalChar, Oid, Money, etc.)
             _ => (arr, row, w) =>
             {
-                var val = ArrowTypeMapper.GetValue(arr, row);
+                var val = ReadNamed(arr, row, sourceColumn);
                 if (val is null) w.WriteNull();
                 else w.Write(val, npgsqlType);
             }
         };
+
+    // A read with no field has no column to name: a value the array's type cannot hold is refused under the
+    // source column's name.
+    private static object? ReadNamed(IArrowArray array, int row, string sourceColumn)
+    {
+        try
+        {
+            return ArrowTypeMapper.GetValue(array, row);
+        }
+        catch (ArrowValueException fault) when (fault.Column.Length == 0)
+        {
+            throw new ArrowValueException(sourceColumn, fault.ArrowType, fault.CauseTypeName, fault.Record);
+        }
+    }
 
     // A column is written from the array types it has a rule for: any other array has no value the
     // writer would pick for it, and the conversion is the caller's to choose. `columnType` is the target

@@ -1,6 +1,7 @@
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
 using Parquet;
 using Parquet.Data;
@@ -129,12 +130,12 @@ public static class ArrowToParquetConverter
             }
         }
 
-        return WriteListValuesAsync(writer, itemField, listArray.Values, valueIndices,
+        return WriteListValuesAsync(writer, itemField, ((ListType)listArray.Data.DataType).ValueField, listArray.Values, valueIndices,
             definitions.ToArray(), repetitions.ToArray(), ct);
     }
 
     private static Task WriteListValuesAsync(
-        ParquetRowGroupWriter writer, DataField itemField, IArrowArray values,
+        ParquetRowGroupWriter writer, DataField itemField, Apache.Arrow.Field elementField, IArrowArray values,
         List<int> indices, int[] definitions, int[] repetitions, CancellationToken ct)
     {
         var defs = (ReadOnlyMemory<int>?)definitions.AsMemory();
@@ -148,7 +149,8 @@ public static class ArrowToParquetConverter
             DoubleArray a => writer.WriteAllPartsAsync<double>(itemField, Gather<double>(indices, a.GetValue).AsMemory(), defs, reps, ct),
             FloatArray a => writer.WriteAllPartsAsync<float>(itemField, Gather<float>(indices, a.GetValue).AsMemory(), defs, reps, ct),
             BooleanArray a => writer.WriteAllPartsAsync<bool>(itemField, Gather<bool>(indices, a.GetValue).AsMemory(), defs, reps, ct),
-            Decimal128Array a => writer.WriteAllPartsAsync<decimal>(itemField, Gather<decimal>(indices, a.GetValue).AsMemory(), defs, reps, ct),
+            // Read through the element's field, so an element no decimal holds is refused, never rounded.
+            Decimal128Array a => writer.WriteAllPartsAsync<decimal>(itemField, GatherDecimals(indices, a, elementField).AsMemory(), defs, reps, ct),
             // Parquet.Net exposes definition levels only through WriteAllPartsAsync, whose T is
             // constrained to value types. The string overload carries repetition levels alone,
             // which cannot tell a NULL list from an empty one — so a text list is refused rather
@@ -168,6 +170,14 @@ public static class ArrowToParquetConverter
     {
         var result = new T[indices.Count];
         for (int i = 0; i < indices.Count; i++) result[i] = get(indices[i])!.Value;
+        return result;
+    }
+
+    private static decimal[] GatherDecimals(List<int> indices, Decimal128Array array, Apache.Arrow.Field elementField)
+    {
+        var read = ArrowTypeMap.CompileValueReader(array, elementField);
+        var result = new decimal[indices.Count];
+        for (int i = 0; i < indices.Count; i++) result[i] = (decimal)read(indices[i])!;
         return result;
     }
 

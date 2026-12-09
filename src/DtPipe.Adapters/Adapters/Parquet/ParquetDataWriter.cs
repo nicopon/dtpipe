@@ -171,10 +171,12 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
                     await ArrowToParquetConverter.WriteColumnAsync(rowGroup, arrowArray, arrowField, _dataFields[i], ct);
                 }
                 catch (Exception fault) when (fault is OverflowException or ArrowValueException
-                                              && arrowField.DataType is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type)
+                                              && arrowField.DataType is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type
+                                                  or ListType { ValueDataType: Decimal128Type })
                 {
-                    // A decimal no System.Decimal holds, read from the batch, or one the encoder cannot scale to
-                    // the column's decimals: neither fault names the column or a way out.
+                    // A decimal no System.Decimal holds, read from the batch (an element of a list included, whose
+                    // fault names the element's field), or one the encoder cannot scale to the column's decimals:
+                    // neither fault names the column or a way out.
                     throw new ColumnValueRefusedException(
                         "A record", arrowField.Name, ColumnValueRefusedException.TypeOf(arrowField), "holds a value that does not fit",
                         "Cast it in the source query or in a SQL step, to a float (approximate) or to text (exact).");

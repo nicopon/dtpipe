@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
 using Apache.Arrow.Ipc;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Delta;
@@ -606,6 +607,54 @@ public sealed class WriteConformanceTests : IDisposable
         Assert.Contains("CSV line 3: column 'v'", text);
         Assert.Contains("declare the column 'string'", text);
         Assert.DoesNotContain("0.0000000000000000000001", text);
+    }
+
+    /// <summary>
+    /// An element of a list the Parquet writer reads is read as a column's cell is: one no decimal holds without loss
+    /// is refused naming the column, never written rounded, and one it holds is written as the source gave it.
+    /// </summary>
+    [Theory]
+    [InlineData("'123456789012.123456789012345678'::DECIMAL(38,18)", "named")]
+    [InlineData("'0.000000000000000000000000000001'::DECIMAL(38,30)", "named")]
+    [InlineData("'12345678901234567.891'::DECIMAL(38,18)", "DECIMAL(38,18)[] | [12345678901234567.891000000000000000, NULL]")]
+    [InlineData("4.29::DECIMAL(10,2)", "DECIMAL(10,2)[] | [4.29, NULL]")]
+    public async Task A_Parquet_List_Element_No_Decimal_Holds_Is_Refused_Naming_The_Column(string element, string expected)
+    {
+        var target = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".parquet");
+
+        var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() =>
+            Program.Main(["-i", "duck::memory:", "-q", $"select [{element}, NULL] as v", "-o", $"parquet:{target}", "--no-stats"]));
+
+        var text = Regex.Replace(captured, @"\s+", " ");
+        if (expected == "named")
+        {
+            Assert.Equal(1, exit);
+            Assert.Contains("column 'v'", text);
+            Assert.Contains("holds a value that does not fit", text);
+            Assert.DoesNotContain("123456789012", text);
+            return;
+        }
+
+        Assert.Equal(0, exit);
+        Assert.Equal(expected, WriteOutcome.ReadBack("parquet", target));
+    }
+
+    /// <summary>
+    /// The PostgreSQL column writers that read a value name the column they refuse it under: a numeric column takes
+    /// only the array of a decimal, and a read with no field, which names no column, is given the source's.
+    /// </summary>
+    [Fact]
+    public void A_Postgres_Column_Writer_Names_The_Column_It_Refuses()
+    {
+        var writer = new PostgreSqlDataWriter("Host=none;Database=none", new PostgreSqlWriterOptions(), NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
+        var wide = ArrowTypeCases.Unheld.Single(c => c.Name == "30 digits in decimal(38,18)").Build();
+        var integers = ArrowTypeCases.Named("int32").Build();
+
+        var unfit = Assert.Throws<ArrowValueException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Oid, "v")(wide, 1, null!));
+        Assert.Equal("v", unfit.Column);
+
+        var mismatch = Assert.Throws<InvalidOperationException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Numeric, "v")(integers, 0, null!));
+        Assert.Contains("Column 'v' is numeric and the source sends int32", mismatch.Message);
     }
 
     [Fact]

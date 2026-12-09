@@ -101,6 +101,8 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "double", "1.5", null),
         ("pg", "decimal128(10,2)", "4.29", null),
         ("pg", "decimal-undeclared-fraction", "1.23456", null),
+        ("pg", "decimal128(38,18)", "4.290000000000000000", null),
+        ("pg", "decimal128-wide", "12345678901234567.891000000000", null),
         ("pg", "date32", "2024-01-02", null),
         ("pg", "time64(us)", "10:11:12.123456", null),
         ("pg", "timestamp(us)", "2024-01-02T03:04:05.1234560", null),
@@ -237,6 +239,39 @@ public sealed class ServerConformanceTests : IDisposable
 
             Assert.Equal(1, appended.Exit);
             Assert.True(appended.Named);
+        }
+        finally
+        {
+            TableLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// A decimal cell no <c>decimal</c> holds without loss is refused naming the column, where the array's own reading
+    /// would round it to the 28 digits a decimal keeps and the server would store the rounded value: the table the run
+    /// recreated holds no row.
+    /// </summary>
+    [Fact]
+    public async Task A_Pg_Writer_Refuses_A_Decimal_No_Decimal_Holds_Naming_The_Column()
+    {
+        await TableLock.WaitAsync();
+        try
+        {
+            var endpoint = Endpoint("pg");
+            const string table = "tcc_unheld_decimal";
+            var source = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".arrow");
+            ArrowTypeCases.Unheld.Single(c => c.Name == "30 digits in decimal(38,18)").WriteIpc(source);
+
+            var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(
+                ["-i", $"arrow:{source}", "-o", endpoint, "-t", table, "--strategy", "Recreate",
+                    "--pre-exec", $"DROP TABLE IF EXISTS {table} CASCADE", "--no-stats"]));
+
+            var text = System.Text.RegularExpressions.Regex.Replace(captured, @"\s+", " ");
+            Assert.Equal(1, exit);
+            Assert.Contains("column 'v'", text);
+            Assert.Contains("holds a value that does not fit", text);
+            Assert.DoesNotContain("123456789012", text);
+            Assert.Equal("0", await ReadAsync(endpoint, $"SELECT count(*) AS v FROM {table}", row: false));
         }
         finally
         {

@@ -98,8 +98,10 @@ through its `ISchemaInspector`, which must report the target's scale. `[CI: Writ
 **A reader that walks a column reads it through `ArrowTypeMap.CompileValueReader`**, never a switch of
 its own, so it reads each cell as `GetValue` does: `RecordBatchDataReader` compiles one per column, the
 columnar→row bridge and `ArrowRowConverter.FlattenBatch` one per column of each batch
-(`ArrowTypeMapper.CompileValueReaders`).
-`[CI: CompileValueReaderTests]`
+(`ArrowTypeMapper.CompileValueReaders`). **A writer that reads a decimal cell of a batch reads it so
+too**, never through `Decimal128Array.GetValue`, which rounds what a `decimal` cannot hold: the
+PostgreSQL COPY and the Parquet converter compile one per column.
+`[CI: CompileValueReaderTests, WriteConformanceTests]` `[local: validate_type_conformance.sh]`
 
 **A `DbDataReader` handed to a bulk loader serves every accessor**, since the driver picks the one it
 calls: `GetBytes` and `GetChars` are bounded copies of what `GetValue` gives, never

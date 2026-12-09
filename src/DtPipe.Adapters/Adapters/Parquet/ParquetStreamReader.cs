@@ -159,7 +159,6 @@ public class ParquetStreamReader : IColumnarStreamReader
         {
             var batch = new object?[batchSize][];
             var index = 0;
-            Func<object, object>?[]? readings = null;
 
             // Read all row groups
             for (int rowGroupIndex = 0; rowGroupIndex < _reader.RowGroupCount; rowGroupIndex++)
@@ -180,7 +179,7 @@ public class ParquetStreamReader : IColumnarStreamReader
                 using var rowGroupReader = _reader.OpenRowGroupReader(rowGroupIndex);
                 var rowCount = (int)rowGroupReader.RowCount;
 
-                readings ??= _reader.Schema.Fields.Select(RowReading).ToArray();
+                var readings = _reader.Schema.Fields.Select(field => RowReading(field, rowGroupIndex)).ToArray();
 
                 // Read all columns for this row group
                 var columnDataArrays = new System.Array[Columns.Count];
@@ -244,19 +243,23 @@ public class ParquetStreamReader : IColumnarStreamReader
         }
         catch (OverflowException) when ((field is ListField l ? l.Item : field) is DecimalDataField decimalField)
         {
-            throw new ColumnValueRefusedException(
-                $"A record of row group {rowGroupIndex + 1}", field.Name,
-                $"DECIMAL({decimalField.Precision},{decimalField.Scale})", "holds a value the reader cannot read as a decimal",
-                "Read it through DuckDB and cast it there, to a double (approximate) or to text (exact), for example with --sql over read_parquet.");
+            throw DecimalRefused(rowGroupIndex, field, decimalField, "holds a value the reader cannot read as a decimal");
         }
     }
 
+    private static ColumnValueRefusedException DecimalRefused(int rowGroupIndex, ParquetField column, DataField item, string problem)
+        => new($"A record of row group {rowGroupIndex + 1}", column.Name,
+            item is DecimalDataField decimalField ? $"DECIMAL({decimalField.Precision},{decimalField.Scale})" : "DECIMAL",
+            problem,
+            "Read it through DuckDB and cast it there, to a double (approximate) or to text (exact), for example with --sql over read_parquet.");
+
     /// <summary>
     /// What a batch's builders do to a column's values, for the rows that take no batch; null for a column
-    /// they leave alone. A decimal is padded to its column's scale, and a timestamp stops at the microsecond
-    /// its Arrow field holds. A list's elements take the same.
+    /// they leave alone. A decimal is padded to its column's scale, and a value its width has no form for is
+    /// refused naming the column, as the batch refuses it; a timestamp stops at the microsecond its Arrow
+    /// field holds. A list's elements take the same.
     /// </summary>
-    private static Func<object, object>? RowReading(ParquetField field)
+    internal static Func<object, object>? RowReading(ParquetField field, int rowGroupIndex)
     {
         var data = field is ListField list ? (DataField)list.Item : (DataField)field;
         var type = LogicalClrType(data);
@@ -265,7 +268,9 @@ public class ParquetStreamReader : IColumnarStreamReader
         {
             var (precision, scale) = DeclaredDecimal(data);
             var width = DecimalWidth.Of(precision, scale);
-            scalar = cell => width.TryRead((decimal)cell, out var read) ? read : cell;
+            scalar = cell => width.TryRead((decimal)cell, out var read)
+                ? read
+                : throw DecimalRefused(rowGroupIndex, field, data, "holds a value that does not fit");
         }
         else if (type == typeof(DateTime))
         {
