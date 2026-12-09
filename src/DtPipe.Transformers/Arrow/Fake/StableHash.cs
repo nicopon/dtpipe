@@ -639,7 +639,7 @@ internal static class ArrowSeedKeyExtractor
                 for (int i = 0; i < rowCount; i++)
                 {
                     if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(a.GetTime(i)!.Value)); hasKey[i] = true; }
+                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(TemporalUnits.ReadTimeOfDay(a, i, field.Name)!.Value)); hasKey[i] = true; }
                 }
                 break;
 
@@ -647,7 +647,7 @@ internal static class ArrowSeedKeyExtractor
                 for (int i = 0; i < rowCount; i++)
                 {
                     if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(a.GetTime(i)!.Value)); hasKey[i] = true; }
+                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(TemporalUnits.ReadTimeOfDay(a, i, field.Name)!.Value)); hasKey[i] = true; }
                 }
                 break;
 

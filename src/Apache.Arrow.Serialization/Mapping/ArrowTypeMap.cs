@@ -306,8 +306,8 @@ public static class ArrowTypeMap
             Date64Array a => a.GetDateTime(index),
             TimestampArray a => a.GetTimestamp(index),
             DurationArray a => a.GetTimeSpan(index),
-            Time32Array a => a.GetTime(index),
-            Time64Array a => a.GetTime(index),
+            Time32Array a => TemporalUnits.ReadTimeOfDay(a, index, field?.Name ?? string.Empty),
+            Time64Array a => TemporalUnits.ReadTimeOfDay(a, index, field?.Name ?? string.Empty),
             StructArray a => GetStructValue(a, index, field),
             // Before ListArray: MapArray derives from it, so the general case would win and a map
             // would come back as a list of {key,value} structs, contradicting the Dictionary that
@@ -458,8 +458,8 @@ public static class ArrowTypeMap
                 ? i => a.GetTimestamp(i) is { } t ? TemporalNormalization.ToWallClock(t) : null
                 : i => a.GetTimestamp(i) is { } t ? t : null,
             DurationArray a => i => a.GetTimeSpan(i) is { } d ? d : null,
-            Time32Array a => i => a.GetTime(i) is { } t ? t : null,
-            Time64Array a => i => a.GetTime(i) is { } t ? t : null,
+            Time32Array a => i => TemporalUnits.ReadTimeOfDay(a, i, field.Name) is { } t ? t : null,
+            Time64Array a => i => TemporalUnits.ReadTimeOfDay(a, i, field.Name) is { } t ? t : null,
             _ => i => GetValue(array, i, field)
         };
     }

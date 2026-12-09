@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Serialization.Reflection;
 using Apache.Arrow.Types;
@@ -362,6 +363,29 @@ public class FakeSeedKeyTests
 
         keys.Distinct().Should().HaveCount(times.Length, "01:02:03, 01:02:10, 01:02:17 and 01:02:24 are four times");
         KeysOf(Time64(TimeUnit.Microsecond, times.Select(t => t * 1_000_000L).ToArray())).Keys.Should().Equal(keys);
+    }
+
+    /// <summary>
+    /// A time of day outside a day, from 0 to 24 hours excluded in the column's unit, has no key: a count a hair
+    /// under zero would otherwise hash as midnight. The refusal names the column.
+    /// </summary>
+    [Theory]
+    [InlineData(32, TimeUnit.Second, -1L)]
+    [InlineData(32, TimeUnit.Second, 86_400L)]
+    [InlineData(32, TimeUnit.Millisecond, -1L)]
+    [InlineData(32, TimeUnit.Millisecond, 86_400_000L)]
+    [InlineData(64, TimeUnit.Microsecond, -1L)]
+    [InlineData(64, TimeUnit.Microsecond, 86_400_000_000L)]
+    [InlineData(64, TimeUnit.Nanosecond, -1L)]
+    [InlineData(64, TimeUnit.Nanosecond, -99L)]
+    [InlineData(64, TimeUnit.Nanosecond, 86_400_000_000_000L)]
+    public void ATimeOutsideADay_IsRefusedNamingTheColumn(int width, TimeUnit unit, long stored)
+    {
+        var column = width == 32 ? Time32(unit, 0, stored) : Time64(unit, 0, stored);
+
+        var refusal = Assert.Throws<ArrowValueException>(() => KeysOf(column));
+
+        Assert.Equal("seed", refusal.Column);
     }
 
     [Fact]

@@ -42,6 +42,7 @@ delegate to it:
 | Text under a temporal column | `TemporalNormalization.TryParseWallClock` / `TryParseInstant` | called by the text readers and the writers' converters |
 | A decimal's scale: declared, else bare; its integer digits, `10^(p−s)` | `DecimalWidth.TryRead` / `Bare` | read by `ArrowTypeMap.GetValue`, `ArrowAppender`, the ADO consumers and a reader that hands over a value with no batch |
 | A span counted in a temporal column's unit, toward zero | `TemporalUnits.FromTicks` | called by the ADO consumers and `ArrowAppender` |
+| A stored time of day: from 0 to one day, excluded, in the field's unit, refused naming the column | `TemporalUnits.ReadTimeOfDay` | called by `ArrowTypeMap.GetValue` and `CompileValueReader`, and by any consumer that reads a time column itself |
 
 **`TemporalNormalization` owns both directions; change them together.** A `DateTime` with
 `Kind=Unspecified` is a wall clock with no zone. `new DateTimeOffset(dt)` and

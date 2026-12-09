@@ -190,7 +190,44 @@ internal static class ArrowTypeCases
         new("half in decimal256(60,40)", F(new Decimal256Type(60, 40)),
             () => DecimalCells(new Decimal256Type(60, 40), "0.5", null), 0,
             ["Decimal:0.5", "null"]),
+        new("time32(s) from midnight to a second before the next", F(new Time32Type(TimeUnit.Second)),
+            () => TimeCells(new Time32Type(TimeUnit.Second), 0, 86_399, null), 0,
+            ["TimeOnly:00:00:00.0000000", "TimeOnly:23:59:59.0000000", "null"]),
+        new("time32(ms) from midnight to a millisecond before the next", F(new Time32Type(TimeUnit.Millisecond)),
+            () => TimeCells(new Time32Type(TimeUnit.Millisecond), 0, 86_399_999, null), 0,
+            ["TimeOnly:00:00:00.0000000", "TimeOnly:23:59:59.9990000", "null"]),
+        new("time64(us) from midnight to a microsecond before the next", F(new Time64Type(TimeUnit.Microsecond)),
+            () => TimeCells(new Time64Type(TimeUnit.Microsecond), 0, 86_399_999_999L, null), 0,
+            ["TimeOnly:00:00:00.0000000", "TimeOnly:23:59:59.9999990", "null"]),
+        new("time64(ns) from midnight to a nanosecond before the next", F(new Time64Type(TimeUnit.Nanosecond)),
+            () => TimeCells(new Time64Type(TimeUnit.Nanosecond), 0, 86_399_999_999_999L, null), 0,
+            ["TimeOnly:00:00:00.0000000", "TimeOnly:23:59:59.9999999", "null"]),
     ];
+
+    /// <summary>
+    /// A time of day column whose second cell lies outside a day, from 0 included to 24 hours excluded in
+    /// the field's own unit, between a cell it reads and a null: each reading refuses that cell naming the
+    /// column, at its own index whole and at the first once sliced. Written as stored counts, since a
+    /// builder takes a <see cref="TimeOnly"/>, which is always inside a day.
+    /// </summary>
+    public static readonly ArrowTypeCase[] OutsideADay =
+    [
+        OutsideOfADay("time32(s) at -1", new Time32Type(TimeUnit.Second), 3_600, -1),
+        OutsideOfADay("time32(s) at a day", new Time32Type(TimeUnit.Second), 3_600, 86_400),
+        OutsideOfADay("time32(s) at int.MinValue", new Time32Type(TimeUnit.Second), 3_600, int.MinValue),
+        OutsideOfADay("time32(ms) at -1", new Time32Type(TimeUnit.Millisecond), 3_600_000, -1),
+        OutsideOfADay("time32(ms) at a day", new Time32Type(TimeUnit.Millisecond), 3_600_000, 86_400_000),
+        OutsideOfADay("time64(us) at -1", new Time64Type(TimeUnit.Microsecond), 3_600_000_000L, -1),
+        OutsideOfADay("time64(us) at a day", new Time64Type(TimeUnit.Microsecond), 3_600_000_000L, 86_400_000_000L),
+        OutsideOfADay("time64(ns) at -1", new Time64Type(TimeUnit.Nanosecond), 3_600_000_000_000L, -1),
+        OutsideOfADay("time64(ns) at -99", new Time64Type(TimeUnit.Nanosecond), 3_600_000_000_000L, -99),
+        OutsideOfADay("time64(ns) at -100", new Time64Type(TimeUnit.Nanosecond), 3_600_000_000_000L, -100),
+        OutsideOfADay("time64(ns) at a day", new Time64Type(TimeUnit.Nanosecond), 3_600_000_000_000L, 86_400_000_000_000L),
+        OutsideOfADay("time64(ns) at long.MaxValue", new Time64Type(TimeUnit.Nanosecond), 3_600_000_000_000L, long.MaxValue),
+    ];
+
+    private static ArrowTypeCase OutsideOfADay(string name, IArrowType type, long inside, long outside)
+        => new(name, F(type), () => TimeCells(type, inside, outside, null));
 
     /// <summary>
     /// A decimal column whose second cell no <see cref="decimal"/> reads without loss, or that is past its
@@ -297,6 +334,22 @@ internal static class ArrowTypeCases
     /// A Decimal128 or Decimal256 column of the given values at its scale, null for a null, written into
     /// its buffer as the unscaled two's complement integer.
     /// </summary>
+    /// <summary>A time of day column from the counts it stores in its unit, null for a null cell: a count no builder writes.</summary>
+    private static IArrowArray TimeCells(IArrowType type, params long?[] stored)
+    {
+        var width = type is Time32Type ? 4 : 8;
+        var buffer = new byte[width * stored.Length];
+        var validity = new ArrowBuffer.BitmapBuilder();
+        var nulls = 0;
+        for (var i = 0; i < stored.Length; i++)
+        {
+            BitConverter.GetBytes(stored[i] ?? 0).AsSpan(0, width).CopyTo(buffer.AsSpan(i * width));
+            validity.Append(stored[i].HasValue);
+            if (!stored[i].HasValue) nulls++;
+        }
+        return ArrowArrayFactory.BuildArray(new ArrayData(type, stored.Length, nulls, 0, [validity.Build(), new ArrowBuffer(buffer)]));
+    }
+
     private static IArrowArray DecimalCells(FixedSizeBinaryType type, params string?[] values)
     {
         var scale = type switch { Decimal128Type d => d.Scale, Decimal256Type d => d.Scale, _ => throw new ArgumentException(type.Name) };
