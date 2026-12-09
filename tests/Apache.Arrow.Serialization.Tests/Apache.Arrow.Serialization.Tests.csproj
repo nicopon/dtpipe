@@ -29,6 +29,8 @@
     <!-- The conformance table's catalogue, one case per Arrow type: CompileValueReaderTests reads it
          rather than a copy that would miss the next type added there. -->
     <Compile Include="..\DtPipe.Tests\Unit\Conformance\ArrowTypeCases.cs" Link="ArrowTypeCases.cs" />
+    <!-- The spelling the catalogue's expected values are written in. -->
+    <Compile Include="..\DtPipe.Tests\Unit\Conformance\ConformanceValue.cs" Link="ConformanceValue.cs" />
     <!-- The batch invariant (field type = array type, column length = batch length) every reader's test holds. -->
     <Compile Include="..\Shared\ArrowBatchAssert.cs" Link="Shared\ArrowBatchAssert.cs" />
   </ItemGroup>

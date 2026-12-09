@@ -43,6 +43,66 @@ public class CompileValueReaderTests
         AssertSameReading(ArrowArrayFactory.Slice(column, 1, column.Length - 1), @case.Field);
     }
 
+    public static TheoryData<string> ReadingCases()
+    {
+        var names = new TheoryData<string>();
+        foreach (var reading in ArrowTypeCases.Readings) names.Add(reading.Name);
+        return names;
+    }
+
+    /// <summary>
+    /// A nested, sliced or dictionary-encoded column reads as the value written out for it, through
+    /// <c>GetValue</c> and through the compiled reader: the two share the code of a nested type, so
+    /// comparing one to the other would pass when both are wrong.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ReadingCases))]
+    public void A_Column_Reads_As_Its_Expected_Value(string name)
+    {
+        var reading = ArrowTypeCases.Readings.Single(r => r.Name == name);
+        var column = reading.Column();
+        Assert.Equal(reading.Expected.Length, column.Length);
+
+        var cells = Enumerable.Range(0, column.Length).Select(i => ConformanceValue.Of(ArrowTypeMap.GetValue(column, i, reading.Field)));
+        Assert.Equal(reading.Expected, cells);
+
+        if (reading.Field is null) return;
+        var read = ArrowTypeMap.CompileValueReader(column, reading.Field);
+        Assert.Equal(reading.Expected, Enumerable.Range(0, column.Length).Select(i => ConformanceValue.Of(read(i))));
+    }
+
+    /// <summary>
+    /// A struct reads as a dictionary a script reaches by any casing (<c>row.payload.Severity</c>), so two
+    /// fields whose names match, case ignored, would leave one of them unread: the struct is refused, naming both.
+    /// </summary>
+    [Fact]
+    public void A_Struct_Whose_Fields_Differ_Only_By_Case_Is_Refused_Naming_Both()
+    {
+        var column = ArrowTypeCases.BuildCaseCollision();
+        var field = new Field("payload", ArrowTypeCases.CaseCollision, true);
+        var read = ArrowTypeMap.CompileValueReader(column, field);
+
+        foreach (var cell in new Func<object?>[] { () => ArrowTypeMap.GetValue(column, 0, field), () => read(0) })
+        {
+            var refusal = Assert.Throws<ArrowValueException>(cell);
+            Assert.Contains("'a'", refusal.Message);
+            Assert.Contains("'A'", refusal.Message);
+            Assert.Equal("payload", refusal.Column);
+        }
+
+        Assert.Null(ArrowTypeMap.GetValue(column, 1, field));
+        Assert.Null(read(1));
+    }
+
+    [Fact]
+    public void A_Struct_Is_Read_By_Any_Casing_Of_A_Field_Name()
+    {
+        var @case = ArrowTypeCases.Named("struct");
+        var row = Assert.IsAssignableFrom<IDictionary<string, object?>>(ArrowTypeMap.GetValue(@case.Build(), 0, @case.Field));
+        Assert.Equal(1, row["A"]);
+        Assert.Equal("x", row["B"]);
+    }
+
     private static readonly Dictionary<string, (Field Field, Func<IArrowArray> Build)> Metadata = new()
     {
         ["opaque int128 over variable binary"] = (

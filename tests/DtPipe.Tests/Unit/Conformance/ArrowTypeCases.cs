@@ -27,6 +27,20 @@ internal sealed record ArrowTypeCase(string Name, Field Field, Func<IArrowArray>
 }
 
 /// <summary>
+/// A column read cell by cell against what each cell must read as, spelled by
+/// <c>ConformanceValue.Of</c>. The column is <paramref name="Build"/> sliced from
+/// <paramref name="Offset"/>; a null <paramref name="Field"/> reads it as a caller with no field does.
+/// </summary>
+internal sealed record ArrowTypeReading(string Name, Field? Field, Func<IArrowArray> Build, int Offset, string[] Expected)
+{
+    public IArrowArray Column()
+    {
+        var whole = Build();
+        return Offset == 0 ? whole : ArrowArrayFactory.Slice(whole, Offset, whole.Length - Offset);
+    }
+}
+
+/// <summary>
 /// One case per Arrow type. Apache.Arrow.Serialization.Tests compiles this file too, to read every case
 /// through the compiled value reader, so it names nothing of DtPipe.
 /// </summary>
@@ -131,6 +145,84 @@ internal static class ArrowTypeCases
     ];
 
     public static ArrowTypeCase Named(string name) => All.Single(c => c.Name == name);
+
+    private static readonly Guid OtherUuid = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+    private static readonly TimestampType Naive = new(TimeUnit.Microsecond, (string?)null);
+
+    /// <summary>
+    /// Nested, sliced and dictionary-encoded columns read against a value written out by hand, not
+    /// against another reading: the cells a column of the catalogue holds as a value then a null never
+    /// exercise a slice that starts on a valid row.
+    /// </summary>
+    public static readonly ArrowTypeReading[] Readings =
+    [
+        new("fixedlist", F(new FixedSizeListType(Int32Type.Default, 2)), () => BuildFixedList(), 0,
+            ["[Int32:1,Int32:2]", "null"]),
+        new("fixedlist sliced onto a valid row", F(new FixedSizeListType(Int32Type.Default, 2)), BuildThreeFixedLists, 1,
+            ["[Int32:3,Int32:4]", "[Int32:5,Int32:6]"]),
+        new("list sliced onto a valid row", F(new ListType(Int32Type.Default)), BuildThreeLists, 1,
+            ["[Int32:2,Int32:3]", "[Int32:4]"]),
+        new("struct sliced onto a valid row", F(StructType), BuildThreeStructs, 1,
+            ["{a=Int32:2,b=String:y}", "{a=Int32:3,b=String:z}"]),
+        new("dictionary of uuid", F(new DictionaryType(Int32Type.Default, new FixedSizeBinaryType(16), false), ("ARROW:extension:name", "arrow.uuid")),
+            BuildUuidDictionary, 0, [$"Guid:{OtherUuid}", $"Guid:{Uuid}", "null"]),
+        new("dictionary of uuid sliced onto a valid row", F(new DictionaryType(Int32Type.Default, new FixedSizeBinaryType(16), false), ("ARROW:extension:name", "arrow.uuid")),
+            BuildUuidDictionary, 1, [$"Guid:{Uuid}", "null"]),
+        new("dictionary of naive timestamp", F(new DictionaryType(Int32Type.Default, Naive, false)),
+            BuildTimestampDictionary, 0, ["DateTime:2024-01-02T03:04:05.1234560", "null"]),
+        new("dictionary of naive timestamp, read without its field", null,
+            BuildTimestampDictionary, 0, ["DateTime:2024-01-02T03:04:05.1234560", "null"]),
+        new("dictionary of zoned timestamp", F(new DictionaryType(Int32Type.Default, new TimestampType(TimeUnit.Microsecond, "UTC"), false)),
+            BuildZonedTimestampDictionary, 0, ["DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "null"]),
+        new("naive timestamp, read without its field", null,
+            () => Timestamp(Naive), 0, ["DateTime:2024-01-02T03:04:05.1234560", "null"]),
+    ];
+
+    /// <summary>A struct whose fields differ only by case, and a row of it: it has no single reading.</summary>
+    public static readonly StructType CaseCollision = new([new Field("a", Int32Type.Default, true), new Field("A", Int32Type.Default, true)]);
+
+    public static IArrowArray BuildCaseCollision()
+        => new StructArray(CaseCollision, 2,
+            [new Int32Array.Builder().Append(1).AppendNull().Build(), new Int32Array.Builder().Append(2).AppendNull().Build()],
+            new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Build(), 1);
+
+    private static IArrowArray BuildThreeFixedLists()
+        => new FixedSizeListArray(new FixedSizeListType(Int32Type.Default, 2), 3,
+            new Int32Array.Builder().AppendRange([1, 2, 3, 4, 5, 6]).Build(), ArrowBuffer.Empty, 0, 0);
+
+    private static IArrowArray BuildThreeLists()
+    {
+        var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(3).Append(4).Build();
+        return new ListArray(new ListType(Int32Type.Default), 3, offsets,
+            new Int32Array.Builder().AppendRange([1, 2, 3, 4]).Build(), ArrowBuffer.Empty, 0, 0);
+    }
+
+    private static IArrowArray BuildThreeStructs()
+        => new StructArray(StructType, 3,
+            [new Int32Array.Builder().AppendRange([1, 2, 3]).Build(), new StringArray.Builder().Append("x").Append("y").Append("z").Build()],
+            ArrowBuffer.Empty, 0);
+
+    private static IArrowArray BuildUuidDictionary()
+    {
+        var uuids = new Apache.Arrow.Serialization.Reflection.FixedSizeBinaryArrayBuilder(16);
+        uuids.Append(ArrowTypeMap.ToArrowUuidBytes(Uuid));
+        uuids.Append(ArrowTypeMap.ToArrowUuidBytes(OtherUuid));
+        return new DictionaryArray(new DictionaryType(Int32Type.Default, new FixedSizeBinaryType(16), false),
+            new Int32Array.Builder().Append(1).Append(0).AppendNull().Build(), uuids.Build());
+    }
+
+    private static IArrowArray BuildTimestampDictionary()
+        => new DictionaryArray(new DictionaryType(Int32Type.Default, Naive, false),
+            new Int32Array.Builder().Append(0).AppendNull().Build(),
+            new TimestampArray.Builder(Naive).Append(Instant).Build());
+
+    private static IArrowArray BuildZonedTimestampDictionary()
+    {
+        var zoned = new TimestampType(TimeUnit.Microsecond, "UTC");
+        return new DictionaryArray(new DictionaryType(Int32Type.Default, zoned, false),
+            new Int32Array.Builder().Append(0).AppendNull().Build(),
+            new TimestampArray.Builder(zoned).Append(Instant).Build());
+    }
 
     private static IArrowArray Fixed(int width, byte[] value)
     {

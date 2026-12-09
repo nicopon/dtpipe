@@ -307,7 +307,7 @@ public static class ArrowTypeMap
             DurationArray a => a.GetTimeSpan(index),
             Time32Array a => a.GetTime(index),
             Time64Array a => a.GetTime(index),
-            StructArray a => GetStructValue(a, index),
+            StructArray a => GetStructValue(a, index, field),
             // Before ListArray: MapArray derives from it, so the general case would win and a map
             // would come back as a list of {key,value} structs, contradicting the Dictionary that
             // GetClrType declares for it.
@@ -321,9 +321,10 @@ public static class ArrowTypeMap
         };
 
         // 3. Post-processing Coercion
-        // A timezone-less Timestamp column holds a wall clock, so it yields a zone-less DateTime.
+        // A timezone-less Timestamp column holds a wall clock, so it yields a zone-less DateTime. The zone
+        // is read off the array's own type, so a read with no field and a dictionary's values agree.
         // TemporalNormalization holds this conversion next to its inverse; change them together.
-        if (field != null && val is DateTimeOffset dto && field.DataType is TimestampType ts && string.IsNullOrEmpty(ts.Timezone))
+        if (val is DateTimeOffset dto && array.Data.DataType is TimestampType ts && string.IsNullOrEmpty(ts.Timezone))
         {
             return TemporalNormalization.ToWallClock(dto);
         }
@@ -405,7 +406,7 @@ public static class ArrowTypeMap
     private static Func<int, object?> CompileStorageReader(IArrowArray array, Field field)
     {
         var undeclared = IsUndeclaredDecimal(field);
-        var wallClock = field.DataType is TimestampType ts && string.IsNullOrEmpty(ts.Timezone);
+        var wallClock = array.Data.DataType is TimestampType ts && string.IsNullOrEmpty(ts.Timezone);
 
         return array switch
         {
@@ -468,7 +469,11 @@ public static class ArrowTypeMap
         _ => array.GetBytes(index).ToArray()
     };
 
-    private static object? GetStructValue(StructArray array, int index)
+    /// <summary>
+    /// A struct reads as a dictionary a script reaches by any casing, so two fields that differ only by
+    /// case have no single reading: the row is refused naming both, never read with one of them lost.
+    /// </summary>
+    private static object? GetStructValue(StructArray array, int index, Field? column)
     {
         if (array.IsNull(index)) return null;
         var dict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
@@ -477,8 +482,14 @@ public static class ArrowTypeMap
         for (int i = 0; i < type.Fields.Count; i++)
         {
             var field = type.Fields[i];
-            var childArray = array.Fields[i];
-            dict[field.Name] = GetValue(childArray, index, field);
+            if (dict.ContainsKey(field.Name))
+            {
+                var first = type.Fields.First(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase));
+                throw new ArrowValueException(column?.Name ?? first.Name, type,
+                    $"fields '{first.Name}' and '{field.Name}' have the same name, case ignored");
+            }
+
+            dict[field.Name] = GetValue(array.Fields[i], index, field);
         }
 
         return dict;
@@ -512,7 +523,10 @@ public static class ArrowTypeMap
         var values = array.Values;
         var list = new List<object?>(size);
 
-        for (var i = index * size; i < (index + 1) * size; i++)
+        // A slice starts its validity and its elements at the array's offset: the elements of row
+        // `index` begin at (Offset + index) * size in the child, which is not itself sliced.
+        var start = (array.Offset + index) * size;
+        for (var i = start; i < start + size; i++)
             list.Add(GetValue(values, i, type.ValueField));
 
         return list;
@@ -532,10 +546,18 @@ public static class ArrowTypeMap
         var position = Convert.ToInt32(key, CultureInfo.InvariantCulture);
         if (position < 0 || position >= array.Dictionary.Length) return null;
 
-        // The field describes the logical column, not the dictionary's own storage, so it is not
-        // forwarded: an extension on the column has already been handled before this point.
-        return GetValue(array.Dictionary, position);
+        return GetValue(array.Dictionary, position, DictionaryValueField(array, field));
     }
+
+    /// <summary>
+    /// The field the values of a dictionary read under: the column's metadata (an extension, a declared
+    /// decimal) describes them, not the indices. A column with no metadata names no extension, so it
+    /// reads the values with no field and allocates nothing.
+    /// </summary>
+    private static Field? DictionaryValueField(DictionaryArray array, Field? field)
+        => field is { HasMetadata: true } && array.Data.DataType is DictionaryType dictionary
+            ? new Field(field.Name, dictionary.ValueType, field.IsNullable, field.Metadata)
+            : null;
 
     private static object? GetMapValue(MapArray array, int index)
     {
