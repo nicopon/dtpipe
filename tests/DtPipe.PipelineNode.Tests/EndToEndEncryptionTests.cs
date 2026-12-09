@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using TransportR;
 using TransportR.Client;
 using TransportR.Hub;
 using Xunit;
@@ -45,6 +46,25 @@ public class EndToEndEncryptionTests : IDisposable
     };
 
     private static ITransferInitiator Initiator(CoordinatorTestHost host) => host.Host.Services.GetRequiredService<ITransferInitiator>();
+
+    /// <summary>
+    /// A transfer between ends set differently may be ended by a participant before the hub's handshake completes, which the hub
+    /// reports as <see cref="HubRequestFailureCategory.EndedDuringHandshake"/> while no node has wired yet. Neither outcome is what
+    /// these tests judge, so the transfer is asked for again until one stays open for its wiring.
+    /// </summary>
+    private static async Task<string> InitiateBetweenDifferentEndsAsync(CoordinatorTestHost host, HandWiredNode producer, HandWiredNode consumer)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await Initiator(host).InitTransferAsync(producer.ClientId, consumer.ClientId, handshakeTimeout: TimeSpan.FromSeconds(20));
+            }
+            catch (HubRequestFailedException ex) when (ex.Category == HubRequestFailureCategory.EndedDuringHandshake && attempt < 5)
+            {
+            }
+        }
+    }
 
     /// <summary>The protection one end reports for the transfer, once its handle has reached that end.</summary>
     private static async Task<TransferProtection?> ProtectionAsync(Func<IReadOnlyList<TransferInfo>> transfers, string transferId)
@@ -146,7 +166,7 @@ public class EndToEndEncryptionTests : IDisposable
         await using var producer = await HandWiredNode.StartAsync(Ends(host, producerEnds), Launch(fixture.ProducerJobPath, EdgeDirection.Outbound));
         await using var consumer = await HandWiredNode.StartAsync(Ends(host, consumerEnds), Launch(fixture.ConsumerJobPath, EdgeDirection.Inbound));
 
-        var transferId = await Initiator(host).InitTransferAsync(producer.ClientId, consumer.ClientId, handshakeTimeout: TimeSpan.FromSeconds(20));
+        var transferId = await InitiateBetweenDifferentEndsAsync(host, producer, consumer);
         await Task.WhenAll(
             producer.WireAsync("main", transferId).WaitAsync(Bound),
             consumer.WireAsync("main", transferId).WaitAsync(Bound));
@@ -177,7 +197,7 @@ public class EndToEndEncryptionTests : IDisposable
         await using var host = await CoordinatorTestHost.StartAsync(o => o.Groups["test"] = new GroupAccess { CanSendTo = ["test"] });
         await using var producer = await HandWiredNode.StartAsync(Ends(host, producerEnds), Launch(fixture.ProducerJobPath, EdgeDirection.Outbound));
         await using var consumer = await HandWiredNode.StartAsync(Ends(host, consumerEnds), Launch(fixture.ConsumerJobPath, EdgeDirection.Inbound));
-        var transferId = await Initiator(host).InitTransferAsync(producer.ClientId, consumer.ClientId, handshakeTimeout: TimeSpan.FromSeconds(20));
+        var transferId = await InitiateBetweenDifferentEndsAsync(host, producer, consumer);
 
         await Task.WhenAll(
             producer.WireAsync("main", transferId).WaitAsync(Bound),
