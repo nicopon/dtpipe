@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- Centralized Versioning -->
-    <Version>1.22.0</Version>
+    <Version>1.23.0</Version>
 
     <!-- NuGet Global Metadata -->
     <Authors>NicoPon</Authors>
