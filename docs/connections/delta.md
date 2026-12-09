@@ -18,6 +18,9 @@ The first run creates the table from the source's columns. A directory that alre
 `_delta_log` is recognised without the prefix, to read and to write. A location in S3 (`s3://`) is
 refused: it is not supported yet.
 
+Delta Lake support is **experimental**: its options and its behaviour may change between
+releases.
+
 ## Reading a table
 
 ```bash

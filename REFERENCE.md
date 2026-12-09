@@ -232,7 +232,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` | — | ✅ |
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
-| **Delta Lake** | ✅ | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob. See [Delta Lake](#delta-lake) |
+| **Delta Lake** (experimental) | ✅ | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob. See [Delta Lake](#delta-lake) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -1088,7 +1088,8 @@ location (`az://`, `azure://`, `abfss://`): Parquet data files, and the commits 
 that name them. A directory that holds a `_delta_log` is recognised without the prefix, by the
 reader and the writer; an Azure location always needs it. An Azure location takes the `--azure-*`
 credential options of the [Azure Blob](#object-storage-s3-azure) provider, and a `s3://` location
-is refused: it is not supported yet.
+is refused: it is not supported yet. Delta Lake support is **experimental**: its options and
+its behaviour may change between releases.
 
 **Reading.** `-i delta:<directory>` reads the table's latest version; `--delta-version <n>` (YAML:
 `version`) reads version `n`. A version the table never had, or whose commits its log retention
