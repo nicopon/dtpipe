@@ -819,6 +819,52 @@ const scenarios = {
     check("the processor's end shows only its own rows", /5 rows/.test(b.b ?? ""), JSON.stringify(b));
   },
 
+  // The canvas scaled out stays usable (a card dragged follows the pointer, Fit shows every card, 100% restores the page as drawn),
+  // and a SQL step lists the columns its inputs deliver once they are previewed, and puts one in its query when it is clicked.
+  async "scale-and-columns"({ page: p }) {
+    check("the job opens", await p.openJob("sql.yaml"));
+    const centre = (selector) => p.ev(`(() => { const b = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+    const transform = () => p.ev(`document.querySelector("#d-inner").style.transform`);
+
+    check("the page opens at 100%", (await p.ev(`document.querySelector("#d-scale-value").textContent`)) === "100%" && (await transform()) === "");
+    check("the scale buttons have names", await p.ev(`["d-scale-out", "d-scale-in", "d-scale-value", "d-scale-fit"].every((id) => !!document.getElementById(id).textContent.trim() && (document.getElementById(id).getAttribute("aria-label") || document.getElementById(id).textContent.trim()).length > 1)`));
+    await p.click("#d-scale-out");
+    await p.click("#d-scale-out");
+    check("zooming out scales the canvas", /^scale\(0\.[0-9]+\)$/.test(await transform()), await transform());
+    check("the scale is said", /^\d+%$/.test(await p.ev(`document.querySelector("#d-scale-value").textContent`)) && (await p.ev(`document.querySelector("#d-scale-value").textContent`)) !== "100%");
+    check("the scaled canvas still covers the whole viewport", await p.ev(`(() => { const canvas = document.querySelector("#d-canvas"); const c = canvas.getBoundingClientRect(); const i = document.querySelector("#d-inner").getBoundingClientRect(); return i.right >= c.left + canvas.clientLeft + canvas.clientWidth - 1 && i.bottom >= c.top + canvas.clientTop + canvas.clientHeight - 1; })()`));
+
+    // A card dragged by 60 × 40 pixels of the screen ends 60 × 40 pixels from where it was, whatever the scale.
+    const head = '.dcard[data-alias="a"] .dcard-head';
+    const [x0, y0] = await centre(head);
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0, y: y0, button: "none", buttons: 0 });
+    await p.send("Input.dispatchMouseEvent", { type: "mousePressed", x: x0, y: y0, button: "left", clickCount: 1, buttons: 1 });
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0 + 30, y: y0 + 20, button: "left", buttons: 1 });
+    await p.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x0 + 60, y: y0 + 40, button: "left", buttons: 1 });
+    await p.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x0 + 60, y: y0 + 40, button: "left", clickCount: 1, buttons: 0 });
+    await p.frame();
+    const [x1, y1] = await centre(head);
+    check("a card dragged on the scaled canvas follows the pointer", Math.abs(x1 - x0 - 60) <= 4 && Math.abs(y1 - y0 - 40) <= 4, JSON.stringify([x1 - x0, y1 - y0]));
+
+    await p.click("#d-scale-fit");
+    check("Fit shows every card", await p.ev(`(() => { const c = document.querySelector("#d-canvas").getBoundingClientRect(); return [...document.querySelectorAll(".dcard")].every((d) => { const r = d.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1 && r.top >= c.top - 1 && r.bottom <= c.bottom + 1; }); })()`));
+    await p.click("#d-scale-value");
+    check("the scale button brings back 100%", (await transform()) === "" && (await p.ev(`document.querySelector("#d-scale-value").textContent`)) === "100%");
+
+    // The columns of a SQL step's input.
+    await p.pick("q");
+    check("a SQL step shows its query", await p.until(`!!document.querySelector("#i-query")`));
+    check("before a preview its inputs say their columns are not known", await p.ev(`/previewed/.test(document.querySelector("#i-columns").textContent)`), await p.ev(`document.querySelector("#i-columns").textContent`));
+    await p.click("#d-preview");
+    check("Preview finishes", await p.waitStatus(/preview (done|failed)/, 30000));
+    check("the inspector still shows the SQL step", await p.ev(`!!document.querySelector("#i-query")`));
+    check("the columns of the input show once previewed", await p.until(`[...document.querySelectorAll("#i-columns .col-chip")].some((b) => b.textContent === "GenerateIndex")`), await p.ev(`document.querySelector("#i-columns").textContent`));
+    await p.ev(`(() => { const t = document.querySelector("#i-query"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`);
+    await p.clickText("#i-columns .col-chip", "GenerateIndex");
+    check("a click puts the column at the caret", await p.ev(`document.querySelector("#i-query").value.endsWith("GenerateIndex")`), await p.ev(`document.querySelector("#i-query").value`));
+    check("the step takes it as typed", await p.ev(`!document.querySelector("#d-dirty").hidden`));
+  },
+
   // An edit made while Preview's answer is held back: the rows taken must be judged against the new text.
   async "edit-during-preview"({ page: p }) {
     check("the job opens", await p.openJob("chain.yaml"));
@@ -1813,7 +1859,7 @@ const argsOf = {
 
 const fixturesOf = {
   undo: ["chain.yaml", "whole.yaml"],
-  "whole-branch": ["whole.yaml"], "edit-during-run": ["slow.yaml"], "open-race": ["chain.yaml", "whole.yaml"],
+  "whole-branch": ["whole.yaml"], "scale-and-columns": ["sql.yaml"], "edit-during-run": ["slow.yaml"], "open-race": ["chain.yaml", "whole.yaml"],
   "cancel-preview": ["cancel.yaml"],
   "write-plain": ["review.yaml"], "write-choose": ["review.yaml"], "review-write": ["review.yaml"], "review-abandon": ["review.yaml"], "review-reload": ["review.yaml"],
 };

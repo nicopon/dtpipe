@@ -6,7 +6,7 @@
 // text; the page only shows what it answers, and never decides what is still true.
 
 import { api, el, status, tabOf } from "./dom.js";
-import { brickBranches, cardBranch, cardWatch, compose, editingText, focusCard, showTab, stageTable } from "./designer.js";
+import { brickBranches, cardBranch, cardWatch, compose, editingText, focusCard, refreshColumns, showTab, stageTable } from "./designer.js";
 import { invalidate } from "./render.js";
 import { freshPreview, HELD, sequence, state } from "./state.js";
 
@@ -78,7 +78,7 @@ export function restoreRows(rows) {
   dbg.rows = Math.max(1, Math.min(MAX_DEBUG_ROWS, Math.trunc(rows) || dbg.rows));
 }
 
-const redrawPreview = () => invalidate("bar", "canvas", "drawer");
+const redrawPreview = () => { invalidate("bar", "canvas", "drawer"); refreshColumns(); };
 
 // A preview is true of the text that produced it: once an edit changes what a card's rows depend on, they are gone and
 // the card says so. The digests come from the server; the page compares strings.

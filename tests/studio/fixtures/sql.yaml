@@ -1,0 +1,10 @@
+a:
+  input: generate:20
+q:
+  from: a
+  provider-options:
+    sql:
+      query: SELECT * FROM a WHERE GenerateIndex < 7
+out:
+  from: q
+  output: "null:"

@@ -508,6 +508,11 @@ function renderShell() {
       el("span", { class: "actions" },
         seg("d-undo", "Undo", "Nothing to undo"),
         seg("d-layout", "Arrange", "Arrange the steps in columns, sources first"),
+        el("span", { class: "scale-ctl", role: "group", "aria-label": "Canvas scale" },
+          el("button", { id: "d-scale-out", title: "Zoom the canvas out (Ctrl or ⌘ + wheel)", "aria-label": "Zoom the canvas out" }, "−"),
+          el("button", { id: "d-scale-value", class: "scale-value", title: "Back to 100%", "aria-label": "Canvas scale, back to 100%" }, "100%"),
+          el("button", { id: "d-scale-in", title: "Zoom the canvas in", "aria-label": "Zoom the canvas in" }, "+"),
+          seg("d-scale-fit", "Fit", "Scale the canvas so every step shows")),
         hooks.toolbar?.() || null)),
     el("div", { class: "designer-body" },
       el("div", { class: "canvas card", id: "d-canvas" },
@@ -524,6 +529,11 @@ function renderShell() {
 
   $("d-layout").addEventListener("click", () => autoLayout());
   $("d-undo").addEventListener("click", () => { undo().catch((e) => status(e.message, "bad")); });
+  $("d-scale-out").addEventListener("click", () => setScale(canvasScale / SCALE_STEP));
+  $("d-scale-in").addEventListener("click", () => setScale(canvasScale * SCALE_STEP));
+  $("d-scale-value").addEventListener("click", () => setScale(1));
+  $("d-scale-fit").addEventListener("click", () => fitCanvas());
+  applyScale();
   applySizes();
   bindSplits();
   bindCanvas();
@@ -786,9 +796,68 @@ function drawEdges(temp) {
 
 // ---------------------------------------------------------------- canvas interaction
 
+// The canvas is drawn at `canvasScale` by a CSS scale of the whole of it, from its top-left corner, so a card's place stays
+// the model's: only a pointer position, read against the scaled box, is brought back to it (`canvasPoint`). At 1 nothing is set.
+const SCALE_MIN = 0.3;
+const SCALE_MAX = 1.25;
+const SCALE_STEP = 1.15;
+let canvasScale = 1;
+
+function applyScale() {
+  const inner = $("d-inner");
+  if (!inner) return;
+  inner.style.transform = canvasScale === 1 ? "" : `scale(${canvasScale})`;
+  // The scaled box must still cover the whole canvas, or a click or a drop on the empty part would miss it.
+  inner.style.minWidth = canvasScale === 1 ? "" : `${100 / canvasScale}%`;
+  inner.style.minHeight = canvasScale === 1 ? "" : `${100 / canvasScale}%`;
+  const value = $("d-scale-value");
+  if (value) value.textContent = `${Math.round(canvasScale * 100)}%`;
+  const out = /** @type {HTMLButtonElement | null} */ ($("d-scale-out"));
+  const more = /** @type {HTMLButtonElement | null} */ ($("d-scale-in"));
+  if (out) out.disabled = canvasScale <= SCALE_MIN + 1e-9;
+  if (more) more.disabled = canvasScale >= SCALE_MAX - 1e-9;
+}
+
+/**
+ * Scales the canvas; the point of the viewport `anchor` (client coordinates) stays where it is, or the top-left corner does.
+ * @param {number} scale @param {{ x: number, y: number }} [anchor]
+ */
+function setScale(scale, anchor) {
+  const canvas = $("d-canvas");
+  const was = canvasScale;
+  canvasScale = Math.min(SCALE_MAX, Math.max(SCALE_MIN, scale));
+  if (!canvas) { applyScale(); return; }
+  const rect = canvas.getBoundingClientRect();
+  const ax = anchor ? anchor.x - rect.left : 0;
+  const ay = anchor ? anchor.y - rect.top : 0;
+  const cx = (canvas.scrollLeft + ax) / was;
+  const cy = (canvas.scrollTop + ay) / was;
+  applyScale();
+  canvas.scrollLeft = cx * canvasScale - ax;
+  canvas.scrollTop = cy * canvasScale - ay;
+}
+
+/** The largest scale, never above 1, at which every card shows in the canvas. */
+function fitCanvas() {
+  const canvas = $("d-canvas");
+  if (!canvas || !cards.model) return;
+  let right = 0;
+  let bottom = 0;
+  for (const step of cards.model.steps) {
+    const pos = cards.model.layout[step.alias];
+    if (!pos) continue;
+    right = Math.max(right, pos.x + CARD_W);
+    bottom = Math.max(bottom, pos.y + CARD_H);
+  }
+  if (!right) { setScale(1); return; }
+  setScale(Math.min(1, canvas.clientWidth / (right + 24), canvas.clientHeight / (bottom + 24)));
+  canvas.scrollLeft = 0;
+  canvas.scrollTop = 0;
+}
+
 function canvasPoint(e) {
   const rect = $("d-inner").getBoundingClientRect();
-  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+  return { x: (e.clientX - rect.left) / canvasScale, y: (e.clientY - rect.top) / canvasScale };
 }
 
 function bindCanvas() {
@@ -904,6 +973,12 @@ function bindCanvas() {
   });
 
   const canvas = $("d-canvas");
+  // Ctrl or ⌘ and the wheel (a trackpad's pinch arrives so) scales the canvas, never the page.
+  canvas.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    if (!cards.zoom) setScale(canvasScale * Math.exp(-e.deltaY * 0.002), { x: e.clientX, y: e.clientY });
+  }, { passive: false });
   canvas.addEventListener("dragover", (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
   canvas.addEventListener("drop", (e) => {
     e.preventDefault();
@@ -982,6 +1057,55 @@ function kvRows(obj, section, index, placeholders) {
       el("input", { class: "mono", "data-kv": "value", "aria-label": names[1], value: v ?? "", placeholder: placeholders[1] }),
       el("button", { class: "small ghost", "data-kv-remove": true, "aria-label": `Remove this ${section === "mappings" ? "mapping" : "option"} of transformer ${index + 1}`, title: "Remove" }, "×"))),
     el("button", { class: "small ghost", "data-kv-add": true }, `+ ${section === "mappings" ? "mapping" : "option"}`));
+}
+
+// ---------------------------------------------------------------- the columns a SQL step can name
+
+const MAX_COLUMN_CHIPS = 60;
+
+/** A name as a query writes it: bare when it is a plain word, else quoted with its quotes doubled. @param {string} name */
+function sqlName(name) {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+}
+
+/**
+ * One row per input of a SQL step (main input, then joined): its name and the columns the last preview showed it delivering,
+ * each a button that puts the name in the query. The page knows no column of its own: a card with no rows shown says to preview it.
+ * @param {any} step
+ */
+function columnRows(step) {
+  const shown = state.preview.shown;
+  return [...step.from, ...step.ref].map((alias) => {
+    const stage = shown.get(alias)?.stage;
+    const columns = stage?.columns || [];
+    const stale = state.preview.edited.has(alias) || state.preview.failed.has(alias);
+    return el("div", { class: "col-row" },
+      el("button", { class: "small ghost mono", "data-insert-sql": sqlName(alias), "aria-label": `Insert the name ${alias}`, title: "Insert the name of this input" }, alias),
+      columns.length
+        ? [columns.slice(0, MAX_COLUMN_CHIPS).map((c) => {
+          const name = String(c.Name ?? c.name);
+          return el("button", { class: "small ghost mono col-chip", "data-insert-sql": sqlName(name), "aria-label": `Insert column ${name}`, title: c.type ?? "" }, name);
+        }),
+        columns.length > MAX_COLUMN_CHIPS ? el("span", { class: "hint" }, `${columns.length - MAX_COLUMN_CHIPS} more: type their names`) : null,
+        stale ? el("span", { class: "hint" }, "changed since the preview") : null]
+        : el("span", { class: "hint" }, "its columns show once it is previewed"));
+  });
+}
+
+/** Draws the columns again where the SQL step's inspector is open, without touching the query under the caret. */
+export function refreshColumns() {
+  const holder = $("i-columns");
+  const step = cards.selected?.alias ? stepOf(cards.selected.alias) : null;
+  if (holder && step?.kind === "sql") fill(holder, columnRows(step));
+}
+
+/** Puts a name at the query's caret, through the `input` event the editor's own typing raises, so the step takes it as typed. @param {string} text */
+function insertIntoQuery(text) {
+  const area = /** @type {HTMLTextAreaElement | null} */ ($("i-query"));
+  if (!area) return;
+  area.focus();
+  area.setRangeText(text, area.selectionStart, area.selectionEnd, "end");
+  area.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 function inputsList(step) {
@@ -1080,7 +1204,8 @@ function renderInspector() {
       el("button", { "data-tadd": true }, "+ transformer")];
   } else if (step.kind === "sql") {
     body = [inputsList(step), el("h3", {}, "Query ", el("span", { class: "hint" }, "DuckDB; each input is a table named by its alias")),
-      el("textarea", { id: "i-query", "aria-label": `Query of ${step.alias}`, class: "mono", rows: "10", spellcheck: "false", value: step.query || "" })];
+      el("textarea", { id: "i-query", "aria-label": `Query of ${step.alias}`, class: "mono", rows: "10", spellcheck: "false", value: step.query || "" }),
+      el("div", { id: "i-columns", class: "columns" }, columnRows(step))];
   } else if (step.kind === "merge") {
     body = [inputsList(step), el("p", { class: "hint" }, "UNION ALL: inputs need the same columns and types.")];
   } else {
@@ -1208,6 +1333,7 @@ function bindInspector() {
     const b = targetOf(e).closest("button");
     if (!b) return;
     const step = current();
+    if (b.dataset.insertSql !== undefined) { insertIntoQuery(b.dataset.insertSql); return; }
     if (b.dataset.readBrick !== undefined) { readBrick(b.dataset.readBrick); return; }
     if (b.dataset.unwire !== undefined) { disconnect({ from: b.dataset.unwire, to: b.dataset.to || step.alias, port: b.dataset.port }); return; }
     if (!step) return;

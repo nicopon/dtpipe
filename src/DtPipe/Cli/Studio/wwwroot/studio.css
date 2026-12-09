@@ -163,7 +163,12 @@ textarea { width: 100%; resize: vertical; }
 .kind-transform, .kind-sql, .kind-merge, .kind-branch { --kind: var(--step); }
 .canvas { padding: 0; overflow: auto; position: relative; background:
   radial-gradient(circle, var(--line) 1px, transparent 1px) 0 0 / 20px 20px, var(--panel); }
-.canvas-inner { position: relative; min-width: 100%; min-height: 100%; touch-action: none; }
+.canvas-inner { position: relative; min-width: 100%; min-height: 100%; touch-action: none; transform-origin: 0 0; }
+.columns { margin-top: 8px; }
+.col-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-bottom: 6px; }
+.col-row > button:first-child { font-weight: 600; }
+.scale-ctl { display: inline-flex; align-items: center; gap: 2px; }
+.scale-ctl .scale-value { min-width: 3.6em; text-align: center; font-variant-numeric: tabular-nums; }
 .canvas-inner > svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
 .canvas-empty { position: absolute; left: 30px; top: 30px; }
 .dcard {
