@@ -15,7 +15,9 @@ a UUID. `[CI: LogicalTypeRoundTripTests]`
 
 `CompileValueReader` is `GetValue` resolved once per column: the same switch, read once instead of per
 cell, returning what `GetValue` returns for every index. Change the two together; a caller that walks a
-column compiles, a caller that reads one cell calls `GetValue`.
+column compiles, a caller that reads one cell calls `GetValue`. A decimal column past 28 digits refuses,
+on both, a cell no `decimal` reads without loss or past its precision (`DecimalWidth.HoldsCell`):
+Apache.Arrow's own reading rounds or truncates it.
 `[CI: CompileValueReaderTests — the conformance catalogue, linked from DtPipe.Tests, whole and sliced]`
 
 `CompileAppender` (`ArrowAppender`) is the writing that mirrors it: a value `CompileValueReader` reads
@@ -38,7 +40,7 @@ delegate to it:
 | RFC 4122 big-endian byte order | `Rfc4122Guid.ToBigEndianBytes` / `FromBigEndianBytes` | `ArrowTypeMap.ToArrowUuidBytes` / `FromArrowUuidBytes` |
 | Zone-less `DateTime` handling | `TemporalNormalization.ToOffset` / `ToWallClock` | called directly by `ArrowTypeMap.GetValue` and the readers |
 | Text under a temporal column | `TemporalNormalization.TryParseWallClock` / `TryParseInstant` | called by the text readers and the writers' converters |
-| A decimal's scale: declared, else bare | `DecimalWidth.TryRead` / `Bare` | read by `ArrowTypeMap.GetValue` and by a reader that hands over a value with no batch |
+| A decimal's scale: declared, else bare; its integer digits, `10^(p−s)` | `DecimalWidth.TryRead` / `Bare` | read by `ArrowTypeMap.GetValue`, `ArrowAppender`, the ADO consumers and a reader that hands over a value with no batch |
 | A span counted in a temporal column's unit, toward zero | `TemporalUnits.FromTicks` | called by the ADO consumers and `ArrowAppender` |
 
 **`TemporalNormalization` owns both directions; change them together.** A `DateTime` with

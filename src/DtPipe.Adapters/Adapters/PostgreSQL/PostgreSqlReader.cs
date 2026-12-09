@@ -76,7 +76,7 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
                 c.AllowDBNull ?? true,
                 IsCaseSensitive: c.ColumnName != c.ColumnName.ToLowerInvariant(),
                 Precision: (int?)c.NumericPrecision,
-                Scale: (int?)c.NumericScale
+                Scale: DeclaredScale(c, plans[i]!.Value)
             )).ToList();
 
             _plans = plans.Select(p => p!.Value).ToArray();
@@ -86,6 +86,17 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
         Schema = ArrowSchemaFactory.Create(Columns);
     }
+
+    /// <summary>
+    /// The scale a numeric column declares. Npgsql reports none for a <c>numeric(p,0)</c> or a
+    /// <c>numeric(p)</c>, and a precision only when the type carries one, so a precision with no scale is
+    /// scale 0: read as no declaration, the column would take the default width and refuse a value of
+    /// more integer digits than the default's that its own width holds.
+    /// </summary>
+    private static int? DeclaredScale(Npgsql.Schema.NpgsqlDbColumn column, ColumnPlan plan)
+        => plan.ClrType == typeof(decimal) && column.NumericPrecision is not null && column.NumericScale is null
+            ? 0
+            : (int?)column.NumericScale;
 
     /// <summary>
     /// How a column is read: the CLR type the pipeline sees, the builder that reads it (a scalar's
@@ -358,10 +369,7 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
                 (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<double>()); },
                 b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Numeric => BuildTyped(
-                new Decimal128Array.Builder((Decimal128Type)arrowType),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(DecimalWidth.ForBuilder(e.Read<decimal>(), ((Decimal128Type)arrowType).Scale)); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Numeric => BuildNumeric(field),
 
             NpgsqlTypes.NpgsqlDbType.Text => BuildTyped(
                 new StringArray.Builder(),
@@ -454,6 +462,27 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         TBuilder builder, Action<NpgsqlBinaryExporter, TBuilder> reader, Func<TBuilder, IArrowArray> buildFunc)
     {
         return (exporter => reader(exporter, builder), () => buildFunc(builder));
+    }
+
+    /// <summary>
+    /// A numeric column. The builder counts the digits of the value it is handed, not of the value padded
+    /// to the column's scale, so the column's width refuses a value past its precision first; the row's
+    /// reader names the column.
+    /// </summary>
+    private static (Action<NpgsqlBinaryExporter>, Func<IArrowArray>) BuildNumeric(Field field)
+    {
+        var type = (Decimal128Type)field.DataType;
+        var width = DecimalWidth.Of(field);
+        return BuildTyped(
+            new Decimal128Array.Builder(type),
+            (e, b) =>
+            {
+                if (e.IsNull) { e.Skip(); b.AppendNull(); return; }
+                var value = e.Read<decimal>();
+                if (!width.TryRead(value, out _)) throw new OverflowException();
+                b.Append(DecimalWidth.ForBuilder(value, type.Scale));
+            },
+            b => b.Build());
     }
 
     #endregion

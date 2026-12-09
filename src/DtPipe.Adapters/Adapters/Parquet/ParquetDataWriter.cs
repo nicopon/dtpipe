@@ -1,5 +1,6 @@
 using System.IO;
 using Apache.Arrow;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
@@ -164,7 +165,20 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
             for (int i = 0; i < payload.Batch.ColumnCount; i++)
             {
                 var arrowArray = payload.Batch.Column(i);
-                await ArrowToParquetConverter.WriteColumnAsync(rowGroup, arrowArray, payload.Batch.Schema.GetFieldByIndex(i), _dataFields[i], ct);
+                var arrowField = payload.Batch.Schema.GetFieldByIndex(i);
+                try
+                {
+                    await ArrowToParquetConverter.WriteColumnAsync(rowGroup, arrowArray, arrowField, _dataFields[i], ct);
+                }
+                catch (Exception fault) when (fault is OverflowException or ArrowValueException
+                                              && arrowField.DataType is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type)
+                {
+                    // A decimal no System.Decimal holds, read from the batch, or one the encoder cannot scale to
+                    // the column's decimals: neither fault names the column or a way out.
+                    throw new ColumnValueRefusedException(
+                        "A record", arrowField.Name, ColumnValueRefusedException.TypeOf(arrowField), "holds a value that does not fit",
+                        "Cast it in the source query or in a SQL step, to a float (approximate) or to text (exact).");
+                }
             }
         }
     }

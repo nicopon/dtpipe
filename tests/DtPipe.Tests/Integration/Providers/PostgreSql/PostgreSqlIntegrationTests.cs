@@ -1,4 +1,5 @@
 using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Core.Abstractions;
 using DtPipe.Tests.Fixtures;
 using DtPipe.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -161,6 +162,71 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
             drop.CommandText = $"DROP TABLE IF EXISTS {table}";
             await drop.ExecuteNonQueryAsync();
         }
+    }
+
+    /// <summary>
+    /// Npgsql reports no scale for a numeric(p,0): the column keeps its own width rather than the
+    /// default's, and a value of more integer digits than the default leaves is read.
+    /// </summary>
+    [Fact]
+    public async Task PostgreSqlReader_ReadsANumericOfScaleZeroAtItsWidth()
+    {
+        if (!DockerHelper.IsAvailable() || _connectionString is null) return;
+
+        const string table = "zz_reader_numeric_scale_zero";
+        await using var setup = new NpgsqlConnection(_connectionString);
+        await setup.OpenAsync();
+        try
+        {
+            await using (var ddl = setup.CreateCommand())
+            {
+                ddl.CommandText =
+                    $"DROP TABLE IF EXISTS {table}; CREATE TABLE {table}(n numeric(10,0), w numeric(25)); " +
+                    $"INSERT INTO {table} VALUES (7, 1234567890123456789012345)";
+                await ddl.ExecuteNonQueryAsync();
+            }
+
+            await using var reader = new PostgreSqlReader(_connectionString, $"SELECT n, w, 1.5::numeric AS u FROM {table}", timeout: 30);
+            await reader.OpenAsync();
+
+            var fields = reader.Schema!.FieldsList;
+            Assert.Equal(["declared decimal(10, 0)", "declared decimal(25, 0)", "no declared precision, read as decimal(38, 18)"],
+                fields.Select(ColumnValueRefusedException.TypeOf));
+
+            var rows = new List<object?[]>();
+            await foreach (var batch in reader.ReadBatchesAsync(10))
+                for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
+
+            var row = Assert.Single(rows);
+            Assert.Equal(7m, row[0]);
+            Assert.Equal(1234567890123456789012345m, row[1]);
+        }
+        finally
+        {
+            await using var drop = setup.CreateCommand();
+            drop.CommandText = $"DROP TABLE IF EXISTS {table}";
+            await drop.ExecuteNonQueryAsync();
+        }
+    }
+
+    /// <summary>
+    /// A numeric of more integer digits than the default width leaves is refused by the reader, before
+    /// any value is read: written to the batch, its 39 digits would break the column's precision.
+    /// </summary>
+    [Fact]
+    public async Task PostgreSqlReader_RefusesANumericPastTheDefaultWidth_BeforeTheBatchHoldsIt()
+    {
+        if (!DockerHelper.IsAvailable() || _connectionString is null) return;
+
+        await using var reader = new PostgreSqlReader(_connectionString, "SELECT '100000000000000000000.5'::numeric AS v", timeout: 30);
+        await reader.OpenAsync();
+
+        var refusal = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () =>
+        {
+            await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
+        });
+        Assert.Equal("v", refusal.Column);
+        Assert.Contains("Select it as: v::text AS v", refusal.Message);
     }
 
     // One case per way a type the reader does not read went wrong: a wrong value with exit 0

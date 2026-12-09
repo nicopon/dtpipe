@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
 using Parquet;
 using Parquet.Data;
@@ -57,10 +58,10 @@ public static class ArrowToParquetConverter
             FloatArray a => writer.WriteAsync<float>(dataField, ExtractPrimitiveValues<float, FloatArray>(a).AsMemory(), cancellationToken: ct),
             BooleanArray a => writer.WriteAsync<bool>(dataField, ExtractBooleanValues(a).AsMemory(), cancellationToken: ct),
             StringArray a => writer.WriteAsync(dataField, (IReadOnlyCollection<string?>)ExtractStringValues(a)),
-            Decimal128Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues<Decimal128Array>(a).AsMemory(), cancellationToken: ct),
-            Decimal256Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues<Decimal256Array>(a).AsMemory(), cancellationToken: ct),
-            Decimal64Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues<Decimal64Array>(a).AsMemory(), cancellationToken: ct),
-            Decimal32Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues<Decimal32Array>(a).AsMemory(), cancellationToken: ct),
+            Decimal128Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues(a, arrowField).AsMemory(), cancellationToken: ct),
+            Decimal256Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues(a, arrowField).AsMemory(), cancellationToken: ct),
+            Decimal64Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues(a, arrowField).AsMemory(), cancellationToken: ct),
+            Decimal32Array a => writer.WriteAsync<decimal>(dataField, ExtractDecimalValues(a, arrowField).AsMemory(), cancellationToken: ct),
             Date64Array a => writer.WriteAsync<DateTime>(dataField, ExtractDate64Values(a).AsMemory(), cancellationToken: ct),
             // Timestamp: no-timezone fields are typed as DateTime — coerce DateTimeOffset to DateTime
             TimestampArray a when (Nullable.GetUnderlyingType(dataField.ClrNullableIfHasNullsType) ?? dataField.ClrNullableIfHasNullsType) == typeof(DateTime) =>
@@ -249,13 +250,14 @@ public static class ArrowToParquetConverter
         return result;
     }
 
-    private static decimal?[] ExtractDecimalValues<TArray>(TArray array)
-        where TArray : IArrowArray
+    // Read through the column's field, so a cell no decimal holds is refused naming the column.
+    private static decimal?[] ExtractDecimalValues(IArrowArray array, Apache.Arrow.Field field)
     {
+        var read = ArrowTypeMap.CompileValueReader(array, field);
         var result = new decimal?[array.Length];
         for (int i = 0; i < array.Length; i++)
         {
-            result[i] = (decimal?)ArrowTypeMapper.GetValue(array, i);
+            result[i] = (decimal?)read(i);
         }
         return result;
     }

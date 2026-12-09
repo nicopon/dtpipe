@@ -112,8 +112,9 @@ public static class ArrowTypeMap
     }
 
     /// <summary>
-    /// Widest Decimal128 a .NET <see cref="decimal"/> fits into, used for a column whose source
-    /// declares no precision or scale.
+    /// The width a decimal column takes when its source declares none, or declares one a Decimal128 cannot
+    /// hold: 20 integer digits and 18 decimals. It bounds what such a column carries; it is not the range of
+    /// <see cref="decimal"/>. A value past either bound is refused, never rounded.
     /// </summary>
     public static Decimal128Type DefaultDecimalType { get; } = new(38, 18);
 
@@ -146,8 +147,8 @@ public static class ArrowTypeMap
     /// Same mapping, given what the source declared about a numeric column. Decimal is the one
     /// scalar whose Arrow form a CLR type does not fix on its own: the storage is Decimal128
     /// either way, but precision and scale belong to the column, not to <c>System.Decimal</c>.
-    /// Anything Arrow cannot express — no precision, one past 38, a scale outside it — falls back
-    /// to <see cref="DefaultDecimalType"/>, which holds any value the narrower form could.
+    /// Anything a Decimal128 cannot express — no precision, one past 38, a scale outside it — falls
+    /// back to <see cref="DefaultDecimalType"/>, marked undeclared, which bounds what the column carries.
     /// </summary>
     public static ArrowTypeResult GetLogicalType(Type type, int? precision, int? scale)
     {
@@ -298,8 +299,8 @@ public static class ArrowTypeMap
             DoubleArray a => a.GetValue(index),
             StringArray a => a.GetString(index),
             BinaryArray a => a.GetBytes(index).ToArray(),
-            Decimal128Array a => ReadDecimal(a.GetValue(index), field),
-            Decimal256Array a => ReadDecimal(a.GetValue(index), field),
+            Decimal128Array a => ReadDecimal(a, index, field),
+            Decimal256Array a => ReadDecimal(a, index, field),
             FixedSizeBinaryArray a => GetFixedWidthValue(a, index),
             Date32Array a => a.GetDateOnly(index),
             Date64Array a => a.GetDateTime(index),
@@ -435,9 +436,15 @@ public static class ArrowTypeMap
             DoubleArray a => Primitive(a),
             StringArray a => i => a.IsNull(i) ? null : a.GetString(i),
             BinaryArray a => i => a.IsNull(i) ? null : a.GetBytes(i).ToArray(),
+            Decimal128Array a when CanExceedADecimal(a) => undeclared
+                ? i => a.IsNull(i) ? null : DecimalWidth.Bare(ReadHeld(a, i, field))
+                : i => a.IsNull(i) ? null : ReadHeld(a, i, field),
             Decimal128Array a => undeclared
                 ? i => a.GetValue(i) is { } d ? DecimalWidth.Bare(d) : null
                 : i => a.GetValue(i) is { } d ? d : null,
+            Decimal256Array a when CanExceedADecimal(a) => undeclared
+                ? i => a.IsNull(i) ? null : DecimalWidth.Bare(ReadHeld(a, i, field))
+                : i => a.IsNull(i) ? null : ReadHeld(a, i, field),
             Decimal256Array a => undeclared
                 ? i => a.GetValue(i) is { } d ? DecimalWidth.Bare(d) : null
                 : i => a.GetValue(i) is { } d ? d : null,
@@ -468,6 +475,49 @@ public static class ArrowTypeMap
         => field is { HasMetadata: true } && value is { } stored && IsUndeclaredDecimal(field)
             ? DecimalWidth.Bare(stored)
             : value;
+
+    private static object? ReadDecimal(Decimal128Array array, int index, Field? field)
+        => ReadDecimal(CanExceedADecimal(array) ? ReadHeld(array, index, field) : array.GetValue(index), field);
+
+    private static object? ReadDecimal(Decimal256Array array, int index, Field? field)
+        => ReadDecimal(CanExceedADecimal(array) ? ReadHeld(array, index, field) : array.GetValue(index), field);
+
+    /// <summary>
+    /// Whether a cell of the column can hold what no <see cref="decimal"/> does: past 28 digits of
+    /// precision. A narrower column pays no check: a valid cell of it is a decimal.
+    /// </summary>
+    private static bool CanExceedADecimal(FixedSizeBinaryArray array)
+        => array.Data.DataType switch
+        {
+            Decimal128Type t => t.Precision,
+            Decimal256Type t => t.Precision,
+            _ => 0
+        } > DecimalWidth.MaxDigitsOfADecimal;
+
+    // A cell no decimal reads without loss, or past the column's precision, is refused naming its column:
+    // Apache.Arrow's reading would round or truncate it, fault without the column, or read it whole. The
+    // caller has ruled out a null.
+    private static decimal ReadHeld(Decimal128Array array, int index, Field? field)
+        => HoldsCell(array, index) ? array.GetValue(index)!.Value : throw Unheld(array, field);
+
+    private static decimal ReadHeld(Decimal256Array array, int index, Field? field)
+        => HoldsCell(array, index) ? array.GetValue(index)!.Value : throw Unheld(array, field);
+
+    private static bool HoldsCell(Decimal128Array array, int index)
+    {
+        var type = (Decimal128Type)array.Data.DataType;
+        return DecimalWidth.HoldsCell(array.ValueBuffer.Span.Slice((array.Offset + index) * 16, 16), type.Precision, type.Scale);
+    }
+
+    private static bool HoldsCell(Decimal256Array array, int index)
+    {
+        var type = (Decimal256Type)array.Data.DataType;
+        return DecimalWidth.HoldsCell(array.ValueBuffer.Span.Slice((array.Offset + index) * 32, 32), type.Precision, type.Scale);
+    }
+
+    // A read with no field has no column to name.
+    private static ArrowValueException Unheld(IArrowArray array, Field? field)
+        => new(field?.Name ?? string.Empty, field?.DataType ?? array.Data.DataType, nameof(OverflowException));
 
     /// <summary>
     /// A fixed-width cell. The two narrow decimal arrays derive from <see cref="FixedSizeBinaryArray"/>:

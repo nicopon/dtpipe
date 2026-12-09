@@ -25,6 +25,17 @@ public class DecimalConsumerTests
         Assert.Null(fault.InnerException);
     }
 
+    /// <summary>A builder takes 21 integer digits into (38,18), past what its precision leaves.</summary>
+    [Fact]
+    public void A_Value_Past_The_Precision_Names_Its_Column_And_Record()
+    {
+        var fault = Assert.Throws<ArrowValueException>(() => Read(typeof(decimal), 99999999999999999999.5m, 1e20m));
+
+        Assert.Equal("v", fault.Column);
+        Assert.Equal(2, fault.Record);
+        Assert.Equal(nameof(OverflowException), fault.CauseTypeName);
+    }
+
     [Fact]
     public void A_Driver_That_Cannot_Hand_Over_A_Decimal_Names_Its_Column()
     {

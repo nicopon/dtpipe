@@ -446,6 +446,13 @@ internal sealed partial class ExportRunState
                 if (e is ColumnTypeRefusedException refused)
                     throw ColumnTypeAdvice.Refuse(WriterFactory.ComponentName, refused.Refusals);
 
+            if (UnfitValue(ex) is { } unfit)
+                throw ColumnValueRefusedException.Unfit(
+                    unfit, WriterArrowSchema(exportableSchema), unfit.Record is { } record ? $"Record {record}" : "A record",
+                    unfit.ArrowType is Apache.Arrow.Types.Decimal128Type or Apache.Arrow.Types.Decimal256Type
+                        ? "Cast it in the source query or in a SQL step, to a float (approximate) or to text (exact)."
+                        : "Cast it to another type in the source query or in a SQL step.");
+
             throw;
         }
         finally
@@ -461,6 +468,21 @@ internal sealed partial class ExportRunState
                 Observer.LogError(hookEx);
             }
         }
+    }
+
+    /// <summary>
+    /// The Arrow library's fault for a value no CLR value of its column holds, met where the writer's side
+    /// reads a batch a source or a step produced (a cell of a SQL step past a decimal), which no reader
+    /// turned into a refusal: null when a reader or a writer already refused it in the rule's form.
+    /// </summary>
+    private static Apache.Arrow.Serialization.ArrowValueException? UnfitValue(Exception fault)
+    {
+        for (var e = fault; e is not null; e = e.InnerException)
+        {
+            if (e is ColumnValueRefusedException) return null;
+            if (e is Apache.Arrow.Serialization.ArrowValueException unfit) return unfit;
+        }
+        return null;
     }
 
     /// <summary>

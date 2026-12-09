@@ -71,6 +71,41 @@ public class CompileValueReaderTests
         Assert.Equal(reading.Expected, Enumerable.Range(0, column.Length).Select(i => ConformanceValue.Of(read(i))));
     }
 
+    public static TheoryData<string> UnheldCases()
+    {
+        var names = new TheoryData<string>();
+        foreach (var @case in ArrowTypeCases.Unheld) names.Add(@case.Name);
+        return names;
+    }
+
+    /// <summary>
+    /// A decimal cell no <see cref="decimal"/> reads without loss, or past its column's precision, is
+    /// refused naming the column by both readings, never rounded, truncated or read whole; the cell before
+    /// it reads. A slice reads the refused cell at its own offset.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnheldCases))]
+    public void A_Decimal_No_Decimal_Holds_Is_Refused_Whole_And_Sliced(string name)
+    {
+        var @case = ArrowTypeCases.Unheld.Single(c => c.Name == name);
+        var column = @case.Build();
+
+        foreach (var (array, index) in new[] { (column, 1), (ArrowArrayFactory.Slice(column, 1, column.Length - 1), 0) })
+        {
+            var read = ArrowTypeMap.CompileValueReader(array, @case.Field);
+            foreach (var cell in new Func<object?>[] { () => ArrowTypeMap.GetValue(array, index, @case.Field), () => read(index) })
+            {
+                var refusal = Assert.Throws<ArrowValueException>(cell);
+                Assert.Equal("v", refusal.Column);
+                Assert.Equal(nameof(OverflowException), refusal.CauseTypeName);
+            }
+            Assert.Null(read(index + 1));
+            AssertSameReading(array, @case.Field);
+        }
+
+        Assert.IsType<decimal>(ArrowTypeMap.CompileValueReader(column, @case.Field)(0));
+    }
+
     /// <summary>
     /// A struct reads as a dictionary a script reaches by any casing (<c>row.payload.Severity</c>), so two
     /// fields whose names match, case ignored, would leave one of them unread: the struct is refused, naming both.

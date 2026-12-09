@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Numerics;
 using Apache.Arrow;
 using Apache.Arrow.Ipc;
 using Apache.Arrow.Scalars;
@@ -176,6 +178,48 @@ internal static class ArrowTypeCases
             BuildZonedTimestampDictionary, 0, ["DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "null"]),
         new("naive timestamp, read without its field", null,
             () => Timestamp(Naive), 0, ["DateTime:2024-01-02T03:04:05.1234560", "null"]),
+        new("decimal.MaxValue in decimal(38,0)", F(new Decimal128Type(38, 0)),
+            () => DecimalCells(new Decimal128Type(38, 0), "79228162514264337593543950335", "-79228162514264337593543950335", null), 0,
+            ["Decimal:79228162514264337593543950335", "Decimal:-79228162514264337593543950335", "null"]),
+        new("28 decimals in decimal(38,30)", F(new Decimal128Type(38, 30)),
+            () => DecimalCells(new Decimal128Type(38, 30), "0.1234567890123456789012345678", "-0.5", null), 0,
+            ["Decimal:0.1234567890123456789012345678", "Decimal:-0.5000000000000000000000000000", "null"]),
+        new("20 integer digits past 2^96 unscaled in an undeclared decimal", Logical(ArrowTypeMap.DefaultDecimal),
+            () => DecimalCells(ArrowTypeMap.DefaultDecimalType, "99999999999999999999.5", "-10000000000000000000.5", null), 0,
+            ["Decimal:99999999999999999999.5", "Decimal:-10000000000000000000.5", "null"]),
+        new("half in decimal256(60,40)", F(new Decimal256Type(60, 40)),
+            () => DecimalCells(new Decimal256Type(60, 40), "0.5", null), 0,
+            ["Decimal:0.5", "null"]),
+    ];
+
+    /// <summary>
+    /// A decimal column whose second cell no <see cref="decimal"/> reads without loss, or that is past its
+    /// precision, between a cell it reads and a null: each reading refuses that cell naming the column, at
+    /// its own index whole and at the first once sliced. Written byte for byte, since a builder spells
+    /// none of them, or admits one past the precision.
+    /// </summary>
+    public static readonly ArrowTypeCase[] Unheld =
+    [
+        new("30 digits in decimal(38,18)", F(new Decimal128Type(38, 18)),
+            () => DecimalCells(new Decimal128Type(38, 18), "1.5", "123456789012.123456789012345678", null)),
+        new("30 digits in an undeclared decimal", Logical(ArrowTypeMap.DefaultDecimal),
+            () => DecimalCells(ArrowTypeMap.DefaultDecimalType, "1.5", "-123456789012.123456789012345678", null)),
+        new("1e-30 in decimal(38,30)", F(new Decimal128Type(38, 30)),
+            () => DecimalCells(new Decimal128Type(38, 30), "0.5", "0.000000000000000000000000000001", null)),
+        new("1e20 in decimal(38,18)", F(new Decimal128Type(38, 18)),
+            () => DecimalCells(new Decimal128Type(38, 18), "99999999999999999999.5", "100000000000000000000", null)),
+        new("1e20 in an undeclared decimal", Logical(ArrowTypeMap.DefaultDecimal),
+            () => DecimalCells(ArrowTypeMap.DefaultDecimalType, "1.5", "-100000000000000000000", null)),
+        new("1e26 in decimal(30,5)", F(new Decimal128Type(30, 5)),
+            () => DecimalCells(new Decimal128Type(30, 5), "1.5", "100000000000000000000000000", null)),
+        new("2^96 in decimal(38,0)", F(new Decimal128Type(38, 0)),
+            () => DecimalCells(new Decimal128Type(38, 0), "79228162514264337593543950335", "-79228162514264337593543950336", null)),
+        new("38 digits in decimal(38,0)", F(new Decimal128Type(38, 0)),
+            () => DecimalCells(new Decimal128Type(38, 0), "1", "12345678901234567890123456789012345678", null)),
+        new("1e-30 in decimal256(60,40)", F(new Decimal256Type(60, 40)),
+            () => DecimalCells(new Decimal256Type(60, 40), "0.5", "0.000000000000000000000000000001", null)),
+        new("1e45 in decimal256(50,4)", F(new Decimal256Type(50, 4)),
+            () => DecimalCells(new Decimal256Type(50, 4), "4.29", "1000000000000000000000000000000000000000000000", null)),
     ];
 
     /// <summary>A struct whose fields differ only by case, and a row of it: it has no single reading.</summary>
@@ -247,6 +291,32 @@ internal static class ArrowTypeCases
         values.Append(2);
         builder.AppendNull();
         return builder.Build();
+    }
+
+    /// <summary>
+    /// A Decimal128 or Decimal256 column of the given values at its scale, null for a null, written into
+    /// its buffer as the unscaled two's complement integer.
+    /// </summary>
+    private static IArrowArray DecimalCells(FixedSizeBinaryType type, params string?[] values)
+    {
+        var scale = type switch { Decimal128Type d => d.Scale, Decimal256Type d => d.Scale, _ => throw new ArgumentException(type.Name) };
+        var width = type.ByteWidth;
+        var buffer = new byte[values.Length * width];
+        var validity = new ArrowBuffer.BitmapBuilder();
+        var nulls = 0;
+        for (var i = 0; i < values.Length; i++)
+        {
+            validity.Append(values[i] is not null);
+            if (values[i] is not { } text) { nulls++; continue; }
+            var point = text.IndexOf('.');
+            var fraction = point < 0 ? "" : text[(point + 1)..];
+            var unscaled = BigInteger.Parse((point < 0 ? text : text[..point]) + fraction.PadRight(scale, '0'), CultureInfo.InvariantCulture);
+            var cell = buffer.AsSpan(i * width, width);
+            cell.Fill(unscaled.Sign < 0 ? (byte)0xFF : (byte)0);
+            unscaled.ToByteArray().CopyTo(cell);
+        }
+        var data = new ArrayData(type, values.Length, nulls, 0, [validity.Build(), new ArrowBuffer(buffer)]);
+        return ArrowArrayFactory.BuildArray(data);
     }
 
     private static IArrowArray DecimalList()

@@ -120,7 +120,7 @@ public class ParquetStreamReader : IColumnarStreamReader
                 // which carries one entry per element rather than per row.
                 foreach (var field in _reader.Schema.Fields)
                 {
-                    var columnData = await ReadColumnAsRowValuesAsync(rowGroupReader, field, ct);
+                    var columnData = await ReadColumnAsRowValuesAsync(rowGroupReader, field, rowGroupIndex, ct);
                     var (clrType, precision, scale) = ColumnShape(field);
                     arrays.Add(DtPipe.Core.Infrastructure.Arrow.ArrowArrayFactory.Create(
                         field.Name, columnData, clrType, IsFieldNullable(field), precision, scale));
@@ -187,7 +187,7 @@ public class ParquetStreamReader : IColumnarStreamReader
                 for (int colIndex = 0; colIndex < Columns.Count; colIndex++)
                 {
                     columnDataArrays[colIndex] =
-                        await ReadColumnAsRowValuesAsync(rowGroupReader, _reader.Schema.Fields[colIndex], ct);
+                        await ReadColumnAsRowValuesAsync(rowGroupReader, _reader.Schema.Fields[colIndex], rowGroupIndex, ct);
                 }
 
                 // Yield rows
@@ -226,16 +226,30 @@ public class ParquetStreamReader : IColumnarStreamReader
 
     /// <summary>
     /// One column of a row group as one CLR value per row — a list column giving an array per row,
-    /// so both read paths index by row and neither has to know how the file nests.
+    /// so both read paths index by row and neither has to know how the file nests. A decimal the library
+    /// cannot read as a <see cref="decimal"/> (past its digits, or any but zero in a column past 28
+    /// decimals) is refused naming the column: the library's fault names neither the column nor a way out.
     /// </summary>
-    private static Task<System.Array> ReadColumnAsRowValuesAsync(
-        ParquetRowGroupReader rowGroupReader, ParquetField field, CancellationToken ct)
-        => field switch
+    private static async Task<System.Array> ReadColumnAsRowValuesAsync(
+        ParquetRowGroupReader rowGroupReader, ParquetField field, int rowGroupIndex, CancellationToken ct)
+    {
+        try
         {
-            ListField list => ReadListColumnAsync(rowGroupReader, list, (int)rowGroupReader.RowCount, ct),
-            DataField data => ReadColumnDataAsArrayAsync(rowGroupReader, data, ct),
-            _ => throw new NotSupportedException($"Parquet column '{field.Name}' is a {field.GetType().Name}."),
-        };
+            return await (field switch
+            {
+                ListField list => ReadListColumnAsync(rowGroupReader, list, (int)rowGroupReader.RowCount, ct),
+                DataField data => ReadColumnDataAsArrayAsync(rowGroupReader, data, ct),
+                _ => throw new NotSupportedException($"Parquet column '{field.Name}' is a {field.GetType().Name}."),
+            });
+        }
+        catch (OverflowException) when ((field is ListField l ? l.Item : field) is DecimalDataField decimalField)
+        {
+            throw new ColumnValueRefusedException(
+                $"A record of row group {rowGroupIndex + 1}", field.Name,
+                $"DECIMAL({decimalField.Precision},{decimalField.Scale})", "holds a value the reader cannot read as a decimal",
+                "Read it through DuckDB and cast it there, to a double (approximate) or to text (exact), for example with --sql over read_parquet.");
+        }
+    }
 
     /// <summary>
     /// What a batch's builders do to a column's values, for the rows that take no batch; null for a column

@@ -174,22 +174,42 @@ public sealed class Time64Consumer : BaseAdoConsumer<Time64Array.Builder, Time64
                "Cast the column to text in the query to read it.");
 }
 
+/// <summary>
+/// A decimal column. Its builder counts the digits of the value it is handed, not of the value padded to
+/// the column's scale, so the column's width refuses a value past its precision first, as
+/// <c>ArrowAppender</c> does; <see cref="CompositeAdoConsumer"/> names the column.
+/// </summary>
 public sealed class Decimal128Consumer : BaseAdoConsumer<Decimal128Array.Builder, Decimal128Array, Decimal128Type>
 {
     private readonly int _scale;
-    public Decimal128Consumer(int columnIndex, Decimal128Type type) : base(columnIndex, type, new Decimal128Array.Builder(type)) => _scale = type.Scale;
+    private readonly DecimalWidth _width;
+    public Decimal128Consumer(int columnIndex, Decimal128Type type) : base(columnIndex, type, new Decimal128Array.Builder(type))
+    {
+        _scale = type.Scale;
+        _width = DecimalWidth.OfColumn(new Field(string.Empty, type, nullable: true));
+    }
     protected override void ConsumeValue(DbDataReader reader)
     {
-        Builder.Append(Apache.Arrow.Serialization.Mapping.DecimalWidth.ForBuilder(reader.GetDecimal(ColumnIndex), _scale));
+        var value = reader.GetDecimal(ColumnIndex);
+        if (!_width.TryRead(value, out _)) throw new OverflowException();
+        Builder.Append(DecimalWidth.ForBuilder(value, _scale));
     }
 }
 
+/// <summary>A decimal column past 38 digits, bounded by its width as <see cref="Decimal128Consumer"/> is.</summary>
 public sealed class Decimal256Consumer : BaseAdoConsumer<Decimal256Array.Builder, Decimal256Array, Decimal256Type>
 {
     private readonly int _scale;
-    public Decimal256Consumer(int columnIndex, Decimal256Type type) : base(columnIndex, type, new Decimal256Array.Builder(type)) => _scale = type.Scale;
+    private readonly DecimalWidth _width;
+    public Decimal256Consumer(int columnIndex, Decimal256Type type) : base(columnIndex, type, new Decimal256Array.Builder(type))
+    {
+        _scale = type.Scale;
+        _width = DecimalWidth.OfColumn(new Field(string.Empty, type, nullable: true));
+    }
     protected override void ConsumeValue(DbDataReader reader)
     {
-        Builder.Append(Apache.Arrow.Serialization.Mapping.DecimalWidth.ForBuilder(reader.GetDecimal(ColumnIndex), _scale));
+        var value = reader.GetDecimal(ColumnIndex);
+        if (!_width.TryRead(value, out _)) throw new OverflowException();
+        Builder.Append(DecimalWidth.ForBuilder(value, _scale));
     }
 }

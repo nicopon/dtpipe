@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Numerics;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Serialization.Mapping;
@@ -13,22 +15,25 @@ public sealed class DecimalWidth
 {
     // Dividing by one at the largest scale leaves the smallest scale that keeps the value exact.
     private const decimal One = 1.0000000000000000000000000000m;
-    private const int MaxDigitsOfADecimal = 28;
+    internal const int MaxDigitsOfADecimal = 28;
 
     // One at each scale: multiplying by it pads, and never rounds, since the value does not change.
     private static readonly decimal[] Ones = BuildOnes();
+
+    // The unscaled integer of a decimal stays below it.
+    private static readonly Int128 DecimalBits = Int128.One << 96;
 
     /// <summary>The width of a column that declares none, which <see cref="ArrowTypeMap.DefaultDecimal"/> marks.</summary>
     public static DecimalWidth Undeclared { get; } = new(ArrowTypeMap.DefaultDecimalType.Precision, ArrowTypeMap.DefaultDecimalType.Scale, declared: false);
 
     private readonly decimal? _integerLimit;
 
-    private DecimalWidth(int precision, int scale, bool declared, bool wide = false)
+    private DecimalWidth(int precision, int scale, bool declared)
     {
         Precision = precision;
         Scale = scale;
         Declared = declared;
-        _integerLimit = wide ? WideIntegerLimit(precision, scale) : IntegerLimit(precision, scale);
+        _integerLimit = IntegerLimit(precision, scale);
     }
 
     public int Precision { get; }
@@ -38,8 +43,9 @@ public sealed class DecimalWidth
     public bool Declared { get; }
 
     /// <summary>
-    /// The width of what a source declares. Anything Arrow cannot express (no precision, one past 38, a
-    /// scale outside it) is no declaration, and holds what the narrower form could.
+    /// The width of what a source declares. Anything a Decimal128 cannot express (no precision, one past 38,
+    /// a scale outside it) is no declaration: <see cref="Undeclared"/> stands in, and bounds what the column
+    /// carries.
     /// </summary>
     public static DecimalWidth Of(int? precision, int? scale)
         => precision is int p && p >= 1 && p <= ArrowTypeMap.DefaultDecimalType.Precision && scale is int s && s >= 0 && s <= p
@@ -59,13 +65,13 @@ public sealed class DecimalWidth
     /// </summary>
     public static DecimalWidth OfColumn(Field field)
         => field.DataType is Decimal256Type d && !ArrowTypeMap.IsUndeclaredDecimal(field)
-            ? new DecimalWidth(d.Precision, d.Scale, declared: true, wide: true)
+            ? new DecimalWidth(d.Precision, d.Scale, declared: true)
             : Of(field);
 
     /// <summary>
-    /// How a reader reads <paramref name="value"/>: false when a column of this width has no form for it
-    /// (the two reasons a Decimal128 builder refuses one), so that the road avoiding Arrow refuses it too.
-    /// Trailing zeros alone are never a reason.
+    /// How a reader reads <paramref name="value"/>: false when a column of this width has no form for it,
+    /// more decimals than its scale or more integer digits than its precision leaves, so that every road
+    /// refuses it alike, the one avoiding Arrow included. Trailing zeros alone are never a reason.
     /// </summary>
     public bool TryRead(decimal value, out decimal read)
     {
@@ -111,31 +117,58 @@ public sealed class DecimalWidth
         return ones;
     }
 
-    // What a Decimal128 builder takes: it counts the digits of the value it is handed, which a decimal
-    // can only exceed under 29 of them, and past that the bits of the padded value run out. Null when
-    // no decimal reaches the limit.
+    // The integer digits the precision leaves, at any precision. A builder is no bound: a Decimal128 one
+    // counts the digits of the decimal it is handed, before padding it to the column's scale, and a
+    // Decimal256 one counts none. Null when no decimal reaches the limit.
     private static decimal? IntegerLimit(int precision, int scale)
-    {
-        if (precision <= MaxDigitsOfADecimal)
-        {
-            var bound = 1m;
-            for (var i = 0; i < precision - scale; i++) bound *= 10m;
-            return bound;
-        }
-
-        var factor = Int128.One;
-        for (var i = 0; i < scale; i++) factor *= 10;
-        var limit = Int128.MaxValue / factor;
-        return limit > (Int128)decimal.MaxValue ? null : (decimal)limit;
-    }
-
-    // A Decimal256 has bits for any decimal, so only its integer digits bound a value. Null when no
-    // decimal reaches the limit.
-    private static decimal? WideIntegerLimit(int precision, int scale)
     {
         if (precision - scale > MaxDigitsOfADecimal) return null;
         var bound = 1m;
         for (var i = 0; i < precision - scale; i++) bound *= 10m;
         return bound;
+    }
+
+    /// <summary>
+    /// Whether a <see cref="decimal"/> reads the Decimal128 or Decimal256 cell whose little-endian bytes are
+    /// <paramref name="cell"/> without loss, within the column: an unscaled integer of at most
+    /// <paramref name="precision"/> digits, and, once trailing zeros are dropped, one below 2^96 with at most
+    /// 28 decimals. Apache.Arrow's own reading of a cell past a decimal drops digits until it fits, rounding
+    /// or truncating the value, and throws only when the integer part alone is past a decimal; a cell past
+    /// its precision, which a builder admits, it reads whole.
+    /// </summary>
+    internal static bool HoldsCell(ReadOnlySpan<byte> cell, int precision, int scale)
+    {
+        if (scale <= MaxDigitsOfADecimal && precision > MaxDigitsOfADecimal && ExtendsSignPastInt128(cell))
+        {
+            var unscaled = BinaryPrimitives.ReadInt128LittleEndian(cell);
+            if (unscaled > -DecimalBits && unscaled < DecimalBits) return true;
+        }
+
+        var value = new BigInteger(cell, isUnsigned: false, isBigEndian: false);
+        return BigInteger.Abs(value) < BigInteger.Pow(10, precision) && HoldsAfterTrailingZeros(value, scale);
+    }
+
+    // Whether the bytes past the sixteenth only extend its sign, so the cell is an Int128.
+    private static bool ExtendsSignPastInt128(ReadOnlySpan<byte> cell)
+    {
+        if (cell.Length == 16) return true;
+        var sign = (byte)((sbyte)cell[15] >> 7);
+        foreach (var b in cell[16..])
+            if (b != sign) return false;
+        return true;
+    }
+
+    // Drops one trailing digit at a time until a decimal has room for the rest: exact only if each was a zero.
+    private static bool HoldsAfterTrailingZeros(BigInteger unscaled, int scale)
+    {
+        var limit = BigInteger.One << 96;
+        while (scale > MaxDigitsOfADecimal || BigInteger.Abs(unscaled) >= limit)
+        {
+            if (scale == 0) return false;
+            unscaled = BigInteger.DivRem(unscaled, 10, out var digit);
+            if (!digit.IsZero) return false;
+            scale--;
+        }
+        return true;
     }
 }
