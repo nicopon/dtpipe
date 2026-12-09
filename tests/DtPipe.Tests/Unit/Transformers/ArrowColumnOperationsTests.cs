@@ -5,6 +5,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
 using DtPipe.Tests.Helpers;
+using DtPipe.Tests.Shared;
 using DtPipe.Tests.Unit.Conformance;
 using DtPipe.Transformers.Services;
 using Xunit;
@@ -52,7 +53,9 @@ public class ArrowColumnOperationsTests
             ? [false, true, false, true, true]
             : [true, true, true, false, true, true, false];
 
-        var result = ArrowColumnOperations.CompactArray(input, Text, mask, mask.Count(m => m));
+        using var batch = new RecordBatch(new Schema([Text], null), [input], input.Length);
+        using var compacted = ArrowColumnOperations.CompactBatch(batch, mask, mask.Count(m => m));
+        var result = compacted.Column(0);
 
         Cells(result).Should().Equal(sliced
             ? new string?[] { "naïve 😀 日本語", "😀", "Ünï" }
@@ -70,9 +73,54 @@ public class ArrowColumnOperationsTests
         var whole = TextArray(null, "x", "café", "日本語", null, "😀");
         var input = sliced ? (StringArray)ArrowArrayFactory.Slice(whole, 1, 4) : TextArray(null, "café", "日本語", null, "😀");
 
-        var result = ArrowColumnOperations.GatherScalarArray(input, Text, offsets, 4, 6);
+        var result = ArrowColumnOperations.GatherScalarArray(input, offsets, 4, 6);
 
         Cells(result).Should().Equal("café", "café", null, "😀", "😀", "😀");
+    }
+
+    /// <summary>
+    /// <c>--filter</c> keeps each row as the source stores it: a timestamp's nanoseconds and a decimal wider
+    /// than <see cref="decimal"/> come out byte for byte, from a column sliced so its offset is not zero.
+    /// </summary>
+    [Theory]
+    [InlineData("timestamp[ns]")]
+    [InlineData("decimal128(38,0)")]
+    [InlineData("decimal256(76,0)")]
+    public void CompactBatch_KeepsEachSelectedValueAsStored(string typeName)
+    {
+        var type = StoredValues.Named(typeName);
+        var values = ArrowArrayFactory.Slice(StoredValues.Column(type, 9), 1, 8);
+        using var batch = new RecordBatch(new Schema([new Field("v", type, true)], null), [values], 8);
+        bool[] mask = [true, false, true, true, false, false, true, true];
+
+        using var compacted = ArrowColumnOperations.CompactBatch(batch, mask, 5);
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(compacted);
+        Enumerable.Range(0, compacted.Length).Select(row => StoredValues.Stored(compacted.Column(0), row)).Should().Equal(
+            new[] { 0, 2, 3, 6, 7 }.Select(row => StoredValues.Stored(values, row)));
+    }
+
+    /// <summary>
+    /// The unnest repeats every other column, the list column among them, as the source stores it: a
+    /// timestamp's nanoseconds and a list of decimals wider than <see cref="decimal"/>, byte for byte.
+    /// </summary>
+    [Fact]
+    public void GatherScalarAndListArray_RepeatEachValueAsStored()
+    {
+        int[] offsets = [0, 2, 2, 3];
+        var timestamps = StoredValues.Column(StoredValues.Nanoseconds, 3);
+        var elements = StoredValues.Column(StoredValues.Decimal38, 3);
+        var listType = new ListType(new Field("item", StoredValues.Decimal38, true));
+        var lists = new ListArray(listType, 3, new ArrowBuffer.Builder<int>().AppendRange(offsets).Build(), elements, ArrowBuffer.Empty, 0, 0);
+
+        using var repeated = ArrowColumnOperations.GatherScalarArray(timestamps, offsets, 3, 3);
+        using var repeatedLists = ArrowColumnOperations.GatherListArray(lists, lists.ValueOffsets, 3, 3);
+
+        Enumerable.Range(0, 3).Select(row => StoredValues.Stored(repeated, row)).Should().Equal(
+            StoredValues.Stored(timestamps, 0), StoredValues.Stored(timestamps, 0), "null");
+        repeatedLists.ValueOffsets.ToArray().Should().Equal(0, 2, 4, 5);
+        Enumerable.Range(0, repeatedLists.Values.Length).Select(i => StoredValues.Stored(repeatedLists.Values, i)).Should().Equal(
+            new[] { 0, 1, 0, 1, 2 }.Select(i => StoredValues.Stored(elements, i)));
     }
 
     [Fact]

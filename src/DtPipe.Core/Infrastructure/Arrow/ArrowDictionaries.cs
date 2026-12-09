@@ -5,10 +5,11 @@ namespace DtPipe.Core.Infrastructure.Arrow;
 
 /// <summary>
 /// A dictionary-encoded column decoded where a reader hands it over, for every reader that produces
-/// Arrow itself. The encoding is storage, not meaning, and past this point no step has to know it: the
-/// sampler rebuilds a batch through a builder, which a dictionary has none of, and a columnar writer has
-/// no form for one. A dictionary nested in a list or a struct stays encoded, and so does one whose values
-/// have no builder: a value still reads through it, and a gate answers for the rest.
+/// Arrow itself. The encoding is storage, not meaning, and past this point no step has to know it: a
+/// columnar writer has no form for one. Decoding gathers the values at the indices through
+/// <see cref="ArrowTake"/>, so a decoded value is the value the dictionary holds. A dictionary nested in a
+/// list or a struct stays encoded, and so does one whose values <see cref="ArrowTake.CanTake"/> refuses: a
+/// value still reads through it, and a gate answers for the rest.
 /// </summary>
 public static class ArrowDictionaries
 {
@@ -45,18 +46,32 @@ public static class ArrowDictionaries
     }
 
     private static bool IsDecoded(Field field)
-        => field.DataType is DictionaryType dictionary && ArrowTypeMapper.HasBuilder(dictionary.ValueType);
+        => field.DataType is DictionaryType dictionary && ArrowTake.CanTake(dictionary.ValueType);
 
     private static IArrowArray Flatten(DictionaryArray dictionary)
     {
-        var builder = ArrowTypeMapper.CreateBuilder(((DictionaryType)dictionary.Data.DataType).ValueType);
-        for (var row = 0; row < dictionary.Length; row++)
+        var positions = dictionary.Indices switch
         {
-            if (dictionary.IsNull(row))
-                ArrowTypeMapper.AppendNull(builder);
-            else
-                ArrowTypeMapper.AppendArrayValue(builder, dictionary.Dictionary, Convert.ToInt32(ArrowTypeMapper.GetValue(dictionary.Indices, row)));
-        }
-        return ArrowTypeMapper.BuildArray(builder);
+            Int8Array a => Positions(a),
+            UInt8Array a => Positions(a),
+            Int16Array a => Positions(a),
+            UInt16Array a => Positions(a),
+            Int32Array a => Positions(a),
+            UInt32Array a => Positions(a),
+            Int64Array a => Positions(a),
+            UInt64Array a => Positions(a),
+            var other => throw new NotSupportedException($"A dictionary indexed by {other.Data.DataType.Name} cannot be decoded."),
+        };
+        return ArrowTake.Take(dictionary.Dictionary, positions);
+    }
+
+    // Each row's position in the dictionary, and -1 for a null row, which ArrowTake reads as a null.
+    private static int[] Positions<T>(PrimitiveArray<T> indices) where T : struct, System.Numerics.IBinaryInteger<T>
+    {
+        var values = indices.Values;
+        var positions = new int[indices.Length];
+        for (var row = 0; row < positions.Length; row++)
+            positions[row] = indices.IsNull(row) ? -1 : int.CreateChecked(values[row]);
+        return positions;
     }
 }

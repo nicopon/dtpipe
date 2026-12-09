@@ -305,8 +305,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                 }
                 else
                 {
-                    outArrays[c] = ArrowColumnOperations.GatherScalarArray(
-                        batch.Column(c), batch.Schema.GetFieldByIndex(c), offsets, inLen, outLen);
+                    outArrays[c] = ArrowColumnOperations.GatherScalarArray(batch.Column(c), offsets, inLen, outLen);
                 }
             }
 

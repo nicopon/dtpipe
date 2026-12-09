@@ -314,6 +314,54 @@ public class PipelineExecutorTests
     }
 
     /// <summary>
+    /// --sampling-rate keeps each sampled row as the source stores it: a timestamp's nanoseconds and a
+    /// decimal wider than <see cref="decimal"/> reach the writer byte for byte, which a copy through a
+    /// CLR value truncates or overflows on.
+    /// </summary>
+    [Theory]
+    [InlineData("timestamp[ns]")]
+    [InlineData("decimal128(38,0)")]
+    [InlineData("decimal256(76,0)")]
+    public async Task ExecuteSegmentedPipelineAsync_ColumnarSampling_KeepsEachSampledRowAsStored(string typeName)
+    {
+        const int rows = 64;
+        var type = StoredValues.Named(typeName);
+        var values = StoredValues.Column(type, rows);
+        var schema = new Schema([new Field("Id", Int32Type.Default, false), new Field("Value", type, true)], null);
+        var batch = new RecordBatch(schema, [new Int32Array.Builder().AppendRange(Enumerable.Range(0, rows)).Build(), values], rows);
+        var expected = Enumerable.Range(0, rows).Select(row => StoredValues.Stored(values, row)).ToArray();
+
+        var mockReader = new Mock<IColumnarStreamReader>();
+        mockReader.As<IStreamReader>();
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(new[] { batch }.ToAsyncEnumerable());
+        mockReader.SetupGet(r => r.Schema).Returns(schema);
+
+        var mockWriter = new Mock<IColumnarDataWriter>();
+        mockWriter.As<IDataWriter>();
+        var written = new List<(int Id, string Stored)>();
+        mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
+                  .Callback<RecordBatch, CancellationToken>((b, _) =>
+                  {
+                      DtPipe.Tests.Shared.ArrowBatchAssert.AssertBatchMatchesSchema(b);
+                      var ids = (Int32Array)b.Column(0);
+                      for (int i = 0; i < b.Length; i++) written.Add((ids.GetValue(i)!.Value, StoredValues.Stored(b.Column(1), i)));
+                      b.Dispose();
+                  })
+                  .Returns(new ValueTask());
+
+        var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false, false), new("Value", typeof(object), true, false) };
+        using var linkedCts = new CancellationTokenSource();
+
+        await _executor.ExecuteSegmentedPipelineAsync(
+            mockReader.Object, (IDataWriter)mockWriter.Object, new List<PipelineSegment>(), columns,
+            new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 7 }, new Mock<IExportProgress>().Object, linkedCts, default);
+
+        Assert.InRange(written.Count, 1, rows - 1); // the sample keeps some rows and drops others
+        Assert.All(written, row => Assert.Equal(expected[row.Id], row.Stored));
+    }
+
+    /// <summary>
     /// The combination the columnar limit test above does not reach: a columnar reader, a columnar
     /// segment, and a ROW writer. The bound used to live only on the two paths that happened to
     /// carry it — <see cref="PipelineExecutor.ProduceRowStreamAsync"/> and the columnar consumer —

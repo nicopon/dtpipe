@@ -773,17 +773,15 @@ public sealed class PipelineExecutor
         }
     }
 
-    private RecordBatch SampleBatch(RecordBatch batch, double rate, Random sampler)
+    // The kept rows are gathered buffer by buffer, so a sampled value is the value the source holds.
+    private static RecordBatch SampleBatch(RecordBatch batch, double rate, Random sampler)
     {
-        var selectionVector = new bool[batch.Length];
+        var kept = new int[batch.Length];
         int sampledCount = 0;
         for (int i = 0; i < batch.Length; i++)
         {
             if (sampler.NextDouble() <= rate)
-            {
-                selectionVector[i] = true;
-                sampledCount++;
-            }
+                kept[sampledCount++] = i;
         }
 
         if (sampledCount == 0)
@@ -792,22 +790,6 @@ public sealed class PipelineExecutor
         if (sampledCount == batch.Length)
             return batch;
 
-        var arrays = new IArrowArray[batch.Schema.FieldsList.Count];
-        for (int colIdx = 0; colIdx < batch.Schema.FieldsList.Count; colIdx++)
-        {
-            var originalArray = batch.Column(colIdx);
-            var builder = ArrowTypeMapper.CreateBuilder(originalArray.Data.DataType);
-
-            for (int i = 0; i < originalArray.Length; i++)
-            {
-                if (selectionVector[i])
-                {
-                    ArrowTypeMapper.AppendArrayValue(builder, originalArray, i);
-                }
-            }
-            arrays[colIdx] = ArrowTypeMapper.BuildArray(builder);
-        }
-
-        return new RecordBatch(batch.Schema, arrays, sampledCount);
+        return ArrowTake.Take(batch, kept.AsSpan(0, sampledCount));
     }
 }

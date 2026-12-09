@@ -136,6 +136,66 @@ public class ArrowOwnershipTests
         pool.ActiveAllocations.Should().Be(0, "the writer disposed the cut and the executor disposed the batch it was cut from");
     }
 
+    /// <summary>
+    /// A sample gathers new buffers for the rows it keeps, except a dictionary's values, which it shares:
+    /// the executor disposes each batch it sampled, the writer still reads the shared values, and the pool
+    /// returns to zero once the writer has disposed what it received.
+    /// </summary>
+    [Fact]
+    public async Task Sampling_ADictionaryColumn_SharesItsValuesWithTheWriter_ThePoolEndsAtZero()
+    {
+        var pool = new TrackingMemoryPool();
+        var executor = new PipelineExecutor(
+            System.Linq.Enumerable.Empty<IRowToColumnarBridgeFactory>(),
+            System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
+            NullLogger<PipelineExecutor>.Instance);
+        var tagType = new DictionaryType(Int32Type.Default, StringType.Default, false);
+        var schema = new Schema([new Field("id", Int32Type.Default, false), new Field("tag", tagType, true)], null);
+
+        async IAsyncEnumerable<RecordBatch> Source()
+        {
+            for (int b = 0; b < 3; b++)
+            {
+                var ids = new Int32Array.Builder().AppendRange(Enumerable.Range(b * 32, 32)).Build(pool);
+                var codes = new Int32Array.Builder().AppendRange(Enumerable.Range(b * 32, 32).Select(i => i % 2)).Build(pool);
+                var words = new StringArray.Builder().Append("even").Append("odd").Build(pool);
+                yield return new RecordBatch(schema, [ids, new DictionaryArray(tagType, codes, words)], 32);
+                await Task.Yield();
+            }
+        }
+
+        var reader = new Mock<IColumnarStreamReader>();
+        reader.As<IStreamReader>();
+        reader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>())).Returns(Source());
+        reader.SetupGet(r => r.Schema).Returns(schema);
+
+        var written = new List<(int Id, string? Tag)>();
+        var writer = new Mock<IColumnarDataWriter>();
+        writer.As<IDataWriter>();
+        writer.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
+            .Callback<RecordBatch, CancellationToken>((batch, _) =>
+            {
+                var ids = (Int32Array)batch.Column(0);
+                var tags = (DictionaryArray)batch.Column(1);
+                var words = (StringArray)tags.Dictionary;
+                var codes = (Int32Array)tags.Indices;
+                for (int i = 0; i < batch.Length; i++)
+                    written.Add((ids.GetValue(i)!.Value, words.GetString(codes.GetValue(i)!.Value)));
+                batch.Dispose(); // the writer is the owner
+            })
+            .Returns(new ValueTask());
+
+        var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("tag", typeof(string), true) };
+        using var linkedCts = new CancellationTokenSource();
+        await executor.ExecuteSegmentedPipelineAsync(
+            reader.Object, (IDataWriter)writer.Object, new List<PipelineSegment>(),
+            columns, new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 11 }, Mock.Of<IExportProgress>(), linkedCts, default);
+
+        written.Count.Should().BeInRange(1, 95, "the sample keeps some rows and drops others");
+        written.Should().AllSatisfy(row => row.Tag.Should().Be(row.Id % 2 == 0 ? "even" : "odd"));
+        pool.ActiveAllocations.Should().Be(0, "the executor disposed what it sampled and the writer what it received");
+    }
+
     [Fact]
     public void FanOut_RetainAll_LetsEveryConsumerDisposeIndependently()
     {

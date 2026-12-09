@@ -411,6 +411,50 @@ public class JsColumnarAndFastPathTests : IDisposable
         ((TimestampType)timestamps.Column(1).Data.DataType).Unit.Should().Be(timestampField.Unit);
     }
 
+    /// <summary>
+    /// The unnest repeats the other columns, the list among them, as the source stores them: a timestamp's
+    /// nanoseconds and decimals wider than <see cref="decimal"/>, in the list and beside it, byte for byte.
+    /// </summary>
+    [Fact]
+    public async Task Expand_ColumnarUnnest_RepeatsEachOtherColumnAsStored()
+    {
+        // Lists of 2, 0 and 1 decimals of the undeclared width, the type a declared `decimal` column takes.
+        var element = ArrowTypeMapper.GetField("item", typeof(decimal));
+        var elements = StoredValues.Column(element.DataType, 3);
+        var listType = new ListType(element);
+        var lists = new ListArray(listType, 3, new ArrowBuffer.Builder<int>().Append(0).Append(2).Append(2).Append(3).Build(), elements, ArrowBuffer.Empty, 0, 0);
+        var timestamps = StoredValues.Column(StoredValues.Nanoseconds, 3);
+        var wide = StoredValues.Column(StoredValues.Decimal38, 3);
+        using var batch = new RecordBatch(
+            new Schema([new Field("Ts", StoredValues.Nanoseconds, true), new Field("Big", StoredValues.Decimal38, true), new Field("Amounts", listType, false)], null),
+            [timestamps, wide, lists], 3);
+
+        var expand = new ExpandDataTransformer(
+            new ExpandOptions
+            {
+                Expand = ["row.Amounts.map(a => ({ ...row, Amount: a }))"],
+                ExpandTypes = new(StringComparer.OrdinalIgnoreCase) { ["Amount"] = "decimal" }
+            },
+            _jsProvider);
+        await expand.InitializeAsync([
+            new PipeColumnInfo("Ts", typeof(DateTime), true),
+            new PipeColumnInfo("Big", typeof(decimal), true),
+            new PipeColumnInfo("Amounts", typeof(List<object>), false)]);
+        expand.UsesNativeFastPath.Should().BeTrue();
+
+        using var result = await expand.TransformBatchAsync(batch);
+
+        result.Should().NotBeNull();
+        DtPipe.Tests.Shared.ArrowBatchAssert.AssertBatchMatchesSchema(result!);
+        string[] Stored(IArrowArray column, params int[] rows) => rows.Select(row => StoredValues.Stored(column, row)).ToArray();
+        Stored(result!.Column(0), 0, 1, 2).Should().Equal(Stored(timestamps, 0, 0, 2));
+        Stored(result.Column(1), 0, 1, 2).Should().Equal(Stored(wide, 0, 0, 2));
+        var repeatedLists = (ListArray)result.Column(2);
+        repeatedLists.ValueOffsets.ToArray().Should().Equal(0, 2, 4, 5);
+        Stored(repeatedLists.Values, 0, 1, 2, 3, 4).Should().Equal(Stored(elements, 0, 1, 0, 1, 2));
+        Stored(result.Column(3), 0, 1, 2).Should().Equal(Stored(elements, 0, 1, 2));
+    }
+
     // Expands a one-row batch whose "Tags" list holds `values` into a declared column "V".
     private async Task<RecordBatch> UnnestOneAsync(IArrowType elementType, IArrowArray values, string declared)
     {
