@@ -77,9 +77,9 @@ Representation rules live under their own names in `Apache.Arrow.Serialization/M
 directions of `TemporalNormalization` together**; never call `new DateTimeOffset(dt)`, which resolves
 against the local zone. `[CI: validate_core_boundary.sh]` `[local: validate_temporal.sh]`
 
-`Core/Infrastructure/Arrow/` exposes exactly three DtPipe types: `PipeColumnInfo`,
-`IRowToColumnarBridge`, `IColumnarToRowBridge`. The standalone Arrow libraries never reference
-DtPipe. `[CI: validate_core_boundary.sh]`
+`Core/Infrastructure/Arrow/` exposes exactly two DtPipe types: `PipeColumnInfo` and
+`IColumnarToRowBridge`. The standalone Arrow libraries never reference DtPipe.
+`[CI: validate_core_boundary.sh]`
 
 ## Routing a writer
 

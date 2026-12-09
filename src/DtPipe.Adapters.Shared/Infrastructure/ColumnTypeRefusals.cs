@@ -14,13 +14,20 @@ public static class ColumnTypeRefusals
     /// <see cref="ArrowTypeMap.HasValueReading"/> lists, so an Arrow type nobody named is refused rather
     /// than failing at its first value; <paramref name="acceptedInstead"/> answers for the rest, and its
     /// null answer means the writer carries the field as it is. Only a writer that hands a batch on
-    /// without reading a value has no gate.
+    /// without reading a value has no gate. A struct with two fields of one name, case ignored, is
+    /// refused with that cause and no type instead (<see cref="ArrowTypeMap.SameNameFields"/>): its rows
+    /// read as a dictionary keyed by any casing, and a cast to text keeps the collision.
     /// </summary>
     public static IReadOnlyList<ColumnTypeRefusal> Collect(Schema schema, Func<Field, IReadOnlyList<IArrowType>?> acceptedInstead)
     {
         List<ColumnTypeRefusal>? refusals = null;
         foreach (var field in schema.FieldsList)
         {
+            if (ArrowTypeMap.SameNameFields(field.DataType) is { } sameName)
+            {
+                (refusals ??= []).Add(new ColumnTypeRefusal(field, [], $"{sameName}: rename one of them at the source"));
+                continue;
+            }
             var accepted = ArrowTypeMap.HasValueReading(field.DataType) ? acceptedInstead(field) : FormWithAReading(field.DataType);
             if (accepted is not null)
                 (refusals ??= []).Add(new ColumnTypeRefusal(field, accepted));

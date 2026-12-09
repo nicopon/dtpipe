@@ -1,4 +1,3 @@
-using System.Globalization;
 using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using Apache.Arrow.Serialization.Mapping;
@@ -86,10 +85,10 @@ internal static class XmlTypeInferrer
             return static s => Guid.TryParse(s, out var g) ? g : TypedTextCell.Unreadable;
 
         if (clrType == typeof(int))
-            return static s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : TypedTextCell.Unreadable;
+            return static s => TextNumber.TryReadInteger(s, out int v) ? v : TypedTextCell.Unreadable;
 
         if (clrType == typeof(long))
-            return static s => long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : TypedTextCell.Unreadable;
+            return static s => TextNumber.TryReadInteger(s, out long v) ? v : TypedTextCell.Unreadable;
 
         if (clrType == typeof(double))
             return static s => TextNumber.TryReadDouble(s, out var v) ? v : TypedTextCell.Unreadable;
@@ -133,9 +132,9 @@ internal static class XmlTypeInferrer
 
         if (allMatch(s => Guid.TryParse(s, out _))) return "uuid";
 
-        if (allMatch(s => long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)))
+        if (allMatch(s => TextNumber.TryReadInteger<long>(s, out _)))
         {
-            return samples.All(s => int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out _)) ? "int32" : "int64";
+            return samples.All(s => TextNumber.TryReadInteger<int>(s, out _)) ? "int32" : "int64";
         }
 
         if (TextNumber.InferHint(samples) is { } number) return number;

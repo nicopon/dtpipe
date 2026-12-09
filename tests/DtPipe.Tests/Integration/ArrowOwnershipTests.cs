@@ -45,7 +45,6 @@ public class ArrowOwnershipTests
     {
         var pool = new TrackingMemoryPool();
         var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
 
@@ -95,7 +94,6 @@ public class ArrowOwnershipTests
     {
         var pool = new TrackingMemoryPool();
         var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
 
@@ -146,7 +144,6 @@ public class ArrowOwnershipTests
     {
         var pool = new TrackingMemoryPool();
         var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
         var tagType = new DictionaryType(Int32Type.Default, StringType.Default, false);
@@ -342,7 +339,6 @@ public class ArrowOwnershipTests
             });
 
             var executor = new PipelineExecutor(
-                System.Linq.Enumerable.Empty<IRowToColumnarBridgeFactory>(),
                 System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
                 NullLogger<PipelineExecutor>.Instance);
 

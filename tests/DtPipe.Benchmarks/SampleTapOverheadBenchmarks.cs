@@ -30,7 +30,6 @@ public class SampleTapOverheadBenchmarks
     private static readonly IExportProgress Progress = new DtPipe.Feedback.NullExportProgress();
 
     private static readonly PipelineExecutor Executor = new(
-        Enumerable.Empty<IRowToColumnarBridgeFactory>(),
         Enumerable.Empty<IColumnarToRowBridgeFactory>(),
         NullLogger<PipelineExecutor>.Instance);
 

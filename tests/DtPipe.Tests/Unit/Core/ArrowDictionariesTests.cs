@@ -37,29 +37,33 @@ public class ArrowDictionariesTests
 
     /// <summary>
     /// What decides whether a dictionary is decoded is whether its values can be gathered, not whether a
-    /// builder exists for them: half floats have no builder and are decoded, large strings are not
-    /// gathered and stay encoded.
+    /// builder exists for them: half floats have no builder and are decoded, large strings are decoded,
+    /// string views are not gathered and stay encoded.
     /// </summary>
     [Fact]
     public void Decode_DecodesTheDictionariesWhoseValuesCanBeGathered()
     {
         var halves = new DictionaryType(Int32Type.Default, HalfFloatType.Default, false);
         var largeText = new DictionaryType(Int32Type.Default, LargeStringType.Default, false);
-        var schema = new Schema([new Field("h", halves, true), new Field("t", largeText, true)], null);
+        var viewText = new DictionaryType(Int32Type.Default, StringViewType.Default, false);
+        var schema = new Schema([new Field("h", halves, true), new Field("t", largeText, true), new Field("v", viewText, true)], null);
         var batch = new RecordBatch(schema,
         [
             new DictionaryArray(halves, new Int32Array.Builder().Append(1).Append(0).Build(), new HalfFloatArray.Builder().Append((Half)1.5).Append((Half)(-2)).Build()),
-            new DictionaryArray(largeText, new Int32Array.Builder().Append(0).Append(0).Build(), new LargeStringArray.Builder().Append("x").Build()),
+            new DictionaryArray(largeText, new Int32Array.Builder().Append(1).Append(0).Build(), new LargeStringArray.Builder().Append("x").Append("y").Build()),
+            new DictionaryArray(viewText, new Int32Array.Builder().Append(0).Append(0).Build(), new StringViewArray.Builder().Append("z").Build()),
         ], 2);
 
         var decodedSchema = ArrowDictionaries.Decode(schema);
         using var decoded = ArrowDictionaries.Decode(batch, decodedSchema);
 
         decodedSchema.GetFieldByIndex(0).DataType.Should().BeOfType<HalfFloatType>();
-        decodedSchema.GetFieldByIndex(1).DataType.Should().BeSameAs(largeText);
+        decodedSchema.GetFieldByIndex(1).DataType.Should().BeOfType<LargeStringType>();
+        decodedSchema.GetFieldByIndex(2).DataType.Should().BeSameAs(viewText);
         ArrowBatchAssert.AssertBatchMatchesSchema(decoded);
         ((HalfFloatArray)decoded.Column(0)).GetValue(0).Should().Be((Half)(-2));
         ((HalfFloatArray)decoded.Column(0)).GetValue(1).Should().Be((Half)1.5);
+        Enumerable.Range(0, 2).Select(row => ((LargeStringArray)decoded.Column(1)).GetString(row)).Should().Equal("y", "x");
     }
 
     [Fact]

@@ -72,10 +72,12 @@ to correct (`ParquetStreamReader.WallClock`), and a text is read through
 nobody named is refused before the target rather than failed at its first value. Only a writer that
 reads no value has no gate. `CreateEnriched` hands the gate the field a column arrived in when the CLR
 type cannot describe it: a struct and a type with no reading would otherwise answer as something else,
-or throw. `[CI: WriteConformanceTests]`
+or throw. A struct with two fields of one name, case ignored, has no reading: the gate refuses it from
+the schema, rows or none, with that cause and no type instead (`ArrowTypeMap.SameNameFields`).
+`[CI: WriteConformanceTests, ColumnTypeRefusalsTests]`
 
-**A reader that produces Arrow itself decodes a dictionary** through `ArrowDictionaries`: the sampler
-and a columnar writer have no form for one. `[CI: WriteConformanceTests]`
+**A reader that produces Arrow itself decodes a dictionary** through `ArrowDictionaries`: a columnar
+writer has no form for one. `[CI: WriteConformanceTests]`
 
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back

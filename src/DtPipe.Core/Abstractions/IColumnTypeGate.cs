@@ -21,9 +21,10 @@ public interface IColumnTypeGate
 /// <summary>
 /// One column a writer cannot write: the Arrow field it received, and the types it would accept
 /// in its place, most faithful first. <paramref name="Accepted"/> may be empty when no type keeps
-/// the values.
+/// the values. <paramref name="Cause"/> says why when the field itself is at fault, whatever the
+/// writer: no cast mends it, and <paramref name="Accepted"/> is then empty.
 /// </summary>
-public sealed record ColumnTypeRefusal(Field Received, IReadOnlyList<IArrowType> Accepted);
+public sealed record ColumnTypeRefusal(Field Received, IReadOnlyList<IArrowType> Accepted, string? Cause = null);
 
 /// <summary>
 /// Every column a writer refused, raised before its target is touched. <see cref="Exception.Message"/>

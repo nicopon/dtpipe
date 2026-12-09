@@ -28,40 +28,10 @@ public static class AdoToArrow
     {
         if (reader == null) throw new ArgumentNullException(nameof(reader));
 
-        config ??= new AdoToArrowConfigBuilder().Build();
-
-        var schema = AdoToArrowUtils.CreateSchema(reader, config);
-        long maxBatchBytes = config.MaxBatchBytes;
-        int rowsInBuffer = 0;
-        long record = 0;
-        CompositeAdoConsumer? compositeConsumer = null;
-
-        try
-        {
-            while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
-            {
-                compositeConsumer ??= new CompositeAdoConsumer(reader, schema, consumerFactory);
-
-                compositeConsumer.ConsumeRow(reader, ++record);
-                rowsInBuffer++;
-
-                if (rowsInBuffer >= config.TargetBatchSize
-                    || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
-                {
-                    yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
-                    rowsInBuffer = 0;
-                }
-            }
-
-            if (rowsInBuffer > 0 && compositeConsumer != null)
-            {
-                yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
-            }
-        }
-        finally
-        {
-            compositeConsumer?.Dispose();
-        }
+        using var cutter = new BatchCutter(reader, config, consumerFactory);
+        while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            if (cutter.Consume() is { } batch) yield return batch;
+        if (cutter.Rest() is { } rest) yield return rest;
     }
 
     /// <summary>
@@ -74,40 +44,56 @@ public static class AdoToArrow
     {
         if (reader == null) throw new ArgumentNullException(nameof(reader));
 
-        config ??= new AdoToArrowConfigBuilder().Build();
+        using var cutter = new BatchCutter(reader, config, consumerFactory);
+        while (reader.Read())
+            if (cutter.Consume() is { } batch) yield return batch;
+        if (cutter.Rest() is { } rest) yield return rest;
+    }
 
-        var schema = AdoToArrowUtils.CreateSchema(reader, config);
-        long maxBatchBytes = config.MaxBatchBytes;
+    // The body both loops share: a row the reader stands on enters the batch, which is cut at the
+    // configured row count or byte size, and the rest is cut once the reader ends.
+    private sealed class BatchCutter : IDisposable
+    {
+        private readonly DbDataReader _reader;
+        private readonly AdoToArrowConfig _config;
+        private readonly Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
+        private readonly Schema _schema;
+        private CompositeAdoConsumer? _consumer;
+        private int _rows;
+        private long _record;
 
-        int rowsInBuffer = 0;
-        long record = 0;
-        CompositeAdoConsumer? compositeConsumer = null;
-
-        try
+        public BatchCutter(DbDataReader reader, AdoToArrowConfig? config, Func<IArrowType, int, IAdoConsumer>? consumerFactory)
         {
-            while (reader.Read())
-            {
-                compositeConsumer ??= new CompositeAdoConsumer(reader, schema, consumerFactory);
-
-                compositeConsumer.ConsumeRow(reader, ++record);
-                rowsInBuffer++;
-
-                if (rowsInBuffer >= config.TargetBatchSize
-                    || (maxBatchBytes > 0 && compositeConsumer.EstimatedByteSize >= maxBatchBytes))
-                {
-                    yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
-                    rowsInBuffer = 0;
-                }
-            }
-
-            if (rowsInBuffer > 0 && compositeConsumer != null)
-            {
-                yield return compositeConsumer.BuildBatchAndReset(rowsInBuffer);
-            }
+            _reader = reader;
+            _config = config ?? new AdoToArrowConfigBuilder().Build();
+            _consumerFactory = consumerFactory;
+            _schema = AdoToArrowUtils.CreateSchema(reader, _config);
         }
-        finally
+
+        // The batch the current row completes, or null while it is not full.
+        public RecordBatch? Consume()
         {
-            compositeConsumer?.Dispose();
+            _consumer ??= new CompositeAdoConsumer(_reader, _schema, _consumerFactory);
+            _consumer.ConsumeRow(_reader, ++_record);
+            _rows++;
+
+            if (_rows < _config.TargetBatchSize
+                && (_config.MaxBatchBytes <= 0 || _consumer.EstimatedByteSize < _config.MaxBatchBytes))
+                return null;
+
+            return Cut();
         }
+
+        // The rows left once the reader ended, or null when there are none.
+        public RecordBatch? Rest() => _rows > 0 && _consumer is not null ? Cut() : null;
+
+        private RecordBatch Cut()
+        {
+            var batch = _consumer!.BuildBatchAndReset(_rows);
+            _rows = 0;
+            return batch;
+        }
+
+        public void Dispose() => _consumer?.Dispose();
     }
 }

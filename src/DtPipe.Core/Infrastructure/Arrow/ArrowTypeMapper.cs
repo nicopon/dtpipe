@@ -108,16 +108,18 @@ public static class ArrowTypeMapper
     /// </remarks>
     public static bool TryGetLogicalType(Type clrType, out Apache.Arrow.Serialization.Mapping.ArrowTypeResult result)
     {
-        try
-        {
-            result = GetLogicalType(clrType);
-            return true;
-        }
-        catch (NotSupportedException)
+        if (!TryGetCollectionElementType(clrType, out var elementType))
+            return ArrowTypeMap.TryGetLogicalType(clrType, out result);
+
+        if (!TryGetLogicalType(elementType, out var element))
         {
             result = default;
             return false;
         }
+
+        result = new Apache.Arrow.Serialization.Mapping.ArrowTypeResult(
+            new ListType(ArrowTypeMap.GetField("item", element, isNullable: true)));
+        return true;
     }
 
     /// <summary>
@@ -156,7 +158,8 @@ public static class ArrowTypeMapper
     /// <summary>
     /// Same field, given what the source declared about a numeric column. Only a decimal reads
     /// <paramref name="precision"/> and <paramref name="scale"/>; every other type maps from the
-    /// CLR type alone. A column whose source declares nothing keeps the widest Decimal128.
+    /// CLR type alone. A column whose source declares nothing takes
+    /// <see cref="ArrowTypeMap.DefaultDecimalType"/>, marked undeclared.
     /// </summary>
     public static Apache.Arrow.Field GetField(string name, Type clrType, bool isNullable, int? precision, int? scale) =>
         Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetField(

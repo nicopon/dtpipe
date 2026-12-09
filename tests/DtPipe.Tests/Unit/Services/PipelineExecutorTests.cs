@@ -24,7 +24,6 @@ public class PipelineExecutorTests
     public PipelineExecutorTests()
     {
         _executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
     }
@@ -161,7 +160,7 @@ public class PipelineExecutorTests
 
         var batches = new List<int>();
         await foreach (var b in _executor.BridgeRowsToColumnarAsync(
-            Rows(), factory: null!, columns, batchSize: 100_000, maxBatchBytes: 3_000, default))
+            Rows(), columns, batchSize: 100_000, maxBatchBytes: 3_000, default))
         {
             batches.Add(b.Length);
             b.Dispose();
@@ -186,7 +185,7 @@ public class PipelineExecutorTests
 
         var batches = new List<int>();
         await foreach (var b in _executor.BridgeRowsToColumnarAsync(
-            Rows(), factory: null!, columns, batchSize: 4, maxBatchBytes: 0, default))
+            Rows(), columns, batchSize: 4, maxBatchBytes: 0, default))
         {
             batches.Add(b.Length);
             b.Dispose();
@@ -389,8 +388,6 @@ public class PipelineExecutorTests
                   .Returns(new ValueTask());
 
         var executor = new PipelineExecutor(
-            [new DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory(
-                NullLogger<DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge>.Instance)],
             [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
             NullLogger<PipelineExecutor>.Instance);
 
@@ -496,8 +493,6 @@ public class PipelineExecutorTests
     private static async Task RunThroughAsync(IStreamReader reader, IDataWriter writer, params PipelineSegment[] segments)
     {
         var executor = new PipelineExecutor(
-            [new DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory(
-                NullLogger<DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge>.Instance)],
             [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
             NullLogger<PipelineExecutor>.Instance);
 
@@ -561,8 +556,6 @@ public class PipelineExecutorTests
                 .Returns<IReadOnlyList<object?>>(r => Convert.ToInt32(r[0]) % 2 == 0 ? r.ToArray() : null);
 
         var executor = new PipelineExecutor(
-            [new DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory(
-                NullLogger<DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge>.Instance)],
             [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
             NullLogger<PipelineExecutor>.Instance);
 

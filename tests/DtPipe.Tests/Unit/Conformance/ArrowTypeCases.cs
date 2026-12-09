@@ -166,6 +166,8 @@ internal static class ArrowTypeCases
             ["[Int32:2,Int32:3]", "[Int32:4]"]),
         new("struct sliced onto a valid row", F(StructType), BuildThreeStructs, 1,
             ["{a=Int32:2,b=String:y}", "{a=Int32:3,b=String:z}"]),
+        new("map sliced onto a valid row", F(MapOfString), BuildThreeMaps, 1,
+            ["{b=Int32:2,c=Int32:3}", "{d=Int32:4}"]),
         new("dictionary of uuid", F(new DictionaryType(Int32Type.Default, new FixedSizeBinaryType(16), false), ("ARROW:extension:name", "arrow.uuid")),
             BuildUuidDictionary, 0, [$"Guid:{OtherUuid}", $"Guid:{Uuid}", "null"]),
         new("dictionary of uuid sliced onto a valid row", F(new DictionaryType(Int32Type.Default, new FixedSizeBinaryType(16), false), ("ARROW:extension:name", "arrow.uuid")),
@@ -276,6 +278,16 @@ internal static class ArrowTypeCases
         var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(3).Append(4).Build();
         return new ListArray(new ListType(Int32Type.Default), 3, offsets,
             new Int32Array.Builder().AppendRange([1, 2, 3, 4]).Build(), ArrowBuffer.Empty, 0, 0);
+    }
+
+    private static IArrowArray BuildThreeMaps()
+    {
+        var entries = new StructArray(
+            new StructType([MapOfString.KeyField, MapOfString.ValueField]), 4,
+            [new StringArray.Builder().Append("a").Append("b").Append("c").Append("d").Build(), new Int32Array.Builder().AppendRange([1, 2, 3, 4]).Build()],
+            ArrowBuffer.Empty);
+        var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(3).Append(4).Build();
+        return new MapArray(MapOfString, 3, offsets, entries, ArrowBuffer.Empty, 0, 0);
     }
 
     private static IArrowArray BuildThreeStructs()

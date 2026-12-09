@@ -90,21 +90,8 @@ public class ArrowAdapterTests : IAsyncLifetime
         var writer = new ArrowAdapterDataWriter(_testArrowPath, new ArrowWriterOptions { BatchSize = 10 });
         await writer.InitializeAsync(columns);
 
-        // ArrowAdapterDataWriter is now purely columnar, we must use the bridge or write RecordBatches directly.
-        var bridge = new ArrowRowToColumnarBridge();
-        await bridge.InitializeAsync(columns, 10);
-
-        var writeTask = Task.Run(async () =>
-        {
-            await foreach (var batch in bridge.ReadRecordBatchesAsync())
-            {
-                await writer.WriteRecordBatchAsync(batch);
-            }
-        });
-
-        await bridge.IngestRowsAsync(rows.ToArray());
-        await bridge.CompleteAsync();
-        await writeTask;
+        // ArrowAdapterDataWriter is columnar: the rows reach it as the engine hands rows to a columnar writer.
+        await writer.WriteRecordBatchAsync(ArrowRowConverter.ToRecordBatch(ArrowSchemaFactory.Create(columns), rows, rows.Count));
 
         await writer.CompleteAsync();
         await writer.DisposeAsync();
@@ -143,18 +130,7 @@ public class ArrowAdapterTests : IAsyncLifetime
         var writer = new ArrowAdapterDataWriter(_testArrowPath, new ArrowWriterOptions { BatchSize = 10 });
         await writer.InitializeAsync(columns);
         if (withBatch)
-        {
-            var bridge = new ArrowRowToColumnarBridge();
-            await bridge.InitializeAsync(columns, 10);
-            var writeTask = Task.Run(async () =>
-            {
-                await foreach (var batch in bridge.ReadRecordBatchesAsync())
-                    await writer.WriteRecordBatchAsync(batch);
-            });
-            await bridge.IngestRowsAsync(new[] { new object?[] { 12.50m, 1.25m } });
-            await bridge.CompleteAsync();
-            await writeTask;
-        }
+            await writer.WriteRecordBatchAsync(ArrowRowConverter.ToRecordBatch(ArrowSchemaFactory.Create(columns), [new object?[] { 12.50m, 1.25m }], 1));
         await writer.CompleteAsync();
         await writer.DisposeAsync();
 

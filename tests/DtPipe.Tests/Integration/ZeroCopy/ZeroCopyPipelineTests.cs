@@ -60,16 +60,12 @@ public class ZeroCopyPipelineTests : IAsyncLifetime
         var registry = new OptionsRegistry();
         services.AddSingleton(registry);
 
-        // Mock Bridge Factories to ensure they are NOT used (setup returns to avoid null ref)
-        var rowToColFactory = new Mock<IRowToColumnarBridgeFactory>();
+        // Mock the bridge factory to ensure it is NOT used (setup returns to avoid null ref)
         var colToRowFactory = new Mock<IColumnarToRowBridgeFactory>();
 
-        rowToColFactory.Setup(f => f.CreateBridge())
-            .Returns(() => new DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge(NullLogger<DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge>.Instance));
         colToRowFactory.Setup(f => f.CreateBridge())
             .Returns(() => new DtPipe.Core.Infrastructure.Arrow.ArrowColumnarToRowBridge());
 
-        services.AddSingleton(rowToColFactory.Object);
         services.AddSingleton(colToRowFactory.Object);
 
         var mockProgress = new Mock<IExportProgress>();
@@ -120,7 +116,6 @@ public class ZeroCopyPipelineTests : IAsyncLifetime
             registry);
 
         // Assert
-        rowToColFactory.Verify(f => f.CreateBridge(), Times.Never, "Row-to-Columnar bridge should NOT be used in a 100% columnar pipeline.");
         colToRowFactory.Verify(f => f.CreateBridge(), Times.Never, "Columnar-to-Row bridge should NOT be used in a 100% columnar pipeline.");
 
         // Verify Parquet output correctly contains filtered data

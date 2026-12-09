@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
-using Apache.Arrow.Memory;
 using Apache.Arrow.Types;
 using Apache.Arrow.Serialization.Dynamic;
 
@@ -31,27 +30,17 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
         _structType = structType;
     }
 
-    public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, ArrowSerializer.CapacityInfo? capacity)
-    {
-        var builders = new List<IArrowArrayBuilder>();
-        for (int i = 0; i < ChildAccessors.Count; i++)
-        {
-            var name = _fieldNames[i];
-            ArrowSerializer.CapacityInfo? childCap = null;
-            capacity?.Children.TryGetValue(name, out childCap);
-            builders.Add(ChildAccessors[i].CreateBuilder(allocator, childCap));
-        }
-        return new ArrowSerializer.StructArrayManualBuilder(_structType, ChildAccessors, builders, this, capacity?.Count ?? 0);
-    }
+    public override IArrowArrayBuilder CreateBuilder(ArrowSerializer.CapacityInfo? capacity)
+        => new ArrowSerializer.StructArrayManualBuilder(_structType, ChildAccessors, CreateChildBuilders(capacity), this, capacity?.Count ?? 0);
 
-    public override List<IArrowArrayBuilder> CreateChildBuilders(MemoryAllocator? allocator, ArrowSerializer.CapacityInfo? capacity)
+    public override List<IArrowArrayBuilder> CreateChildBuilders(ArrowSerializer.CapacityInfo? capacity)
     {
         var builders = new List<IArrowArrayBuilder>();
         for (int i = 0; i < ChildAccessors.Count; i++)
         {
             ArrowSerializer.CapacityInfo? childCap = null;
             capacity?.Children.TryGetValue(_fieldNames[i], out childCap);
-            builders.Add(ChildAccessors[i].CreateBuilder(allocator, childCap));
+            builders.Add(ChildAccessors[i].CreateBuilder(childCap));
         }
         return builders;
     }
@@ -65,23 +54,9 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
             else if (value is IDictionary<string, object?> gd) dict = new DictionaryWrapper(gd);
         }
 
+        // Appending nothing would leave the struct's children shorter than the struct.
         if (dict == null)
-        {
-            // Struct promotion: if the schema expects a struct but we got a scalar,
-            // and the struct contains a '_value' field (commonly used for XML mixed content),
-            // promote the scalar to a dictionary with that key.
-            if (_fieldMapping.ContainsKey("_value"))
-            {
-                var promotedDict = new Dictionary<string, object?>(1, StringComparer.Ordinal);
-                promotedDict["_value"] = value;
-                dict = promotedDict;
-            }
-            else
-            {
-                // Appending nothing would leave the struct's children shorter than the struct.
-                throw new InvalidCastException($"A value of type {value.GetType().Name} is not a struct.");
-            }
-        }
+            throw new InvalidCastException($"A value of type {value.GetType().Name} is not a struct.");
 
         var processedIndices = new HashSet<int>();
 
@@ -146,8 +121,7 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
             var key = entry.Key.ToString()!;
             if (_fieldMapping.TryGetValue(key, out int index))
             {
-                var childInfo = ArrowSerializer.StructTypeAccessor.GetOrAddChildInfo(info, key);
-                ChildAccessors[index].CollectCapacity(entry.Value, childInfo);
+                ChildAccessors[index].CollectCapacity(entry.Value, info.Child(key));
             }
         }
     }

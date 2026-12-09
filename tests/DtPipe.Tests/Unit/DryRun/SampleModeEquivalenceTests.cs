@@ -67,7 +67,6 @@ public class SampleModeEquivalenceTests
     // ─────────────────────────────────────────────────────────────────────────
 
     private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory(NullLogger<DtPipe.Core.Infrastructure.Arrow.ArrowRowToColumnarBridge>.Instance)],
         [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
         NullLogger<PipelineExecutor>.Instance);
 

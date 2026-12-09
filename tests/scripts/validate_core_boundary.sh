@@ -4,7 +4,7 @@ set -e
 # validate_core_boundary.sh
 # F10 — source-level boundary guard: no concrete SQL/dialect/cursor-persistence classes
 # in DtPipe.Core; standalone Arrow libraries stay DtPipe-free; the Arrow bridge inside Core
-# sees only the three DtPipe types it needs.
+# sees only the two DtPipe types it needs.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -63,8 +63,8 @@ pass "time-zone resolution confined to TemporalNormalization"
 # 4. The Arrow bridge keeps a narrow surface onto the rest of DtPipe.
 #
 # src/DtPipe.Core/Infrastructure/Arrow/ is generic Arrow code: the CLR<->Arrow map, the
-# row<->columnar bridges, the ownership helpers. It is allowed to know exactly three DtPipe
-# types — the schema record it converts, and the two bridge interfaces it implements. Anything
+# row<->columnar conversions, the ownership helpers. It is allowed to know exactly two DtPipe
+# types — the schema record it converts, and the bridge interface it implements. Anything
 # else crossing into it means engine concerns are leaking into the conversion layer, and the
 # conversion layer is the hottest path in the product.
 #
@@ -75,7 +75,7 @@ pass "time-zone resolution confined to TemporalNormalization"
 # word or an Apache.Arrow type name would false-positive. None collide today;
 # if one ever does, rename it or widen the allowlist deliberately rather than deleting the check.
 ARROW_DIR="$PROJECT_ROOT/src/DtPipe.Core/Infrastructure/Arrow"
-ALLOWED="PipeColumnInfo IRowToColumnarBridge IColumnarToRowBridge"
+ALLOWED="PipeColumnInfo IColumnarToRowBridge"
 
 CORE_TYPES=$(grep -rhoE '^(public |internal )?(sealed |abstract |static )*(class|interface|record|struct|enum) +[A-Za-z_][A-Za-z0-9_]*' \
     "$PROJECT_ROOT/src/DtPipe.Core/Models/" "$PROJECT_ROOT/src/DtPipe.Core/Abstractions/" --include="*.cs" 2>/dev/null \

@@ -87,6 +87,19 @@ public class ArrowTakeTests
 
     public static TheoryData<string> SlicedCases() => new() { "bool", "int32", "utf8", "binary" };
 
+    /// <summary>A view, a union and a run-end encoded column are refused by name, nested or not.</summary>
+    [Fact]
+    public void Take_RefusesAViewAUnionOrARunEndEncodedColumn_NamingIt()
+    {
+        foreach (var name in new[] { "stringview", "binaryview", "listview", "union(sparse)", "union(dense)", "runend" })
+        {
+            var @case = ArrowTypeCases.Named(name);
+            ArrowTake.CanTake(@case.Field.DataType).Should().BeFalse(name);
+            ArrowTake.CanTake(new MapType(new Field("key", StringType.Default, false), new Field("value", @case.Field.DataType, true))).Should().BeFalse(name);
+            ArrowTake.CanTake(new LargeListType(@case.Field.DataType)).Should().BeFalse(name);
+        }
+    }
+
     /// <summary>
     /// A column sliced at an offset that is not a multiple of 8 reads at the same positions after the gather:
     /// the validity and a boolean's values are bitmaps, read bit by bit from the offset, and utf8 and binary
@@ -214,14 +227,156 @@ public class ArrowTakeTests
         pool.ActiveAllocations.Should().Be(0);
     }
 
+    public static TheoryData<string, bool> LargeOffsetCases() => new()
+    {
+        { "large_utf8", false }, { "large_utf8", true },
+        { "large_binary", false }, { "large_binary", true },
+        { "large_list", false }, { "large_list", true },
+    };
+
+    /// <summary>
+    /// A column under 64-bit offsets, whole and sliced off a byte boundary, keeps each row's value at the same
+    /// positions, under offsets of its own width. No reading of the map covers these types, so a row is
+    /// compared as it is stored.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LargeOffsetCases))]
+    public void Take_OfALargeOffsetColumn_KeepsEachRowAtTheSamePositions(string name, bool sliced)
+    {
+        var whole = TenLargeRows(name);
+        using var _ = whole;
+        using var source = sliced ? Apache.Arrow.ArrowArrayFactory.Slice(whole, 3, 7) : Apache.Arrow.ArrowArrayFactory.Slice(whole, 0, whole.Length);
+        int[] positions = [4, 0, 0, -1, 6, 1, 5];
+
+        using var taken = ArrowTake.Take(source, positions);
+
+        taken.Data.DataType.Should().BeSameAs(source.Data.DataType);
+        AssertMatchesSchema(new Field("v", source.Data.DataType, true), taken);
+        taken.Data.Buffers[1].Length.Should().Be((positions.Length + 1) * sizeof(long), "the offsets keep their width");
+        Enumerable.Range(0, positions.Length).Select(k => Stored(taken, k)).Should().Equal(
+            positions.Select(p => p < 0 ? "null" : Stored(source, p)));
+        taken.NullCount.Should().Be(positions.Count(p => p < 0 || source.IsNull(p)));
+    }
+
+    // Ten rows under 64-bit offsets, every fourth one null, the others distinct and of varied lengths.
+    private static IArrowArray TenLargeRows(string name)
+    {
+        switch (name)
+        {
+            case "large_utf8":
+                {
+                    var b = new LargeStringArray.Builder();
+                    for (int i = 0; i < 10; i++) { if (i % 4 == 3) b.AppendNull(); else b.Append(i % 2 == 0 ? $"é{i}日本" : ""); }
+                    return b.Build();
+                }
+            case "large_binary":
+                {
+                    var b = new LargeBinaryArray.Builder();
+                    for (int i = 0; i < 10; i++) { if (i % 4 == 3) b.AppendNull(); else b.Append(Enumerable.Range(0, i).Select(j => (byte)(i * 16 + j)).ToArray().AsSpan()); }
+                    return b.Build();
+                }
+            default:
+                {
+                    var offsets = new ArrowBuffer.Builder<long>().Append(0);
+                    var values = new Int32Array.Builder();
+                    var validity = new ArrowBuffer.BitmapBuilder();
+                    for (int i = 0; i < 10; i++)
+                    {
+                        validity.Append(i % 4 != 3);
+                        if (i % 4 != 3)
+                            for (int j = 0; j < i % 3; j++) values.Append(i * 100 + j);
+                        offsets.Append(values.Length);
+                    }
+                    return new LargeListArray(new LargeListType(Int32Type.Default), 10, offsets.Build(), values.Build(), validity.Build(), 3, 0);
+                }
+        }
+    }
+
+    // A row as stored: the text, the bytes in hex, or the elements of a list.
+    private static string Stored(IArrowArray array, int row)
+    {
+        if (array.IsNull(row)) return "null";
+        return array switch
+        {
+            LargeStringArray text => text.GetString(row),
+            LargeBinaryArray bytes => Convert.ToHexString(bytes.GetBytes(row)),
+            LargeListArray list => "[" + string.Join(",", Enumerable.Range((int)list.ValueOffsets[row], (int)(list.ValueOffsets[row + 1] - list.ValueOffsets[row]))
+                .Select(i => ((Int32Array)list.Values).GetValue(i))) + "]",
+            _ => throw new ArgumentOutOfRangeException(nameof(array), array.GetType().Name, null),
+        };
+    }
+
+    /// <summary>A null column has no validity to read: each position, whole or sliced, takes a null.</summary>
+    [Fact]
+    public void Take_OfANullColumn_WholeOrSliced_TakesOnlyNulls()
+    {
+        using var whole = new NullArray(10);
+        using var sliced = Apache.Arrow.ArrowArrayFactory.Slice(whole, 3, 7);
+
+        foreach (var source in new IArrowArray[] { whole, sliced })
+        {
+            using var taken = ArrowTake.Take(source, [4, 0, -1, 6]);
+
+            taken.Should().BeOfType<NullArray>();
+            taken.Data.DataType.Should().BeSameAs(source.Data.DataType);
+            taken.Length.Should().Be(4);
+            taken.NullCount.Should().Be(4);
+            AssertMatchesSchema(new Field("v", NullType.Default, true), taken);
+        }
+
+        var past = () => ArrowTake.Take(sliced, [7]);
+        past.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
+    [Fact]
+    public void Take_OfAMap_OwnsNewBuffers_AndThePoolEndsAtZero()
+    {
+        var pool = new TrackingMemoryPool();
+        var type = new MapType(StringType.Default, Int32Type.Default, nullable: true);
+        var entries = new StructArray(new StructType([type.KeyField, type.ValueField]), 3,
+            [new StringArray.Builder().Append("a").Append("b").Append("c").Build(pool), new Int32Array.Builder().Append(1).AppendNull().Append(3).Build(pool)],
+            ArrowBuffer.Empty, 0);
+        var source = new MapArray(type, 3, new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(1).Append(3).Build(pool), entries,
+            new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Append(true).Build(pool), 1, 0);
+        var field = new Field("v", type, true);
+
+        var taken = ArrowTake.Take(source, [2, 1, 0, -1, 2], pool);
+        source.Dispose();
+
+        taken.Should().BeOfType<MapArray>();
+        Enumerable.Range(0, taken.Length).Select(k => Read(taken, field, k)).Should().Equal(
+            "{b=null,c=Int32:3}", "null", "{a=Int32:1}", "null", "{b=null,c=Int32:3}");
+
+        taken.Dispose();
+        pool.ActiveAllocations.Should().Be(0);
+    }
+
+    [Fact]
+    public void Take_OfALargeList_OwnsNewBuffers_AndThePoolEndsAtZero()
+    {
+        var pool = new TrackingMemoryPool();
+        var source = new LargeListArray(new LargeListType(Int32Type.Default), 3,
+            new ArrowBuffer.Builder<long>().Append(0).Append(2).Append(2).Append(3).Build(pool),
+            new Int32Array.Builder().Append(1).Append(2).Append(3).Build(pool),
+            new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Append(true).Build(pool), 1, 0);
+
+        var taken = ArrowTake.Take(source, [2, 0, -1, 0], pool);
+        source.Dispose();
+
+        Enumerable.Range(0, taken.Length).Select(k => Stored(taken, k)).Should().Equal("[3]", "[1,2]", "null", "[1,2]");
+
+        taken.Dispose();
+        pool.ActiveAllocations.Should().Be(0);
+    }
+
     [Fact]
     public void Take_OfABatch_DisposesTheColumnsItGathered_WhenALaterColumnIsRefused()
     {
         var pool = new TrackingMemoryPool();
-        var refusedType = new LargeStringType();
+        var refusedType = StringViewType.Default;
         using var batch = new RecordBatch(
             new Schema([new Field("id", Int32Type.Default, true), new Field("text", refusedType, true)], null),
-            [new Int32Array.Builder().Append(1).Append(2).Build(pool), new LargeStringArray.Builder().Append("a").Append("b").Build(pool)],
+            [new Int32Array.Builder().Append(1).Append(2).Build(pool), new StringViewArray.Builder().Append("a").Append("b").Build(pool)],
             2);
         long held = pool.ActiveAllocations;
 

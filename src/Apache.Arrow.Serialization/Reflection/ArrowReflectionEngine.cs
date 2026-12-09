@@ -77,18 +77,18 @@ public static class ArrowReflectionEngine
 
     public static ArrowTypeResult GetLogicalType(Type type)
     {
-        if (type == typeof(object) || type.Name == "JsonObject")
+        if (type == typeof(object) || type == typeof(System.Text.Json.Nodes.JsonObject))
             return new ArrowTypeResult(StringType.Default);
 
         // A scalar, an enum included, is the map's.
         if (ArrowTypeMap.TryGetLogicalType(type, out var scalar))
             return scalar;
 
-        if (type.GetInterface("IDictionary") != null)
+        if (Implements(type, typeof(IDictionary)))
         {
             var keyType = typeof(string);
             var valueType = typeof(object);
-            var dictInterface = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition().Name.StartsWith("IDictionary"));
+            var dictInterface = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>));
 
             if (dictInterface != null)
             {
@@ -103,14 +103,14 @@ public static class ArrowReflectionEngine
                 false));
         }
 
-        if (type != typeof(string) && type.GetInterface("IEnumerable") != null)
+        if (type != typeof(string) && Implements(type, typeof(IEnumerable)))
         {
             Type? elementType = null;
             if (type.IsArray) elementType = type.GetElementType();
             else if (type.IsGenericType) elementType = type.GetGenericArguments()[0];
             else
             {
-                var enu = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition().Name.StartsWith("IEnumerable"));
+                var enu = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>));
                 if (enu != null) elementType = enu.GetGenericArguments()[0];
             }
 
@@ -124,4 +124,7 @@ public static class ArrowReflectionEngine
 
         throw new NotSupportedException($"Type {type.FullName} is not supported.");
     }
+
+    // Whether the type implements the interface, the interface itself excluded.
+    private static bool Implements(Type type, Type @interface) => System.Array.IndexOf(type.GetInterfaces(), @interface) >= 0;
 }

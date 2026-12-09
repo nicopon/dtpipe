@@ -579,7 +579,6 @@ public class JsColumnarAndFastPathTests : IDisposable
     {
         var pool = new TrackingMemoryPool();
         var executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
 

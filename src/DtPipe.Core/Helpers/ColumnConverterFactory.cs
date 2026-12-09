@@ -1,6 +1,5 @@
 using Apache.Arrow.Serialization.Mapping;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 
 namespace DtPipe.Core.Helpers;
@@ -53,17 +52,17 @@ public static class ColumnConverterFactory
     {
         if (target == typeof(int))
             return v => v is not string { Length: > 0 } s ? DBNull.Value
-                : int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? r
+                : TextNumber.TryReadInteger(s, out int r) ? r
                 : Unreadable(columnName, target);
 
         if (target == typeof(long))
             return v => v is not string { Length: > 0 } s ? DBNull.Value
-                : long.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? r
+                : TextNumber.TryReadInteger(s, out long r) ? r
                 : Unreadable(columnName, target);
 
         if (target == typeof(short))
             return v => v is not string { Length: > 0 } s ? DBNull.Value
-                : short.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? r
+                : TextNumber.TryReadInteger(s, out short r) ? r
                 : Unreadable(columnName, target);
 
         if (target == typeof(double))

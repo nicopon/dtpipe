@@ -4,7 +4,9 @@
 #
 # The ADO readers share one type resolver. A reader that dropped the declared precision wrote every
 # NUMBER(p,s) / DECIMAL(p,s) with 18 decimals; Oracle also reads a small NUMBER(p,s) as a double.
-# Both chains (columnar and row) are checked, because they take different roads to the same cell.
+# Each source is read straight to the writer, and again through a --compute step, which reads each cell
+# of a batch and writes it back. Both stay columnar: the ADO readers' row path (ReadBatchesAsync), which no
+# -i … -o … command reaches, is AdoRowPathDecimalTests'.
 # Needs tests/infra (Oracle, MySQL) — sources lib/test_connections.sh.
 set -euo pipefail
 
@@ -72,14 +74,14 @@ expect() {
 # with no trailing zeros and a double respectively.
 expect "oracle columnar" "$ORA_SYS" \
   "1,7,12345.12345,12345678901234567890,12345678.12,12345.123456789,2.5"
-expect "oracle row" "$ORA_SYS" \
+expect "oracle through a compute step" "$ORA_SYS" \
   "1,7,12345.12345,12345678901234567890,12345678.12,12345.123456789,2.5" --compute "ID:row.ID"
 
 expect "sqlserver columnar" "$MSSQL" "1,12345.123456789,12345678.12,12345678901234567890"
-expect "sqlserver row" "$MSSQL" "1,12345.123456789,12345678.12,12345678901234567890" --compute "id:row.id"
+expect "sqlserver through a compute step" "$MSSQL" "1,12345.123456789,12345678.12,12345678901234567890" --compute "id:row.id"
 
 expect "mysql columnar" "$MYSQL" "1,12345.123456789,12345678.12,12345678901234567890"
-expect "mysql row" "$MYSQL" "1,12345.123456789,12345678.12,12345678901234567890" --compute "id:row.id"
+expect "mysql through a compute step" "$MYSQL" "1,12345.123456789,12345678.12,12345678901234567890" --compute "id:row.id"
 
 # Write side: a column declared DECIMAL(18,9) is created at that width on every fixed-point engine and
 # reads back exact. SQLite stores a float whatever is declared, so it is not part of this check.

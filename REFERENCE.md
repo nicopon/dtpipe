@@ -543,8 +543,10 @@ the same words.
 Every writer that reads values answers from one list, so a type it does not name is refused before
 the target, never failed at its first value: an interval, a union, and the large, view and run-end
 encodings of Arrow, along with a half-precision float. Only `arrow:` writes them, since it reads no
-value. Beyond that list, `duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but
-a scalar, which its driver cannot append. `parquet:` refuses a column of nulls, a struct, a map, a
+value. Each of them refuses a struct two of whose fields share a name, case ignored (`a` and `A`),
+rows or none, naming both: no cast keeps both, so rename one at the source. Beyond that list,
+`duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but a scalar, which its
+driver cannot append. `parquet:` refuses a column of nulls, a struct, a map, a
 fixed-size list, a duration and a list of anything but a number or a boolean. `delta:` refuses what
 a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the cast that brings the
 column to a type the writer accepts.
@@ -751,7 +753,7 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--limit` | `1000` | Read at most N rows from the source, then stop reading. Bounds the **read**, so a filter downstream yields fewer than N rather than topping the count back up |
 | `--sampling-rate`, `--sample-rate` | `0.1` | Row inclusion probability (0.0–1.0) |
 | `--sampling-seed`, `--sample-seed` | `12345` | Fixed seed for deterministic, reproducible sampling |
-| `--batch-size` | `10000` | Rows per batch (default: 32,768) |
+| `--batch-size` | `50000` | Rows per batch (default: 32,768) |
 | `--max-batch-bytes` | `268435456` | Soft byte cap per read batch: a batch flushes when either `--batch-size` rows **or** this many bytes accumulate, whichever comes first. `0` (default) disables the byte cap. Bounds memory when rows carry large text/blob columns. Estimate is approximate — the row that crosses the bound is kept. Applies to the wire-decode readers (PostgreSQL `COPY`, and the ADO readers: MySQL, Oracle, SQL Server, SQLite) and the row→columnar bridge. |
 | `--no-stats` | | Suppress progress bars and transfer statistics |
 | `--metrics-path` | `metrics.json` | Write structured execution results to a JSON file |

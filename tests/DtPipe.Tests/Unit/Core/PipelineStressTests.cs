@@ -95,7 +95,6 @@ public class PipelineStressTests : IAsyncLifetime
         services.AddSingleton<IDataTransformerFactory, OverwriteDataTransformerFactory>();
         services.AddSingleton<IDataTransformerFactory, FakeDataTransformerFactory>();
         services.AddSingleton<IDataTransformerFactory, FormatDataTransformerFactory>();
-        services.AddSingleton<IRowToColumnarBridgeFactory, ArrowRowToColumnarBridgeFactory>();
         services.AddSingleton<IColumnarToRowBridgeFactory, ArrowColumnarToRowBridgeFactory>();
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();

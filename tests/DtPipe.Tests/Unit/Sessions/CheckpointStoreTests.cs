@@ -184,7 +184,6 @@ public class CheckpointStoreTests : IDisposable
                                        new PipeColumnInfo("Name", typeof(string), true)]);
 
         var executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance);
 

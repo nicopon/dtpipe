@@ -189,7 +189,6 @@ public class LinearPipelineServiceTests
             metricsService: new MetricsService(observer, NullLogger<MetricsService>.Instance),
             schemaValidator: new SchemaValidationService(observer, NullLogger<SchemaValidationService>.Instance),
             pipelineExecutor: new PipelineExecutor(
-                Enumerable.Empty<IRowToColumnarBridgeFactory>(),
                 Enumerable.Empty<IColumnarToRowBridgeFactory>(),
                 NullLogger<PipelineExecutor>.Instance),
             channelRegistry: new MemoryChannelRegistry());

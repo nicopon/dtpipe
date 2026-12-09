@@ -5,7 +5,7 @@ using System.Collections.Generic;
 
 namespace Apache.Arrow.Serialization.Internal;
 
-public static class CollectionHelper
+internal static class CollectionHelper
 {
     public static List<T>? BuildList<T>(IArrowArray array, int index, Func<IArrowArray, int, T> elementGetter)
     {

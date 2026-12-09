@@ -612,6 +612,16 @@ public class GuidByteOrderTests
     }
 
     [Fact]
+    public void Rfc4122Guid_WritesEveryFieldBigEndian_AndReadsItBack()
+    {
+        var guid = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+        var bytes = new byte[] { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff };
+
+        Rfc4122Guid.ToBigEndianBytes(guid).Should().Equal(bytes);
+        Rfc4122Guid.FromBigEndianBytes(bytes).Should().Be(guid);
+    }
+
+    [Fact]
     public void Serialize_And_FixedSizeBinaryHandler_WriteIdenticalBytes()
     {
         // Both paths (ArrowSerializer reflection path and FixedSizeBinaryHandler handler path)

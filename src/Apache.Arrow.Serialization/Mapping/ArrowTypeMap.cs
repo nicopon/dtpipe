@@ -46,7 +46,24 @@ public static class ArrowTypeMap
     /// Returns the logical Arrow Type and any requisite metadata mapping for a primitive/scalar CLR type.
     /// Does not handle complex nested types (Lists, Maps, Structs) directly.
     /// </summary>
+    /// <exception cref="NotSupportedException">The type is no scalar this map knows (<see cref="TryGetLogicalType"/>).</exception>
     public static ArrowTypeResult GetLogicalType(Type type)
+        => TryGetLogicalType(type, out var result)
+            ? result
+            : throw new NotSupportedException($"Type {type.FullName} is not a valid scalar type supported by ArrowTypeMap.");
+
+    /// <summary>
+    /// The mapping of <see cref="GetLogicalType(Type)"/>, answering false instead of throwing for a complex,
+    /// unsupported or unknown type — use <see cref="GetLogicalType"/> variants in
+    /// <see cref="Apache.Arrow.Serialization.Reflection.ArrowReflectionEngine"/> for those.
+    /// </summary>
+    public static bool TryGetLogicalType(Type type, out ArrowTypeResult result)
+    {
+        result = ScalarType(type) ?? default;
+        return result.ArrowType is not null;
+    }
+
+    private static ArrowTypeResult? ScalarType(Type type)
     {
         if (type == typeof(string)) return new ArrowTypeResult(StringType.Default);
         if (type == typeof(int) || type == typeof(int?)) return new ArrowTypeResult(Int32Type.Default);
@@ -67,9 +84,7 @@ public static class ArrowTypeMap
         if (type == typeof(DateTimeOffset) || type == typeof(DateTimeOffset?)) return new ArrowTypeResult(new TimestampType(TimeUnit.Microsecond, "UTC"));
         if (type == typeof(TimeSpan) || type == typeof(TimeSpan?)) return new ArrowTypeResult(DurationType.Microsecond);
         if (type == typeof(DateOnly) || type == typeof(DateOnly?)) return new ArrowTypeResult(Date32Type.Default);
-#if NET6_0_OR_GREATER
         if (type == typeof(TimeOnly) || type == typeof(TimeOnly?)) return new ArrowTypeResult(new Time64Type(TimeUnit.Microsecond));
-#endif
         if (type == typeof(Guid) || type == typeof(Guid?)) return new ArrowTypeResult(new FixedSizeBinaryType(16), new Dictionary<string, string> { { "ARROW:extension:name", "arrow.uuid" } });
         // Arrow has no 128-bit integer; DuckDB's opaque extension is the form a 128-bit column
         // travels in, and the one DuckDB reads back as HUGEINT.
@@ -80,9 +95,9 @@ public static class ArrowTypeMap
 
         // An enum is the integer type it is declared over: an enum : long past an int's range has no Int32.
         var enumType = Nullable.GetUnderlyingType(type) ?? type;
-        if (enumType.IsEnum) return GetLogicalType(Enum.GetUnderlyingType(enumType));
+        if (enumType.IsEnum) return ScalarType(Enum.GetUnderlyingType(enumType));
 
-        throw new NotSupportedException($"Type {type.FullName} is not a valid scalar type supported by ArrowTypeMap.");
+        return null;
     }
 
     private static ArrowTypeResult Opaque128(string metadata) => new(new FixedSizeBinaryType(16), new Dictionary<string, string>
@@ -90,25 +105,6 @@ public static class ArrowTypeMap
         { ArrowExtensionInfo.NameKey, "arrow.opaque" },
         { ArrowExtensionInfo.MetadataKey, metadata }
     });
-
-    /// <summary>
-    /// Attempts to get the logical Arrow type for a CLR type without throwing.
-    /// Returns false for complex, unsupported, or unknown types — use <see cref="GetLogicalType"/> variants in
-    /// <see cref="Apache.Arrow.Serialization.Reflection.ArrowReflectionEngine"/> for those.
-    /// </summary>
-    public static bool TryGetLogicalType(Type type, out ArrowTypeResult result)
-    {
-        try
-        {
-            result = GetLogicalType(type);
-            return true;
-        }
-        catch (NotSupportedException)
-        {
-            result = default;
-            return false;
-        }
-    }
 
     /// <summary>
     /// The width a decimal column takes when its source declares none, or declares one a Decimal128 cannot
@@ -160,9 +156,6 @@ public static class ArrowTypeMap
         return width.Declared ? new ArrowTypeResult(new Decimal128Type(width.Precision, width.Scale)) : logical;
     }
 
-    /// <summary>
-    /// Constructs a field directly from a logical type mapping result, injecting appropriate metadata.
-    /// </summary>
     /// <summary>A type as a person reads it: a decimal with its width, any other by its Arrow name.</summary>
     public static string Spell(IArrowType type) => type switch
     {
@@ -171,6 +164,9 @@ public static class ArrowTypeMap
         _ => type.Name
     };
 
+    /// <summary>
+    /// Constructs a field directly from a logical type mapping result, injecting appropriate metadata.
+    /// </summary>
     public static Field GetField(string name, ArrowTypeResult logicalType, bool isNullable = true)
     {
         return new Field(name, logicalType.ArrowType, isNullable,
@@ -181,6 +177,11 @@ public static class ArrowTypeMap
     /// Returns the CLR type for a given Arrow type.
     /// Performs only unambiguous, direct mappings — no heuristics.
     /// </summary>
+    /// <remarks>
+    /// A list names <c>List&lt;TElement&gt;</c>, the type a writer builds its column schema from; the value
+    /// <see cref="GetValue"/> reads is an <see cref="System.Collections.IEnumerable"/> of elements read as it
+    /// reads them, not an instance of that type.
+    /// </remarks>
     public static Type GetClrType(IArrowType type)
     {
         // Before FixedSizeBinaryType, which every decimal type derives from.
@@ -246,7 +247,9 @@ public static class ArrowTypeMap
     /// metadata (e.g. UUID) if a <see cref="Field"/> is provided.
     /// </summary>
     /// <remarks>
-    /// <see cref="CompileValueReader"/> reads a whole column the same way: change the two together.
+    /// <see cref="CompileValueReader"/> reads a whole column the same way: change the two together. A list
+    /// reads as an <see cref="System.Collections.IEnumerable"/> of elements read as this method reads them,
+    /// not as the <c>List&lt;TElement&gt;</c> <see cref="GetClrType"/> names.
     /// </remarks>
     public static object? GetValue(IArrowArray array, int index, Field? field = null)
     {
@@ -335,11 +338,12 @@ public static class ArrowTypeMap
     /// <summary>
     /// Whether <see cref="GetValue"/> reads a value of this type, its nested types included. A writer
     /// that reads values answers from this list, so a type it does not name is refused before a target
-    /// exists rather than failing at its first value. Change it with that switch.
+    /// exists rather than failing at its first value. Change it with that switch. A struct with two fields
+    /// of one name, case ignored, has none (<see cref="SameNameFields"/>), even if all its rows are null.
     /// </summary>
     public static bool HasValueReading(IArrowType type) => type switch
     {
-        StructType s => s.Fields.All(f => HasValueReading(f.DataType)),
+        StructType s => SameNameFieldsOf(s) is null && s.Fields.All(f => HasValueReading(f.DataType)),
         MapType m => HasValueReading(m.KeyField.DataType) && HasValueReading(m.ValueField.DataType),
         ListType l => HasValueReading(l.ValueDataType),
         FixedSizeListType l => HasValueReading(l.ValueDataType),
@@ -353,6 +357,36 @@ public static class ArrowTypeMap
             or ArrowTypeId.Date32 or ArrowTypeId.Date64 or ArrowTypeId.Time32 or ArrowTypeId.Time64
             or ArrowTypeId.Timestamp or ArrowTypeId.Duration
     };
+
+    /// <summary>
+    /// Why a struct in <paramref name="type"/>, its nested types included, has no reading: two of its fields
+    /// whose names differ only by case, both named. A struct reads as a dictionary a script reaches by any
+    /// casing, so <see cref="GetValue"/> refuses such a row; a gate refuses the column before its target
+    /// with this text. Null when there is none.
+    /// </summary>
+    public static string? SameNameFields(IArrowType type) => type switch
+    {
+        StructType s => SameNameFieldsOf(s) ?? s.Fields.Select(f => SameNameFields(f.DataType)).FirstOrDefault(c => c is not null),
+        MapType m => SameNameFields(m.KeyField.DataType) ?? SameNameFields(m.ValueField.DataType),
+        ListType l => SameNameFields(l.ValueDataType),
+        LargeListType l => SameNameFields(l.ValueDataType),
+        FixedSizeListType l => SameNameFields(l.ValueDataType),
+        DictionaryType d => SameNameFields(d.ValueType),
+        _ => null
+    };
+
+    // The struct's own fields only: the first two whose names differ by case alone.
+    private static string? SameNameFieldsOf(StructType type)
+    {
+        for (var i = 1; i < type.Fields.Count; i++)
+            for (var j = 0; j < i; j++)
+                if (string.Equals(type.Fields[i].Name, type.Fields[j].Name, StringComparison.OrdinalIgnoreCase))
+                    return SameName(type.Fields[j].Name, type.Fields[i].Name);
+        return null;
+    }
+
+    private static string SameName(string first, string second)
+        => $"fields '{first}' and '{second}' have the same name, case ignored";
 
     /// <summary>
     /// <see cref="GetValue"/> for one column, resolved once. The reader returns what
@@ -546,8 +580,7 @@ public static class ArrowTypeMap
             if (dict.ContainsKey(field.Name))
             {
                 var first = type.Fields.First(f => string.Equals(f.Name, field.Name, StringComparison.OrdinalIgnoreCase));
-                throw new ArrowValueException(column?.Name ?? first.Name, type,
-                    $"fields '{first.Name}' and '{field.Name}' have the same name, case ignored");
+                throw new ArrowValueException(column?.Name ?? first.Name, type, SameName(first.Name, field.Name));
             }
 
             dict[field.Name] = GetValue(array.Fields[i], index, field);

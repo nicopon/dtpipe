@@ -17,16 +17,13 @@ namespace DtPipe.Engine;
 
 public sealed class PipelineExecutor
 {
-    private readonly IEnumerable<IRowToColumnarBridgeFactory> _bridgeFactories;
     private readonly IEnumerable<IColumnarToRowBridgeFactory> _columnarToRowBridgeFactories;
     private readonly ILogger<PipelineExecutor> _logger;
 
     public PipelineExecutor(
-        IEnumerable<IRowToColumnarBridgeFactory> bridgeFactories,
         IEnumerable<IColumnarToRowBridgeFactory> columnarToRowBridgeFactories,
         ILogger<PipelineExecutor> logger)
     {
-        _bridgeFactories = bridgeFactories ?? throw new ArgumentNullException(nameof(bridgeFactories));
         _columnarToRowBridgeFactories = columnarToRowBridgeFactories ?? throw new ArgumentNullException(nameof(columnarToRowBridgeFactories));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -233,8 +230,7 @@ public sealed class PipelineExecutor
                 {
                     if (!isCurrentColumnar)
                     {
-                        var bridgeFac = _bridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No RowToColumnarBridgeFactory");
-                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, bridgeFac, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct, segment.InputSchemaArrow);
+                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct, segment.InputSchemaArrow);
                         isCurrentColumnar = true;
                     }
                     currentColumnarSource = ApplyColumnarSegmentAsync(currentColumnarSource, segment.Transformers, progress, ct, tap, stageBase);
@@ -257,7 +253,6 @@ public sealed class PipelineExecutor
             {
                 if (!isCurrentColumnar)
                 {
-                    var bridgeFac = _bridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No RowToColumnarBridgeFactory");
                     // Use the reader's native Arrow schema as an override only when no transformers
                     // changed the schema (i.e. the final column set matches the reader's schema).
                     // If transformers added/removed/renamed columns, the reader schema is stale and
@@ -266,7 +261,7 @@ public sealed class PipelineExecutor
                     bool schemaUnchanged = readerSchema != null && readerSchema.FieldsList.Count == columns.Count;
                     // A column the CLR type cannot describe (a struct) has only the reader's field to go by.
                     var richSchema = schemaUnchanged ? readerSchema : readerSchema is null ? null : ArrowSchemaFactory.FieldsWithNoClrForm(readerSchema);
-                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, bridgeFac, columns, options.BatchSize, options.MaxBatchBytes, ct, richSchema);
+                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, richSchema);
                 }
                 // The materialisation point sits at the end of the chain, so a checkpoint holds
                 // exactly what the writer would have received — which is what makes resuming
@@ -321,7 +316,6 @@ public sealed class PipelineExecutor
 
     internal async IAsyncEnumerable<RecordBatch> BridgeRowsToColumnarAsync(
         IAsyncEnumerable<IReadOnlyList<object?>> rows,
-        IRowToColumnarBridgeFactory factory,
         IReadOnlyList<PipeColumnInfo> columns,
         int batchSize,
         long maxBatchBytes,

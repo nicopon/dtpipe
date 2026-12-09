@@ -33,7 +33,8 @@ declared over.
 SerializationTests]`
 
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core
-consumes it by project reference. `ArrowSerializer` / `ArrowDeserializer` usage: `EXTENDING.md`.
+consumes it by project reference. `ArrowSerializer.Serialize` is synchronous; `SerializeAsync` only
+moves it to the thread pool. Its builders take no allocator: a batch it returns lives on the default one.
 
 ## Representation rules are named for themselves, not for Arrow
 

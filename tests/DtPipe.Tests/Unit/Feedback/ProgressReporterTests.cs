@@ -78,7 +78,6 @@ public class ProgressReporterTests
     public void Two_Transformers_Of_One_Type_Count_Their_Own_Rows_When_Both_Drop_Some()
     {
         var executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
         var transformers = new List<IDataTransformer>

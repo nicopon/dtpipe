@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace DtPipe.Core.Helpers;
@@ -39,12 +41,13 @@ public static class TextNumber
            || SameDigits(number, value.ToString(CultureInfo.InvariantCulture));
 
     /// <summary>
-    /// How a text reads as a whole number, as the <c>int</c> and <c>long</c> hints read one: digits with a
-    /// sign, no point and no group separator, so <c>2.5</c> and <c>1,000</c> are refused. The caller holds
-    /// the value to its column's range.
+    /// How a text reads as a whole number, wherever a reader, a type hint or a converter reads one: digits
+    /// with a sign, no point and no group separator, so <c>2.5</c> and <c>1,000</c> are refused, and a text
+    /// past <typeparamref name="T"/>'s range is refused. A caller that reads an <see cref="Int128"/> holds
+    /// the value to its column's range itself.
     /// </summary>
-    public static bool TryReadInteger(string text, out Int128 value)
-        => Int128.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+    public static bool TryReadInteger<T>(string text, [MaybeNullWhen(false)] out T value) where T : IBinaryInteger<T>
+        => T.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
 
     public static bool TryReadDouble(string text, out double value)
         => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value)

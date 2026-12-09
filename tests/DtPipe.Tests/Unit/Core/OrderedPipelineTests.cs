@@ -369,7 +369,6 @@ public class OrderedPipelineTests
             new DtPipe.Adapters.Generate.GenerateReaderDescriptor(), sp.GetRequiredService<OptionsRegistry>(), sp));
         services.AddSingleton<IDataWriterFactory>(sp => new CliDataWriterFactory(
             new DtPipe.Adapters.Null.NullDataWriterFactory(), sp.GetRequiredService<OptionsRegistry>(), sp));
-        services.AddSingleton<IRowToColumnarBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory>();
         services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();
@@ -429,7 +428,6 @@ public class OrderedPipelineTests
             new DtPipe.Adapters.Generate.GenerateReaderDescriptor(), sp.GetRequiredService<OptionsRegistry>(), sp));
         services.AddSingleton<IDataWriterFactory>(sp => new CliDataWriterFactory(
             new DtPipe.Adapters.Null.NullDataWriterFactory(), sp.GetRequiredService<OptionsRegistry>(), sp));
-        services.AddSingleton<IRowToColumnarBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory>();
         services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();

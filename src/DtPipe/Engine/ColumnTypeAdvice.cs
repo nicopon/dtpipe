@@ -27,9 +27,11 @@ internal static class ColumnTypeAdvice
         foreach (var r in refusals)
         {
             var accepted = r.Accepted.Select(Describe).ToList();
-            lines.Add(accepted.Count == 0
-                ? $"  '{r.Received.Name}': {Describe(r.Received)}; no type it accepts keeps these values."
-                : $"  '{r.Received.Name}': {Describe(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
+            lines.Add(r.Cause is not null
+                ? $"  '{r.Received.Name}': {Describe(r.Received)}; {r.Cause}."
+                : accepted.Count == 0
+                    ? $"  '{r.Received.Name}': {Describe(r.Received)}; no type it accepts keeps these values."
+                    : $"  '{r.Received.Name}': {Describe(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
 
             var column = Quote(r.Received.Name);
             var cast = r.Accepted.Select(a => DuckDbSqlTypeNames.CastTo(column, r.Received.DataType, a)).FirstOrDefault(c => c is not null);

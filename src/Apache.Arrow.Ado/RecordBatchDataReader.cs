@@ -123,9 +123,9 @@ public sealed class RecordBatchDataReader : DbDataReader
     }
 
     // ── Typed accessors ───────────────────────────────────────────────────────
-    // These allow higher-level callers to avoid boxing by calling GetFieldValue<T> directly.
-    // SqlBulkCopy uses GetValue() which boxes; these typed methods are available for callers
-    // that support the DbDataReader typed API.
+    // A caller of the typed DbDataReader API (GetInt32, GetString…) reads a primitive column without
+    // boxing. GetFieldValue<T> is not overridden: DbDataReader's casts GetValue, which boxes, and so
+    // does SqlBulkCopy, which reads GetValue.
 
     public override bool GetBoolean(int ordinal)
         => _columns[ordinal] is BooleanArray ba ? ba.GetValue(_row)!.Value : (bool)GetValue(ordinal);

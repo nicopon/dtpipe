@@ -30,7 +30,6 @@ public class ExportServiceIntegrationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<OptionsRegistry>();
-        services.AddSingleton<IRowToColumnarBridgeFactory, ArrowRowToColumnarBridgeFactory>();
         services.AddSingleton<IColumnarToRowBridgeFactory, ArrowColumnarToRowBridgeFactory>();
 
         var mockProgress = new Mock<IExportProgress>();

@@ -46,7 +46,6 @@ public class ExportServiceTests
         var metricsService = new MetricsService(_mockObserver.Object, new Mock<ILogger<MetricsService>>().Object);
         var schemaValidator = new SchemaValidationService(_mockObserver.Object, new Mock<ILogger<SchemaValidationService>>().Object);
         var pipelineExecutor = new PipelineExecutor(
-            new List<IRowToColumnarBridgeFactory>(),
             new List<IColumnarToRowBridgeFactory>(),
             new Mock<ILogger<PipelineExecutor>>().Object);
 
@@ -350,7 +349,6 @@ public class PipelinePhaseOrderTests
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
             new PipelineExecutor(
-                Enumerable.Empty<IRowToColumnarBridgeFactory>(),
                 Enumerable.Empty<IColumnarToRowBridgeFactory>(),
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }

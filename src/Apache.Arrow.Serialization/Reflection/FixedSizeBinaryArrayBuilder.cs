@@ -7,8 +7,8 @@ namespace Apache.Arrow.Serialization.Reflection;
 /// <summary>
 /// Builds a <see cref="FixedSizeBinaryArray"/> of arbitrary byte width.
 ///
-/// <see cref="Apache.Arrow"/> C# 22.x has no public <c>FixedSizeBinaryArray.Builder</c>,
-/// so this class builds the underlying validity bitmap and data buffer manually.
+/// Apache.Arrow C# has no public <c>FixedSizeBinaryArray.Builder</c>, so this class builds the
+/// underlying validity bitmap and data buffer manually.
 ///
 /// Cells are written straight into one growable buffer, never into a per-cell array:
 /// holding a <c>List&lt;byte[]&gt;</c> instead costs ×57 on a Guid column, which is the

@@ -59,6 +59,15 @@ public class ContractDiffTests
     }
 
     [Fact]
+    public void A_Column_That_Comes_To_Arrive_Dictionary_Encoded_Is_Not_A_Change()
+    {
+        var before = Of(F("e", StringType.Default));
+        var after = Of(F("e", new DictionaryType(Int32Type.Default, StringType.Default, false)));
+
+        Assert.Empty(ContractDiff.Compare(before, after));
+    }
+
+    [Fact]
     public void A_Widened_Number_Is_Not_Breaking()
     {
         var change = Single(Of(F("n", Int32Type.Default)), Of(F("n", Int64Type.Default)));

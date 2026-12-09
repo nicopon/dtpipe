@@ -9,9 +9,6 @@ using DtPipe.Core.Models;
 using Parquet;
 using Parquet.Schema;
 
-// Apache.Arrow ships an ArrowArrayFactory of its own; the one under test is dtpipe's.
-using DtPipeArrowArrayFactory = DtPipe.Core.Infrastructure.Arrow.ArrowArrayFactory;
-
 namespace DtPipe.Benchmarks;
 
 /// <summary>
@@ -31,7 +28,7 @@ namespace DtPipe.Benchmarks;
 ///                     costs to reach the first transformer.
 ///   P2  decode      — the same read stopping at Parquet.Net's CLR arrays, no Arrow. The half
 ///                     that is not dtpipe code.
-///   P3  convert     — ArrowArrayFactory.Create over already-decoded columns. The half that is.
+///   P3  convert     — ArrowColumnFactory.Create over already-decoded columns. The half that is.
 ///                     P2 + P3 ≈ P1 is the cross-check that the split is real and not arithmetic.
 ///   P4  convert, typed — the same conversion written against the concrete builders. P3 − P4 is
 ///                     what the object?-shaped appender costs, and therefore what is available.
@@ -157,12 +154,12 @@ public class ParquetReaderCellBenchmarks
     // ── P3 / P4 — dtpipe's half, and its counterfactual ──────────────────────
 
     /// <summary>
-    /// ArrowArrayFactory.Create over the decoded columns: the loop the reader runs per row group.
+    /// ArrowColumnFactory.Create over the decoded columns: the loop the reader runs per row group.
     /// It walks a System.Array through the non-generic enumerator — one box per value — and hands
     /// each boxed value to an Action&lt;object?&gt;, so every cell pays a box, a delegate invoke and a
     /// virtual call before the typed builder sees it.
     /// </summary>
-    [Benchmark(Description = "P3 Reader — Arrow conversion (ArrowArrayFactory)")]
+    [Benchmark(Description = "P3 Reader — Arrow conversion (ArrowColumnFactory)")]
     public int P3_ArrowConversion()
     {
         int n = 0;
@@ -170,7 +167,7 @@ public class ParquetReaderCellBenchmarks
         {
             for (int c = 0; c < ColumnCount; c++)
             {
-                var array = DtPipeArrowArrayFactory.Create("v", _decoded[g][c], ColumnClrTypes[c], isNullable: true);
+                var array = ArrowColumnFactory.Create("v", _decoded[g][c], ColumnClrTypes[c], isNullable: true);
                 n += array.Length;
                 array.Dispose();
             }
@@ -292,7 +289,7 @@ public class ParquetReaderCellBenchmarks
         int n = 0;
         for (int g = 0; g < RowGroupCount; g++)
         {
-            var array = DtPipeArrowArrayFactory.Create("v", _decoded[g][column], ColumnClrTypes[column], isNullable: true);
+            var array = ArrowColumnFactory.Create("v", _decoded[g][column], ColumnClrTypes[column], isNullable: true);
             n += array.Length;
             array.Dispose();
         }
@@ -332,7 +329,7 @@ public class ParquetReaderCellBenchmarks
     }
 
     /// <summary>
-    /// Builds the same Arrow array as ArrowArrayFactory.Create, taking the Arrow type from the
+    /// Builds the same Arrow array as ArrowColumnFactory.Create, taking the Arrow type from the
     /// same mapper so the two produce identical output — a counterfactual that changed the type
     /// would measure a different job.
     /// </summary>

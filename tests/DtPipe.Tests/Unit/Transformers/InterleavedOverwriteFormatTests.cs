@@ -14,11 +14,12 @@ namespace DtPipe.Tests.Unit.Transformers;
 ///
 /// Root cause: ExportService propagated the reader's original Arrow schema (e.g. Int64 for a
 /// generated numeric column) as overrideSchema for ALL pipeline segments. When Overwrite mutated
-/// column A from Int64 → string, the next segment's ArrowRowToColumnarBridge still received
+/// column A from Int64 → string, the next segment's row→columnar bridge still received
 /// the stale Int64 overrideSchema → created an Int64Array.Builder → FormatException on "Val1".
 ///
-/// Fix: BuildAndEnrichSchema in ArrowRowToColumnarBridge uses PipeColumnInfo as the type
-/// authority. overrideSchema fields are only accepted when the base Arrow type matches.
+/// Fix: ArrowSchemaFactory.CreateEnriched, which the engine's row→columnar bridge builds its schema
+/// with, uses PipeColumnInfo as the type authority. A richer field is only accepted when the base
+/// Arrow type matches.
 /// </summary>
 public class InterleavedOverwriteFormatTests
 {
@@ -77,21 +78,10 @@ public class InterleavedOverwriteFormatTests
             new Field("C", Int64Type.Default, true),
         }, null);
 
-        var bridge = new ArrowRowToColumnarBridge();
-        await bridge.InitializeAsync(cols3, batchSize: 10, overrideSchema: staleSchema);
-
         // This must NOT throw FormatException despite the stale Int64 overrideSchema
-        var ingestTask = Task.Run(async () =>
-        {
-            await bridge.IngestRowsAsync(new ReadOnlyMemory<object?[]>([transformedRow1]));
-            await bridge.CompleteAsync();
-        });
+        var bridgedBatch = ArrowRowConverter.ToRecordBatch(
+            ArrowSchemaFactory.CreateEnriched(cols3, staleSchema), [transformedRow1], 1);
 
-        var bridgedBatches = await bridge.ReadRecordBatchesAsync().ToListAsync();
-        await ingestTask;
-
-        bridgedBatches.Should().HaveCount(1);
-        var bridgedBatch = bridgedBatches[0];
         bridgedBatch.Schema.GetFieldByIndex(0).DataType.Should().BeOfType<StringType>(
             "PipeColumnInfo declares string — stale Int64Type must not win");
 

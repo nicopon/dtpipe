@@ -26,13 +26,13 @@ public static class ArrowOpaqueCodec
     public const string UHugeIntMetadata = "{\"type_name\":\"uhugeint\",\"vendor_name\":\"DuckDB\"}";
 
     /// <summary>Decodes one opaque payload, or returns null when the payload does not have the layout of its type.</summary>
-    public delegate object? Decoder(ReadOnlySpan<byte> payload);
+    internal delegate object? Decoder(ReadOnlySpan<byte> payload);
 
     /// <summary>
     /// The decoder of a vendor/type pair, or null when the pair is unknown. A reader that decodes a
     /// column resolves it once and calls it per cell, so no cell pays the vendor and type lookup.
     /// </summary>
-    public static Decoder? Resolve(string vendorName, string typeName)
+    internal static Decoder? Resolve(string vendorName, string typeName)
     {
         if (!string.Equals(vendorName, "DuckDB", StringComparison.OrdinalIgnoreCase))
             return null;
@@ -56,7 +56,7 @@ public static class ArrowOpaqueCodec
     /// integer and writes it as one or refuses it; never a number spelled as text. The other pairs
     /// have no CLR type and decode to the text DuckDB itself prints for the value (<c>CAST(v AS VARCHAR)</c>),
     /// so a column reads as it does in DuckDB. This resolves the pair on every call: a reader of a
-    /// whole column uses <see cref="Resolve"/> once.
+    /// whole column resolves it once (<see cref="ArrowTypeMap.CompileValueReader"/>).
     /// </remarks>
     public static object? TryDecode(string vendorName, string typeName, ReadOnlySpan<byte> payload)
         => Resolve(vendorName, typeName)?.Invoke(payload);

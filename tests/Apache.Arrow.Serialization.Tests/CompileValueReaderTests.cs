@@ -164,6 +164,35 @@ public class CompileValueReaderTests
         Assert.Null(read(1));
     }
 
+    /// <summary>
+    /// Such a struct has no reading, so a gate refuses it from the schema, rows or none, wherever it is nested,
+    /// with the cause a reading of one of its rows gives.
+    /// </summary>
+    [Fact]
+    public void A_Struct_Whose_Fields_Differ_Only_By_Case_Has_No_Reading_Wherever_It_Is_Nested()
+    {
+        const string cause = "fields 'a' and 'A' have the same name, case ignored";
+        var collision = ArrowTypeCases.CaseCollision;
+        IArrowType[] holders =
+        [
+            collision,
+            new ListType(new Field("item", collision, true)),
+            new StructType([new Field("inner", collision, true)]),
+            new MapType(new Field("key", StringType.Default, false), new Field("value", collision, true)),
+            new DictionaryType(Int32Type.Default, collision, false),
+        ];
+
+        foreach (var holder in holders)
+        {
+            Assert.False(ArrowTypeMap.HasValueReading(holder), holder.Name);
+            Assert.Equal(cause, ArrowTypeMap.SameNameFields(holder));
+        }
+
+        var distinct = new StructType([new Field("a", Int32Type.Default, true), new Field("b", Int32Type.Default, true)]);
+        Assert.True(ArrowTypeMap.HasValueReading(distinct));
+        Assert.Null(ArrowTypeMap.SameNameFields(distinct));
+    }
+
     [Fact]
     public void A_Struct_Is_Read_By_Any_Casing_Of_A_Field_Name()
     {

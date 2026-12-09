@@ -22,7 +22,6 @@ namespace DtPipe.Tests.Unit.DryRun;
 public class SampleTapWiringTests
 {
     private static readonly PipelineExecutor Executor = new(
-        Enumerable.Empty<IRowToColumnarBridgeFactory>(),
         Enumerable.Empty<IColumnarToRowBridgeFactory>(),
         NullLogger<PipelineExecutor>.Instance);
 

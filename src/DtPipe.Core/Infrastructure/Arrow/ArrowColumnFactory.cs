@@ -3,7 +3,7 @@ using Apache.Arrow.Types;
 
 namespace DtPipe.Core.Infrastructure.Arrow;
 
-public static class ArrowArrayFactory
+public static class ArrowColumnFactory
 {
     /// <summary>
     /// Builds one Arrow array from a decoded CLR column, named <paramref name="name"/> in a refusal of one of

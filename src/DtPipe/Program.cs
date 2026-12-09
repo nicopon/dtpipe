@@ -433,7 +433,6 @@ class Program
         services.AddSingleton<DtPipe.Engine.ExportService>();
         services.AddSingleton<IMemoryChannelRegistry, MemoryChannelRegistry>();
         services.AddTransient<IDagOrchestrator, DagOrchestrator>();
-        services.AddSingleton<IRowToColumnarBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowRowToColumnarBridgeFactory>();
         services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
 
         // MCP Server integration

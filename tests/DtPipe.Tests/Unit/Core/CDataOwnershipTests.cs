@@ -152,7 +152,6 @@ public class CDataOwnershipTests
     {
         using var probe = new CDataReleaseProbe();
         var executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
 
@@ -189,7 +188,6 @@ public class CDataOwnershipTests
     {
         using var probe = new CDataReleaseProbe();
         var executor = new PipelineExecutor(
-            Enumerable.Empty<IRowToColumnarBridgeFactory>(),
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
             NullLogger<PipelineExecutor>.Instance);
 

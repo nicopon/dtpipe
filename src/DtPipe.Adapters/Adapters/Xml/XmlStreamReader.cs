@@ -367,8 +367,23 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
 
     private long _recordsSerialized;
 
+    // The promotion of the structs whose text a record may hold alone (XmlValueField), resolved once
+    // against the schema; null when the schema holds none.
+    private XmlValueField? _valueField;
+    private bool _valueFieldResolved;
+
     private async Task<RecordBatch> SerializeAsync(List<Dictionary<string, object?>> batch)
     {
+        if (!_valueFieldResolved)
+        {
+            _valueField = XmlValueField.For(Schema!);
+            _valueFieldResolved = true;
+        }
+        if (_valueField is { } valueField)
+        {
+            foreach (var record in batch) valueField.Promote(record);
+        }
+
         try
         {
             var serialized = await Apache.Arrow.Serialization.ArrowSerializer.SerializeAsync(batch, Schema!);

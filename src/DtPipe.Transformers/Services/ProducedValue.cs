@@ -165,7 +165,7 @@ internal static class ProducedValue
             float f => WholeNumber(f),
             decimal m => decimal.Truncate(m) == m ? (Int128)m : null,
             bool b => b ? 1 : 0,
-            string s => TextNumber.TryReadInteger(s, out var read) ? read : null,
+            string s => TextNumber.TryReadInteger(s, out Int128 read) ? read : null,
             _ => throw Refused(field, value),
         };
         if (n is not { } whole) throw Refused(field, value);

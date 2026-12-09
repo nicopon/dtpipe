@@ -114,7 +114,7 @@ public sealed class SchemaPersistenceTests : IDisposable
             new HookExecutor(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor([], [], Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
+            new PipelineExecutor([], Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }
 
     [Fact]

@@ -715,6 +715,22 @@ public sealed class ReadConformanceTests : IDisposable
         Assert.Equal("{_value=null,a=Int64:1} then {_value=Int64:5,a=null}", await ReadOutcome.RowsAsync(Open));
     }
 
+    /// <summary>
+    /// An XML element that holds text in one record and children in another is a struct whose <c>_value</c> is
+    /// that text, at the record's top and nested in a struct alike.
+    /// </summary>
+    [Theory]
+    [InlineData("<v><a>1</a></v>", "<v>5</v>", "{_value=null,a=String:1} then {_value=String:5,a=null}")]
+    [InlineData("<v><w><a>1</a></w></v>", "<v><w>5</w></v>", "{w={_value=null,a=String:1}} then {w={_value=String:5,a=null}}")]
+    public async Task An_Xml_Text_Beside_Children_In_The_Sample_Is_The_Value_Field(string first, string second, string expected)
+    {
+        var xml = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".xml");
+        File.WriteAllText(xml, $"<rows><r><id>1</id>{first}</r><r><id>2</id>{second}</r></rows>");
+        IStreamReader Open() => new XmlStreamReader(xml, new XmlReaderOptions { Path = "/rows/r" });
+
+        Assert.Equal(expected, await ReadOutcome.ColumnarAsync(Open));
+    }
+
     /// <summary>A struct holds every field of its type on both paths, an absent one as null.</summary>
     [Fact]
     public async Task An_Absent_Field_Of_A_Struct_Reads_As_Null_On_Both_Paths()

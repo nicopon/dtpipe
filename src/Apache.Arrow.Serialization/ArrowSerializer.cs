@@ -1,5 +1,4 @@
 using Apache.Arrow;
-using Apache.Arrow.Memory;
 using Apache.Arrow.Types;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Mapping;
@@ -22,16 +21,13 @@ public static class ArrowSerializer
     /// their names, of the type <see cref="ArrowTypeMap.GetLogicalType(Type)"/> names for it. A dictionary or a
     /// JSON object takes its schema from the first item.
     /// </summary>
-    public static async Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, MemoryAllocator? allocator = null)
+    public static RecordBatch Serialize<T>(IEnumerable<T> data)
     {
         if (typeof(T) == typeof(object))
-        {
-            var s = new TypedSerializer<T>();
-            return await Task.Run(() => s.Serialize(data, allocator));
-        }
+            return new TypedSerializer<T>().Serialize(data);
 
         var serializer = (TypedSerializer<T>)_cache.GetOrAdd(typeof(T), _ => new TypedSerializer<T>());
-        return await Task.Run(() => serializer.Serialize(data, allocator));
+        return serializer.Serialize(data);
     }
 
     /// <summary>
@@ -42,29 +38,54 @@ public static class ArrowSerializer
     /// or a property with no field, is refused naming it.
     /// </summary>
     /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>
-    public static async Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, Schema schema, MemoryAllocator? allocator = null)
-    {
-        var s = new TypedSerializer<T>(schema);
-        return await Task.Run(() => s.Serialize(data, allocator));
-    }
+    public static RecordBatch Serialize<T>(IEnumerable<T> data, Schema schema)
+        => new TypedSerializer<T>(schema).Serialize(data);
+
+    /// <summary>
+    /// <see cref="Serialize{T}(IEnumerable{T})"/> run on the thread pool (<see cref="Task.Run(Func{RecordBatch})"/>):
+    /// the work is the synchronous serialization, moved off the caller's thread, not an asynchronous read.
+    /// </summary>
+    public static Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data)
+        => Task.Run(() => Serialize(data));
+
+    /// <summary>
+    /// <see cref="Serialize{T}(IEnumerable{T}, Schema)"/> run on the thread pool
+    /// (<see cref="Task.Run(Func{RecordBatch})"/>): the work is the synchronous serialization, moved off the
+    /// caller's thread, not an asynchronous read.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>
+    public static Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, Schema schema)
+        => Task.Run(() => Serialize(data, schema));
 
     internal class CapacityInfo
     {
         public int Count { get; set; } = 0;
         public Dictionary<string, CapacityInfo> Children { get; } = new();
+
+        /// <summary>The estimate of the child named <paramref name="name"/>, made empty on first use.</summary>
+        public CapacityInfo Child(string name)
+        {
+            if (!Children.TryGetValue(name, out var child))
+            {
+                child = new CapacityInfo();
+                Children[name] = child;
+            }
+            return child;
+        }
     }
 
     private class TypedSerializer<T>
     {
         private Schema? _schema;
         private TypeAccessor? _rootAccessor;
-        private readonly bool _isDynamic;
+
+        // An item of no type of its own, or one whose keys are its fields, is written in dynamic mode.
+        private static readonly bool _isDynamic = typeof(T) == typeof(object) ||
+                                                   typeof(T) == typeof(System.Text.Json.Nodes.JsonObject) ||
+                                                   typeof(IDictionary).IsAssignableFrom(typeof(T));
 
         public TypedSerializer()
         {
-            _isDynamic = typeof(T) == typeof(object) ||
-                         typeof(T).Name == "JsonObject" ||
-                         typeof(IDictionary).IsAssignableFrom(typeof(T));
             if (!_isDynamic)
             {
                 _schema = ArrowReflectionEngine.GetSchema(typeof(T));
@@ -74,16 +95,13 @@ public static class ArrowSerializer
 
         public TypedSerializer(Schema schema)
         {
-            _isDynamic = typeof(T) == typeof(object) ||
-                         typeof(T).Name == "JsonObject" ||
-                         typeof(IDictionary).IsAssignableFrom(typeof(T));
             _schema = schema;
             _rootAccessor = _isDynamic
                 ? (TypeAccessor)new DynamicStructTypeAccessor(schema)
                 : new StructTypeAccessor(typeof(T), schema.FieldsList, path: null);
         }
 
-        public RecordBatch Serialize(IEnumerable<T> data, MemoryAllocator? allocator = null)
+        public RecordBatch Serialize(IEnumerable<T> data)
         {
             var list = data is ICollection<T> coll ? coll : data.ToList();
             int totalCount = list.Count;
@@ -121,7 +139,7 @@ public static class ArrowSerializer
             var globalEstimates = Extrapolate(sampleEstimates, sampleSize, totalCount);
 
             // Step 3: Create pre-dimensionioned builders
-            var topLevelBuilders = rootAccessor.CreateChildBuilders(allocator, globalEstimates);
+            var topLevelBuilders = rootAccessor.CreateChildBuilders(globalEstimates);
 
             long record = 0;
             foreach (var item in list)
@@ -181,44 +199,25 @@ public static class ArrowSerializer
         }
     }
 
+    /// <summary>
+    /// A null cell in a builder this serializer made: an appender for a scalar, its own builder for a list, a map
+    /// or a struct. Any other builder is refused: skipped, it would leave its column shorter than its parent.
+    /// </summary>
     internal static void AppendNull(IArrowArrayBuilder builder)
     {
-        if (builder == null) return;
         switch (builder)
         {
             case ArrowAppender a: a.AppendNull(); break;
-            case BooleanArray.Builder b: b.AppendNull(); break;
-            case Int8Array.Builder b: b.AppendNull(); break;
-            case Int16Array.Builder b: b.AppendNull(); break;
-            case Int32Array.Builder b: b.AppendNull(); break;
-            case Int64Array.Builder b: b.AppendNull(); break;
-            case UInt8Array.Builder b: b.AppendNull(); break;
-            case UInt16Array.Builder b: b.AppendNull(); break;
-            case UInt32Array.Builder b: b.AppendNull(); break;
-            case UInt64Array.Builder b: b.AppendNull(); break;
-            case FloatArray.Builder b: b.AppendNull(); break;
-            case DoubleArray.Builder b: b.AppendNull(); break;
-            case StringArray.Builder b: b.AppendNull(); break;
-            case BinaryArray.Builder b: b.AppendNull(); break;
-            case Decimal128Array.Builder b: b.AppendNull(); break;
-            case Decimal256Array.Builder b: b.AppendNull(); break;
-            case FixedSizeBinaryArrayBuilder b: b.AppendNull(); break;
-            case TimestampArray.Builder b: b.AppendNull(); break;
-            case DurationArray.Builder b: b.AppendNull(); break;
-            case Date32Array.Builder b: b.AppendNull(); break;
-            case Date64Array.Builder b: b.AppendNull(); break;
-            case Time32Array.Builder b: b.AppendNull(); break;
-            case Time64Array.Builder b: b.AppendNull(); break;
             case ListArrayManualBuilder b: b.AppendNull(); break;
             case MapArrayManualBuilder b: b.AppendNull(); break;
             case StructArrayManualBuilder b: b.AppendNull(); break;
-            default: builder.GetType().GetMethod("AppendNull")?.Invoke(builder, null); break;
+            default: throw new NotSupportedException($"A null cannot be appended to a {builder.GetType().Name}, which this serializer does not make.");
         }
     }
 
     internal abstract class TypeAccessor
     {
-        public abstract IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity);
+        public abstract IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity);
         public abstract void Append(object? value, IArrowArrayBuilder builder);
         public abstract IArrowArray Build(IArrowArrayBuilder builder);
         public virtual void CollectCapacity(object? value, CapacityInfo info) { }
@@ -269,7 +268,7 @@ public static class ArrowSerializer
     /// </summary>
     internal sealed class FieldTypeAccessor(Field field) : TypeAccessor
     {
-        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
+        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
             => ArrowTypeMap.CompileAppender(field);
 
         public override void Append(object? value, IArrowArrayBuilder builder) => ((ArrowAppender)builder).Append(value);
@@ -294,7 +293,7 @@ public static class ArrowSerializer
             _integer = Expression.Lambda<Func<object, object>>(Expression.Convert(integer, typeof(object)), value).Compile();
         }
 
-        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
+        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
             => ArrowTypeMap.CompileAppender(_field);
 
         public override void Append(object? value, IArrowArrayBuilder builder)
@@ -306,7 +305,7 @@ public static class ArrowSerializer
     internal abstract class StructTypeAccessorBase : TypeAccessor
     {
         public abstract List<TypeAccessor> ChildAccessors { get; }
-        public abstract List<IArrowArrayBuilder> CreateChildBuilders(MemoryAllocator? allocator, CapacityInfo? capacity);
+        public abstract List<IArrowArrayBuilder> CreateChildBuilders(CapacityInfo? capacity);
         public abstract void AppendChildren(object value, List<IArrowArrayBuilder> builders);
     }
 
@@ -350,35 +349,25 @@ public static class ArrowSerializer
             return Expression.Lambda<Func<object, object?>>(Expression.Convert(read, typeof(object)), value).Compile();
         }
 
-        internal static CapacityInfo GetOrAddChildInfo(CapacityInfo parent, string name)
-        {
-            if (!parent.Children.TryGetValue(name, out var child))
-            {
-                child = new CapacityInfo();
-                parent.Children[name] = child;
-            }
-            return child;
-        }
-
         public override void CollectCapacity(object? value, CapacityInfo info)
         {
             if (value == null) return;
             info.Count++;
             for (var i = 0; i < _getters.Length; i++)
-                ChildAccessors[i].CollectCapacity(_getters[i](value), GetOrAddChildInfo(info, _names[i]));
+                ChildAccessors[i].CollectCapacity(_getters[i](value), info.Child(_names[i]));
         }
 
-        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
-            => new StructArrayManualBuilder(_structType, ChildAccessors, CreateChildBuilders(allocator, capacity), this, capacity?.Count ?? 0);
+        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
+            => new StructArrayManualBuilder(_structType, ChildAccessors, CreateChildBuilders(capacity), this, capacity?.Count ?? 0);
 
-        public override List<IArrowArrayBuilder> CreateChildBuilders(MemoryAllocator? allocator, CapacityInfo? capacity)
+        public override List<IArrowArrayBuilder> CreateChildBuilders(CapacityInfo? capacity)
         {
             var builders = new List<IArrowArrayBuilder>(ChildAccessors.Count);
             for (int i = 0; i < ChildAccessors.Count; i++)
             {
                 CapacityInfo? childCap = null;
                 capacity?.Children.TryGetValue(_names[i], out childCap);
-                builders.Add(ChildAccessors[i].CreateBuilder(allocator, childCap));
+                builders.Add(ChildAccessors[i].CreateBuilder(childCap));
             }
             return builders;
         }
@@ -445,28 +434,18 @@ public static class ArrowSerializer
             // A value that is no sequence is refused where it is appended.
             if (value is not IEnumerable enumerable || value is string) return;
             info.Count++;
-            var elementInfo = GetOrAddChildInfo(info, "_items");
+            var elementInfo = info.Child("_items");
             foreach (var item in enumerable)
             {
                 _elementAccessor.CollectCapacity(item, elementInfo);
             }
         }
 
-        internal static CapacityInfo GetOrAddChildInfo(CapacityInfo parent, string name)
-        {
-            if (!parent.Children.TryGetValue(name, out var child))
-            {
-                child = new CapacityInfo();
-                parent.Children[name] = child;
-            }
-            return child;
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
+        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
         {
             CapacityInfo? elementCap = null;
             capacity?.Children.TryGetValue("_items", out elementCap);
-            var valueBuilder = _elementAccessor.CreateBuilder(allocator, elementCap);
+            var valueBuilder = _elementAccessor.CreateBuilder(elementCap);
             return new ListArrayManualBuilder(_listType, valueBuilder, _elementAccessor, capacity?.Count ?? 0);
         }
 
@@ -509,8 +488,8 @@ public static class ArrowSerializer
             if (value == null) return;
             info.Count++;
             var dict = (IDictionary)value;
-            var keyInfo = GetOrAddChildInfo(info, "_keys");
-            var valInfo = GetOrAddChildInfo(info, "_values");
+            var keyInfo = info.Child("_keys");
+            var valInfo = info.Child("_values");
             foreach (DictionaryEntry entry in dict)
             {
                 _keyAccessor.CollectCapacity(entry.Key, keyInfo);
@@ -518,24 +497,14 @@ public static class ArrowSerializer
             }
         }
 
-        internal static CapacityInfo GetOrAddChildInfo(CapacityInfo parent, string name)
-        {
-            if (!parent.Children.TryGetValue(name, out var child))
-            {
-                child = new CapacityInfo();
-                parent.Children[name] = child;
-            }
-            return child;
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
+        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
         {
             CapacityInfo? keyCap = null;
             CapacityInfo? valCap = null;
             capacity?.Children.TryGetValue("_keys", out keyCap);
             capacity?.Children.TryGetValue("_values", out valCap);
-            var keyBuilder = _keyAccessor.CreateBuilder(allocator, keyCap);
-            var valueBuilder = _valueAccessor.CreateBuilder(allocator, valCap);
+            var keyBuilder = _keyAccessor.CreateBuilder(keyCap);
+            var valueBuilder = _valueAccessor.CreateBuilder(valCap);
             return new MapArrayManualBuilder(_mapType, keyBuilder, valueBuilder, _keyAccessor, _valueAccessor, capacity?.Count ?? 0);
         }
 
