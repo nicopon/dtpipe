@@ -62,6 +62,16 @@ what `GetValue` returns for every index, null and exceptions included. Change th
 never write a third reading: a per-type copy in a consumer drifted from the map unseen.
 `[CI: CompileValueReaderTests — every case of the conformance catalogue, whole and sliced]`
 
+**A cell is written alike by every step.** `ArrowTypeMap.CompileAppender(field)` is the one writing
+of a cell from a CLR value, resolved once per column, the mirror of `CompileValueReader`: it takes a
+value of the type `GetClrTypeFromField` names or one that widens to it without loss, and refuses any
+other with `ArrowValueException` naming the column, never writing null, rounding or parsing a text.
+Core's bridges, a reader that builds a column from values and the dynamic serializer write through it.
+A step that makes values (`--compute`, `--expand`, `--window-script`, `--fake`) converts them first,
+on its Arrow and its row path alike, by `ProducedValue` (`DtPipe.Transformers`), never in Core. Never
+write a second appender: copies of the rule in Core, the serializer and the scripts wrote what the
+others refused. `[CI: CompileAppenderTests, ComputePathParityTests, FakeTypedColumnTests]`
+
 Representation rules live under their own names in `Apache.Arrow.Serialization/Mapping/`:
 `Rfc4122Guid` (byte order) and `TemporalNormalization` (zone-less `DateTime`). **Change both
 directions of `TemporalNormalization` together**; never call `new DateTimeOffset(dt)`, which resolves

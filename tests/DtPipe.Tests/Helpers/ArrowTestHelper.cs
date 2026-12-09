@@ -12,11 +12,7 @@ public static class ArrowTestHelper
         var rowList = rows.ToList();
         var nRows = rowList.Count;
 
-        var builders = new IArrowArrayBuilder[columns.Count];
-        for (int i = 0; i < columns.Count; i++)
-        {
-            builders[i] = ArrowTypeMapper.CreateBuilder(schema.GetFieldByIndex(i).DataType);
-        }
+        var appenders = schema.FieldsList.Select(ArrowTypeMapper.CreateAppender).ToArray();
 
         for (int r = 0; r < nRows; r++)
         {
@@ -24,11 +20,11 @@ public static class ArrowTestHelper
             for (int c = 0; c < columns.Count; c++)
             {
                 var val = row[c];
-                ArrowTypeMapper.AppendValue(builders[c], val);
+                appenders[c].Append(val);
             }
         }
 
-        var arrays = builders.Select(b => ArrowTypeMapper.BuildArray(b)).ToList();
+        var arrays = appenders.Select(a => a.Build()).ToList();
         return new RecordBatch(schema, arrays, nRows);
     }
 }

@@ -170,7 +170,7 @@ public class ParquetReaderCellBenchmarks
         {
             for (int c = 0; c < ColumnCount; c++)
             {
-                var array = DtPipeArrowArrayFactory.Create(_decoded[g][c], ColumnClrTypes[c], isNullable: true);
+                var array = DtPipeArrowArrayFactory.Create("v", _decoded[g][c], ColumnClrTypes[c], isNullable: true);
                 n += array.Length;
                 array.Dispose();
             }
@@ -292,7 +292,7 @@ public class ParquetReaderCellBenchmarks
         int n = 0;
         for (int g = 0; g < RowGroupCount; g++)
         {
-            var array = DtPipeArrowArrayFactory.Create(_decoded[g][column], ColumnClrTypes[column], isNullable: true);
+            var array = DtPipeArrowArrayFactory.Create("v", _decoded[g][column], ColumnClrTypes[column], isNullable: true);
             n += array.Length;
             array.Dispose();
         }

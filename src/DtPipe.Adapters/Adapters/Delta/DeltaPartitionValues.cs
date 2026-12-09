@@ -33,10 +33,10 @@ internal static class DeltaPartitionValues
     {
         var field = DeltaColumns.ToArrowField(column);
         var value = Parse(column, field, text, where);
-        var builder = ArrowTypeMapper.CreateBuilder(field.DataType);
+        var appender = ArrowTypeMapper.CreateAppender(field);
         for (var i = 0; i < length; i++)
-            ArrowTypeMapper.AppendValue(builder, value);
-        return ArrowTypeMapper.BuildArray(builder);
+            appender.Append(value);
+        return appender.Build();
     }
 
     private static object? Parse(DeltaStructField column, Field field, string? text, string where)

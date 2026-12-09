@@ -2,11 +2,13 @@ using System.Buffers;
 using System.Text;
 using System.Text.RegularExpressions;
 using Apache.Arrow;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using Bogus;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Services;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 
@@ -381,25 +383,41 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
                 var keysSnapshot = rentedKeys;
                 var hasKeySnapshot = rentedHasKey;
 
-                Parallel.For(0, _nonTemplateColumns.Length, parallelOptions, k =>
+                try
                 {
-                    int colIdx = _nonTemplateColumns[k];
-                    var proc = _processors[colIdx];
-                    var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
-                    ReadOnlySpan<ulong> rowKeysSpan = keysSnapshot is not null ? keysSnapshot.AsSpan(0, rowCount) : ReadOnlySpan<ulong>.Empty;
-                    ReadOnlySpan<bool> hasKeySpan = hasKeySnapshot is not null ? hasKeySnapshot.AsSpan(0, rowCount) : ReadOnlySpan<bool>.Empty;
+                    Parallel.For(0, _nonTemplateColumns.Length, parallelOptions, k =>
+                    {
+                        int colIdx = _nonTemplateColumns[k];
+                        var proc = _processors[colIdx];
+                        var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
+                        ReadOnlySpan<ulong> rowKeysSpan = keysSnapshot is not null ? keysSnapshot.AsSpan(0, rowCount) : ReadOnlySpan<ulong>.Empty;
+                        ReadOnlySpan<bool> hasKeySpan = hasKeySnapshot is not null ? hasKeySnapshot.AsSpan(0, rowCount) : ReadOnlySpan<bool>.Empty;
 
-                    resultArrays[colIdx] = proc.Generator!.GenerateColumn(
-                        batchSchema.GetFieldByIndex(colIdx),
-                        rowCount,
-                        rowKeysSpan,
-                        hasKeySpan,
-                        deterministicMode,
-                        proc.ColSalt,
-                        _globalSeed64,
-                        batchStartRow,
-                        skipSource);
-                });
+                        var field = batchSchema.GetFieldByIndex(colIdx);
+                        try
+                        {
+                            resultArrays[colIdx] = proc.Generator!.GenerateColumn(
+                                field,
+                                rowCount,
+                                rowKeysSpan,
+                                hasKeySpan,
+                                deterministicMode,
+                                proc.ColSalt,
+                                _globalSeed64,
+                                batchStartRow,
+                                skipSource);
+                        }
+                        catch (ArrowValueException fault)
+                        {
+                            throw Refused(field, fault);
+                        }
+                    });
+                }
+                catch (AggregateException all) when (all.InnerExceptions is [InvalidOperationException refused])
+                {
+                    // A column's refusal reads as it does on the sequential path.
+                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refused);
+                }
             }
             else
             {
@@ -413,16 +431,24 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
                     var proc = _processors[colIdx];
                     var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
 
-                    resultArrays[colIdx] = proc.Generator!.GenerateColumn(
-                        batchSchema.GetFieldByIndex(colIdx),
-                        rowCount,
-                        rowKeysSpan,
-                        hasKeySpan,
-                        deterministicMode,
-                        proc.ColSalt,
-                        _globalSeed64,
-                        batchStartRow,
-                        skipSource);
+                    var field = batchSchema.GetFieldByIndex(colIdx);
+                    try
+                    {
+                        resultArrays[colIdx] = proc.Generator!.GenerateColumn(
+                            field,
+                            rowCount,
+                            rowKeysSpan,
+                            hasKeySpan,
+                            deterministicMode,
+                            proc.ColSalt,
+                            _globalSeed64,
+                            batchStartRow,
+                            skipSource);
+                    }
+                    catch (ArrowValueException fault)
+                    {
+                        throw Refused(field, fault);
+                    }
                 }
             }
 
@@ -442,6 +468,18 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
         return new ValueTask<RecordBatch?>(new RecordBatch(batchSchema, resultArrays, rowCount));
     }
 
+    /// <summary>
+    /// A value a generator or a template makes that its column cannot take under <see cref="ProducedValue"/>'s
+    /// table, refused with the mapping that made it.
+    /// </summary>
+    private InvalidOperationException Refused(Field field, ArrowValueException fault)
+    {
+        var mapping = _mappingParser.Mappings.TryGetValue(field.Name, out var made) ? made : "?";
+        return new InvalidOperationException(
+            $"--fake \"{field.Name}:{mapping}\" makes a value that column '{field.Name}' ({ArrowTypeMap.Spell(field.DataType)}) cannot take: " +
+            $"{fault.Message} Choose a generator of the column's type, or write to a new column.", fault);
+    }
+
     private void ProcessTemplateColumns(RecordBatch batch, Schema batchSchema, IArrowArray[] resultArrays, int rowCount)
     {
         var sb = new StringBuilder(128);
@@ -459,15 +497,14 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
             var isStringTarget = targetField.DataType is StringType;
             var strBuilder = isStringTarget ? new StringArray.Builder() : null;
             strBuilder?.Reserve(rowCount);
-            var genericBuilder = isStringTarget ? null : ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var genericAppender = genericBuilder is not null ? ArrowTypeMapper.ResolveAppender(genericBuilder) : null;
+            var genericAppender = isStringTarget ? null : ProducedColumn.For(targetField);
 
             for (int row = 0; row < rowCount; row++)
             {
                 if (skipSource is not null && skipSource.IsNull(row))
                 {
                     if (strBuilder is not null) strBuilder.AppendNull();
-                    else genericAppender!(null);
+                    else genericAppender!.AppendNull();
                     continue;
                 }
 
@@ -489,12 +526,22 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
 
                 var rendered = sb.ToString();
                 if (strBuilder is not null) strBuilder.Append(rendered);
-                else genericAppender!(rendered);
+                else
+                {
+                    try
+                    {
+                        genericAppender!.Append(rendered);
+                    }
+                    catch (ArrowValueException fault)
+                    {
+                        throw Refused(targetField, fault);
+                    }
+                }
             }
 
             resultArrays[colIdx] = strBuilder is not null
                 ? strBuilder.Build()
-                : ArrowTypeMapper.BuildArray(genericBuilder!);
+                : genericAppender!.Build();
         }
     }
 

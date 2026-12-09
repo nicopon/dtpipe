@@ -23,12 +23,12 @@ public sealed class DecimalWidth
 
     private readonly decimal? _integerLimit;
 
-    private DecimalWidth(int precision, int scale, bool declared)
+    private DecimalWidth(int precision, int scale, bool declared, bool wide = false)
     {
         Precision = precision;
         Scale = scale;
         Declared = declared;
-        _integerLimit = IntegerLimit(precision, scale);
+        _integerLimit = wide ? WideIntegerLimit(precision, scale) : IntegerLimit(precision, scale);
     }
 
     public int Precision { get; }
@@ -51,6 +51,16 @@ public sealed class DecimalWidth
         => field.DataType is Decimal128Type d && !ArrowTypeMap.IsUndeclaredDecimal(field)
             ? Of(d.Precision, d.Scale)
             : Undeclared;
+
+    /// <summary>
+    /// The width a column holds a written value to: a Decimal128 as <see cref="Of(Field)"/> reads it, a
+    /// Decimal256 at the precision and scale it declares. A Decimal256 builder counts no digits, so without
+    /// this a value past its precision would be written whole.
+    /// </summary>
+    public static DecimalWidth OfColumn(Field field)
+        => field.DataType is Decimal256Type d && !ArrowTypeMap.IsUndeclaredDecimal(field)
+            ? new DecimalWidth(d.Precision, d.Scale, declared: true, wide: true)
+            : Of(field);
 
     /// <summary>
     /// How a reader reads <paramref name="value"/>: false when a column of this width has no form for it
@@ -117,5 +127,15 @@ public sealed class DecimalWidth
         for (var i = 0; i < scale; i++) factor *= 10;
         var limit = Int128.MaxValue / factor;
         return limit > (Int128)decimal.MaxValue ? null : (decimal)limit;
+    }
+
+    // A Decimal256 has bits for any decimal, so only its integer digits bound a value. Null when no
+    // decimal reaches the limit.
+    private static decimal? WideIntegerLimit(int precision, int scale)
+    {
+        if (precision - scale > MaxDigitsOfADecimal) return null;
+        var bound = 1m;
+        for (var i = 0; i < precision - scale; i++) bound *= 10m;
+        return bound;
     }
 }

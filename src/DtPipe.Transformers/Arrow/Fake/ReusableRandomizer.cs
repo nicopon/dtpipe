@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using Bogus;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
@@ -92,22 +93,21 @@ internal sealed class BogusFallbackGenerator : IFakeColumnGenerator
             return builder.Build();
         }
 
-        var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-        var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+        var appender = ProducedColumn.For(targetField);
 
         for (int i = 0; i < rowCount; i++)
         {
             if (skipNullSource is not null && skipNullSource.IsNull(i))
             {
-                appender(null);
+                appender.Append(null);
                 continue;
             }
 
             var cellSeed = FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex);
             _randomizer.Reseed(cellSeed);
-            appender(_generator(_faker));
+            appender.Append(_generator(_faker));
         }
 
-        return ArrowTypeMapper.BuildArray(genericBuilder);
+        return appender.Build();
     }
 }

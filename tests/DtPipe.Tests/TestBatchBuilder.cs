@@ -17,19 +17,15 @@ internal static class TestBatchBuilder
     internal static RecordBatch FromRows(IReadOnlyList<PipeColumnInfo> columns, params object?[][] rows)
     {
         var fields = new List<Field>(columns.Count);
-        var builders = new List<IArrowArrayBuilder>(columns.Count);
-
         foreach (var col in columns)
-        {
             fields.Add(ArrowTypeMapper.GetField(col.Name, col.ClrType, col.IsNullable));
-            builders.Add(ArrowTypeMapper.CreateBuilder(ArrowTypeMapper.GetLogicalType(col.ClrType).ArrowType));
-        }
+        var appenders = fields.Select(ArrowTypeMapper.CreateAppender).ToArray();
 
         foreach (var row in rows)
             for (int i = 0; i < columns.Count; i++)
-                ArrowTypeMapper.AppendValue(builders[i], row[i]);
+                appenders[i].Append(row[i]);
 
-        var arrays = builders.Select(ArrowTypeMapper.BuildArray).ToArray();
+        var arrays = appenders.Select(a => a.Build()).ToArray();
         return new RecordBatch(new Schema(fields, null), arrays, rows.Length);
     }
 

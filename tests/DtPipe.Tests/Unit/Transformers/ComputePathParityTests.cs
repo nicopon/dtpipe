@@ -13,7 +13,7 @@ namespace DtPipe.Tests.Unit.Transformers;
 /// <summary>
 /// A batch under 1024 rows (what <c>--dry-run 10</c> reads) and a batch over it (what a real run reads, in
 /// parallel) give the same cells, or the same error, for every Arrow type: sample mode must show what the run
-/// writes. The large batch is run twice, on a provider that gives each thread an engine and on one that does
+/// writes. What a result becomes is held by value too, on the row path as well. The large batch is run twice, on a provider that gives each thread an engine and on one that does
 /// not, so every row of the parallel path is held against the sequential one.
 /// </summary>
 public class ComputePathParityTests : IDisposable
@@ -100,6 +100,88 @@ public class ComputePathParityTests : IDisposable
         var id = new PipeColumnInfo("Id", typeof(int), false);
 
         await AssertSameOnBothPaths($"v:{hint}:{script}", id, IdColumn, field: null);
+    }
+
+    /// <summary>
+    /// What a script's result becomes under a declared type: the cell itself, on a sample's batch, on a run's
+    /// batch and on the row path. Paths that agree may agree on a refusal, so the value is held too.
+    /// </summary>
+    public static TheoryData<string, string, string> ResultCells() => new()
+    {
+        { "uuid", "'6f9619ff-8b86-d011-b42d-00c04fc964ff'", "Guid 6f9619ff-8b86-d011-b42d-00c04fc964ff" },
+        { "uuid", "'nope'", Refused },
+        { "double", "'2.5'", "Double 2.5" },
+        { "double", "'1,5'", Refused },
+        { "int32", "3", "Int32 3" },
+        { "int32", "'12'", "Int32 12" },
+        { "int32", "true", "Int32 1" },
+        { "int32", "2.5", Refused },
+        { "int32", "3e10", Refused },
+        { "int64", "9007199254740994", "Int64 9007199254740994" },
+        { "bool", "'true'", "Boolean True" },
+        { "bool", "1", Refused },
+        { "decimal", "'2.5'", "Decimal 2.5" },
+        { "decimal", "0.1", "Decimal 0.1" },
+        // The shortest spelling of the double, every digit kept: fifteen significant digits would write 0.3.
+        { "decimal", "0.1 + 0.2", "Decimal 0.30000000000000004" },
+        { "decimal", "1e-7", "Decimal 0.0000001" },
+        { "decimal", "1e30", Refused },
+        { "float32", "1.5", "Single 1.5" },
+        { "float32", "1e300", Refused },
+        { "string", "1.5", "string 1.5" },
+        { "string", "true", "string True" },
+        { "string", "new Date(Date.UTC(2024, 0, 2, 3, 4, 5))", "string 2024-01-02T03:04:05.0000000Z" },
+        { "string", "({ a: 1 })", RefusedObject },
+        { "datetime", "'2024-01-02T03:04:05'", "DateTime 01/02/2024 03:04:05" },
+        { "datetimeoffset", "'2024-01-02T03:04:05+02:00'", "DateTimeOffset 01/02/2024 01:04:05 +00:00" },
+    };
+
+    private const string Refused = "refused: ArrowValueException";
+    private const string RefusedObject = "refused: InvalidCastException";
+
+    [Theory]
+    [MemberData(nameof(ResultCells))]
+    public async Task A_Script_Result_Becomes_Its_Cell_On_Every_Path(string hint, string script, string expected)
+    {
+        var id = new PipeColumnInfo("Id", typeof(int), false);
+        var compute = $"v:{hint}:{script}";
+
+        string[][] paths =
+        [
+            await Run(_js, compute, id, IdColumn(Small), field: null),
+            await Run(_js, compute, id, IdColumn(Large), field: null),
+            await RunRow(compute, id),
+        ];
+
+        foreach (var cells in paths)
+        {
+            if (expected.StartsWith("refused: ", StringComparison.Ordinal))
+            {
+                var error = Assert.Single(cells);
+                Assert.StartsWith("throws", error);
+                Assert.Contains(expected["refused: ".Length..], error);
+            }
+            else
+            {
+                Assert.All(cells, cell => Assert.Equal(expected, cell[(cell.IndexOf(": ", StringComparison.Ordinal) + 2)..]));
+            }
+        }
+    }
+
+    /// <summary>The cell the row path writes for row 0, or the error that stopped it.</summary>
+    private async Task<string[]> RunRow(string script, PipeColumnInfo column)
+    {
+        var transformer = new ComputeDataTransformer(new ComputeOptions { Compute = [script] }, _js);
+        await transformer.InitializeAsync([column]);
+        try
+        {
+            var row = transformer.Transform(new object?[] { 0 })!;
+            return [$"row: {Describe(row[1])}"];
+        }
+        catch (Exception e)
+        {
+            return [DescribeError(e)];
+        }
     }
 
     private async Task AssertSameOnBothPaths(string script, PipeColumnInfo column, Func<int, IArrowArray> input, Field? field)

@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -19,8 +20,7 @@ public sealed class ArrowRowToColumnarBridge : IRowToColumnarBridge
     private readonly Channel<RecordBatch> _outputChannel;
 
     private Schema? _schema;
-    private List<IArrowArrayBuilder>? _builders;
-    private Action<object?>[]? _appenders;
+    private ArrowAppender[]? _appenders;
     private int _batchSize;
     private int _rowsInBuffer;
     private bool _isComplete;
@@ -43,8 +43,7 @@ public sealed class ArrowRowToColumnarBridge : IRowToColumnarBridge
     {
         _batchSize = batchSize;
         _schema = BuildAndEnrichSchema(columns, overrideSchema);
-        _builders = CreateBuilders(_schema);
-        _appenders = CreateAppenders(_builders);
+        _appenders = CreateAppenders(_schema);
         _rowsInBuffer = 0;
 
         _logger.LogDebug("Arrow Bridge initialized with {Count} columns, batch size {BatchSize}", columns.Count, batchSize);
@@ -83,14 +82,14 @@ public sealed class ArrowRowToColumnarBridge : IRowToColumnarBridge
         }
     }
 
-    private void ProcessChunk(ReadOnlySpan<object?[]> chunk, Action<object?>[] appenders)
+    private static void ProcessChunk(ReadOnlySpan<object?[]> chunk, ArrowAppender[] appenders)
     {
         for (int j = 0; j < chunk.Length; j++)
         {
             var row = chunk[j];
             for (int colIdx = 0; colIdx < row.Length; colIdx++)
             {
-                appenders[colIdx](row[colIdx]);
+                appenders[colIdx].Append(row[colIdx]);
             }
         }
     }
@@ -120,9 +119,9 @@ public sealed class ArrowRowToColumnarBridge : IRowToColumnarBridge
 
     private async Task FlushCurrentBatchAsync(CancellationToken ct)
     {
-        if (_builders == null || _schema == null || _rowsInBuffer == 0) return;
+        if (_appenders == null || _schema == null || _rowsInBuffer == 0) return;
 
-        var batch = ArrowRowConverter.BuildBatch(_schema, _builders, _rowsInBuffer);
+        var batch = ArrowRowConverter.BuildBatch(_schema, _appenders, _rowsInBuffer);
 
 
         if (_isComplete)
@@ -135,44 +134,18 @@ public sealed class ArrowRowToColumnarBridge : IRowToColumnarBridge
             await _outputChannel.Writer.WriteAsync(batch, ct);
         }
 
-        // Re-initialize for next batch. Each appender is bound to the builder it was resolved
-        // from, so the two must be rebuilt together: one left pointing at a flushed builder
-        // would append into an array nobody reads, losing rows with the batch count intact.
-        _builders = CreateBuilders(_schema);
-        _appenders = CreateAppenders(_builders);
+        // An appender is spent once built: the next batch takes new ones.
+        _appenders = CreateAppenders(_schema);
         _rowsInBuffer = 0;
     }
-
-    private IArrowArray BuildArray(IArrowArrayBuilder builder) => ArrowTypeMapper.BuildArray(builder);
 
     private static Schema BuildSchema(IReadOnlyList<PipeColumnInfo> columns)
         // Use ArrowSchemaFactory so Fields include extension metadata (e.g. arrow.uuid for Guid columns).
         // Without the metadata, GetValueForField cannot resolve semantic types and returns raw bytes.
         => ArrowSchemaFactory.Create(columns);
 
-    private IArrowType GetArrowType(Type type) => ArrowTypeMapper.GetLogicalType(type).ArrowType;
-
-    private List<IArrowArrayBuilder> CreateBuilders(Schema schema)
-    {
-        var builders = new List<IArrowArrayBuilder>();
-        foreach (var field in schema.FieldsList)
-        {
-            builders.Add(CreateBuilder(field.DataType));
-        }
-        return builders;
-    }
-
-    private IArrowArrayBuilder CreateBuilder(IArrowType type) => ArrowTypeMapper.CreateBuilder(type);
-
-    private static Action<object?>[] CreateAppenders(List<IArrowArrayBuilder> builders)
-    {
-        var appenders = new Action<object?>[builders.Count];
-        for (int i = 0; i < builders.Count; i++)
-        {
-            appenders[i] = ArrowTypeMapper.ResolveAppender(builders[i]);
-        }
-        return appenders;
-    }
+    private static ArrowAppender[] CreateAppenders(Schema schema)
+        => schema.FieldsList.Select(ArrowTypeMapper.CreateAppender).ToArray();
 
     public async ValueTask DisposeAsync()
     {

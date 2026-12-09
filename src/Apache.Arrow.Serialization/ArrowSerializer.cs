@@ -173,6 +173,7 @@ public static class ArrowSerializer
         if (builder == null) return;
         switch (builder)
         {
+            case ArrowAppender a: a.AppendNull(); break;
             case BooleanArray.Builder b: b.AppendNull(); break;
             case Int8Array.Builder b: b.AppendNull(); break;
             case Int16Array.Builder b: b.AppendNull(); break;
@@ -267,8 +268,23 @@ public static class ArrowSerializer
             MapType mt => new MapTypeAccessor(typeof(object), mt),
             StructType st => new DynamicStructTypeAccessor(st),
             ListType lt => new ListTypeAccessor(typeof(object), lt),
-            var arrowType => new ScalarTypeAccessor(ArrowTypeMap.GetClrTypeFromField(field), arrowType),
+            _ => new FieldTypeAccessor(field),
         };
+    }
+
+    /// <summary>
+    /// Dynamic mode's scalar: a value is written by <see cref="ArrowTypeMap.CompileAppender"/>, the writing every
+    /// step shares, so a dictionary's value takes the column's type or widens to it without loss, and any
+    /// other is refused naming the column. A conversion of its own here wrote what the others refused.
+    /// </summary>
+    internal sealed class FieldTypeAccessor(Field field) : TypeAccessor
+    {
+        public override IArrowArrayBuilder CreateBuilder(MemoryAllocator? allocator, CapacityInfo? capacity)
+            => ArrowTypeMap.CompileAppender(field);
+
+        public override void Append(object? value, IArrowArrayBuilder builder) => ((ArrowAppender)builder).Append(value);
+
+        public override IArrowArray Build(IArrowArrayBuilder builder) => ((ArrowAppender)builder).Build();
     }
 
     private class ScalarTypeAccessor : TypeAccessor

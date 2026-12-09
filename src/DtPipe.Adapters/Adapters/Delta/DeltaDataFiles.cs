@@ -204,10 +204,10 @@ internal static class DeltaDataFiles
 
     private static IArrowArray Rebuild(IArrowArray array, Field expected, Func<int, object?> value)
     {
-        var builder = ArrowTypeMapper.CreateBuilder(expected.DataType);
+        var appender = ArrowTypeMapper.CreateAppender(expected);
         for (var i = 0; i < array.Length; i++)
-            ArrowTypeMapper.AppendValue(builder, value(i));
-        return ArrowTypeMapper.BuildArray(builder);
+            appender.Append(value(i));
+        return appender.Build();
     }
 
     private static IArrowArray Nulls(DeltaStructField column, int length, string location, string key)
@@ -215,10 +215,10 @@ internal static class DeltaDataFiles
         if (!column.Nullable)
             throw new NotSupportedException(
                 $"The data file '{key}' of the Delta table at '{location}' lacks column '{column.Name}', which the table declares not nullable.");
-        var builder = ArrowTypeMapper.CreateBuilder(DeltaColumns.ToArrowField(column).DataType);
+        var appender = ArrowTypeMapper.CreateAppender(DeltaColumns.ToArrowField(column));
         for (var i = 0; i < length; i++)
-            ArrowTypeMapper.AppendNull(builder);
-        return ArrowTypeMapper.BuildArray(builder);
+            appender.AppendNull();
+        return appender.Build();
     }
 
     private static bool SameType(DeltaType stored, DeltaType column) => (stored, column) switch

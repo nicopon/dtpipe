@@ -85,14 +85,16 @@ public class LogicalTypeRoundTripTests
         ArrowTypeMap.GetValue(batch.Column(0), 0, field).Should().BeEquivalentTo(expected);
     }
 
+    /// <summary>A bare sixteen-byte field says nothing of a UUID: its bytes could be any of three byte orders.</summary>
     [Fact]
-    public async Task A_Guid_In_A_Bare_Sixteen_Byte_Field_Writes_The_Bytes_Of_A_Uuid()
+    public async Task A_Guid_In_A_Bare_Sixteen_Byte_Field_Is_Refused_Naming_The_Column()
     {
         var field = new Field("v", new FixedSizeBinaryType(16), true);
 
-        using var batch = await ArrowSerializer.SerializeAsync(new[] { Row(Uuid) }, new Schema([field], null));
+        var refusal = await FluentActions.Awaiting(() => ArrowSerializer.SerializeAsync(new[] { Row(Uuid) }, new Schema([field], null)))
+            .Should().ThrowAsync<ArrowValueException>();
 
-        ArrowTypeMap.GetValue(batch.Column(0), 0, field).Should().BeEquivalentTo(ArrowTypeMap.ToArrowUuidBytes(Uuid));
+        refusal.Which.Column.Should().Be("v");
     }
 
     [Fact]

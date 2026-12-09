@@ -208,7 +208,7 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
 
             var readers = new (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build)[Columns.Count];
             for (int i = 0; i < Columns.Count; i++)
-                readers[i] = BuildBinaryColumnReader(_plans[i], Schema.FieldsList[i].DataType, AddBytes);
+                readers[i] = BuildBinaryColumnReader(_plans[i], Schema.FieldsList[i], AddBytes);
 
             int rowsInBuffer = 0;
             bool streamEnded = false;
@@ -263,7 +263,8 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         {
             throw RefuseValue(i, record, fault.Message);
         }
-        catch (Exception fault) when (Apache.Arrow.Serialization.ArrowValueException.IsValueFault(fault))
+        catch (Exception fault) when (fault is Apache.Arrow.Serialization.ArrowValueException
+                                      || Apache.Arrow.Serialization.ArrowValueException.IsValueFault(fault))
         {
             var type = Apache.Arrow.Serialization.Mapping.ArrowTypeMap.Spell(Schema!.FieldsList[i].DataType);
             throw RefuseValue(i, record, $"holds a value that does not fit {type}");
@@ -317,10 +318,11 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
 
     #region Binary Column Readers
 
-    private static (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build) BuildBinaryColumnReader(ColumnPlan plan, IArrowType arrowType, Action<long> addBytes)
+    private static (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build) BuildBinaryColumnReader(ColumnPlan plan, Field field, Action<long> addBytes)
     {
+        var arrowType = field.DataType;
         if (arrowType is ListType listType)
-            return BuildBinaryListReader(listType, plan.DecodeAs);
+            return BuildBinaryListReader(field, listType, plan.DecodeAs);
 
         var textReadType = plan.DecodeAs ?? NpgsqlTypes.NpgsqlDbType.Text;
 
@@ -407,12 +409,12 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
     /// <summary>
     /// Reads a Postgres array column from the binary COPY stream into an Arrow list. Npgsql
     /// materializes the array itself (int[], string[]…), so the element type never has to be known
-    /// at compile time here; the shared list builder walks it. Element conversion stays with
-    /// <see cref="ArrowTypeMapper"/>, which owns the CLR↔Arrow map.
+    /// at compile time here; the column's appender (<see cref="ArrowTypeMapper.CreateAppender"/>) walks it and
+    /// refuses an element of another type naming the column.
     /// </summary>
-    private static (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build) BuildBinaryListReader(ListType listType, NpgsqlTypes.NpgsqlDbType? reportedType)
+    private static (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build) BuildBinaryListReader(Field field, ListType listType, NpgsqlTypes.NpgsqlDbType? reportedType)
     {
-        var builder = ArrowTypeMapper.CreateBuilder(listType);
+        var appender = ArrowTypeMapper.CreateAppender(field);
 
         // Npgsql needs the concrete array type to decode the binary payload; Read<object>() yields
         // nothing usable. Nullable element types throughout, because a Postgres array may hold
@@ -439,15 +441,13 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
                 "Cast the column in your query, for example with array_to_json(col)::text.")
         };
 
-        var append = ArrowTypeMapper.ResolveAppender(builder);
-
         return (
             e =>
             {
-                if (e.IsNull) { e.Skip(); append(null); }
-                else append(readArray(e));
+                if (e.IsNull) { e.Skip(); appender.AppendNull(); }
+                else appender.Append(readArray(e));
             },
-            () => ArrowTypeMapper.BuildArray(builder));
+            appender.Build);
     }
 
     private static (Action<NpgsqlBinaryExporter>, Func<IArrowArray>) BuildTyped<TBuilder>(

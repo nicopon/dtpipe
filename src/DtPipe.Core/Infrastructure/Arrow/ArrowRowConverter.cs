@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Models;
 using System.Collections.Generic;
 using System.Linq;
@@ -25,8 +26,7 @@ public static class ArrowRowConverter
     public static RecordBatch ToRecordBatch(
         Schema schema, IEnumerable<IReadOnlyList<object?>> rows, int count, long? firstRecord = null)
     {
-        var builders = schema.FieldsList.Select(f => ArrowTypeMapper.CreateBuilder(f.DataType)).ToList();
-        var appenders = builders.Select(ArrowTypeMapper.ResolveAppender).ToArray();
+        var appenders = schema.FieldsList.Select(ArrowTypeMapper.CreateAppender).ToArray();
 
         long position = 0;
         int i = 0;
@@ -36,26 +36,25 @@ public static class ArrowRowConverter
             {
                 for (i = 0; i < appenders.Length; i++)
                 {
-                    appenders[i](row[i]);
+                    appenders[i].Append(row[i]);
                 }
                 position++;
             }
         }
-        catch (Exception fault) when (ArrowValueException.IsValueFault(fault))
+        catch (ArrowValueException fault)
         {
-            var field = schema.GetFieldByIndex(i);
-            throw new ArrowValueException(field.Name, field.DataType, fault.GetType().Name, firstRecord + position);
+            throw firstRecord is { } first ? fault.AtRecord(first + position) : fault;
         }
 
-        return BuildBatch(schema, builders, count);
+        return BuildBatch(schema, appenders, count);
     }
 
     /// <summary>
-    /// Creates a RecordBatch from a set of builders.
+    /// Creates a RecordBatch from the appenders of its columns, which are spent after it.
     /// </summary>
-    public static RecordBatch BuildBatch(Schema schema, IReadOnlyList<IArrowArrayBuilder> builders, int count)
+    public static RecordBatch BuildBatch(Schema schema, IReadOnlyList<ArrowAppender> appenders, int count)
     {
-        var arrays = builders.Select(ArrowTypeMapper.BuildArray).ToList();
+        var arrays = appenders.Select(a => a.Build()).ToList();
         return new RecordBatch(schema, arrays, count);
     }
 

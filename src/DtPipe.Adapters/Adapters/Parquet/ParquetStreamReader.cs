@@ -123,7 +123,7 @@ public class ParquetStreamReader : IColumnarStreamReader
                     var columnData = await ReadColumnAsRowValuesAsync(rowGroupReader, field, ct);
                     var (clrType, precision, scale) = ColumnShape(field);
                     arrays.Add(DtPipe.Core.Infrastructure.Arrow.ArrowArrayFactory.Create(
-                        columnData, clrType, IsFieldNullable(field), precision, scale));
+                        field.Name, columnData, clrType, IsFieldNullable(field), precision, scale));
                 }
 
                 yield return new RecordBatch(schema, arrays, rowCount);

@@ -3,6 +3,7 @@ using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
@@ -215,8 +216,7 @@ internal static partial class NativeFakeGenerators
                 }
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             Span<byte> fallbackStack = stackalloc byte[StackScratchSize];
             byte[]? fallbackHeap = null;
 
@@ -226,7 +226,7 @@ internal static partial class NativeFakeGenerators
                 {
                     if (skipNullSource is not null && skipNullSource.IsNull(i))
                     {
-                        appender(null);
+                        appender.Append(null);
                         continue;
                     }
 
@@ -235,7 +235,7 @@ internal static partial class NativeFakeGenerators
 
                     if (TryFormatUtf8(ref rng, fallbackStack, out int written))
                     {
-                        appender(Encoding.UTF8.GetString(fallbackStack[..written]));
+                        appender.Append(Encoding.UTF8.GetString(fallbackStack[..written]));
                         continue;
                     }
 
@@ -251,14 +251,14 @@ internal static partial class NativeFakeGenerators
                         var retryRng = new SplitMix64(cellSeed);
                         if (TryFormatUtf8(ref retryRng, fallbackHeap, out written))
                         {
-                            appender(Encoding.UTF8.GetString(fallbackHeap.AsSpan(0, written)));
+                            appender.Append(Encoding.UTF8.GetString(fallbackHeap.AsSpan(0, written)));
                             break;
                         }
                         size *= 2;
                     }
                 }
 
-                return ArrowTypeMapper.BuildArray(genericBuilder);
+                return appender.Build();
             }
             finally
             {

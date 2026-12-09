@@ -49,7 +49,7 @@ public class NullDataTransformerTests
     {
         // Before the fix, CreateNullArray fell back to StringArray.Builder for Decimal128 and other
         // unrecognised types, creating a mismatch between the declared schema type and the actual
-        // array data. After the fix (using ArrowTypeMapper.CreateBuilder), the null array matches
+        // array data. After the fix (using ArrowTypeMapper.CreateAppender), the null array matches
         // the field's Arrow type.
         var options = new NullOptions { Columns = new[] { "Price" } };
         var transformer = new NullDataTransformer(options);

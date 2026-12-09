@@ -61,17 +61,17 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
         {
             var field = batch.Schema.FieldsList[idx];
             arrays[idx].Dispose();
-            arrays[idx] = CreateNullArray(field.DataType, batch.Length);
+            arrays[idx] = CreateNullArray(field, batch.Length);
         }
 
         return new ValueTask<RecordBatch?>(new RecordBatch(batch.Schema, arrays, batch.Length));
     }
 
-    private static IArrowArray CreateNullArray(IArrowType type, int length)
+    private static IArrowArray CreateNullArray(Field field, int length)
     {
-        var builder = ArrowTypeMapper.CreateBuilder(type);
+        var appender = ArrowTypeMapper.CreateAppender(field);
         for (int i = 0; i < length; i++)
-            ArrowTypeMapper.AppendNull(builder);
-        return ArrowTypeMapper.BuildArray(builder);
+            appender.AppendNull();
+        return appender.Build();
     }
 }

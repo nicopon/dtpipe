@@ -18,3 +18,7 @@ sub-namespace.
   and each window gets a new array over the views. Never give a script an object that outlives its
   call without closing it the same way: a script that kept a row would read the row the view moved to,
   in a batch its owner may have disposed. `[CI: JsRealmFreezeTests, JsKeptRowTests]`
+- **A step that makes a value converts it to its column by `ProducedValue`**: one table for
+  `--compute`, `--expand`, `--window-script` and `--fake`, on the Arrow path (`ProducedColumn`) and
+  the row path alike. A text reads by the type hints' own readings (`TextNumber`,
+  `TemporalNormalization`), never a copy of them. `[CI: ComputePathParityTests, FakeTypedColumnTests]`

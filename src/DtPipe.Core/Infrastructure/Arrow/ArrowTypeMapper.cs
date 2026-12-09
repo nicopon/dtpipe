@@ -19,33 +19,6 @@ namespace DtPipe.Core.Infrastructure.Arrow;
 /// </summary>
 public static class ArrowTypeMapper
 {
-    private static readonly List<IArrowTypeHandler> _handlers = new()
-    {
-        new Handlers.BooleanHandler(),
-        new Handlers.Int8Handler(),
-        new Handlers.Int16Handler(),
-        new Handlers.Int32Handler(),
-        new Handlers.Int64Handler(),
-        new Handlers.UInt8Handler(),
-        new Handlers.UInt16Handler(),
-        new Handlers.UInt32Handler(),
-        new Handlers.UInt64Handler(),
-        new Handlers.FloatHandler(),
-        new Handlers.DoubleHandler(),
-        new Handlers.StringHandler(),
-        new Handlers.BinaryHandler(),
-        new Handlers.Decimal128Handler(),
-        new Handlers.Decimal256Handler(),
-        new Handlers.FixedSizeBinaryHandler(),
-        new Handlers.Date32Handler(),
-        new Handlers.Date64Handler(),
-        new Handlers.TimestampHandler(),
-        new Handlers.DurationHandler(),
-        new Handlers.Time32Handler(),
-        new Handlers.Time64Handler(),
-        new Handlers.StructHandler(),
-        new Handlers.ListHandler()
-    };
     // ── UUID byte-order helpers ──────────────────────────────────────────────
 
     /// <summary>
@@ -203,70 +176,16 @@ public static class ArrowTypeMapper
     }
 
 
-    /// <summary>Whether <see cref="CreateBuilder"/> has a builder for the type.</summary>
-    public static bool HasBuilder(IArrowType type) => _handlers.Any(h => h.CanHandle(type));
+    /// <summary>Whether a step can write a column of this type from values (<see cref="ArrowTypeMap.HasAppender"/>).</summary>
+    public static bool HasAppender(IArrowType type) => ArrowTypeMap.HasAppender(type);
 
-    public static IArrowArrayBuilder CreateBuilder(IArrowType type)
-    {
-        var handler = _handlers.FirstOrDefault(h => h.CanHandle(type));
-        if (handler != null) return handler.CreateBuilder(type);
-
-        throw new NotSupportedException($"Unsupported Arrow type for builder: {type.Name}");
-    }
+    /// <summary>
+    /// The column's builder and the rule a value meets to enter it, resolved once for the column:
+    /// <see cref="ArrowTypeMap.CompileAppender"/>, which refuses a value of another type naming the column.
+    /// Hold it for the column's lifetime and append each cell to it.
+    /// </summary>
+    public static ArrowAppender CreateAppender(Field field) => ArrowTypeMap.CompileAppender(field);
 
     public static object? GetValue(IArrowArray array, int index)
         => ArrowTypeMap.GetValue(array, index);
-
-    public static void AppendNull(IArrowArrayBuilder builder)
-    {
-        var handler = _handlers.FirstOrDefault(h => h.CanHandle(builder));
-        if (handler != null)
-        {
-            handler.AppendNull(builder);
-            return;
-        }
-
-        throw new NotSupportedException($"Unsupported builder type for AppendNull: {builder.GetType().Name}");
-    }
-
-    public static IArrowArray BuildArray(IArrowArrayBuilder builder)
-    {
-        var handler = _handlers.FirstOrDefault(h => h.CanHandle(builder));
-        if (handler != null) return handler.Build(builder);
-
-        throw new NotSupportedException($"Unsupported builder type for BuildArray: {builder.GetType().Name}");
-    }
-
-    public static void AppendValue(IArrowArrayBuilder builder, object? value)
-    {
-        var handler = _handlers.FirstOrDefault(h => h.CanHandle(builder));
-        if (handler != null)
-        {
-            handler.AppendValue(builder, value);
-            return;
-        }
-
-        throw new NotSupportedException($"Unsupported builder type for AppendValue: {builder.GetType().Name}");
-    }
-
-    /// <summary>
-    /// Resolves the handler for <paramref name="builder"/> once and binds it to that builder.
-    /// Hold the result for the builder's lifetime and invoke it per cell: the handler a builder
-    /// needs is fixed for the whole column, but <see cref="AppendValue"/> rescans the list on
-    /// every call, costing a closure and a delegate allocation per value. Same rule the row
-    /// writers follow for their converters — resolve once per column, never per cell.
-    /// </summary>
-    /// <remarks>
-    /// The builder is captured, not taken as a parameter, so an appender cannot be paired with a
-    /// builder of another type. <c>ScalarArrowHandler.AppendValue</c> drops a value whose builder
-    /// does not match its own, with no exception: such a mismatch would lose cells silently while
-    /// column counts still lined up.
-    /// </remarks>
-    public static Action<object?> ResolveAppender(IArrowArrayBuilder builder)
-    {
-        var handler = _handlers.FirstOrDefault(h => h.CanHandle(builder))
-            ?? throw new NotSupportedException($"Unsupported builder type for AppendValue: {builder.GetType().Name}");
-
-        return value => handler.AppendValue(builder, value);
-    }
 }

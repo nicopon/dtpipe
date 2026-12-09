@@ -1,4 +1,3 @@
-using System.Dynamic;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
@@ -382,13 +381,12 @@ public class JsRealmFreezeTests : IDisposable
     [Fact]
     public async Task A_Result_Keeping_The_Row_Is_Read_Before_The_Cursor_Moves()
     {
-        // Compute, row path: the result becomes a .NET object at the call, its getter read then.
-        var computeRows = await ComputeAsync("return { get v() { return row.A; } };");
-        Values.Select(a => ((IDictionary<string, object?>)(ExpandoObject)computeRows.Transform([a])![1]!)["v"]).Should().Equal(1d, 2d, 4d);
-
-        // Compute, Arrow path: the cell is converted at the call; an object becomes the .NET type name.
-        var computeBatches = await ComputeAsync("return { get v() { return row.A; } };");
-        (await RunBatchesAsync(computeBatches, column: 1)).Should().Equal(Enumerable.Repeat<object?>("System.Dynamic.ExpandoObject", 3));
+        // Compute: the result is converted to its text column at the call, on both paths: an object is refused.
+        const string computeScript = "return { get v() { return row.A; } };";
+        var computeRows = await ComputeAsync(computeScript);
+        FluentActions.Invoking(() => computeRows.Transform([Values[0]])).Should().Throw<InvalidOperationException>().WithMessage("*JSON.stringify*");
+        var computeBatches = await ComputeAsync(computeScript);
+        await FluentActions.Awaiting(() => RunBatchesAsync(computeBatches, column: 1)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*JSON.stringify*");
 
         // Filter: only a boolean result is a match, read at the call.
         var filter = await FilterAsync("return { valueOf() { return row.A > 1; } };");

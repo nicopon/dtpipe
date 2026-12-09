@@ -350,7 +350,7 @@ internal static partial class NativeFakeGenerators
             Field targetField, int rowCount, ReadOnlySpan<ulong> rowKeys, ReadOnlySpan<bool> hasRowKey,
             bool deterministicMode, ulong colSalt, ulong globalSeed, long batchStartRowIndex, IArrowArray? skipNullSource)
         {
-            if (targetField.DataType is Decimal128Type decType)
+            if (targetField.DataType is Decimal128Type decType && FakeAmounts.FitWithoutCheck(targetField))
             {
                 var b = new Decimal128Array.Builder(decType);
                 b.Reserve(rowCount);

@@ -258,11 +258,11 @@ public sealed class DeltaCheckpointTests : IDisposable
     private static RecordBatch Batch(params object?[][] rows)
     {
         var schema = ArrowSchemaFactory.Create(IdLabel);
-        var builders = schema.FieldsList.Select(f => ArrowTypeMapper.CreateBuilder(f.DataType)).ToList();
+        var appenders = schema.FieldsList.Select(ArrowTypeMapper.CreateAppender).ToArray();
         foreach (var row in rows)
-            for (var i = 0; i < builders.Count; i++)
-                ArrowTypeMapper.AppendValue(builders[i], row[i]);
-        return new RecordBatch(schema, builders.Select(ArrowTypeMapper.BuildArray), rows.Length);
+            for (var i = 0; i < appenders.Length; i++)
+                appenders[i].Append(row[i]);
+        return new RecordBatch(schema, appenders.Select(a => a.Build()), rows.Length);
     }
 
     private static string[] Log(string table)

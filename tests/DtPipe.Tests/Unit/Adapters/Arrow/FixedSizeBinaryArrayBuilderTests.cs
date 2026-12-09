@@ -12,27 +12,16 @@ namespace DtPipe.Tests.Unit.Adapters.Arrow;
 /// </summary>
 public class FixedSizeBinaryArrayBuilderTests
 {
-    [Fact]
-    public void Append_ShorterThanWidth_ZeroPadsOnTheRight()
-    {
-        var builder = new FixedSizeBinaryArrayBuilder(4);
-        builder.Append(new byte[] { 0xAA, 0xBB });
-
-        var array = (FixedSizeBinaryArray)builder.Build();
-
-        array.GetBytes(0).ToArray().Should().Equal(0xAA, 0xBB, 0x00, 0x00);
-    }
-
-    [Fact]
-    public void Append_LongerThanWidth_TruncatesToWidth()
+    /// <summary>Cut or padded, an input of another width would write another value.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void Append_OfAnotherWidth_IsRefused(int width)
     {
         var builder = new FixedSizeBinaryArrayBuilder(2);
-        builder.Append(new byte[] { 0x01, 0x02, 0x03, 0x04 });
 
-        var array = (FixedSizeBinaryArray)builder.Build();
-
-        array.Length.Should().Be(1);
-        array.GetBytes(0).ToArray().Should().Equal(0x01, 0x02);
+        FluentActions.Invoking(() => builder.Append(new byte[width])).Should().Throw<ArgumentOutOfRangeException>();
+        builder.Length.Should().Be(0);
     }
 
     [Fact]

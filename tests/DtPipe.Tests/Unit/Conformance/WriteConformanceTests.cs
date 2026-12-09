@@ -294,9 +294,9 @@ public sealed class WriteConformanceTests : IDisposable
         if (IsBinary(@case))
         {
             var value = ArrowTypeMapper.GetValueForField(pairs[0], @case.Field, 0);
-            var builder = ArrowTypeMapper.CreateBuilder(@case.Field.DataType);
-            foreach (var _ in keys) ArrowTypeMapper.AppendValue(builder, value);
-            values = ArrowTypeMapper.BuildArray(builder);
+            var appender = ArrowTypeMapper.CreateAppender(@case.Field);
+            foreach (var _ in keys) appender.Append(value);
+            values = appender.Build();
         }
         else
         {

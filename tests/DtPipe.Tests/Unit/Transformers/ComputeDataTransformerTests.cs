@@ -90,7 +90,7 @@ public class ComputeDataTransformerTests : IDisposable
         {
             var row = new object?[] { i };
             transformer.Transform(row);
-            ((double)row[0]!).Should().Be(i * 2);
+            ((int)row[0]!).Should().Be(i * 2);
         }
     }
 

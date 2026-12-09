@@ -23,6 +23,8 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private string[]? _columnNames;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private Schema? _outputBatchSchema;
+    // The row path's conversion of each column of an output row, as the Arrow path converts it.
+    private Func<object, object>[]? _rowConverters;
     private string? _wrappedScript;
     private int _keyColumnIndex = -1;
 
@@ -69,6 +71,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         // The script emits every value of every row it yields, so no column keeps the numeric
         // width its source declared — see ComputeDataTransformer for the same rule.
         _outputColumns = sourceColumns.Select(c => c with { Precision = null, Scale = null }).ToList();
+        _rowConverters = _outputColumns.Select(ProducedValue.ForRow).ToArray();
         return _outputColumns;
     }
 
@@ -132,21 +135,13 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         var engine = _jsEngineProvider.GetEngine();
         var state = GetOrCreateState(engine);
 
-        IArrowArrayBuilder[]? builders = null;
-        Action<object?>[]? appenders = null;
+        ProducedColumn[]? appenders = null;
         int outRowCount = 0;
 
         void EnsureBuilders()
         {
-            if (builders != null) return;
-            int colCount = _outputBatchSchema!.FieldsList.Count;
-            builders = new IArrowArrayBuilder[colCount];
-            appenders = new Action<object?>[colCount];
-            for (int c = 0; c < colCount; c++)
-            {
-                builders[c] = ArrowTypeMapper.CreateBuilder(_outputBatchSchema.GetFieldByIndex(c).DataType);
-                appenders[c] = ArrowTypeMapper.ResolveAppender(builders[c]);
-            }
+            if (appenders != null) return;
+            appenders = CreateAppenders(_outputBatchSchema!);
         }
 
         if (_keyColumnIndex < 0)
@@ -164,7 +159,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                 if (_buffer.Count >= windowCount)
                 {
                     EnsureBuilders();
-                    outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, builders!, appenders!);
+                    outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, appenders!);
                     _buffer.Clear();
                 }
             }
@@ -180,7 +175,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                     while (pos < len)
                     {
                         _buffer.Add(MaterializeRow(readers, pos++));
-                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, builders!, appenders!);
+                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, appenders!);
                         _buffer.Clear();
                     }
                 }
@@ -192,7 +187,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(windowCount));
-                        outRowCount += AppendResultArrayToBuilders(result, builders!, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(result, appenders!, state.ColJsKeys);
                         pos += windowCount;
                     }
                 }
@@ -216,7 +211,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                     if (!Equals(key, _lastKey))
                     {
                         EnsureBuilders();
-                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, builders!, appenders!);
+                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, appenders!);
                         _buffer.Clear();
                         continue;
                     }
@@ -225,7 +220,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                     if (_buffer.Count >= maxWindow)
                     {
                         EnsureBuilders();
-                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, builders!, appenders!);
+                        outRowCount += ExecuteWindowRowsIntoBuilders(engine, state, appenders!);
                         _buffer.Clear();
                     }
                 }
@@ -260,7 +255,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(runLen));
-                        outRowCount += AppendResultArrayToBuilders(result, builders!, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(result, appenders!, state.ColJsKeys);
                         _lastKey = runKey;
                         pos = runEnd;
                     }
@@ -275,10 +270,10 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             }
         }
 
-        if (builders == null || outRowCount == 0)
+        if (appenders == null || outRowCount == 0)
             return new ValueTask<RecordBatch?>(result: null);
 
-        return new ValueTask<RecordBatch?>(BuildBatchFromBuilders(builders, outRowCount));
+        return new ValueTask<RecordBatch?>(BuildBatchFromBuilders(appenders, outRowCount));
     }
 
     public override async IAsyncEnumerable<RecordBatch> FlushBatchAsync([EnumeratorCancellation] CancellationToken ct = default)
@@ -291,31 +286,27 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         var engine = _jsEngineProvider.GetEngine();
         var state = GetOrCreateState(engine);
 
-        int colCount = _outputBatchSchema.FieldsList.Count;
-        var builders = new IArrowArrayBuilder[colCount];
-        var appenders = new Action<object?>[colCount];
-        for (int c = 0; c < colCount; c++)
-        {
-            builders[c] = ArrowTypeMapper.CreateBuilder(_outputBatchSchema.GetFieldByIndex(c).DataType);
-            appenders[c] = ArrowTypeMapper.ResolveAppender(builders[c]);
-        }
+        var appenders = CreateAppenders(_outputBatchSchema);
 
-        int outRowCount = ExecuteWindowRowsIntoBuilders(engine, state, builders, appenders);
+        int outRowCount = ExecuteWindowRowsIntoBuilders(engine, state, appenders);
         _buffer.Clear();
 
         if (outRowCount > 0)
-            yield return BuildBatchFromBuilders(builders, outRowCount);
+            yield return BuildBatchFromBuilders(appenders, outRowCount);
 
         await Task.CompletedTask;
     }
 
-    private RecordBatch BuildBatchFromBuilders(IArrowArrayBuilder[] builders, int rowCount)
+    private static ProducedColumn[] CreateAppenders(Schema schema)
+        => schema.FieldsList.Select(ProducedColumn.For).ToArray();
+
+    private RecordBatch BuildBatchFromBuilders(ProducedColumn[] appenders, int rowCount)
     {
-        var outArrays = new IArrowArray[builders.Length];
+        var outArrays = new IArrowArray[appenders.Length];
         try
         {
-            for (int c = 0; c < builders.Length; c++)
-                outArrays[c] = ArrowTypeMapper.BuildArray(builders[c]);
+            for (int c = 0; c < appenders.Length; c++)
+                outArrays[c] = appenders[c].Build();
 
             return new RecordBatch(_outputBatchSchema!, outArrays, rowCount);
         }
@@ -375,7 +366,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                     var obj = item.AsObject();
                     var newRow = new object?[colJsKeys.Length];
                     for (int c = 0; c < colJsKeys.Length; c++)
-                        newRow[c] = JsValueConversion.JsValueToClr(obj.Get(colJsKeys[c]));
+                        newRow[c] = JsValueConversion.JsValueToColumn(obj.Get(colJsKeys[c]), _rowConverters![c]);
                     yield return newRow;
                 }
             }
@@ -385,21 +376,19 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private int ExecuteWindowRowsIntoBuilders(
         Engine engine,
         CompiledWindowState state,
-        IArrowArrayBuilder[] builders,
-        Action<object?>[] appenders)
+        ProducedColumn[] appenders)
     {
         var rowPool = state.EnsureRowPool(_buffer.Count);
         for (int i = 0; i < _buffer.Count; i++)
             rowPool[i].SetRow(_buffer[i]);
 
         var result = EvaluateWindow(engine, state.Function, state.RowWindow(_buffer.Count));
-        return AppendResultArrayToBuilders(result, builders, appenders, state.ColJsKeys);
+        return AppendResultArrayToBuilders(result, appenders, state.ColJsKeys);
     }
 
     private static int AppendResultArrayToBuilders(
         JsValue result,
-        IArrowArrayBuilder[] builders,
-        Action<object?>[] appenders,
+        ProducedColumn[] appenders,
         JsString[] colJsKeys)
     {
         if (!result.IsArray()) return 0;
@@ -411,7 +400,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             if (!item.IsObject()) continue;
             var obj = item.AsObject();
             for (int c = 0; c < colJsKeys.Length; c++)
-                JsValueConversion.AppendJsValueToBuilder(builders[c], obj.Get(colJsKeys[c]), appenders[c]);
+                JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(colJsKeys[c]));
             emitted++;
         }
         return emitted;

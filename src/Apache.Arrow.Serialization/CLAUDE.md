@@ -18,6 +18,12 @@ cell, returning what `GetValue` returns for every index. Change the two together
 column compiles, a caller that reads one cell calls `GetValue`.
 `[CI: CompileValueReaderTests — the conformance catalogue, linked from DtPipe.Tests, whole and sliced]`
 
+`CompileAppender` (`ArrowAppender`) is the writing that mirrors it: a value `CompileValueReader` reads
+appends back to the same value, one that widens without loss is written, any other is refused naming
+the column. `HasAppender` names the types it writes; any other is refused when the column is compiled,
+never at its first value. The dynamic accessors of `ArrowSerializer` write through it.
+`[CI: CompileAppenderTests — the conformance catalogue, through the appender and the serializer]`
+
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core
 consumes it by project reference. `ArrowSerializer` / `ArrowDeserializer` usage: `EXTENDING.md`.
 
@@ -33,6 +39,7 @@ delegate to it:
 | Zone-less `DateTime` handling | `TemporalNormalization.ToOffset` / `ToWallClock` | called directly by `ArrowTypeMap.GetValue` and the readers |
 | Text under a temporal column | `TemporalNormalization.TryParseWallClock` / `TryParseInstant` | called by the text readers and the writers' converters |
 | A decimal's scale: declared, else bare | `DecimalWidth.TryRead` / `Bare` | read by `ArrowTypeMap.GetValue` and by a reader that hands over a value with no batch |
+| A span counted in a temporal column's unit, toward zero | `TemporalUnits.FromTicks` | called by the ADO consumers and `ArrowAppender` |
 
 **`TemporalNormalization` owns both directions; change them together.** A `DateTime` with
 `Kind=Unspecified` is a wall clock with no zone. `new DateTimeOffset(dt)` and

@@ -332,7 +332,7 @@ public sealed class PipelineExecutor
             ? ArrowSchemaFactory.CreateEnriched(columns, richSchema)
             : ArrowSchemaFactory.Create(columns);
 
-        if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasBuilder(f.DataType)) is { } unbuilt)
+        if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
             throw new InvalidOperationException(
                 $"Column '{unbuilt.Name}' is {unbuilt.DataType.Name}, which a row step cannot hand on to this writer: " +
                 "cast it to text at the source, or drop it before the row step.");

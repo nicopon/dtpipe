@@ -44,7 +44,7 @@ public class ArrowWriterSchemaFidelityTests : IDisposable
         var ts = new TimestampArray.Builder(new TimestampType(TimeUnit.Microsecond, "Europe/Paris"))
             .Append(new DateTimeOffset(2026, 10, 9, 12, 0, 0, TimeSpan.Zero)).Build();
         var uuids = new FixedSizeBinaryArrayBuilder(16);
-        ArrowTypeMapper.AppendValue(uuids, Guid.NewGuid());
+        uuids.Append(ArrowTypeMapper.ToArrowUuidBytes(Guid.NewGuid()));
         var u = uuids.Build();
         return new RecordBatch(schema, [ts, u], 1);
     }
@@ -116,7 +116,7 @@ public class ArrowWriterSchemaFidelityTests : IDisposable
             .Build();
         var ts = new TimestampArray.Builder(otherZone).Append(DateTimeOffset.UnixEpoch).Build();
         var uuids = new FixedSizeBinaryArrayBuilder(16);
-        ArrowTypeMapper.AppendValue(uuids, Guid.NewGuid());
+        uuids.Append(ArrowTypeMapper.ToArrowUuidBytes(Guid.NewGuid()));
         var u = uuids.Build();
         var drifted = new RecordBatch(schema, [ts, u], 1);
 

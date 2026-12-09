@@ -96,7 +96,8 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
                 }
                 catch (ArrowValueException fault)
                 {
-                    throw fault.Under(key);
+                    // A scalar child's appender names the child already; a struct or a list names what lies under it.
+                    throw ChildAccessors[index] is ArrowSerializer.FieldTypeAccessor ? fault : fault.Under(key);
                 }
                 catch (Exception fault) when (ArrowValueException.IsValueFault(fault))
                 {

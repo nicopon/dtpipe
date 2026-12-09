@@ -1,7 +1,4 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
-using Apache.Arrow;
-using DtPipe.Core.Infrastructure.Arrow;
 using Jint;
 using Jint.Native;
 using Jint.Native.Error;
@@ -49,93 +46,22 @@ internal static class JsValueConversion
         };
     }
 
-    public static string JsValueToString(JsValue val)
-    {
-        if (val.IsString())
-            return val.AsString();
-
-        if (val.IsNumber())
-            return val.AsNumber().ToString(CultureInfo.InvariantCulture);
-
-        return Convert.ToString(JsValueToClr(val), CultureInfo.InvariantCulture) ?? string.Empty;
-    }
-
-    public static void AppendJsValueToBuilder(
-        IArrowArrayBuilder builder,
-        JsValue val,
-        Action<object?> fallbackAppender)
+    /// <summary>
+    /// Appends a script's result to its column: null for null or undefined, else the value under
+    /// <see cref="ProducedValue"/>'s table, which the row path applies too, so both paths write one cell.
+    /// </summary>
+    public static void AppendJsValueToBuilder(ProducedColumn column, JsValue val)
     {
         if (val.IsUndefined() || val.IsNull())
         {
-            AppendNullFast(builder);
+            column.AppendNull();
             return;
         }
 
-        switch (builder)
-        {
-            case DoubleArray.Builder b when val.IsNumber():
-                b.Append(val.AsNumber());
-                return;
-            case FloatArray.Builder b when val.IsNumber():
-                b.Append((float)val.AsNumber());
-                return;
-            case Int32Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToInt32(val.AsNumber()));
-                return;
-            case Int64Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToInt64(val.AsNumber()));
-                return;
-            case Int16Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToInt16(val.AsNumber()));
-                return;
-            case Int8Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToSByte(val.AsNumber()));
-                return;
-            case UInt32Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToUInt32(val.AsNumber()));
-                return;
-            case UInt64Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToUInt64(val.AsNumber()));
-                return;
-            case UInt16Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToUInt16(val.AsNumber()));
-                return;
-            case UInt8Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToByte(val.AsNumber()));
-                return;
-            case BooleanArray.Builder b when val.IsBoolean():
-                b.Append(val.AsBoolean());
-                return;
-            case Decimal128Array.Builder b when val.IsNumber():
-                b.Append(Convert.ToDecimal(val.AsNumber()));
-                return;
-            case StringArray.Builder b:
-                b.Append(JsValueToString(val));
-                return;
-            default:
-                fallbackAppender(JsValueToClr(val));
-                return;
-        }
+        column.Append(JsValueToClr(val));
     }
 
-    public static void AppendNullFast(IArrowArrayBuilder builder)
-    {
-        switch (builder)
-        {
-            case DoubleArray.Builder b: b.AppendNull(); break;
-            case FloatArray.Builder b: b.AppendNull(); break;
-            case Int32Array.Builder b: b.AppendNull(); break;
-            case Int64Array.Builder b: b.AppendNull(); break;
-            case Int16Array.Builder b: b.AppendNull(); break;
-            case Int8Array.Builder b: b.AppendNull(); break;
-            case UInt32Array.Builder b: b.AppendNull(); break;
-            case UInt64Array.Builder b: b.AppendNull(); break;
-            case UInt16Array.Builder b: b.AppendNull(); break;
-            case UInt8Array.Builder b: b.AppendNull(); break;
-            case BooleanArray.Builder b: b.AppendNull(); break;
-            case Decimal128Array.Builder b: b.AppendNull(); break;
-            case StringArray.Builder b: b.AppendNull(); break;
-            default: ArrowTypeMapper.AppendNull(builder); break;
-        }
-    }
+    /// <summary>A script's result as the row path hands it on: converted to its column by <paramref name="convert"/>.</summary>
+    public static object? JsValueToColumn(JsValue val, Func<object, object> convert)
+        => JsValueToClr(val) is { } value ? convert(value) : null;
 }

@@ -37,17 +37,18 @@ public sealed class FixedSizeBinaryArrayBuilder : IArrowArrayBuilder
     public void Reserve(int capacity) => EnsureCapacity(capacity);
 
     /// <summary>
-    /// Appends one cell. Input longer than <see cref="ByteWidth"/> is truncated, shorter is
-    /// zero-padded on the right.
+    /// Appends one cell of exactly <see cref="ByteWidth"/> bytes.
     /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The input has another width: cut or padded, it would
+    /// write another value.</exception>
     public void Append(ReadOnlySpan<byte> bytes)
     {
+        if (bytes.Length != ByteWidth)
+            throw new ArgumentOutOfRangeException(nameof(bytes), $"A cell of this column holds {ByteWidth} bytes, not {bytes.Length}.");
+
         EnsureCapacity(_length + 1);
 
-        var slot = _data.AsSpan(_length * ByteWidth, ByteWidth);
-        int copied = Math.Min(bytes.Length, ByteWidth);
-        bytes.Slice(0, copied).CopyTo(slot);
-        if (copied < ByteWidth) slot.Slice(copied).Clear();
+        bytes.CopyTo(_data.AsSpan(_length * ByteWidth, ByteWidth));
 
         _validity[_length >> 3] |= (byte)(1 << (_length & 7));
         _length++;

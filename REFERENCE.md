@@ -384,6 +384,22 @@ whichever way the pipeline goes: `4.2` in a `DECIMAL(10,2)` reads as `4.20`, and
 holds 18 decimals: a value with more is refused, and one with only zeros past them reads without
 them. A `string` column keeps the text as written.
 
+A value a script returns (`--compute`, `--expand`, `--window-script`) follows the same reading:
+`'2.5'` under `decimal` is 2.5, `'1,5'` under `double` is refused, and `uuid` reads a canonical UUID
+text, `6f9619ff-8b86-d011-b42d-00c04fc964ff`. A number is never rounded to fit: `2.5` under `int32`
+is refused and `3` is written. A boolean under an integer column is 0 or 1, and a number under
+`bool` is refused. A number under `decimal` is the decimal its shortest spelling writes, `0.1` for
+`0.1`, held to the column's width. Under a `string` column a number, a boolean or a date is written
+in one spelling, the shortest digits or ISO 8601. An object is refused there: return
+`JSON.stringify(…)`.
+
+`--fake` over a column that exists keeps the column's type and converts its value by these rules:
+`random.number` under a `double` column writes the same number, `finance.amount` under `double` the
+nearest double, `random.bool` under an integer 0 or 1, and a template's text reads as the column's
+type. A value the column cannot take, such as a boolean under `double` or a UUID under `decimal`,
+stops the run naming the column and the generator. A column `--fake` creates takes its generator's
+type.
+
 Inference applies one rule to a number on every text reader, over the whole sample. A column is a
 `double` when a `double` writes each value back with the same digits. Otherwise it is a `decimal`
 when each value is written as one, and a `string` when not, so a number is never rounded to fit: a

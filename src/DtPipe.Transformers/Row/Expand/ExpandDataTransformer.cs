@@ -24,6 +24,8 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private string[]? _columnNames;
     private HashSet<string>? _knownColumnSet;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
+    // The row path's conversion of each column of an output row, as the Arrow path converts it.
+    private Func<object, object>[]? _rowConverters;
     private HashSet<int>? _retypedInputIndices;
     private int _inputColumnCount;
     private ExpandStage[] _stages = [];
@@ -91,6 +93,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         _columnNames = updatedColumns.Select(c => c.Name).ToArray();
         _knownColumnSet = new HashSet<string>(_columnNames, StringComparer.OrdinalIgnoreCase);
         _outputColumns = updatedColumns;
+        _rowConverters = updatedColumns.Select(ProducedValue.ForRow).ToArray();
         _retypedInputIndices = retypedInputIndices;
         _stages = stages;
 
@@ -193,7 +196,10 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         }
 
         foreach (var r in currentRows)
+        {
+            ProducedValue.ConvertRow(r, _rowConverters!);
             yield return r;
+        }
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
@@ -314,9 +320,9 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             for (int c = _inputColumnCount; c < outColCount; c++)
             {
                 if (c == plan.TargetColumnIndex) continue;
-                var b = ArrowTypeMapper.CreateBuilder(outFields[c].DataType);
-                for (int r = 0; r < outLen; r++) JsValueConversion.AppendNullFast(b);
-                outArrays[c] = ArrowTypeMapper.BuildArray(b);
+                var nulls = ProducedColumn.For(outFields[c]);
+                for (int r = 0; r < outLen; r++) nulls.AppendNull();
+                outArrays[c] = nulls.Build();
             }
 
             return new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, outLen);
@@ -336,13 +342,11 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         state.ArrowRowView.BindBatch(batch);
 
         int colCount = outFields.Length;
-        var builders = new IArrowArrayBuilder[colCount];
-        var appenders = new Action<object?>[colCount];
+        var appenders = new ProducedColumn[colCount];
 
         for (int c = 0; c < colCount; c++)
         {
-            builders[c] = ArrowTypeMapper.CreateBuilder(outFields[c].DataType);
-            appenders[c] = ArrowTypeMapper.ResolveAppender(builders[c]);
+            appenders[c] = ProducedColumn.For(outFields[c]);
         }
 
         int outRowCount = 0;
@@ -389,7 +393,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                     ReportKeysWithNoColumn(obj, stage0.SourceExpression);
 
                     for (int c = 0; c < colCount; c++)
-                        JsValueConversion.AppendJsValueToBuilder(builders[c], obj.Get(state.ColumnJsKeys[c]), appenders[c]);
+                        JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]));
 
                     outRowCount++;
                 }
@@ -442,7 +446,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
                                 var obj = item.AsObject();
                                 ReportKeysWithNoColumn(obj, stage.SourceExpression);
                                 for (int c = 0; c < colCount; c++)
-                                    JsValueConversion.AppendJsValueToBuilder(builders[c], obj.Get(state.ColumnJsKeys[c]), appenders[c]);
+                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]));
                                 outRowCount++;
                             }
                         }
@@ -464,7 +468,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         try
         {
             for (int c = 0; c < colCount; c++)
-                outArrays[c] = ArrowTypeMapper.BuildArray(builders[c]);
+                outArrays[c] = appenders[c].Build();
 
             return new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, outRowCount);
         }

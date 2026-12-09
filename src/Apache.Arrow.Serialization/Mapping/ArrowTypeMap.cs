@@ -387,6 +387,18 @@ public static class ArrowTypeMap
     }
 
     /// <summary>
+    /// The writing that mirrors <see cref="CompileValueReader"/>: the column's builder and its rule, resolved
+    /// once, which takes a value of the type <see cref="GetClrTypeFromField"/> names or one that widens to it
+    /// without loss, and refuses any other naming the column (<see cref="ArrowAppender"/>). A value
+    /// <see cref="GetValue"/> reads from a column appends back to the same value.
+    /// </summary>
+    /// <exception cref="NotSupportedException">The type has no appender (<see cref="HasAppender"/>).</exception>
+    public static ArrowAppender CompileAppender(Field field) => ArrowAppender.For(field);
+
+    /// <summary>Whether <see cref="CompileAppender"/> writes a column of this type, its children and elements included.</summary>
+    public static bool HasAppender(IArrowType type) => ArrowAppender.Supports(type);
+
+    /// <summary>
     /// A payload the codec does not decode reads as its storage, as it does in <see cref="GetValue"/>.
     /// The vendor/type pair resolves to its decoder once, here, and not per cell.
     /// </summary>

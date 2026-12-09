@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Data.Common;
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Ado.Consumer;
@@ -54,23 +55,6 @@ internal static class TemporalReads
     /// <summary>The fault of a value of another type: it names the type, never the value.</summary>
     public static InvalidCastException CannotRead(object value, string readAs)
         => new($"A {value.GetType().Name} cannot be read as {readAs}.");
-}
-
-/// <summary>
-/// The ticks of a <see cref="TimeSpan"/> as a count of an Arrow time unit, truncated toward zero as Arrow's own
-/// conversion truncates them. A count the unit cannot hold throws <see cref="OverflowException"/>, which refuses
-/// the cell by its column: nanoseconds overflow past about 292 years, and Arrow's conversion wraps them unseen.
-/// </summary>
-internal static class TemporalUnits
-{
-    public static long FromTicks(long ticks, TimeUnit unit) => unit switch
-    {
-        TimeUnit.Second => ticks / TimeSpan.TicksPerSecond,
-        TimeUnit.Millisecond => ticks / TimeSpan.TicksPerMillisecond,
-        TimeUnit.Microsecond => ticks / TimeSpan.TicksPerMicrosecond,
-        TimeUnit.Nanosecond => checked(ticks * TimeSpan.NanosecondsPerTick),
-        _ => throw new NotSupportedException($"No conversion to the time unit {unit}."),
-    };
 }
 
 public sealed class Date32Consumer : BaseAdoConsumer<Date32Array.Builder, Date32Array, Date32Type>
@@ -133,7 +117,7 @@ public sealed class DurationConsumer : BaseAdoConsumer<DurationArray.Builder, Du
     protected override void ConsumeValue(DbDataReader reader)
     {
         var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a duration");
-        Builder.Append(TemporalUnits.FromTicks(value.Ticks, ArrowTypeInstance.Unit));
+        Builder.Append(TemporalUnits.FromTicks(value, ArrowTypeInstance.Unit));
     }
 }
 
@@ -179,13 +163,11 @@ public sealed class Time64Consumer : BaseAdoConsumer<Time64Array.Builder, Time64
 
     /// <summary>Microseconds since midnight; a value outside one day is refused naming <paramref name="columnName"/>.</summary>
     public static long ToMicroseconds(TimeSpan value, string columnName)
-        => IsTimeOfDay(value) ? value.Ticks / TimeSpan.TicksPerMicrosecond : throw NotATimeOfDay(value, columnName);
+        => TemporalUnits.IsTimeOfDay(value) ? TemporalUnits.FromTicks(value, TimeUnit.Microsecond) : throw NotATimeOfDay(value, columnName);
 
     /// <summary>A count of <paramref name="unit"/> since midnight; the column is named only to refuse a value outside one day.</summary>
     internal static long SinceMidnight(TimeSpan value, TimeUnit unit, DbDataReader reader, int ordinal)
-        => IsTimeOfDay(value) ? TemporalUnits.FromTicks(value.Ticks, unit) : throw NotATimeOfDay(value, reader.GetName(ordinal));
-
-    private static bool IsTimeOfDay(TimeSpan value) => value >= TimeSpan.Zero && value < TimeSpan.FromDays(1);
+        => TemporalUnits.IsTimeOfDay(value) ? TemporalUnits.FromTicks(value, unit) : throw NotATimeOfDay(value, reader.GetName(ordinal));
 
     private static InvalidDataException NotATimeOfDay(TimeSpan value, string columnName)
         => new($"Column '{columnName}' holds {value}, which is not a time of day (0 to 24 hours). " +

@@ -6,7 +6,8 @@ namespace DtPipe.Core.Infrastructure.Arrow;
 public static class ArrowArrayFactory
 {
     /// <summary>
-    /// Builds one Arrow array from a decoded CLR column. <c>precision</c> and <c>scale</c> are
+    /// Builds one Arrow array from a decoded CLR column, named <paramref name="name"/> in a refusal of one of
+    /// its values. <c>precision</c> and <c>scale</c> are
     /// what the source declares about a numeric column, null when it declares nothing.
     /// </summary>
     /// <remarks>
@@ -14,17 +15,15 @@ public static class ArrowArrayFactory
     /// <see cref="ArrowSchemaFactory.Create"/>: the array and the field that describes it have to
     /// carry one Decimal128 type, or the RecordBatch built from them disagrees with its schema.
     /// </remarks>
-    public static IArrowArray Create(System.Array data, Type clrType, bool isNullable, int? precision = null, int? scale = null)
+    public static IArrowArray Create(string name, System.Array data, Type clrType, bool isNullable, int? precision = null, int? scale = null)
     {
-        var logicalResult = ArrowTypeMapper.GetLogicalType(clrType, precision, scale);
-        var builder = ArrowTypeMapper.CreateBuilder(logicalResult.ArrowType);
-        var append = ArrowTypeMapper.ResolveAppender(builder);
+        var appender = ArrowTypeMapper.CreateAppender(ArrowTypeMapper.GetField(name, clrType, isNullable, precision, scale));
 
         foreach (var val in data)
         {
-            append(val);
+            appender.Append(val);
         }
 
-        return ArrowTypeMapper.BuildArray(builder);
+        return appender.Build();
     }
 }

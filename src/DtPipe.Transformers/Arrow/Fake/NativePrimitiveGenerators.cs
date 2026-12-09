@@ -5,8 +5,20 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Serialization.Reflection;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Fake;
+
+/// <summary>
+/// The amounts the money generators make, from 0.01 to 1000.00: a decimal column holds every one of them when
+/// it keeps two decimals and four digits before the point, and only then may a generator write them without
+/// the column's width check of <see cref="ProducedValue"/>.
+/// </summary>
+internal static class FakeAmounts
+{
+    public static bool FitWithoutCheck(Field field)
+        => field.DataType is Decimal128Type { Scale: >= 2 } d && d.Precision - d.Scale >= 4;
+}
 
 internal static partial class NativeFakeGenerators
 {
@@ -59,15 +71,14 @@ internal static partial class NativeFakeGenerators
                     }
                 default:
                     {
-                        var b = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-                        var appender = ArrowTypeMapper.ResolveAppender(b);
+                        var appender = ProducedColumn.For(targetField);
                         for (int i = 0; i < rowCount; i++)
                         {
-                            if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                            if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                             var rng = new SplitMix64(FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex));
-                            appender(rng.NextInt(0, 1_000_001));
+                            appender.Append(rng.NextInt(0, 1_000_001));
                         }
-                        return ArrowTypeMapper.BuildArray(b);
+                        return appender.Build();
                     }
             }
         }
@@ -106,15 +117,14 @@ internal static partial class NativeFakeGenerators
                 return b.Build();
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             for (int i = 0; i < rowCount; i++)
             {
-                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                 var rng = new SplitMix64(FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex));
-                appender((rng.NextUInt64() & 1) != 0);
+                appender.Append((rng.NextUInt64() & 1) != 0);
             }
-            return ArrowTypeMapper.BuildArray(genericBuilder);
+            return appender.Build();
         }
     }
 
@@ -127,7 +137,8 @@ internal static partial class NativeFakeGenerators
             Field targetField, int rowCount, ReadOnlySpan<ulong> rowKeys, ReadOnlySpan<bool> hasRowKey,
             bool deterministicMode, ulong colSalt, ulong globalSeed, long batchStartRowIndex, IArrowArray? skipNullSource)
         {
-            if (targetField.DataType is FixedSizeBinaryType { ByteWidth: 16 })
+            // A uuid column only: a decimal and a 128-bit integer are sixteen-byte columns too.
+            if (ArrowTypeMap.GetClrTypeFromField(targetField) == typeof(Guid))
             {
                 var b = new FixedSizeBinaryArrayBuilder(16);
                 b.Reserve(rowCount);
@@ -156,16 +167,15 @@ internal static partial class NativeFakeGenerators
                 return b.Build();
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             Span<byte> tmp = stackalloc byte[16];
             for (int i = 0; i < rowCount; i++)
             {
-                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                 WriteUuidV4Bytes(FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex), tmp);
-                appender(ArrowTypeMap.FromArrowUuidBytes(tmp));
+                appender.Append(ArrowTypeMap.FromArrowUuidBytes(tmp));
             }
-            return ArrowTypeMapper.BuildArray(genericBuilder);
+            return appender.Build();
         }
 
         private static void WriteUuidV4Bytes(ulong seed, Span<byte> dest)
@@ -218,15 +228,14 @@ internal static partial class NativeFakeGenerators
                 return b.Build();
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             for (int i = 0; i < rowCount; i++)
             {
-                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                 var rng = new SplitMix64(FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex));
-                appender(Math.Round(rng.NextDouble() * span + offset, 4));
+                appender.Append(Math.Round(rng.NextDouble() * span + offset, 4));
             }
-            return ArrowTypeMapper.BuildArray(genericBuilder);
+            return appender.Build();
         }
     }
 
@@ -238,7 +247,7 @@ internal static partial class NativeFakeGenerators
             Field targetField, int rowCount, ReadOnlySpan<ulong> rowKeys, ReadOnlySpan<bool> hasRowKey,
             bool deterministicMode, ulong colSalt, ulong globalSeed, long batchStartRowIndex, IArrowArray? skipNullSource)
         {
-            if (targetField.DataType is Decimal128Type decType)
+            if (targetField.DataType is Decimal128Type decType && FakeAmounts.FitWithoutCheck(targetField))
             {
                 var b = new Decimal128Array.Builder(decType);
                 b.Reserve(rowCount);
@@ -271,15 +280,14 @@ internal static partial class NativeFakeGenerators
                 return b.Build();
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             for (int i = 0; i < rowCount; i++)
             {
-                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                 var rng = new SplitMix64(FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex));
-                appender(rng.NextInt(1, 100_001) / 100m);
+                appender.Append(rng.NextInt(1, 100_001) / 100m);
             }
-            return ArrowTypeMapper.BuildArray(genericBuilder);
+            return appender.Build();
         }
     }
 
@@ -345,15 +353,14 @@ internal static partial class NativeFakeGenerators
                 return b.Build();
             }
 
-            var genericBuilder = ArrowTypeMapper.CreateBuilder(targetField.DataType);
-            var appender = ArrowTypeMapper.ResolveAppender(genericBuilder);
+            var appender = ProducedColumn.For(targetField);
             for (int i = 0; i < rowCount; i++)
             {
-                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender(null); continue; }
+                if (skipNullSource is not null && skipNullSource.IsNull(i)) { appender.Append(null); continue; }
                 long ticks = SampleTicks(refTicks, FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex));
-                appender(new DateTime(ticks, DateTimeKind.Unspecified));
+                appender.Append(new DateTime(ticks, DateTimeKind.Unspecified));
             }
-            return ArrowTypeMapper.BuildArray(genericBuilder);
+            return appender.Build();
         }
 
         private long SampleTicks(long refTicks, ulong seed)

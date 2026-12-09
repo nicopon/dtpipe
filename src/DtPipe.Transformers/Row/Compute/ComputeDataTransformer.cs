@@ -62,6 +62,8 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private ScriptColumnProcessor[]? _processors;
     private HashSet<int>? _writtenColumnIndices;
+    // The row path's conversion of each script's result, by processor: the column the Arrow path builds for it.
+    private Func<object, object>[]? _rowConverters;
     private int _inputColumnCount;
 
     public override bool CanProcessColumnar => true;
@@ -156,6 +158,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         _outputColumns = outputColumns;
         _processors = processors;
         _writtenColumnIndices = writtenIndices;
+        _rowConverters = processors.Select(p => ProducedValue.ForRow(outputColumns[p.ColumnIndex])).ToArray();
 
         // Seed the calling thread's engine cache with the already-compiled functions so the first
         // row pays no second Evaluate pass.
@@ -282,15 +285,13 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         state.ArrowRowView.BindBatch(batch);
 
         int count = processors.Length;
-        var builders = new IArrowArrayBuilder[count];
-        var appenders = new Action<object?>[count];
+        var appenders = new ProducedColumn[count];
         var skipInputCols = new IArrowArray?[count];
 
         for (int p = 0; p < count; p++)
         {
             var proc = processors[p];
-            builders[p] = ArrowTypeMapper.CreateBuilder(outFields[proc.ColumnIndex].DataType);
-            appenders[p] = ArrowTypeMapper.ResolveAppender(builders[p]);
+            appenders[p] = ProducedColumn.For(outFields[proc.ColumnIndex]);
             if (_skipNull && proc.ColumnIndex < _inputColumnCount)
             {
                 var col = batch.Column(proc.ColumnIndex);
@@ -309,7 +310,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 var proc = processors[p];
                 if (skipInputCols[p] is { } skipCol && IsNullCell(skipCol, rowIdx))
                 {
-                    JsValueConversion.AppendNullFast(builders[p]);
+                    appenders[p].AppendNull();
                     continue;
                 }
 
@@ -317,7 +318,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 {
                     var result = engine.CallAndSettle(state.Functions[proc.Index], JsValue.Undefined, state.ArrowArg);
                     ValidateComputeResult(result, _columnNames![proc.ColumnIndex]);
-                    JsValueConversion.AppendJsValueToBuilder(builders[p], result, appenders[p]);
+                    JsValueConversion.AppendJsValueToBuilder(appenders[p], result);
                 }
                 catch (Exception ex)
                 {
@@ -331,7 +332,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         try
         {
             for (int p = 0; p < count; p++)
-                columns[p] = ArrowTypeMapper.BuildArray(builders[p]);
+                columns[p] = appenders[p].Build();
             return columns;
         }
         catch
@@ -381,7 +382,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
             {
                 var result = engine.CallAndSettle(state.Functions[processor.Index], JsValue.Undefined, state.SingleArg);
                 ValidateComputeResult(result, _columnNames[processor.ColumnIndex]);
-                results[processor.Index] = JsValueConversion.JsValueToClr(result);
+                results[processor.Index] = JsValueConversion.JsValueToColumn(result, _rowConverters![processor.Index]);
             }
             catch (Exception ex)
             {
