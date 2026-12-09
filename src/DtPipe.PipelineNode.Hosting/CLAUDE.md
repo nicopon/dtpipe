@@ -76,7 +76,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   framework on the machine. The `PackageDownload` line stays in the host's own project: a package's props are read only after the
   first restore, too late to add it. `[CI: Hosting.Tests DtPipeLocationTests, DtPipeVersionTests; PipelineNode.Tests DtPipeProgramTests]`
   `[local: validate_node_host_package.sh --publish — the publish list, for the machine's RID; a consumer's image built from a
-  publish folder, its node connected to the lab's stack]` `[unchecked: Windows; the publish list of another RID]`
+  publish folder, its node connected to the lab's stack]` `[unchecked: the publish list of another RID]` `[local: Hosting.Tests, run on Windows]`
 - **This library is the family's one package, and it carries the three projects under it.** The assemblies of `DtPipe.PipelineNode`,
   `DtPipe.Coordinator.Contracts` and `DtPipe.Jobs` ship in its `lib/` (`PrivateAssets="all"` on the references, `BundleProjectOutputs`
   in the project), so the packages those projects use are declared here too: a private reference carries none. The targets file ships
@@ -100,7 +100,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   disposes the callback's enumerator. The socket lives in a folder of the process that only the current user reaches, set before the
   socket exists. Registration refuses an id that is no word, two ids that name one variable, and a path longer than a Unix socket takes.
   `[CI: Hosting.Tests ArrowSourceTests; PipelineNode.Tests ArrowSourceReadTests — the real binary reads the socket]`
-  `[unchecked: Windows; a real host reading the socket; a reader that leaves while the callback waits, which the next write finds]`
+  `[local: ArrowSourceTests, run on Windows]` `[unchecked: a real host reading the socket; a reader that leaves while the callback waits, which the next write finds]`
 - **`BrickRules` (`DtPipe.Coordinator.Contracts`) over `JobYaml` (`DtPipe.Jobs`) is the one
   reading of a branch**, shared with the coordinator, so a studio never calls something a brick
   the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule.

@@ -168,8 +168,8 @@ Setup, levels and checks: [Sealing the data plane](deploy/security.md#sealing-th
 - **Single active coordinator:** State and run history survive restarts, while in-flight runs end as
   errors. On PostgreSQL or SQL Server, a [passive standby](deploy/storage-and-ha.md#passive-standby)
   can wait to take over.
-- **Platform support:** Tested as local processes on macOS and Linux containers; not tested on
-  Windows.
+- **Platform support:** The node is tested on Linux, macOS and Windows. The coordinator is tested
+  as a local process on macOS and in Linux containers, not on Windows.
 
 ---
 

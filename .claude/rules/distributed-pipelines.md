@@ -137,7 +137,7 @@ the control plane, over each replica's node channel; TransportR carries the data
   reads and by which the studio's composition and the agent's checks judge a job before it leaves the machine: in a job that
   references a brick, every other branch runs on a runner. `[CI: Server.Tests PlanRightsTests; Hosting.Tests
   FragmentIntakeTests; PipelineNode.Tests FragmentIsolationTests; DtPipe.Tests EdgesOnlyRuleTests,
-  DuckDBSqlProcessorEdgesOnlyTests, RunnerReachTests]` `[unchecked: Windows]`
+  DuckDBSqlProcessorEdgesOnlyTests, RunnerReachTests]` `[local: the same suites bar Server.Tests, run on Windows]`
 - **A runner of the rights is open without a row, and only the rights say who is one.** A node identity flagged `Runner` hosts no
   data and serves every group: `RightsStore.Allowed` allows any flow to or from a group it holds, and the closure of origins
   still decides what crosses it. The flag is an administrator's word kept in the rights, never a host's announcement, so a group of
@@ -267,5 +267,5 @@ the control plane, over each replica's node channel; TransportR carries the data
 
 `[CI: DtPipe.Coordinator.Tests, DtPipe.PipelineNode.Tests, DtPipe.Coordinator.Server.Tests] [local: the lab's
 smoke.py]`
-`[unchecked: Windows]` Detail: `src/DtPipe.Coordinator/CLAUDE.md`, `src/DtPipe.PipelineNode/CLAUDE.md`,
+`[local: the node's suites, run on Windows]` `[unchecked: the coordinator on Windows]` Detail: `src/DtPipe.Coordinator/CLAUDE.md`, `src/DtPipe.PipelineNode/CLAUDE.md`,
 `src/DtPipe.PipelineNode.Hosting/CLAUDE.md`.

@@ -60,7 +60,7 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   under `--edges-only` with the host's environment cut to what `EdgesOnlyEnvironment` keeps (`DtPipeCommand` does the same
   for a check run under the flag); a data node's child keeps the host's working directory, against which its bricks'
   relative paths resolve, and its whole environment. Where a single-file dtpipe would extract its native libraries under the
-  temp directory (Windows, or Unix with no `HOME`), `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's. `[CI: FragmentIsolationTests]` `[unchecked: Windows]`
+  temp directory (Windows, or Unix with no `HOME`), `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's. `[CI: FragmentIsolationTests]` `[local: FragmentIsolationTests, run on Windows]`
 - **Cancel by stream rupture, never by signal.** The first fault ruptures the child at once
   (`Rupture`: stdin and every pipe closed, a kill after the grace period), never after the relays
   finish - an outbound relay reading a child with nothing to write finishes only when the kill closes
@@ -95,8 +95,8 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   registration) holds no groups to be stale, and the same call registers it again.
   `[CI: RefreshRegistrationTests, GroupRefreshTests, RegistrationTests]`
   `[unchecked: the withdrawal at the next token renewal]`
-- **The node must run on Windows**: no POSIX-only API (FIFO, signals). `[unchecked: nothing runs
-  the node on Windows]`
+- **The node must run on Windows**: no POSIX-only API (FIFO, signals). `[local: the node's
+  suites, run on Windows]`
 - Keep `MaxInFlightBatches` non-null: a null bound lets a sender race ahead of a slow receiver.
   `[local: MemoryCeilingTests, macOS only]`
 - **A relay task tags its own fault with a `FaultOrigin`**: `Local` when its own child process failed

@@ -49,7 +49,7 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   dialog deletes a recent folder (`DELETE /api/workspace/recents`, by its path, whether or not it is still on the disk).
   The header's folder name shows the root `GET /api/workspace` gives as its tooltip.
   `[CI: StudioWorkspaceTests, StudioSettingsTests]` `[local: page_smoke.mjs workspace-switch]`
-  `[unchecked: Windows and Linux paths, a folder through a link or on a network share, the card-waiting refusal]`
+  `[local: StudioWorkspaceTests, run on Windows]` `[unchecked: Linux paths, a folder through a link or on a network share, the card-waiting refusal]`
 - **The server writes, from cards.** `PUT /api/job` composes the page's cards and writes that text
   (`WriteJob`): whole and atomic, only where a job could be read, into a folder that exists, against
   the hash the page opened (409 otherwise), never over a file with a new job. The one replacement the
