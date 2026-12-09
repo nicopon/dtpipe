@@ -35,6 +35,10 @@ public sealed class RecordBatchDataReader : DbDataReader
     private readonly int _fieldCount;
     private int _row = -1;
     private bool _closed;
+    // The text GetChars last decoded, for the row and ordinal it was read at: a caller streaming one
+    // long value in pieces would otherwise decode the whole string again at every piece.
+    private string? _charsText;
+    private int _charsOrdinal = -1;
 
     /// <summary>Creates a reader over the given batch. The batch is NOT disposed by this reader.</summary>
     public RecordBatchDataReader(RecordBatch batch)
@@ -67,6 +71,7 @@ public sealed class RecordBatchDataReader : DbDataReader
     public override bool Read()
     {
         _row++;
+        _charsText = null;
         return _row < _batch.Length;
     }
 
@@ -170,7 +175,15 @@ public sealed class RecordBatchDataReader : DbDataReader
             : CopyOut(GetValue(ordinal) as byte[] ?? throw NotA(ordinal, "bytes"), dataOffset, buffer, bufferOffset, length);
 
     public override long GetChars(int ordinal, long dataOffset, char[]? buffer, int bufferOffset, int length)
-        => CopyOut((GetValue(ordinal) as string ?? throw NotA(ordinal, "text")).AsSpan(), dataOffset, buffer, bufferOffset, length);
+    {
+        if (_charsText is null || _charsOrdinal != ordinal)
+        {
+            _charsText = GetValue(ordinal) as string ?? throw NotA(ordinal, "text");
+            _charsOrdinal = ordinal;
+        }
+
+        return CopyOut(_charsText.AsSpan(), dataOffset, buffer, bufferOffset, length);
+    }
 
     private static long CopyOut<T>(ReadOnlySpan<T> value, long dataOffset, T[]? buffer, int bufferOffset, int length)
     {

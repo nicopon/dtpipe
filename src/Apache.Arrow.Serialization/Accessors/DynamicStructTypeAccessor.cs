@@ -47,6 +47,21 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
 
     public override void AppendChildren(object value, List<IArrowArrayBuilder> builders)
     {
+        // A dictionary keyed by an ordinal comparer is read by walking the schema: each column looks its cell
+        // up, with no enumerator entry boxed per key and no set of the columns seen. Any other comparer could
+        // match a key the schema spells otherwise, so it keeps the key walk below.
+        if (value is Dictionary<string, object?> plain && IsOrdinal(plain.Comparer))
+        {
+            for (int i = 0; i < ChildAccessors.Count; i++)
+            {
+                if (plain.TryGetValue(_fieldNames[i], out var cell))
+                    AppendChild(i, cell, builders[i]);
+                else
+                    ArrowSerializer.AppendNull(builders[i]);
+            }
+            return;
+        }
+
         IDictionary? dict = value as IDictionary;
         if (dict == null)
         {
@@ -65,19 +80,7 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
             var key = entry.Key.ToString()!;
             if (_fieldMapping.TryGetValue(key, out int index))
             {
-                try
-                {
-                    ChildAccessors[index].Append(entry.Value, builders[index]);
-                }
-                catch (ArrowValueException fault)
-                {
-                    // A scalar child's appender names the child already; a struct or a list names what lies under it.
-                    throw ChildAccessors[index] is ArrowSerializer.FieldTypeAccessor ? fault : fault.Under(key);
-                }
-                catch (Exception fault) when (ArrowValueException.IsValueFault(fault))
-                {
-                    throw new ArrowValueException(key, _structType.Fields[index].DataType, fault.GetType().Name);
-                }
+                AppendChild(index, entry.Value, builders[index]);
                 processedIndices.Add(index);
             }
             else
@@ -94,6 +97,26 @@ internal class DynamicStructTypeAccessor : ArrowSerializer.StructTypeAccessorBas
             {
                 ArrowSerializer.AppendNull(builders[i]);
             }
+        }
+    }
+
+    private static bool IsOrdinal(IEqualityComparer<string> comparer)
+        => ReferenceEquals(comparer, EqualityComparer<string>.Default) || ReferenceEquals(comparer, StringComparer.Ordinal);
+
+    private void AppendChild(int index, object? cell, IArrowArrayBuilder builder)
+    {
+        try
+        {
+            ChildAccessors[index].Append(cell, builder);
+        }
+        catch (ArrowValueException fault)
+        {
+            // A scalar child's appender names the child already; a struct or a list names what lies under it.
+            throw ChildAccessors[index] is ArrowSerializer.FieldTypeAccessor ? fault : fault.Under(_fieldNames[index]);
+        }
+        catch (Exception fault) when (ArrowValueException.IsValueFault(fault))
+        {
+            throw new ArrowValueException(_fieldNames[index], _structType.Fields[index].DataType, fault.GetType().Name);
         }
     }
 

@@ -27,6 +27,8 @@ public static class ArrowRowConverter
         Schema schema, IEnumerable<IReadOnlyList<object?>> rows, int count, long? firstRecord = null)
     {
         var appenders = schema.FieldsList.Select(ArrowTypeMapper.CreateAppender).ToArray();
+        foreach (var appender in appenders)
+            appender.Reserve(count);
 
         long position = 0;
         int i = 0;

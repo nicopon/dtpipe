@@ -38,6 +38,7 @@ public sealed class ArrowAppender : IArrowArrayBuilder
     private readonly Action _appendNull;
     private readonly Func<IArrowArray> _build;
     private readonly Func<int> _length;
+    private Action<int>? _reserve;
 
     private ArrowAppender(Field field, Action<object> append, Action appendNull, Func<IArrowArray> build, Func<int> length)
     {
@@ -78,6 +79,12 @@ public sealed class ArrowAppender : IArrowArrayBuilder
 
     /// <summary>Appends a null cell.</summary>
     public void AppendNull() => _appendNull();
+
+    /// <summary>
+    /// Makes room for <paramref name="rows"/> cells before they are appended, so a batch of known size grows
+    /// its buffers once. A column whose builder cannot reserve ignores it.
+    /// </summary>
+    public void Reserve(int rows) => _reserve?.Invoke(rows);
 
     /// <summary>The column as an array. Call it once: the appender is spent after it.</summary>
     public IArrowArray Build() => _build();
@@ -240,7 +247,12 @@ public sealed class ArrowAppender : IArrowArrayBuilder
 
     private static ArrowAppender Of<TBuilder>(Field field, TBuilder builder, Action<object> append, Action appendNull, Func<IArrowArray> build)
         where TBuilder : IArrowArrayBuilder
-        => new(field, append, appendNull, build, () => builder.Length);
+        => new(field, append, appendNull, build, () => builder.Length)
+        {
+            _reserve = builder is IArrowArrayBuilder<IArrowArray, IArrowArrayBuilder<IArrowArray>> reservable
+                ? rows => reservable.Reserve(rows)
+                : null
+        };
 
     // Any builder whose cells are fixed-width numbers, dates or times: one value in, one cell out.
     private static ArrowAppender Cells<TBuilder>(Field field, TBuilder builder, Action<TBuilder, object> append, Action<TBuilder> appendNull, Func<TBuilder, IArrowArray> build)

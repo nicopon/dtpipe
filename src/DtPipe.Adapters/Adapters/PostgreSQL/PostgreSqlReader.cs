@@ -372,13 +372,21 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
             NpgsqlTypes.NpgsqlDbType.Numeric => BuildNumeric(field),
 
             NpgsqlTypes.NpgsqlDbType.Text => BuildTyped(
-                new StringArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else { var s = e.Read<string>(textReadType); b.Append(s); addBytes(System.Text.Encoding.UTF8.GetByteCount(s)); } },
+                new PayloadTrackingStringBuilder(),
+                (e, b) =>
+                {
+                    if (e.IsNull) { e.Skip(); b.AppendNull(); return; }
+                    // The builder counts a string's UTF-8 bytes to encode it in place; the growth of its payload hands
+                    // that count back, where counting again would walk every string a second time.
+                    var before = b.PayloadBytes;
+                    b.Append(e.Read<string>(textReadType));
+                    addBytes(b.PayloadBytes - before);
+                },
                 b => b.Build()),
 
             NpgsqlTypes.NpgsqlDbType.Bytea => BuildTyped(
                 new BinaryArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else { var v = e.Read<byte[]>(); b.Append((System.Collections.Generic.IEnumerable<byte>)v); addBytes(v.Length); } },
+                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else { var v = e.Read<byte[]>(); b.Append(v.AsSpan()); addBytes(v.Length); } },
                 b => b.Build()),
 
             NpgsqlTypes.NpgsqlDbType.Uuid => BuildTyped(
@@ -456,6 +464,12 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
                 else appender.Append(readArray(e));
             },
             appender.Build);
+    }
+
+    /// <summary>A string builder that exposes the UTF-8 bytes of the values appended since its last clear.</summary>
+    private sealed class PayloadTrackingStringBuilder : StringArray.Builder
+    {
+        public int PayloadBytes => Offset;
     }
 
     private static (Action<NpgsqlBinaryExporter>, Func<IArrowArray>) BuildTyped<TBuilder>(

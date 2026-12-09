@@ -194,6 +194,22 @@ public class CompileAppenderTests
 
     private static RecordBatch Batch(Field field, IArrowArray column) => new(new Schema([field], null), [column], column.Length);
 
+    [Theory]
+    [MemberData(nameof(AppendableCases))]
+    public void A_Column_Reserved_For_Fewer_Cells_Than_It_Takes_Still_Writes_Them_All(string name)
+    {
+        var @case = ArrowTypeCases.Named(name);
+        var values = Read(@case.Build(), @case.Field);
+
+        var appender = ArrowTypeMap.CompileAppender(@case.Field);
+        appender.Reserve(1);
+        foreach (var value in values) appender.Append(value);
+        using var batch = Batch(@case.Field, appender.Build());
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(batch);
+        Assert.Equal(values.Select(Describe), Read(batch.Column(0), @case.Field).Select(Describe));
+    }
+
     private static List<object?> Read(IArrowArray column, Field field)
     {
         var read = ArrowTypeMap.CompileValueReader(column, field);

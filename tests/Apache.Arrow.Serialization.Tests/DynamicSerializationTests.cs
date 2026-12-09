@@ -107,4 +107,34 @@ public class DynamicSerializationTests
         var nestedNameField = (StringArray)userStruct.Fields[0];
         nestedNameField.GetString(1).Should().Be("Alice");
     }
+
+    [Fact]
+    public async Task Serialize_WithExplicitSchema_ReadsEachColumnFromItsExactKeyUnderEveryComparer()
+    {
+        var schema = new Schema.Builder()
+            .Field(new Field("id", Int32Type.Default, true))
+            .Field(new Field("name", StringType.Default, true))
+            .Build();
+
+        // Both ordinal comparers hold a row's cells by the exact spelling; a missing key is a null and an
+        // unknown one is skipped. A case-insensitive dictionary keeps the reading of its keys as written:
+        // "NAME" is not the column "name", whatever the dictionary itself would answer for it.
+        var data = new List<Dictionary<string, object?>>
+        {
+            new() { ["id"] = 1, ["name"] = "default", ["extra"] = "skipped" },
+            new(StringComparer.Ordinal) { ["id"] = 2 },
+            new(StringComparer.OrdinalIgnoreCase) { ["ID"] = 3, ["name"] = "ignore-case" }
+        };
+
+        var recordBatch = await ArrowSerializer.SerializeAsync(data, schema);
+
+        var ids = (Int32Array)recordBatch.Column(0);
+        var names = (StringArray)recordBatch.Column(1);
+        ids.GetValue(0).Should().Be(1);
+        ids.GetValue(1).Should().Be(2);
+        ids.IsNull(2).Should().BeTrue();
+        names.GetString(0).Should().Be("default");
+        names.IsNull(1).Should().BeTrue();
+        names.GetString(2).Should().Be("ignore-case");
+    }
 }
