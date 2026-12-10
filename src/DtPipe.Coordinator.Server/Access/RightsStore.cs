@@ -462,9 +462,23 @@ public sealed class RightsStore
 
     public void RemoveIdentity(string clientId, string? by = null) => Edit(by, doc =>
     {
-        if (doc.Identities.RemoveAll(i => i.ClientId == clientId) == 0) throw new ConflictException($"'{clientId}' does not exist.");
-        return $"Identity {clientId} removed";
+        var removed = doc.Identities.FirstOrDefault(i => i.ClientId == clientId) ?? throw new ConflictException($"'{clientId}' does not exist.");
+        doc.Identities.Remove(removed);
+        var orphaned = removed.Groups.Where(g => g != "*" && !doc.Identities.Any(i => i.Groups.Contains(g))).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        foreach (var group in orphaned) DropGroupFromMatrix(doc, group);
+        return $"Identity {clientId} removed" + (orphaned.Count > 0 ? $", no identity holds {string.Join(", ", orphaned)} any more: its matrix row and column are gone" : "");
     });
+
+    /// <summary>
+    /// Takes <paramref name="group"/> out of the matrix, as a sender and as a receiver. A group no identity holds has no node to
+    /// send or receive, and a grant left on it would be inherited by whichever node is later given that name.
+    /// </summary>
+    private static void DropGroupFromMatrix(RightsDocument doc, string group)
+    {
+        doc.Matrix.Remove(group);
+        foreach (var from in doc.Matrix.Keys.ToList())
+            if (doc.Matrix[from].Remove(group) && doc.Matrix[from].Count == 0) doc.Matrix.Remove(from);
+    }
 
     /// <summary>
     /// Makes a key for the identity <paramref name="clientId"/> and keeps its hash: the key itself is in the answer and nowhere else.

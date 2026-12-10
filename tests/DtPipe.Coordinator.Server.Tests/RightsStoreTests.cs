@@ -56,6 +56,34 @@ public sealed class RightsStoreTests : IDisposable
     }
 
     [Fact]
+    public void Removing_The_Last_Node_Of_A_Group_Takes_The_Group_Out_Of_The_Matrix()
+    {
+        var store = StoreOf(Document);
+        store.RemoveIdentity("a");
+
+        Assert.DoesNotContain("crm", store.Groups());
+        var matrix = store.View().Doc.Matrix;
+        Assert.False(matrix.ContainsKey("crm"));
+        // "runner" and "audit" are still held by b: what they send and receive stays.
+        Assert.Equal(["warehouse"], matrix["runner"]);
+        Assert.Equal(["warehouse"], matrix["audit"]);
+    }
+
+    [Fact]
+    public void Removing_A_Node_Drops_Its_Groups_From_The_Rows_Of_The_Groups_That_Stay()
+    {
+        var store = StoreOf(Document);
+        store.RemoveIdentity("b");
+
+        Assert.Equal(["crm"], store.Groups());
+        var matrix = store.View().Doc.Matrix;
+        Assert.False(matrix.ContainsKey("runner"));
+        Assert.False(matrix.ContainsKey("audit"));
+        // crm sent to the two groups that left: nothing of that row is left to hold.
+        Assert.False(matrix.ContainsKey("crm"));
+    }
+
+    [Fact]
     public void A_Renamed_Node_Is_Known_By_Its_New_Name_Only()
     {
         var store = StoreOf(Document);
