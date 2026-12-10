@@ -557,6 +557,15 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   on the replica, away or connected, named with `NodeView.RequiredProtection`. The page compares no two levels and derives neither
   flag from the replicas' words. `[CI: StateWireTests (The_Nodes_Route_Writes_The_Protection_Of_Each_Replica_Under_The_Names_The_Nodes_Page_Reads)]`
   `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
+- **The Nodes page's drawer of a brick shows what the node announced, and the node judges what a person chooses.** The address
+  `#/nodes/<node>/<brick>?tab=` opens it, written by `history.replaceState` and read at mount. Its Parameters tab lists each declaration
+  as announced (type, `enum` values, default, cursor marker); its YAML tab gives the reference (`BrickView.Yaml`) and the parameters
+  written in the syntax of `REFERENCE.md#parameters-of-a-branch` **from the announcement**, said so, never as the brick's text, which
+  stays on its node. Its Preview posts `{}` when no value is chosen and `{ "parameters": { … } }` with the chosen values alone when
+  one is, the two requests the contract tells apart (see "What `dtpipe studio` calls is a contract"), and shows the node's refusal
+  whole. The drawer launches no run. A text a node announced reaches the document
+  through `esc` only.
+  `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
 - **A run names who launched it, and a service may launch it only once.** `RunView.LaunchedBy` is a person's email or the id of
   the identity that launched it, a service or a person verified by a key, or `CallerOf`'s name for a person of the provider with
   none (an id holds no `@`, and no two identities share one, so a

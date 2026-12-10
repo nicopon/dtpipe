@@ -1,6 +1,7 @@
 // Nodes: every node and runner by the group its identity holds, the bricks each offers by the reference a job makes to them,
-// a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects is in
-// its address, written without a navigation: a `hashchange` would draw the view again from the top.
+// a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects (a node,
+// a brick of that node, the tab of the brick) is in its address, written without a navigation: a `hashchange` would draw the view
+// again from the top.
 import { api, can, csvTable, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf } from "./core.js";
 
 const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
@@ -9,19 +10,35 @@ const SORTS = ["kind", "brick", "node", "groups", "parameters", "version", "stat
 const FACETS_OF_BRICKS = ["params"];
 const STRIP_ALERTS = 8;
 const NO_GROUP = "";
+const TABS = [["overview", "Overview"], ["parameters", "Parameters"], ["yaml", "YAML"], ["replicas", "Replicas"], ["preview", "Preview"]];
+const VALUES_SHOWN = 8;    // the values of an enum a parameter lists before "+N more"
+const FILTER_ABOVE = 50;   // the parameters of a brick beyond which the tab offers a filter
+const YAML_WORDS = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n", "~"]);
 
 let host = null;
 let parts = null;        // the containers of the shell, by name
 let by = null;           // the bricks of the render in hand, by node, and the nodes by name
+let readSeq = 0;         // the read of the drawer's Preview in hand: an answer that is not the latest is dropped
 const S = fresh();
-const details = new Set();   // brick keys whose reference is unfolded
-const previews = {};         // brick key -> html
+const previews = {};         // brick key -> html, the row shortcut that reads with no value
 
 function fresh() {
   return {
     view: "groups", q: "", group: "", has: new Set(), kind: "", state: "", sel: "", sort: "brick", desc: false, by: "", limit: PAGE,
     roomy: true,                  // whether the page is small enough to open every group and node
     toggled: new Map(),           // "g:<group>" and "n:<node>@<group>" -> whether the person opened it
+    brick: "", tab: "overview",   // the brick of the node `sel` the drawer shows, and its tab
+    ...freshBrick(),
+  };
+}
+
+// What the drawer of a brick holds besides its address, which a render the stream asks for must not lose.
+function freshBrick() {
+  return {
+    pfilter: "",                  // the filter of the Parameters tab
+    more: new Set(),              // the parameters whose every value is listed
+    values: new Map(),            // the Preview's chosen values, name -> text (an empty text is no value)
+    pv: { key: "", html: "" },    // the Preview's last read: the brick it was for, and what it said
   };
 }
 
@@ -29,7 +46,7 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   host = el;
   parts = null;
   Object.assign(S, fresh());
-  details.clear();
+  readSeq++;
   for (const key of Object.keys(previews)) delete previews[key];
   S.roomy = store.nodes.length <= SMALL_PAGE;
   S.view = query.get("view") === "bricks" ? "bricks" : "groups";
@@ -42,6 +59,8 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   S.desc = query.get("dir") === "desc";
   S.by = ["node", "group"].includes(query.get("by")) ? query.get("by") : "";
   S.sel = params[0] ?? "";
+  S.brick = S.sel ? params[1] ?? "" : "";
+  S.tab = TABS.some(([id]) => id === query.get("tab")) ? query.get("tab") : "overview";
   host.innerHTML = `
     <div class="view-head"><h1>Nodes</h1><p class="hint">What each node offers, by group. ${info("A brick is a read or a write its owner preconfigured. dtpipe studio assembles pipelines from bricks.")}${can("admin") ? ` <a href="#/access">Flow matrix in Access →</a>` : ""}</p></div>
     <div class="nodes-bar">
@@ -64,8 +83,8 @@ export function update(kind) {
 
 // ------------------------------------------------------------------ the address
 
-// The address says what the page shows: the node of the drawer after the view, the rest in its query. The bare address shows
-// every group, as the page opens.
+// The address says what the page shows: the node of the drawer after the view, then its brick, the rest in its query (the tab of
+// a brick among it). The bare address shows every group, as the page opens.
 function writeAddress() {
   const query = new URLSearchParams();
   if (S.view !== "groups") query.set("view", S.view);
@@ -74,13 +93,15 @@ function writeAddress() {
   if (S.has.size) query.set("has", [...S.has].join(","));
   if (S.kind) query.set("kind", S.kind);
   if (S.state) query.set("state", S.state);
+  if (S.sel && S.brick && S.tab !== "overview") query.set("tab", S.tab);
   if (S.view === "bricks") {
     if (S.sort !== "brick") query.set("sort", S.sort);
     if (S.desc) query.set("dir", "desc");
     if (S.by) query.set("by", S.by);
   }
   const text = query.toString().replace(/%2C/g, ",");
-  history.replaceState(null, "", `#/nodes${S.sel ? `/${encodeURIComponent(S.sel)}` : ""}${text ? `?${text}` : ""}`);
+  const where = S.sel ? `/${encodeURIComponent(S.sel)}${S.brick ? `/${encodeURIComponent(S.brick)}` : ""}` : "";
+  history.replaceState(null, "", `#/nodes${where}${text ? `?${text}` : ""}`);
 }
 
 function change() {
@@ -254,16 +275,19 @@ const nodeOpen = (n, g) => {
   return hasBrickFilter() ? bricksOf(n).some(brickMatches) : S.roomy;
 };
 
+const isOpen = (b) => S.sel === b.node && S.brick === b.id;
+
+// The title of a brick, which opens its drawer.
+const brickLink = (b) => `<button type="button" class="link brick-title" data-open-brick="${esc(b.key)}" title="Open ${esc(b.title)}" data-fk="${fk("o", b.key)}">${mark(b.title)}</button>`;
+
 function brickLine(b, withActions) {
-  const unfolded = details.has(b.key);
   const dim = hasBrickFilter() && !brickMatches(b);
   return `
-    <div class="brick brick-row ${b.kind.toLowerCase()} ${dim ? "dim" : ""}" data-key="${esc(b.key)}">
+    <div class="brick brick-row ${b.kind.toLowerCase()} ${dim ? "dim" : ""} ${isOpen(b) ? "sel" : ""}" data-key="${esc(b.key)}">
       <span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span>
-      <span class="t" title="${esc(b.description ?? "")}"><span class="brick-title">${mark(b.title)}</span> <code class="muted" title="id · version: the hash of what the node runs">${mark(b.id)} · ${esc(tagOf(b.version))}</code></span>
+      <span class="t" title="${esc(b.description ?? "")}">${brickLink(b)} <code class="muted" title="id · version: the hash of what the node runs">${mark(b.id)} · ${esc(tagOf(b.version))}</code></span>
       ${brickParamMark(b)}
-      ${withActions ? `<span class="actions"><button type="button" class="small ghost" data-details="${esc(b.key)}" data-fk="${fk("d", b.key)}">${unfolded ? "hide" : "details"}</button><button type="button" class="small ghost" data-preview="${esc(b.key)}" data-fk="${fk("p", b.key)}">preview</button></span>` : ""}
-      ${withActions && unfolded ? `<div class="brick-details"><p class="hint">Jobs reference this brick as below.</p><pre>${esc(b.yaml)}</pre></div>` : ""}
+      ${withActions ? `<span class="actions"><button type="button" class="small ghost" data-open-brick="${esc(b.key)}" data-fk="${fk("d", b.key)}">details</button><button type="button" class="small ghost" data-preview="${esc(b.key)}" data-fk="${fk("p", b.key)}">preview</button></span>` : ""}
       ${withActions && previews[b.key] ? `<div class="brick-preview">${previews[b.key]}</div>` : ""}
     </div>`;
 }
@@ -370,9 +394,9 @@ function bricksView() {
     const k = groupKey(b);
     if (S.by && k !== last) { last = k; rows += `<tr class="gh"><td colspan="7">${esc(k)} <span class="hint">· ${counts.get(k)}</span></td></tr>`; }
     const n = by.nodes.get(b.node);
-    rows += `<tr class="brick-row" data-key="${esc(b.key)}">
+    rows += `<tr class="brick-row ${isOpen(b) ? "sel" : ""}" data-key="${esc(b.key)}">
       <td><span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span></td>
-      <td class="wrap"><b>${mark(b.title)}</b> <code class="muted">${mark(b.id)}</code></td>
+      <td class="wrap">${brickLink(b)} <code class="muted">${mark(b.id)}</code></td>
       <td><span class="dot ${n?.online ? "on" : ""}"></span><button type="button" class="link" data-select="${esc(b.node)}" data-fk="${fk("s", b.key)}">${mark(b.node)}</button></td>
       <td class="wrap">${(n?.groups ?? []).map((g) => `<span class="chip">${esc(g)}</span>`).join(" ")}</td>
       <td class="wrap">${paramCell(b)}</td>
@@ -403,6 +427,18 @@ function protectionChips(r, required) {
   return ` ${chip}${below}`;
 }
 
+// The replicas of a node as its drawers show them: how many are connected, what differs among them, one line each.
+function replicasBlock(n) {
+  const connected = n.replicas.filter((r) => r.connected).length;
+  return n.replicas.length ? `<h3 title="A replica is one host with this node's identity. Runs go to one that can run the fragment; its chip shows data-plane protection.">Replicas (${connected}/${n.replicas.length})</h3>
+        ${n.replicasDisagree ? `<p class="hint mismatch">⚠ Replicas differ in bricks (rolling update?). Runs go to one that fits the plan.</p>` : ""}
+        ${n.replicasDisagreeOnProtection ? `<p class="hint mismatch">⚠ Replicas differ in protection (rolling update?). Runs go to matching ones.</p>` : ""}
+        ${n.replicas.map((r) => `
+          <div class="frag-line" title="${esc(r.origin ?? "")}"><span><code>${esc(r.id)}</code>${r.dtpipeVersion ? ` <span class="chip" title="${esc(r.dtpipeVersion)}">dtpipe ${esc(tagOf(r.dtpipeVersion))}</span>` : ""}${protectionChips(r, n.requiredProtection)} <span class="hint">${esc(r.origin ?? "")}</span></span>
+          <span class="state ${r.connected ? "Registered" : "Failed"}">${r.connected ? "connected" : "away"}${r.runs ? ` · ${r.runs} run${r.runs > 1 ? "s" : ""}` : ""}</span></div>`).join("")}`
+    : `<p class="hint">No replica of this node has announced itself.</p>`;
+}
+
 function drawer() {
   const n = by.nodes.get(S.sel);
   const close = `<button type="button" class="small ghost" data-close aria-label="Close the node" data-fk="close">✕</button>`;
@@ -411,7 +447,6 @@ function drawer() {
   }
   const bricks = bricksOf(n);
   const runner = isRunner(n);
-  const connected = n.replicas.filter((r) => r.connected).length;
   return `
     <aside class="drawer" aria-label="Node ${esc(n.name)}">
       <div class="head">
@@ -426,14 +461,129 @@ function drawer() {
         ${n.capabilities.length ? `<h3>Capabilities</h3><p>${n.capabilities.map((c) => `<span class="chip"${c === "raw-fragments" ? ` title="Accepts fragments that are not its own bricks (set by its owner)."` : ""}>${esc(c)}</span>`).join(" ")}</p>` : ""}
         ${runner ? `<p class="hint">Carries every step between the bricks: transformers, SQL, merges.</p>` : ""}
         ${bricks.length ? `<h3>Bricks <span class="hint">· ${plural(bricks.length, "brick")} ${setParamMark(bricks)}</span></h3>${bricks.map((b) => brickLine(b, false)).join("")}` : runner ? "" : `<p class="hint">No brick offered.</p>`}
-        ${n.replicas.length ? `<h3 title="A replica is one host with this node's identity. Runs go to one that can run the fragment; its chip shows data-plane protection.">Replicas (${connected}/${n.replicas.length})</h3>
-        ${n.replicasDisagree ? `<p class="hint mismatch">⚠ Replicas differ in bricks (rolling update?). Runs go to one that fits the plan.</p>` : ""}
-        ${n.replicasDisagreeOnProtection ? `<p class="hint mismatch">⚠ Replicas differ in protection (rolling update?). Runs go to matching ones.</p>` : ""}
-        ${n.replicas.map((r) => `
-          <div class="frag-line" title="${esc(r.origin ?? "")}"><span><code>${esc(r.id)}</code>${r.dtpipeVersion ? ` <span class="chip" title="${esc(r.dtpipeVersion)}">dtpipe ${esc(tagOf(r.dtpipeVersion))}</span>` : ""}${protectionChips(r, n.requiredProtection)} <span class="hint">${esc(r.origin ?? "")}</span></span>
-          <span class="state ${r.connected ? "Registered" : "Failed"}">${r.connected ? "connected" : "away"}${r.runs ? ` · ${r.runs} run${r.runs > 1 ? "s" : ""}` : ""}</span></div>`).join("")}`
-          : `<p class="hint">No replica of this node has announced itself.</p>`}
+        ${replicasBlock(n)}
       </div>
+    </aside>`;
+}
+
+// ------------------------------------------------------------------ the drawer of a brick
+
+// A word for a YAML file: bare when it can only read as the text it is, else quoted. What a node announces is written, never trusted.
+const yamlText = (value, type = "") => {
+  const text = String(value);
+  if (type === "integer" && /^\d{1,18}$/.test(text)) return text;
+  return /^[A-Za-z_][A-Za-z0-9_.-]*$/.test(text) && !YAML_WORDS.has(text.toLowerCase()) && type !== "date" && type !== "instant" ? text : JSON.stringify(text);
+};
+
+/** The `parameters:` of a branch, in the syntax of the reference, written from what the node announced of the brick. */
+function paramsYaml(list) {
+  const line = (p) => {
+    const keys = [`type: ${yamlText(p.type)}`];
+    if (p.values?.length) keys.push(`values: [${p.values.map((v) => yamlText(v)).join(", ")}]`);
+    if (p.default != null) keys.push(`default: ${yamlText(p.default, p.type)}`);
+    if (p.cursor) keys.push(`cursor: ${yamlText(p.cursor)}`);
+    return `  ${yamlText(p.name)}: { ${keys.join(", ")} }`;
+  };
+  return `parameters:\n${list.map(line).join("\n")}`;
+}
+
+const noParameters = `<p class="hint">This brick declares no parameter.</p>`;
+
+function overviewTab(b, n) {
+  const row = (label, html) => `<div class="kv"><span class="hint">${label}</span><span>${html}</span></div>`;
+  const groups = n ? n.groups.map((g) => `<span class="chip">${esc(g)}</span>`).join(" ") || `<span class="chip">no group</span>` : `<span class="hint">node not known</span>`;
+  return `
+    ${b.description ? `<p class="hint">${esc(b.description)}</p>` : ""}
+    ${row("kind", `<span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span>`)}
+    ${row("title", esc(b.title))}
+    ${row("id", `<code>${esc(b.id)}</code>`)}
+    ${row("node", `<button type="button" class="link" data-select="${esc(b.node)}" data-fk="${fk("on", b.key)}">${esc(b.node)}</button>`)}
+    ${row("groups", groups)}
+    ${row("version", `<code title="${esc(b.version)}">${esc(tagOf(b.version))}</code>`)}
+    ${row("state", b.online ? `<span class="chip ok">online</span>` : `<span class="chip bad">offline</span>`)}
+    ${row("parameters", paramsOf(b).length ? brickParamMark(b) : "none")}
+    <h3>Reference</h3>
+    <p class="hint">Jobs reference this brick as below.</p>
+    <pre>${esc(b.yaml)}</pre>`;
+}
+
+function parametersTab(b) {
+  const list = paramsOf(b);
+  if (!list.length) return noParameters;
+  const f = S.pfilter.trim().toLowerCase();
+  const shown = f ? list.filter((p) => [p.name, p.type, ...(p.values ?? [])].join("\n").toLowerCase().includes(f)) : list;
+  const values = (p) => {
+    const all = p.values ?? [];
+    if (!all.length) return "";
+    const more = !S.more.has(p.name) && all.length > VALUES_SHOWN;
+    const listed = more ? all.slice(0, VALUES_SHOWN) : all;
+    return `<div class="pvals">${listed.map((v) => `<code>${esc(v)}</code>`).join(" ")}${more ? ` <button type="button" class="chip btn" data-more-values="${esc(p.name)}" data-fk="${fk("mv", p.name)}">+${all.length - VALUES_SHOWN} more</button>` : ""}</div>`;
+  };
+  return `
+    <p class="hint">${icon("sliders", "parameters")} ${plural(list.length, "parameter")}, as the node declares them.</p>
+    ${list.length > FILTER_ABOVE ? `<input type="search" class="pfilter" data-pfilter value="${esc(S.pfilter)}" placeholder="Filter parameters" aria-label="Filter the parameters of this brick" autocomplete="off" data-fk="pfilter">` : ""}
+    ${shown.map((p) => `
+      <div class="param">
+        <div><span class="pn">${esc(p.name)}</span> <span class="chip">${esc(p.type)}</span>${p.cursor ? ` <span class="chip" title="The cursor marker this parameter declares">cursor ${esc(p.cursor)}</span>` : ""}${p.default != null ? ` <span class="hint">default <code>${esc(p.default)}</code></span>` : ""}</div>
+        ${values(p)}
+      </div>`).join("") || `<p class="hint">No parameter matches.</p>`}
+    ${f && shown.length ? `<p class="hint">${shown.length} of ${list.length}.</p>` : ""}`;
+}
+
+function yamlTab(b) {
+  const list = paramsOf(b);
+  return `
+    <p class="hint">Jobs reference this brick as below.</p>
+    <pre>${esc(b.yaml)}</pre>
+    ${list.length
+      ? `<p class="hint">Reconstructed from the node's announcement, not the brick's text.</p><pre>${esc(paramsYaml(list))}</pre>`
+      : noParameters}`;
+}
+
+function replicasTab(b, n) {
+  return `
+    ${n ? replicasBlock(n) : `<p class="hint">This node is not known.</p>`}
+    <p class="hint">These are the replicas of ${esc(b.node)}. The version of this brick on each one is not served.</p>`;
+}
+
+// One control per parameter, a list for an enum and a field for the rest, the declared default as a hint: what is chosen is what the
+// node reads with, and with nothing chosen the node reads the defaults. The node judges every value.
+function previewTab(b) {
+  const list = paramsOf(b);
+  const chosen = [...S.values.values()].some((v) => v !== "");
+  const control = (p) => {
+    const value = S.values.get(p.name) ?? "";
+    const hint = p.default != null ? `default ${p.default}` : p.type;
+    const field = p.values?.length
+      ? `<select data-needs="designer" data-pv="${esc(p.name)}" aria-label="${esc(p.name)}" data-fk="${fk("pv", p.name)}"><option value="">${esc(hint)}</option>${p.values.map((v) => `<option value="${esc(v)}"${value === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`
+      : `<input data-needs="designer" class="mono" data-pv="${esc(p.name)}" value="${esc(value)}" placeholder="${esc(hint)}" aria-label="${esc(p.name)}" autocomplete="off" data-fk="${fk("pv", p.name)}">`;
+    return `<label class="pv-control"><span class="pn">${esc(p.name)}</span> <span class="hint">${esc(p.type)}</span>${field}</label>`;
+  };
+  return `
+    ${list.length ? `<div class="pv-controls">${list.map(control).join("")}</div>` : ""}
+    <p class="hint">${chosen ? "The node reads with the values chosen, the others at their defaults." : "No value chosen: the node reads the defaults."}</p>
+    <p><button type="button" class="small" data-needs="designer" data-read data-fk="read">Read the first rows</button></p>
+    ${S.pv.key === b.key ? `<div class="brick-preview">${S.pv.html}</div>` : ""}`;
+}
+
+function brickDrawer() {
+  const n = by.nodes.get(S.sel);
+  const b = store.bricks.find((x) => x.node === S.sel && x.id === S.brick);
+  const back = `<button type="button" class="small ghost" data-back aria-label="Back to the node ${esc(S.sel)}" data-fk="back">← ${esc(S.sel)}</button>`;
+  const close = `<button type="button" class="small ghost" data-close aria-label="Close the brick" data-fk="close">✕</button>`;
+  if (!b) {
+    return `<aside class="drawer" aria-label="Brick"><div class="head"><div class="head-line"><h2>${esc(S.brick)}</h2>${close}</div><div class="hint">${back}</div></div><div class="body"><p class="hint">No brick by this id is offered by ${esc(S.sel)}.</p></div></aside>`;
+  }
+  const panels = { overview: overviewTab, parameters: parametersTab, yaml: yamlTab, replicas: replicasTab, preview: previewTab };
+  const tabs = TABS.map(([id, label]) => `<button type="button" role="tab" class="tab ${S.tab === id ? "on" : ""}" aria-selected="${S.tab === id}" data-tab="${id}" data-fk="${fk("tab", id)}">${label}${id === "parameters" && paramsOf(b).length ? ` <span class="hint">${paramsOf(b).length}</span>` : ""}</button>`).join("");
+  return `
+    <aside class="drawer brick-drawer" aria-label="Brick ${esc(b.title)}">
+      <div class="head">
+        <div class="head-line"><h2><span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span> ${esc(b.title)}</h2>${close}</div>
+        <div class="hint"><code>${esc(b.id)}</code> · ${back}</div>
+        <div class="tabs" role="tablist" aria-label="Brick ${esc(b.title)}">${tabs}</div>
+      </div>
+      <div class="body" role="tabpanel">${panels[S.tab](b, n)}</div>
     </aside>`;
 }
 
@@ -452,13 +602,17 @@ function render() {
     nodes: new Map(store.nodes.map((n) => [n.name, n])),
   };
   // What the person was on stays on it: a control is found again by the key it was drawn with.
-  const active = host.contains(document.activeElement) ? document.activeElement.dataset?.fk : null;
+  const focused = host.contains(document.activeElement) ? document.activeElement : null;
+  const active = focused?.dataset?.fk ?? null;
+  const caret = focused && typeof focused.selectionStart === "number" ? [focused.selectionStart, focused.selectionEnd] : null;
   setHtml(parts.modes, modes());
   setHtml(parts.facets, facets());
   setHtml(parts.strip, strip());
   parts.body.classList.toggle("with-drawer", !!S.sel);
-  setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : groupsView()}</div>${S.sel ? drawer() : ""}`);
-  if (active) host.querySelector(`[data-fk="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
+  setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : groupsView()}</div>${S.sel ? (S.brick ? brickDrawer() : drawer()) : ""}`);
+  const again = active ? host.querySelector(`[data-fk="${CSS.escape(active)}"]`) : null;
+  again?.focus({ preventScroll: true });
+  if (again && caret) try { again.setSelectionRange(...caret); } catch { /* a control with no caret */ }
 }
 
 // ------------------------------------------------------------------ what the person does
@@ -470,15 +624,21 @@ function toggleOf(set, value) {
 const flip = (current, value) => (current === value ? "" : value);
 
 function onInput(e) {
-  if (e.target.id !== "nodes-q") return;
-  S.q = e.target.value;
-  S.limit = PAGE;
-  change();
+  const t = e.target;
+  if (t.id === "nodes-q") {
+    S.q = t.value;
+    S.limit = PAGE;
+    return change();
+  }
+  if (t.matches("[data-pfilter]")) { S.pfilter = t.value; return render(); }
+  if (t.matches("[data-pv]")) S.values.set(t.dataset.pv, t.value);
 }
 
 function onChange(e) {
-  if (!e.target.matches("[data-by]")) return;
-  S.by = e.target.value;
+  const t = e.target;
+  if (t.matches("[data-pv]")) return void S.values.set(t.dataset.pv, t.value);
+  if (!t.matches("[data-by]")) return;
+  S.by = t.value;
   S.limit = PAGE;
   change();
 }
@@ -511,8 +671,20 @@ async function onClick(e) {
     if (n) S.toggled.set(`n:${name}@${g}`, !nodeOpen(n, g));
     return render();
   }
-  if ((el = at("[data-select]"))) { S.sel = el.dataset.select; return change(); }
-  if (at("[data-close]")) { S.sel = ""; return change(); }
+  if ((el = at("[data-select]"))) { Object.assign(S, { sel: el.dataset.select, brick: "", tab: "overview", ...freshBrick() }); return change(); }
+  if ((el = at("[data-open-brick]"))) {
+    const brick = store.bricks.find((b) => b.key === el.dataset.openBrick);
+    if (brick) Object.assign(S, { sel: brick.node, brick: brick.id, tab: "overview", ...freshBrick() });
+    return change();
+  }
+  if (at("[data-back]")) { Object.assign(S, { brick: "", tab: "overview", ...freshBrick() }); return change(); }
+  if (at("[data-close]")) { Object.assign(S, { sel: "", brick: "", tab: "overview", ...freshBrick() }); return change(); }
+  if ((el = at("[data-tab]"))) { S.tab = el.dataset.tab; return change(); }
+  if ((el = at("[data-more-values]"))) { S.more.add(el.dataset.moreValues); return render(); }
+  if (at("[data-read]")) {
+    const brick = store.bricks.find((b) => b.node === S.sel && b.id === S.brick);
+    return brick ? readBrick(brick) : undefined;
+  }
   if ((el = at("[data-sort]"))) {
     const id = el.dataset.sort;
     S.desc = S.sort === id ? !S.desc : false;
@@ -520,7 +692,6 @@ async function onClick(e) {
     return change();
   }
   if (at("[data-more]")) { S.limit += PAGE; return render(); }
-  if ((el = at("[data-details]"))) { toggleOf(details, el.dataset.details); return render(); }
   if ((el = at("[data-preview]"))) return preview(el.dataset.preview);
 }
 
@@ -528,6 +699,25 @@ async function onClick(e) {
 function splitFold(value) {
   const i = value.lastIndexOf("@");
   return [value.slice(0, i), value.slice(i + 1)];
+}
+
+/** The drawer's read: the values chosen go to the node in a body, none chosen the body of the row's shortcut. The node's refusal is shown whole. */
+async function readBrick(brick) {
+  const chosen = [...S.values].filter(([, value]) => value !== "");
+  const body = chosen.length ? { parameters: Object.fromEntries(chosen) } : {};
+  const mine = ++readSeq;
+  S.pv = { key: brick.key, html: `<p class="hint">Reading on ${esc(brick.node)}…</p>` };
+  render();
+  let html;
+  try {
+    const { csv, columns } = await api(`/api/bricks/${encodeURIComponent(brick.node)}/${encodeURIComponent(brick.id)}/preview`, body);
+    html = csvTable(csv, 200, columns) + `<p class="hint">First rows, read by ${esc(brick.node)} through the brick's declared branch${chosen.length ? `, with ${chosen.map(([name, value]) => `${esc(name)}=${esc(value)}`).join(", ")}` : ""}.</p>`;
+  } catch (err) {
+    html = `<p class="mismatch refusal">${esc(err.message)}</p>`;
+  }
+  if (mine !== readSeq || S.pv.key !== brick.key) return;
+  S.pv = { key: brick.key, html };
+  render();
 }
 
 async function preview(key) {

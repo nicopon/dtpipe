@@ -114,8 +114,9 @@ button.fold { all: unset; cursor: pointer; color: var(--muted); text-align: cent
 .brick-row .t { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 .brick-title { font-weight: 600; }
 .brick-row .actions { flex: none; }
-.brick-details, .brick-preview { flex-basis: 100%; }
-.brick-details pre, .brick-preview pre { background: var(--surface-2); padding: 8px; border-radius: 6px; overflow: auto; font-size: 11.5px; }
+.brick-preview { flex-basis: 100%; }
+pre, .brick-preview pre { background: var(--surface-2); padding: 8px; border-radius: 6px; overflow: auto; font-size: 11.5px; }
+.brick-row.sel { background: var(--surface-2); border-left-color: var(--accent); }
 .kind-badge { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; padding: 0 6px; border-radius: 4px; font-weight: 700; }
 .kind-badge.source { color: var(--ok); border: 1px solid var(--ok); }
 .kind-badge.sink { color: var(--accent); border: 1px solid var(--accent); }
@@ -133,6 +134,18 @@ button.sort:hover { color: var(--text); }
 .drawer .body { padding: 10px 14px; }
 .drawer .brick-row { padding: 2px 0; }
 .drawer .frag-line + .frag-line { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.drawer .tabs { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; border-bottom: 1px solid var(--border); }
+.drawer .tab { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 4px 8px; font-size: 12.5px; cursor: pointer; color: var(--muted); }
+.drawer .tab.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
+.drawer .kv { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 6px; padding: 2px 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.drawer .param { padding: 6px 0; border-top: 1px dashed var(--border); }
+.drawer .param:first-of-type { border-top: 0; }
+.drawer .pvals { margin-top: 3px; display: flex; flex-wrap: wrap; gap: 3px 6px; align-items: center; font-size: 11.5px; }
+.drawer .pfilter { width: 100%; margin: 4px 0; box-sizing: border-box; }
+.drawer .pv-controls { display: grid; gap: 8px; margin-bottom: 6px; }
+.drawer .pv-control { display: grid; gap: 2px; }
+.drawer .pv-control input, .drawer .pv-control select { width: 100%; box-sizing: border-box; }
+.drawer .refusal { white-space: pre-wrap; overflow-wrap: anywhere; }
 .dataset { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .dataset code { color: var(--text); }
 table.matrix { width: auto; }

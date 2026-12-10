@@ -5,7 +5,8 @@ Writes one screenshot per step.
   0. Sign in: the coordinator's page sends the browser to the IdP's form, filled and submitted as
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
-  2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix; library, a
+  2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
+     brick opened by its address, with its five tabs; library, a
      pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
      there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
@@ -77,9 +78,12 @@ def coordinator_views(browser):
     library = SESSION.call("/api/library")
     pid = library[0]["id"] if library else ""
     last = SESSION.call("/api/runs/last")
+    bricks = SESSION.call("/api/bricks")
+    brick_view = "nodes/" + "/".join(urllib.parse.quote(part, safe="") for part in (bricks[0]["node"], bricks[0]["id"])) if bricks else ""
     checks = [
         ("nodes", "document.querySelectorAll('.node-row').length > 0 && document.querySelectorAll('.node-bricks .brick-row').length > 0"
                  " && !document.querySelector('table.matrix') && !!document.getElementById('nodes-strip')"),
+        *([(brick_view, "document.querySelectorAll('.brick-drawer [role=tab]').length === 5 && !!document.querySelector('.brick-drawer [role=tabpanel] pre')")] if bricks else []),
         ("library", f"document.querySelectorAll('.lib-item').length === {len(library)}"),
         (f"library/{pid}", "document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)"
                            " && (document.getElementById('x-job')?.textContent || '').length > 0"
