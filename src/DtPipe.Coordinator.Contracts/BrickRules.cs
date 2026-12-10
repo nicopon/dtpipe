@@ -111,21 +111,48 @@ public static class BrickRules
         return $"'{alias}' is not one of this node's bricks as its owner declared them, nor a bare arrow edge.";
     }
 
+    private const string CursorScheme = "cursor://";
+
+    /// <summary>The <c>${{cursor://path|default}}</c> tokens of <paramref name="text"/>, each as its path and its default (null when it has none).</summary>
+    private static IEnumerable<(string Path, string? Default)> CursorTokens(string text)
+    {
+        foreach (var token in VariableTokens.Of(text))
+        {
+            if (!token.Expression.StartsWith(CursorScheme, StringComparison.OrdinalIgnoreCase)) continue;
+            var body = token.Expression[CursorScheme.Length..];
+            var bar = body.IndexOf('|');
+            yield return bar >= 0 ? (body[..bar].Trim(), body[(bar + 1)..]) : (body.Trim(), null);
+        }
+    }
+
     /// <summary>
     /// Why a branch's <c>${{cursor://…}}</c> is refused, or <c>null</c>: the value of a cursor reaches the fragment from the coordinator, so
     /// the token names no file (<c>${{cursor://|default}}</c>) and the child reads none.
     /// </summary>
     public static string? CursorTokenRefusal(string alias, YamlMappingNode branch)
     {
-        const string scheme = "cursor://";
-        foreach (var token in VariableTokens.Of(JobYaml.Serialize(new YamlMappingNode { { alias, branch } })))
+        foreach (var (path, _) in CursorTokens(JobYaml.Serialize(new YamlMappingNode { { alias, branch } })))
         {
-            if (!token.Expression.StartsWith(scheme, StringComparison.OrdinalIgnoreCase)) continue;
-            var body = token.Expression[scheme.Length..];
-            var path = body.Contains('|') ? body[..body.IndexOf('|')] : body;
-            if (path.Trim().Length > 0)
-                return $"'{alias}' reads the cursor file '{path.Trim()}': the coordinator gives a fragment its cursor, so write ${{{{cursor://|default}}}}.";
+            if (path.Length > 0)
+                return $"'{alias}' reads the cursor file '{path}': the coordinator gives a fragment its cursor, so write ${{{{cursor://|default}}}}.";
         }
+        return null;
+    }
+
+    /// <summary>
+    /// What a branch of kind <paramref name="kind"/> does with a cursor, or <c>null</c> when it does nothing: a sink that sets
+    /// <see cref="CursorKey"/> keeps the highest value of that column, a source that holds a <c>${{cursor://|default}}</c> reads the value a
+    /// run starts from. The one reading of it, which the node announces and nothing else repeats; it judges nothing, so a branch
+    /// <see cref="Refusal"/> refuses may still have an answer.
+    /// </summary>
+    public static BrickCursor? CursorOf(BrickKind kind, YamlMappingNode branch)
+    {
+        if (kind == BrickKind.Sink)
+            return JobYaml.Scalar(branch, CursorKey) is { } column && !string.IsNullOrWhiteSpace(column)
+                ? new BrickCursor(CursorRoles.Keeps, Column: column)
+                : null;
+        foreach (var (_, fallback) in CursorTokens(JobYaml.Serialize(branch)))
+            return new BrickCursor(CursorRoles.Reads, Default: fallback);
         return null;
     }
 

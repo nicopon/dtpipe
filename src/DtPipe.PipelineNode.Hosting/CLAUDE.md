@@ -118,6 +118,11 @@ none. One node per process, which is one replica of its node's identity; a secon
   brick holds `${{NAME}}` or `keyring://` references, never a value. `dtpipe node` refuses a brick that holds one; a host built on
   this library keeps the rule itself, since the library cannot read the connection-string grammar. `[CI: Hosting.Tests
   DtPipeNodeBuilderTests; Server.Tests BrickFormTests]` `[unchecked: a brick of a .NET host that holds a secret]`
+- **A brick's cursor is announced from its text, and nothing else of it.** `BrickHost` fills `BrickInfo.CursorUse` with
+  `BrickRules.CursorOf` (the column of a sink's `cursor:`, the default of a source's `${{cursor://|default}}`) and `NodeAgent` names
+  `brick-cursors` in the announcement: without the capability a coordinator reads a brick's cursor as unknown, with it a brick that
+  has none announces none. The version is the text's alone, and `FragmentCursors` reads which
+  branch keeps a cursor through the same function. `[CI: Hosting.Tests BrickCursorAnnouncementTests; PipelineNode.Tests NodeCommandTests]`
 - **A variable's value never leaves the node.** The announcement names it, with an engine for a
   database, so the coordinator never holds a path or a secret to open. Variables reach a child through `FragmentLaunch.ChildEnvironment`
   and `DtPipeCommand` (the node's own reads), never through this process's environment: the host

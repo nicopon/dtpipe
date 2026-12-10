@@ -163,6 +163,9 @@ export function infoChip(label, cls, text, heading = "Why") {
 // the colour of what holds it is one hint more, never the only one.
 const ICONS = {
   // Sliders: a brick that declares parameters, followed by their number.
+  // Bookmark: a brick that keeps or reads a cursor, one mark for both. The dashed one with a question mark is a node that does not say.
+  bookmark: `<path d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>`,
+  "bookmark-unknown": `<path d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" stroke-linejoin="round"/><text x="12" y="13.5" text-anchor="middle" font-size="9" font-weight="700" fill="currentColor" font-family="system-ui">?</text>`,
   sliders: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11"/></g><g fill="currentColor"><circle cx="9" cy="6" r="2.6"/><circle cx="15" cy="12" r="2.6"/><circle cx="7" cy="18" r="2.6"/></g>`,
 };
 

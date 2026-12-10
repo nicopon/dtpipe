@@ -6,13 +6,17 @@ import { api, can, csvTable, esc, icon, info, plural, protectionOf, protectionWo
 
 const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
 const PAGE = 80;         // the rows of the bricks table before "more"
-const SORTS = ["kind", "brick", "node", "groups", "parameters", "version", "state"];
-const FACETS_OF_BRICKS = ["params"];
+const SORTS = ["kind", "brick", "node", "groups", "parameters", "cursor", "version", "state"];
+const FACETS_OF_BRICKS = ["params", "cursor"];
 const STRIP_ALERTS = 8;
 const NO_GROUP = "";
-const TABS = [["overview", "Overview"], ["parameters", "Parameters"], ["yaml", "YAML"], ["replicas", "Replicas"], ["preview", "Preview"]];
+const TABS = [["overview", "Overview"], ["parameters", "Parameters"], ["cursor", "Cursor"], ["yaml", "YAML"], ["replicas", "Replicas"], ["preview", "Preview"]];
 const VALUES_SHOWN = 8;    // the values of an enum a parameter lists before "+N more"
 const FILTER_ABOVE = 50;   // the parameters of a brick beyond which the tab offers a filter
+const CAPABILITY_TITLES = {
+  "raw-fragments": "Accepts fragments that are not its own bricks (set by its owner).",
+  "brick-cursors": "Says what each of its bricks does with a cursor.",
+};
 const YAML_WORDS = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n", "~"]);
 
 let host = null;
@@ -132,6 +136,7 @@ function alertsOf(n) {
 function brickMatches(b) {
   if (S.kind && b.kind.toLowerCase() !== S.kind) return false;
   if (S.has.has("params") && !paramsOf(b).length) return false;
+  if (S.has.has("cursor") && !hasCursor(b)) return false;
   const q = needle();
   if (!q) return true;
   const hay = [b.title, b.id, b.node, ...paramsOf(b).map((p) => p.name), ...paramsOf(b).flatMap((p) => p.values ?? [])].join("\n").toLowerCase();
@@ -211,6 +216,51 @@ const setParamMark = (bricks) => {
   return paramMark(n, `${plural(n, "brick")} with parameters`, `${plural(n, "brick")} declare parameters`);
 };
 
+// What a node announced of a brick's cursor, as the server wrote it: `keeps` (a sink, with its column), `reads` (a source, with the default
+// of its token), `none`, or `unknown` for a node that does not say. An absent state, or a word this page does not know, is unknown, never none:
+// a mark is drawn for what was announced and for nothing the parameters suggest.
+const cursorState = (b) => {
+  const state = b.cursorUse?.state;
+  return state === "none" || state === "keeps" || state === "reads" ? state : "unknown";
+};
+const hasCursor = (b) => cursorState(b) === "keeps" || cursorState(b) === "reads";
+// The parameters the brick declares `per-value`: they key the cursor the coordinator keeps, and say nothing when the brick has none.
+const perValueOf = (b) => paramsOf(b).filter((p) => p.cursor === "per-value").map((p) => p.name);
+
+function cursorWords(b) {
+  const use = b.cursorUse ?? {};
+  const per = perValueOf(b);
+  return [cursorState(b) === "keeps" ? `keeps${use.column ? ` ${use.column}` : ""}` : "reads", per.length ? `per ${per.join(", ")}` : ""].filter(Boolean).join(" · ");
+}
+
+function cursorTitle(b) {
+  const use = b.cursorUse ?? {};
+  const per = perValueOf(b);
+  const what = cursorState(b) === "keeps"
+    ? `Keeps the highest value of ${use.column ?? "its column"}`
+    : `Reads \${{cursor://|${use.default ?? ""}}}`;
+  return `${what}${per.length ? `; one cursor per value of ${per.join(", ")}` : ""}`;
+}
+
+const UNKNOWN_CURSOR = "This node does not say whether the brick keeps or reads a cursor";
+
+/** The bookmark of one brick: one mark whether it keeps or reads, the dashed one with a question mark for a node that does not say, none for none. */
+function brickCursorMark(b) {
+  const state = cursorState(b);
+  if (state === "none") return "";
+  if (state === "unknown") return `<span class="cmark unknown" title="${esc(UNKNOWN_CURSOR)}">${icon("bookmark-unknown", "cursor unknown")}</span>`;
+  return `<span class="cmark" title="${esc(cursorTitle(b))}">${icon("bookmark", state === "keeps" ? "keeps a cursor" : "reads a cursor")}<span class="ctext">${esc(cursorWords(b))}</span></span>`;
+}
+
+/** The bookmarks of a set of bricks and their number: those that keep or read a cursor, then those whose node does not say. */
+function setCursorMark(bricks) {
+  const known = bricks.filter(hasCursor).length;
+  const unknown = bricks.filter((b) => cursorState(b) === "unknown").length;
+  const mark = (n, name, label, title) => (n ? `<span class="cmark ${name}" title="${esc(title)}">${icon(name === "unknown" ? "bookmark-unknown" : "bookmark", label)}<span class="n">${n}</span></span>` : "");
+  return mark(known, "", `${plural(known, "brick")} with a cursor`, `${plural(known, "brick")} keep or read a cursor`)
+    + mark(unknown, "unknown", `${plural(unknown, "brick")} with a cursor unknown`, `${plural(unknown, "brick")} on nodes that do not say whether they keep a cursor`);
+}
+
 function replicaDots(n) {
   const connected = n.replicas.filter((r) => r.connected).length;
   const dots = n.replicas.slice(0, 8).map((r) => `<span class="r ${r.connected ? (r.belowRequiredProtection === true ? "low" : "") : "off"}">●</span>`).join("");
@@ -238,6 +288,7 @@ function facets() {
   return `${groups ? `<span class="hint">group</span> ${groups}` : ""}
     <span class="hint lead">bricks</span>
     ${chip("data-has", "params", S.has.has("params"), "with parameters", `${icon("sliders", "parameters")} `)}
+    ${chip("data-has", "cursor", S.has.has("cursor"), "with cursor", `${icon("bookmark", "cursor")} `)}
     ${chip("data-kind", "source", S.kind === "source", "sources")}${chip("data-kind", "sink", S.kind === "sink", "sinks")}
     <span class="hint lead">nodes</span>
     ${chip("data-state", "problems", S.state === "problems", "need attention")}${chip("data-state", "offline", S.state === "offline", "offline")}
@@ -254,7 +305,7 @@ function strip() {
   return `
     <span><span class="big">${online}/${nodes.length}</span> <span class="hint">nodes online</span></span>
     <span><span class="big">${nodes.length - runners}</span> <span class="hint">data ·</span> <span class="big">${runners}</span> <span class="hint">runners</span></span>
-    <span><span class="big">${store.bricks.length}</span> <span class="hint">bricks</span> ${setParamMark(store.bricks)}</span>
+    <span><span class="big">${store.bricks.length}</span> <span class="hint">bricks</span> ${setParamMark(store.bricks)}${setCursorMark(store.bricks)}</span>
     ${alerts.length ? `<span class="hint">|</span>` : ""}
     ${alerts.slice(0, STRIP_ALERTS).map(({ n, a }) => `<button type="button" class="chip btn ${a.level}" data-select="${esc(n.name)}" title="Open ${esc(n.name)}" data-fk="${fk("alert", n.name, a.text)}">${esc(n.name)}: ${esc(a.text)}</button>`).join("")}
     ${alerts.length > STRIP_ALERTS ? `<button type="button" class="chip btn" data-state="problems" data-fk="more-alerts">+${alerts.length - STRIP_ALERTS} more</button>` : ""}
@@ -286,8 +337,8 @@ function brickLine(b, withActions) {
     <div class="brick brick-row ${b.kind.toLowerCase()} ${dim ? "dim" : ""} ${isOpen(b) ? "sel" : ""}" data-key="${esc(b.key)}">
       <span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span>
       <span class="t" title="${esc(b.description ?? "")}">${brickLink(b)} <code class="muted" title="id · version: the hash of what the node runs">${mark(b.id)} · ${esc(tagOf(b.version))}</code></span>
-      ${brickParamMark(b)}
-      ${withActions ? `<span class="actions"><button type="button" class="small ghost" data-open-brick="${esc(b.key)}" data-fk="${fk("d", b.key)}">details</button><button type="button" class="small ghost" data-preview="${esc(b.key)}" data-fk="${fk("p", b.key)}">preview</button></span>` : ""}
+      ${brickParamMark(b)}${brickCursorMark(b)}
+      ${withActions ? `<span class="actions"><button type="button" class="small ghost" data-open-brick="${esc(b.key)}" data-fk="${fk("d", b.key)}">details</button><button type="button" class="small ghost" data-needs="designer" data-preview="${esc(b.key)}" data-fk="${fk("p", b.key)}">preview</button></span>` : ""}
       ${withActions && previews[b.key] ? `<div class="brick-preview">${previews[b.key]}</div>` : ""}
     </div>`;
 }
@@ -306,7 +357,7 @@ function nodeRow(n, g) {
       <span class="chip">${runner ? "runner" : "data"}</span>
       <span>${replicaDots(n)}</span>
       <span class="hint">${runner ? "—" : `${plural(bricks.length, "brick")} · ${sources} src · ${bricks.length - sources} sink`}</span>
-      <span>${setParamMark(bricks)}</span>
+      <span class="marks">${setParamMark(bricks)}${setCursorMark(bricks)}</span>
       <span class="alerts">${alertChips(n)}</span>
     </div>
     ${open && bricks.length ? `<div class="node-bricks">${hasBrickFilter() ? `<p class="hint">${shownBricks.length} of ${plural(bricks.length, "brick")} match.</p>` : ""}${shownBricks.map((b) => brickLine(b, true)).join("")}</div>` : ""}
@@ -335,7 +386,7 @@ function groupBlock(g) {
       <div class="grp-head">
         <button type="button" class="grp-toggle" data-toggle-group="${esc(g)}" aria-expanded="${open}" data-fk="${fk("tg", g)}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="name">${esc(groupLabel(g))}</span></button>
         <span class="chip">${members.filter((n) => n.online).length}/${members.length} online</span>
-        <span class="chip">${plural(bricks.length, "brick")}</span> ${setParamMark(bricks)}
+        <span class="chip">${plural(bricks.length, "brick")}</span> ${setParamMark(bricks)}${setCursorMark(bricks)}
         ${chips}
         ${line ? `<span class="hint matrix-line" title="This group's row of the flow matrix, as the rights write it">${esc(line)}</span>` : ""}
       </div>
@@ -357,6 +408,7 @@ function sortKey(b) {
     case "node": return b.node.toLowerCase();
     case "groups": return (n?.groups ?? []).join(" + ").toLowerCase();
     case "parameters": return paramsOf(b).length;
+    case "cursor": return ["keeps", "reads", "none", "unknown"].indexOf(cursorState(b));
     case "version": return b.version;
     case "state": return b.online ? 1 : 0;
     default: return b.title.toLowerCase();
@@ -392,7 +444,7 @@ function bricksView() {
   let rows = "", last = null;
   for (const b of sorted.slice(0, S.limit)) {
     const k = groupKey(b);
-    if (S.by && k !== last) { last = k; rows += `<tr class="gh"><td colspan="7">${esc(k)} <span class="hint">· ${counts.get(k)}</span></td></tr>`; }
+    if (S.by && k !== last) { last = k; rows += `<tr class="gh"><td colspan="8">${esc(k)} <span class="hint">· ${counts.get(k)}</span></td></tr>`; }
     const n = by.nodes.get(b.node);
     rows += `<tr class="brick-row ${isOpen(b) ? "sel" : ""}" data-key="${esc(b.key)}">
       <td><span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span></td>
@@ -400,13 +452,14 @@ function bricksView() {
       <td><span class="dot ${n?.online ? "on" : ""}"></span><button type="button" class="link" data-select="${esc(b.node)}" data-fk="${fk("s", b.key)}">${mark(b.node)}</button></td>
       <td class="wrap">${(n?.groups ?? []).map((g) => `<span class="chip">${esc(g)}</span>`).join(" ")}</td>
       <td class="wrap">${paramCell(b)}</td>
+      <td class="wrap">${brickCursorMark(b)}</td>
       <td><code class="muted" title="${esc(b.version)}">${esc(tagOf(b.version))}</code></td>
       <td>${b.online ? `<span class="chip ok">online</span>` : `<span class="chip bad">offline</span>`}</td></tr>`;
   }
-  const head = [["kind", "kind"], ["brick", "brick"], ["node", "node"], ["groups", "groups"], ["parameters", "parameters"], ["version", "version"], ["state", "state"]]
+  const head = [["kind", "kind"], ["brick", "brick"], ["node", "node"], ["groups", "groups"], ["parameters", "parameters"], ["cursor", "cursor"], ["version", "version"], ["state", "state"]]
     .map(([id, label]) => `<th aria-sort="${S.sort === id ? (S.desc ? "descending" : "ascending") : "none"}"><button type="button" class="sort" data-sort="${id}" data-fk="${fk("sort", id)}">${label}${S.sort === id ? (S.desc ? " ▼" : " ▲") : ""}</button></th>`).join("");
   return `
-    <div class="table-wrap"><table class="cat"><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="hint">Nothing matches.</td></tr>`}</tbody></table></div>
+    <div class="table-wrap"><table class="cat"><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="8" class="hint">Nothing matches.</td></tr>`}</tbody></table></div>
     ${shown.length > S.limit ? `<p class="hint">Showing ${S.limit} of ${shown.length} · <button type="button" class="small" data-more data-fk="more">more</button></p>` : `<p class="hint">${plural(shown.length, "brick")}</p>`}`;
 }
 
@@ -458,9 +511,9 @@ function drawer() {
         ${n.description ? `<p class="hint">${esc(n.description)}</p>` : ""}
         ${alertsOf(n).length ? `<p>${alertChips(n)}</p>` : ""}
         ${n.datasets.map((d) => `<div class="dataset"><code>\${{${esc(d.variable)}}}</code> ${esc(d.description)}</div>`).join("")}
-        ${n.capabilities.length ? `<h3>Capabilities</h3><p>${n.capabilities.map((c) => `<span class="chip"${c === "raw-fragments" ? ` title="Accepts fragments that are not its own bricks (set by its owner)."` : ""}>${esc(c)}</span>`).join(" ")}</p>` : ""}
+        ${n.capabilities.length ? `<h3>Capabilities</h3><p>${n.capabilities.map((c) => `<span class="chip"${CAPABILITY_TITLES[c] ? ` title="${esc(CAPABILITY_TITLES[c])}"` : ""}>${esc(c)}</span>`).join(" ")}</p>` : ""}
         ${runner ? `<p class="hint">Carries every step between the bricks: transformers, SQL, merges.</p>` : ""}
-        ${bricks.length ? `<h3>Bricks <span class="hint">· ${plural(bricks.length, "brick")} ${setParamMark(bricks)}</span></h3>${bricks.map((b) => brickLine(b, false)).join("")}` : runner ? "" : `<p class="hint">No brick offered.</p>`}
+        ${bricks.length ? `<h3>Bricks <span class="hint">· ${plural(bricks.length, "brick")} ${setParamMark(bricks)}${setCursorMark(bricks)}</span></h3>${bricks.map((b) => brickLine(b, false)).join("")}` : runner ? "" : `<p class="hint">No brick offered.</p>`}
         ${replicasBlock(n)}
       </div>
     </aside>`;
@@ -502,6 +555,7 @@ function overviewTab(b, n) {
     ${row("version", `<code title="${esc(b.version)}">${esc(tagOf(b.version))}</code>`)}
     ${row("state", b.online ? `<span class="chip ok">online</span>` : `<span class="chip bad">offline</span>`)}
     ${row("parameters", paramsOf(b).length ? brickParamMark(b) : "none")}
+    ${row("cursor", cursorState(b) === "none" ? "none" : cursorState(b) === "unknown" ? `${brickCursorMark(b)} <span class="hint">not said by the node</span>` : brickCursorMark(b))}
     <h3>Reference</h3>
     <p class="hint">Jobs reference this brick as below.</p>
     <pre>${esc(b.yaml)}</pre>`;
@@ -528,6 +582,34 @@ function parametersTab(b) {
         ${values(p)}
       </div>`).join("") || `<p class="hint">No parameter matches.</p>`}
     ${f && shown.length ? `<p class="hint">${shown.length} of ${list.length}.</p>` : ""}`;
+}
+
+// What the node announced of the brick's cursor, and nothing else: the coordinator's entries are on the pipeline's page. An unknown state is
+// said as it is, since a node that does not say is neither a cursor nor the lack of one.
+function cursorTab(b) {
+  const state = cursorState(b);
+  const use = b.cursorUse ?? {};
+  const row = (label, html) => `<div class="kv"><span class="hint">${label}</span><span>${html}</span></div>`;
+  if (state === "unknown") {
+    return `<p class="hint">${icon("bookmark-unknown", "cursor unknown")} ${esc(UNKNOWN_CURSOR)}: its host is of a release that does not announce it. This is neither a cursor nor the lack of one.</p>`;
+  }
+  if (state === "none") return `<p class="hint">This brick keeps no cursor and reads none, as its node announces it.</p>`;
+  const per = perValueOf(b);
+  const keyed = per.length
+    ? `${per.map((name) => `<code class="per">${esc(name)}</code>`).join(", ")} <span class="hint">(declared <i>per-value</i>)</span>`
+    : `<span class="hint">no parameter: one cursor for the brick</span>`;
+  if (state === "keeps") {
+    return `
+      ${row("role", `${icon("bookmark", "keeps a cursor")} keeps a cursor: tracks the highest value of its column`)}
+      ${row("column", use.column ? `<code>${esc(use.column)}</code>` : `<span class="hint">not announced</span>`)}
+      ${row("keyed by", keyed)}
+      <p class="hint">The coordinator keeps the value, at the verdict of a run. Its entries are on the page of the pipeline that writes through this brick.</p>`;
+  }
+  return `
+    ${row("role", `${icon("bookmark", "reads a cursor")} reads a cursor: its query is filtered by <code>\${{cursor://|${esc(use.default ?? "")}}}</code>`)}
+    ${row("starts at", use.default != null ? `<code>${esc(use.default)}</code> <span class="hint">when the coordinator keeps no entry</span>` : `<span class="hint">no default announced</span>`)}
+    ${row("keyed by", keyed)}
+    <p class="hint">The coordinator gives the run the value it kept. Its entries are on the page of the pipeline that reads this brick.</p>`;
 }
 
 function yamlTab(b) {
@@ -574,7 +656,7 @@ function brickDrawer() {
   if (!b) {
     return `<aside class="drawer" aria-label="Brick"><div class="head"><div class="head-line"><h2>${esc(S.brick)}</h2>${close}</div><div class="hint">${back}</div></div><div class="body"><p class="hint">No brick by this id is offered by ${esc(S.sel)}.</p></div></aside>`;
   }
-  const panels = { overview: overviewTab, parameters: parametersTab, yaml: yamlTab, replicas: replicasTab, preview: previewTab };
+  const panels = { overview: overviewTab, parameters: parametersTab, cursor: cursorTab, yaml: yamlTab, replicas: replicasTab, preview: previewTab };
   const tabs = TABS.map(([id, label]) => `<button type="button" role="tab" class="tab ${S.tab === id ? "on" : ""}" aria-selected="${S.tab === id}" data-tab="${id}" data-fk="${fk("tab", id)}">${label}${id === "parameters" && paramsOf(b).length ? ` <span class="hint">${paramsOf(b).length}</span>` : ""}</button>`).join("");
   return `
     <aside class="drawer brick-drawer" aria-label="Brick ${esc(b.title)}">

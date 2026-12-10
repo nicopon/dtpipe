@@ -10,10 +10,12 @@ namespace DtPipe.Coordinator.Server.Library;
 /// One brick as the page sees it. <see cref="Key"/> is <c>node/id</c>; <see cref="Yaml"/> is the reference a job makes to it;
 /// <see cref="Version"/> is the hash its node took of the brick's canonical branch, so it changes exactly when what dtpipe
 /// would run changes. <see cref="Parameters"/> is what its node announced of its declaration, null for a brick that declares none.
+/// <see cref="CursorUse"/> is what the node announced of the brick's cursor, <see cref="CursorStates.Unknown"/> when its host does not offer
+/// <see cref="NodeAnnouncement.BrickCursors"/>; it comes from the same announcement as the rest, the node's reference replica's.
 /// </summary>
 public sealed record BrickView(
     string Key, string Node, string Id, BrickKind Kind, string Title, string Description, string Yaml, string Version, bool Online,
-    IReadOnlyList<ParameterInfo>? Parameters = null);
+    IReadOnlyList<ParameterInfo>? Parameters = null, CursorUseView? CursorUse = null);
 
 /// <summary>
 /// Every brick the nodes announce, by its reference: a job names a brick by node and id (<c>brick:&lt;node&gt;/&lt;id&gt;</c>), and a brick its
@@ -29,7 +31,7 @@ public sealed class BrickCatalog(NodeInventory inventory)
     /// <summary>Every brick as <c>dtpipe studio</c> reads it: what it is called, its version and the parameters it declares, never its text.</summary>
     public IReadOnlyList<CatalogBrick> Catalog() => Resolve().Select(r => new CatalogBrick(
         r.View.Key, r.View.Node, r.View.Id, KindOf(r.View.Kind), r.View.Title, r.View.Description, r.View.Version, r.View.Online,
-        r.View.Parameters?.Select(p => p.ToDeclaration()).ToList())).ToList();
+        r.View.Parameters?.Select(p => p.ToDeclaration()).ToList(), r.View.CursorUse)).ToList();
 
     public static string KindOf(BrickKind kind) => kind == BrickKind.Sink ? StepKinds.Sink : StepKinds.Source;
 
@@ -50,12 +52,27 @@ public sealed class BrickCatalog(NodeInventory inventory)
                 var branch = ReferenceTo(node.Name, brick);
                 resolved.Add(new Resolved(
                     new BrickView($"{node.Name}/{brick.Id}", node.Name, brick.Id, brick.Kind, brick.Title, brick.Description,
-                        JobYaml.Serialize(branch), brick.Version, node.Online, brick.Parameters),
+                        JobYaml.Serialize(branch), brick.Version, node.Online, brick.Parameters, CursorUseOf(node, brick)),
                     branch));
             }
         }
         return resolved;
     }
+
+    /// <summary>
+    /// What <paramref name="brick"/> does with a cursor as <paramref name="node"/> announced it. A host that does not offer the capability said
+    /// nothing, so the state is unknown; one that does offers a brick with no cursor as none, and a role this release does not know stays
+    /// unknown rather than none.
+    /// </summary>
+    private static CursorUseView CursorUseOf(NodeView node, BrickInfo brick) => node.Capabilities.Contains(NodeAnnouncement.BrickCursors, StringComparer.Ordinal)
+        ? brick.CursorUse switch
+        {
+            null => new CursorUseView(CursorStates.None),
+            { Role: CursorRoles.Keeps } c => new CursorUseView(CursorStates.Keeps, Column: c.Column),
+            { Role: CursorRoles.Reads } c => new CursorUseView(CursorStates.Reads, Default: c.Default),
+            _ => new CursorUseView(CursorStates.Unknown),
+        }
+        : new CursorUseView(CursorStates.Unknown);
 
     private static YamlMappingNode ReferenceTo(string node, BrickInfo brick) => BrickRef.Branch(node, brick.Id, brick.Kind == BrickKind.Sink);
 }

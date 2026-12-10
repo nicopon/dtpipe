@@ -454,6 +454,17 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   no brick: nothing matches a branch against a text. The planner never takes a branch apart.
   `[CI: BrickCatalogTests, MinimalBrickTests] [local: the lab's smoke.py, ui_check.py]` `[unchecked: concurrent readers of the branch
   kept per brick; that an entry goes with its announcement]`
+- **A node announces what a brick does with a cursor, read from its text by one function, and an absence means two things.**
+  `BrickRules.CursorOf` is the only reading of a branch's cursor (a sink that sets `cursor:` keeps that column, a source that holds
+  `${{cursor://|default}}` reads from the default); `BrickHost` puts it in `BrickInfo.CursorUse` and announces `brick-cursors`
+  (`NodeAnnouncement.BrickCursors`) beside it. From a host that offers the capability, a brick with no `CursorUse` does nothing with a cursor;
+  from a host that does not, nothing is known. `BrickCatalog` carries the same announcement as `BrickView.CursorUse` and
+  `CatalogBrick.CursorUse` (`CursorUseView`, a state of `CursorStates`: `none`, `keeps`, `reads`, `unknown`), taken from the node's reference
+  replica with the rest of the brick, never merged across replicas. An absent or null `CursorUse` on the catalog, which a coordinator that
+  does not send it leaves, is `unknown` for a reader, never `none`; a role this release does not know is `unknown` too. The field is optional
+  and no part of a brick's version or of the replicas' bricks hash, so it moves no `CoordinatorApi.Contract` number. It is not a parameter's
+  `cursor` marker. The columns and the default are as public as the title; no other text of a brick leaves the node.
+  `[CI: BrickCatalogTests, CoordinatorContractTests; Hosting.Tests BrickCursorAnnouncementTests; PipelineNode.Tests NodeCommandTests]`
 - **A fragment declares each edge alias once**, so a branch that writes somewhere, is read on its own node or feeds
   several nodes sends on through a relay of its own alias, never with a second `output: arrow:-` on itself.
   `[local: the lab's smoke.py lab]`
@@ -563,7 +574,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   written in the syntax of `REFERENCE.md#parameters-of-a-branch` **from the announcement**, said so, never as the brick's text, which
   stays on its node. Its Preview posts `{}` when no value is chosen and `{ "parameters": { … } }` with the chosen values alone when
   one is, the two requests the contract tells apart (see "What `dtpipe studio` calls is a contract"), and shows the node's refusal
-  whole. The drawer launches no run. A text a node announced reaches the document
+  whole. Its Cursor tab gives the announced role, the column or the default and the parameters declared `per-value`, and says
+  "unknown" as it is; a row's bookmark (`core.js` `icon`) is one mark for a sink that keeps and a source that reads, the dashed
+  one with a question mark for a node that does not say, and no mark for none, never drawn from a `per-value` parameter. A row's `preview`
+  button is the designer's, like the drawer's. The drawer launches no run. A text a node announced reaches the document
   through `esc` only.
   `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
 - **A run names who launched it, and a service may launch it only once.** `RunView.LaunchedBy` is a person's email or the id of

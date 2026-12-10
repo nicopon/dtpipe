@@ -124,6 +124,7 @@ public sealed class NodeCommandTests
             var replica = Assert.Single(registry.Replicas("node-cmd"));
             Assert.True(replica.Announcement.Offers(NodeChannel.PreviewBrickWithValues));
             Assert.True(replica.Announcement.Offers(NodeChannel.SampleBrickWithValues));
+            Assert.True(replica.Announcement.Offers(NodeAnnouncement.BrickCursors));
 
             var node = coordinator.Host.Services.GetRequiredService<IHubContext<TestNodeHub>>().Clients.Client(replica.ConnectionId!);
             var earlier = await node.InvokeCoreAsync<BrickPreview>(NodeChannel.PreviewBrick, ["numbers", 5], Ct);

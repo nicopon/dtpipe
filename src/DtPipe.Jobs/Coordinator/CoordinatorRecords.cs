@@ -43,10 +43,35 @@ public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 /// when a person looks at the brick. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
 /// <see cref="Parameters"/> is the declaration its node announced, null for a brick that declares none: a branch that references
 /// the brick declares nothing, so the studio reads its parameters here, and a coordinator that sends none gives it none.
+/// <see cref="CursorUse"/> is what its node announced of the brick's cursor; absent or null, which a coordinator that does not send it leaves, reads as
+/// <see cref="CursorStates.Unknown"/>, never as none: <see cref="CursorStates.None"/> is a state a coordinator states.
 /// </summary>
 public sealed record CatalogBrick(
     string Key, string Node, string Id, string Kind, string Title, string Description, string Version, bool Online,
-    IReadOnlyList<ParameterDeclaration>? Parameters = null);
+    IReadOnlyList<ParameterDeclaration>? Parameters = null, CursorUseView? CursorUse = null);
+
+/// <summary>The states of <see cref="CursorUseView.State"/>.</summary>
+public static class CursorStates
+{
+    /// <summary>The brick's node says it does nothing with a cursor.</summary>
+    public const string None = "none";
+
+    /// <summary>A sink brick keeps the highest value of <see cref="CursorUseView.Column"/>.</summary>
+    public const string Keeps = "keeps";
+
+    /// <summary>A source brick reads the value a run starts from, <see cref="CursorUseView.Default"/> when none is kept.</summary>
+    public const string Reads = "reads";
+
+    /// <summary>Its node does not say (a host of another release): neither a cursor nor the lack of one.</summary>
+    public const string Unknown = "unknown";
+}
+
+/// <summary>
+/// What a brick does with a cursor, as its node announced it: <see cref="State"/> is a word of <see cref="CursorStates"/>, <see cref="Column"/> the
+/// column of a sink that keeps one, <see cref="Default"/> the default of a source that reads one. Not a parameter's <c>cursor</c> marker
+/// (<see cref="ParameterDeclaration.Cursor"/>), which is its own field.
+/// </summary>
+public sealed record CursorUseView(string State, string? Column = null, string? Default = null);
 
 /// <summary>
 /// The first rows of a brick, read by its node when a person looks at it: <see cref="Csv"/> holds them and

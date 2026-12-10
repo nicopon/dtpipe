@@ -25,7 +25,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
 
     /// <summary>
     /// What the node announces: each brick as the coordinator needs it and nothing more (no text, no schema), with the
-    /// version its text gives.
+    /// version its text gives and what it does with a cursor (the column a sink tracks, the default a source reads).
     /// </summary>
     public IReadOnlyList<BrickInfo> Bricks { get; private set; } = [];
 
@@ -64,7 +64,8 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             // announces none, and its form and version are what they were.
             var (declarations, _) = ParameterValues.Read(brick.Id, brick.Branch);
             IReadOnlyList<ParameterInfo>? parameters = declarations.Count == 0 ? null : declarations.Select(ParameterInfo.Of).ToList();
-            offered.Add(new Offered(brick, new BrickInfo(brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version, parameters)));
+            offered.Add(new Offered(brick, new BrickInfo(
+                brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version, parameters, BrickRules.CursorOf(brick.Kind, brick.Branch))));
         }
         _offered = offered;
         Bricks = offered.Select(o => o.Announced).ToList();

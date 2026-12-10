@@ -107,6 +107,12 @@ public sealed record NodeAnnouncement(
     /// <summary>The capability of a host that accepts a fragment written as a job, not only one made of its bricks.</summary>
     public const string RawFragments = "raw-fragments";
 
+    /// <summary>
+    /// The capability of a host that says, in each <see cref="BrickInfo.CursorUse"/>, what its brick does with a cursor. Its absence in a
+    /// brick of such a host means the brick does nothing with one; from a host that does not name it, the coordinator knows nothing.
+    /// </summary>
+    public const string BrickCursors = "brick-cursors";
+
     public bool Offers(string capability) => Capabilities?.Contains(capability, StringComparer.Ordinal) == true;
 }
 
@@ -168,10 +174,27 @@ public sealed record BrickColumn(string Name, string Type, bool IsNullable);
 /// references the brick as <c>brick:&lt;node&gt;/&lt;id&gt;</c> and the node composes the branch from its own declarations. A schema
 /// depends on the rows, so it is read on demand (<c>PreviewBrick</c>), never announced. <see cref="Parameters"/> is what the brick
 /// declares under <c>parameters:</c>, whole: a node announces them so the coordinator can join those of a pipeline's bricks and judge a
-/// value before it launches; null for a brick that declares none.
+/// value before it launches; null for a brick that declares none. <see cref="CursorUse"/> is what the brick does with a cursor
+/// (<see cref="BrickRules.CursorOf"/>), read by a host that names <see cref="NodeAnnouncement.BrickCursors"/>: with that capability a null
+/// means none, without it a null means the host did not say. It is no part of <see cref="Version"/>, which the text alone gives.
 /// </summary>
 public sealed record BrickInfo(
-    string Id, BrickKind Kind, string Title, string Description, string Version, IReadOnlyList<ParameterInfo>? Parameters = null);
+    string Id, BrickKind Kind, string Title, string Description, string Version, IReadOnlyList<ParameterInfo>? Parameters = null,
+    BrickCursor? CursorUse = null);
+
+/// <summary>The words of <see cref="BrickCursor.Role"/>: a sink brick keeps the highest value of a column, a source brick reads the value a run starts from.</summary>
+public static class CursorRoles
+{
+    public const string Keeps = "keeps";
+    public const string Reads = "reads";
+}
+
+/// <summary>
+/// What a brick does with a cursor, as its node announces it: <see cref="Role"/> is a word of <see cref="CursorRoles"/>, <see cref="Column"/>
+/// the column a sink tracks (the value of its <c>cursor:</c> key), <see cref="Default"/> the default of a source's <c>${{cursor://|default}}</c>.
+/// Both are as public as the brick's title. Never a <see cref="ParameterInfo.Cursor"/>, which is a parameter's marker.
+/// </summary>
+public sealed record BrickCursor(string Role, string? Column = null, string? Default = null);
 
 /// <summary>
 /// A parameter a brick declares, as the node announces it: <see cref="ParameterDeclaration"/> over the wire. <see cref="Values"/> is the

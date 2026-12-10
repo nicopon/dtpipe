@@ -58,8 +58,8 @@ td.wrap { white-space: normal; }
 .picker a:hover { border-color: var(--accent); }
 
 /* Nodes: a bar (search, facets, strip), then groups of node rows or a table of bricks, and a drawer for the node chosen. */
-:root { --param: #7c3aed; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --param: #a78bfa; } }
+:root { --param: #7c3aed; --cursor: #0e9f8e; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --param: #a78bfa; --cursor: #2dd4bf; } }
 .nodes-bar { display: flex; flex-direction: column; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
 .nodes-search { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .nodes-search input[type="search"] { flex: 1 1 18rem; min-width: 0; max-width: 34rem; }
@@ -77,6 +77,13 @@ td.wrap { white-space: normal; }
 .strip .shown { margin-left: auto; }
 .pmark { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; white-space: nowrap; color: var(--param); background: color-mix(in srgb, var(--param) 12%, transparent); }
 .pmark .n { color: var(--muted); font-weight: 500; }
+.cmark { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 5px; white-space: nowrap; color: var(--cursor); background: color-mix(in srgb, var(--cursor) 12%, transparent); }
+.cmark .n { color: var(--muted); font-weight: 500; }
+.cmark .ctext { font-weight: 600; }
+.cmark.unknown { color: var(--muted); background: transparent; border: 1px dashed var(--border); }
+.drawer .brick-row .cmark .ctext { display: none; }
+.node-row .marks { display: flex; flex-wrap: wrap; gap: 4px; }
+code.per { color: var(--param); }
 .ico { width: 14px; height: 14px; flex: none; vertical-align: -2px; }
 mark { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: 2px; }
 button.link { all: unset; cursor: pointer; font-weight: 600; color: var(--text); }
@@ -92,7 +99,7 @@ button.grp-toggle { all: unset; cursor: pointer; display: inline-flex; align-ite
 .grp-toggle .name { font-weight: 700; font-size: 14px; }
 .grp-toggle .caret { width: 14px; color: var(--muted); }
 .grp-head .matrix-line { margin: 0 0 0 auto; }
-.node-row { display: grid; grid-template-columns: 22px minmax(150px, 1.3fr) 60px 110px minmax(130px, 1fr) 60px minmax(0, 1.4fr); gap: 8px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.node-row { display: grid; grid-template-columns: 22px minmax(150px, 1.3fr) 60px 110px minmax(130px, 1fr) 96px minmax(0, 1.4fr); gap: 8px; align-items: center; padding: 5px 12px; border-top: 1px solid var(--border); font-size: 13px; }
 .node-row:hover { background: var(--surface-2); }
 .node-row.sel { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .node-row.offline .nm { opacity: .7; }
