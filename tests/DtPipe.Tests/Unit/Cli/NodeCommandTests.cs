@@ -98,4 +98,26 @@ public sealed class NodeCommandTests
         Assert.Null(refusal);
         Assert.Equal(2, bricks.Count);
     }
+
+    [Theory]
+    [InlineData("delta:/lake/t", "delta-writer", "order_id,line")]
+    [InlineData("pg:Host=h;Database=d;Password=${{PW}}", "pg-writer", "id")]
+    public void An_Upsert_Key_Is_Columns_Not_A_Credential(string output, string component, string key)
+    {
+        var (bricks, refusal) = NodeBricks.Read(
+            $"a:\n  output: \"{output}\"\n  provider-options:\n    {component}:\n      strategy: \"Upsert\"\n      key: \"{key}\"\n");
+
+        Assert.Null(refusal);
+        Assert.Single(bricks);
+    }
+
+    [Fact]
+    public void A_Credential_Written_Into_An_Upsert_Key_Is_Still_Refused()
+    {
+        var (bricks, refusal) = NodeBricks.Read(
+            "a:\n  output: \"delta:/lake/t\"\n  provider-options:\n    delta-writer:\n      key: \"Password=hunter2\"\n");
+
+        Assert.Empty(bricks);
+        Assert.Contains("provider-options.delta-writer.key", refusal);
+    }
 }

@@ -35,8 +35,18 @@ public static class JobSecrets
         foreach (var (path, value) in Scalars(branch, ""))
         {
             var key = path[(path.LastIndexOf('.') + 1)..];
-            if (Judged(value) || Judged($"{key}={value}")) yield return path;
+            if (Judged(value) || (!IsKeyColumns(path) && Judged($"{key}={value}"))) yield return path;
         }
+    }
+
+    /// <summary>
+    /// A component's <c>key</c>, the YAML of <c>--key</c>, names the columns an Upsert or an Ignore matches rows by, never a
+    /// credential: judged with its name it reads as one, and refuses every brick that upserts. Its value is still judged alone.
+    /// </summary>
+    private static bool IsKeyColumns(string path)
+    {
+        var segments = path.Split('.');
+        return segments is [JobKeys.ProviderOptions, _, var name] && name.Equals("key", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Judged(string text) => ConnectionStringSanitizer.CarriesLiteralSecret(text);
