@@ -65,11 +65,19 @@ internal static class NodeEndpoints
         });
         designer.MapPost(CoordinatorApi.PreviewRoute, async (string node, string id, BrickReadRequest? read, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
         {
+            var bound = TimeSpan.FromSeconds(40);
             Logged(loggers, http, "a preview", node, id, PreviewRows);
-            var preview = await nodes.ReadBrickAsync<BrickPreview>(node, NodeChannel.PreviewBrick, id, PreviewRows, read?.Parameters, TimeSpan.FromSeconds(40), ct);
-            return preview.Error is null
-                ? Results.Ok(new BrickPreviewView(preview.Csv, preview.Columns?.Select(c => new CatalogColumn(c.Name, c.Type, c.IsNullable)).ToList()))
-                : Results.BadRequest(new { error = preview.Error });
+            try
+            {
+                var preview = await nodes.ReadBrickAsync<BrickPreview>(node, NodeChannel.PreviewBrick, id, PreviewRows, read?.Parameters, bound, ct);
+                return preview.Error is null
+                    ? Results.Ok(new BrickPreviewView(preview.Csv, preview.Columns?.Select(c => new CatalogColumn(c.Name, c.Type, c.IsNullable)).ToList()))
+                    : Results.BadRequest(new { error = preview.Error });
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Results.Json(new { error = $"{node} did not answer within {bound.TotalSeconds:F0}s." }, statusCode: StatusCodes.Status504GatewayTimeout);
+            }
         });
     }
 

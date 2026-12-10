@@ -105,8 +105,14 @@ public sealed class CoordinatorLink : IDisposable
         _key = key;
         _origin = new Uri(coordinator.GetLeftPart(UriPartial.Authority));
         _time = time ?? TimeProvider.System;
-        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        _http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { Timeout = RequestTimeout };
     }
+
+    /// <summary>
+    /// Longer than the 40 seconds the coordinator waits for a node to read a brick: a slow read ends at the coordinator, with its
+    /// answer, never by the studio giving up first and the coordinator finding its caller gone.
+    /// </summary>
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(50);
 
     public Uri Origin => _origin;
 

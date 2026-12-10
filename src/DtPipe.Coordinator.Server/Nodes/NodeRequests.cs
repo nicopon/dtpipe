@@ -9,7 +9,7 @@ namespace DtPipe.Coordinator.Server.Nodes;
 /// server never opens a node's database; a replica of the node that hosts it answers (the one with the fewest runs), or
 /// says why it will not. A read is not tried on a second replica when the first fails: the answer says which was asked.
 /// </summary>
-public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChannelHub> hub)
+public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChannelHub> hub, ILogger<NodeRequests>? log = null)
 {
     /// <summary>The node announcing <paramref name="variable"/>, or <c>null</c> when none does.</summary>
     public string? HostOf(string variable) =>
@@ -34,7 +34,7 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
     public async Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct)
     {
         var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
-        return await AskAsync<T>(replica, method, args, bound, ct);
+        return await AskAsync<T>(node, replica, method, args, bound, ct);
     }
 
     /// <summary>
@@ -49,20 +49,36 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
         string node, string read, string id, int rows, IReadOnlyDictionary<string, string>? values, TimeSpan bound, CancellationToken ct)
     {
         var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
-        if (values is not { Count: > 0 }) return await AskAsync<T>(replica, read, [id, rows], bound, ct);
+        if (values is not { Count: > 0 }) return await AskAsync<T>(node, replica, read, [id, rows], bound, ct);
         var withValues = NodeChannel.WithValues(read);
         if (!replica.Announcement.Offers(withValues))
             throw new ConflictException(
                 $"{node} cannot read the brick '{id}' with the values chosen for its parameters: the replica {replica.Key.Short} runs "
                 + $"{(replica.Announcement.DtpipeVersion is { } version ? $"dtpipe {version}" : "a dtpipe that names no version")}, "
                 + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
-        return await AskAsync<T>(replica, withValues, [id, rows, values], bound, ct);
+        return await AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
     }
 
-    private async Task<T> AskAsync<T>(ReplicaView replica, string method, object?[] args, TimeSpan bound, CancellationToken ct)
+    private async Task<T> AskAsync<T>(string node, ReplicaView replica, string method, object?[] args, TimeSpan bound, CancellationToken ct)
     {
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(bound);
-        return await hub.Clients.Client(replica.ConnectionId!).InvokeCoreAsync<T>(method, args, bounded.Token);
+        try
+        {
+            return await hub.Clients.Client(replica.ConnectionId!).InvokeCoreAsync<T>(method, args, bounded.Token);
+        }
+        // SignalR reports a call whose token fired as a HubException, never as the cancellation: the routes and the designer's check
+        // read a cancellation, so it is given back as one (the caller left: nothing to answer; the bound ran out: a 504).
+        catch (HubException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
+        catch (HubException) when (bounded.IsCancellationRequested) { throw new OperationCanceledException(bounded.Token); }
+        catch (Exception ex) when (ex is IOException or HubException)
+        {
+            // The hub no longer holds the connection the registry still lists (its close races the registry's own), or the host
+            // failed the call: either way the replica did not answer, which a caller reads as it reads an offline node.
+            log?.LogWarning(ex, "{Method} to replica {Replica} of {Node} failed", method, replica.Key.Short, node);
+            throw new ConflictException(
+                $"{node} did not answer: the connection of its replica {replica.Key.Short} was lost or the replica failed the request. Try again.");
+        }
     }
+
 }
