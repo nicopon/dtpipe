@@ -25,7 +25,8 @@
          namespace TransportR.Hub. -->
     <PackageReference Include="TransportR" Version="0.16.0" />
     <PackageReference Include="TransportR.Hub" Version="0.16.0" />
-    <!-- TransportR.Hub's JwtBearer brings this transitively; pinned above the versions with a known advisory (NuGet audit is an error here). -->
+    <!-- Pinned for every project that references this one: the JwtBearer of the server and of the tests brings it through IdentityModel at
+         a version with a known advisory (NuGet audit is an error here). -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
