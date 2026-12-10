@@ -6,7 +6,7 @@ Writes one screenshot per step.
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
   2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
-     brick opened by its address, with its five tabs; library, a
+     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; library, a
      pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
      there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
@@ -83,7 +83,7 @@ def coordinator_views(browser):
     checks = [
         ("nodes", "document.querySelectorAll('.node-row').length > 0 && document.querySelectorAll('.node-bricks .brick-row').length > 0"
                  " && !document.querySelector('table.matrix') && !!document.getElementById('nodes-strip')"),
-        *([(brick_view, "document.querySelectorAll('.brick-drawer [role=tab]').length === 5 && !!document.querySelector('.brick-drawer [role=tabpanel] pre')")] if bricks else []),
+        *([(brick_view, "document.querySelectorAll('.brick-drawer [role=tab]').length === 6 && !!document.querySelector('.brick-drawer [role=tabpanel] pre')")] if bricks else []),
         ("library", f"document.querySelectorAll('.lib-item').length === {len(library)}"),
         (f"library/{pid}", "document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)"
                            " && (document.getElementById('x-job')?.textContent || '').length > 0"
@@ -104,6 +104,33 @@ def coordinator_views(browser):
         errors = page_errors(browser)
         shot = browser.shot(os.path.join(OUT, "app-" + view.split("/")[0] + ("-detail" if "/" in view else "") + ".png"))
         report(rendered and not errors, "view " + view, "rendered" if rendered else "not rendered" + (f"  errors: {errors}" if errors else ""), shot)
+
+
+def cursor_marks(browser):
+    """The bookmarks follow what the nodes announce: one per brick that keeps or reads a cursor, the dashed one for a node that does not
+    say, and the Cursor tab of a brick that has one says its role."""
+    bricks = SESSION.call("/api/bricks")
+    state = lambda b: (b.get("cursorUse") or {}).get("state")
+    kept = [b for b in bricks if state(b) in ("keeps", "reads")]
+    unknown = [b for b in bricks if state(b) not in ("none", "keeps", "reads")]
+    browser.console.clear()
+    browser.js("location.hash = '#/nodes?view=bricks'")
+    listed = browser.wait_for(f"document.querySelectorAll('table.cat tr.brick-row').length === {len(bricks)}", 20)
+    marks = browser.js("document.querySelectorAll('table.cat tr.brick-row .cmark:not(.unknown)').length")
+    dashed = browser.js("document.querySelectorAll('table.cat tr.brick-row .cmark.unknown').length")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-cursors.png"))
+    report(listed and marks == len(kept) and dashed == len(unknown) and not page_errors(browser), "cursor marks",
+           f"{marks} of {len(bricks)} bricks show a bookmark ({len([b for b in kept if state(b) == 'keeps'])} sinks keep, "
+           f"{len([b for b in kept if state(b) == 'reads'])} sources read), {dashed} dashed", shot)
+    if not kept:
+        return
+    brick = kept[0]
+    where = "/".join(urllib.parse.quote(part, safe="") for part in (brick["node"], brick["id"]))
+    browser.js(f"location.hash = {json.dumps('#/nodes/' + where + '?tab=cursor')}")
+    shown = browser.wait_for("!!document.querySelector('.brick-drawer [role=tabpanel] .kv')", 20)
+    text = browser.js("(document.querySelector('.brick-drawer [role=tabpanel]')?.textContent || '').replace(/\\s+/g, ' ').trim()")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-cursor-tab.png"))
+    report(shown and not page_errors(browser) and ("keeps a cursor" if state(brick) == "keeps" else "reads a cursor") in text, "cursor tab", text[:160], shot)
 
 
 def library_page(browser):
@@ -279,6 +306,7 @@ try:
     sign_in(browser)
     lab_view(browser)
     coordinator_views(browser)
+    cursor_marks(browser)
     library_page(browser)
     cursors_card(browser)
     no_designer(browser)
