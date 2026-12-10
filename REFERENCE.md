@@ -1623,7 +1623,8 @@ must list you, and `Coordinator:Studio:ClientId` names the studio's client.
 
 | Action | What it does |
 |:---|:---|
-| Palette | Offers the bricks of the coordinator's nodes, an offline node greyed out, with each node's dtpipe version |
+| Palette | Offers the bricks of the coordinator's nodes, searchable (title, id, node, parameter name, enum value) and filterable (with parameters, with a cursor, sources, sinks), folded by group then node (by node alone when the coordinator sends no group), an offline node greyed out, with each node's dtpipe version. A brick shows sliders and the number of parameters it declares, and one bookmark with its role when its node announced a cursor; a dashed bookmark with `?` is a node that does not say |
+| Brick card and inspector | A brick's card shows one `name=value` chip per parameter: the value chosen in **Variables**, else the node's default in italics, else `name=unset`. The inspector lists the parameters as announced and the cursor (role, column or token); values are chosen in **Variables** only |
 | **Publish** | Sends the saved job to the library through a modal dialog under an id you choose, after runner and edge pre-checks. Replaces only the version you last read; on conflict (412), shows a diff to pull first or overwrite. A deployed pipeline keeps running its armed version until deployed again |
 | **Library** panel | Separate left-bar panel listing the coordinator's pipelines with **Preview** (read-only), **Pull…** (with target path and collision options), **Open local**, and **Pull update…** (with line diff) |
 

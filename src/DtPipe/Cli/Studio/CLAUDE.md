@@ -153,6 +153,17 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   `StepInfo.RunnerRefusal`, which the page draws on the card; the palette says it above its sources and outputs while the job
   uses a brick. The page's preview still samples such a job, while the agent's checks refuse it (`src/DtPipe/CLAUDE.md`).
   `[CI: StudioBrickTests, StudioRunTests, DesignServiceTests, RunnerReachTests]` `[unchecked: the card's mark and the palette's line]`
+- **The page shows what a node announced of a brick, and derives nothing.** `CatalogBrick.Parameters` and `CursorUse` are read
+  as sent: one bookmark when the state is `keeps` or `reads`, none for `none`, and the dashed bookmark with `?` for an absent
+  or unrecognised state (`cursorStateOf`), which is neither a cursor nor the lack of one. A cursor mark is never drawn from a
+  parameter's `per-value` marker. The marks are built by `mark` (`dom.js`) from SVG nodes in `currentColor`, with an
+  `aria-label`, so the page's policy needs no exception. A card's `name=value` chip reads the value chosen in Variables
+  (`state.vars`), else the default the node announced (italic), else says `unset`; the page chooses no value and the inspector
+  holds no selector, its **Parameters** and **Cursor** sections pointing at the Variables tab. The palette's search, facets and
+  folds live in `paletteUi`, which a draw of the palette keeps; a node listed under two groups is folded per group, and a
+  catalog that sends no group is listed by node alone. A group or a node opens by default while the palette holds at most
+  twelve nodes, the rule of the coordinator's Nodes page. `[CI: StudioServerTests — the page's static policy]`
+  `[unchecked: the palette, the marks and the card's chips]`
 - **A brick samples here through the run's own binding.** `BrickSampling` turns a source brick's
   branch into `input: arrow:-` and a sink brick's into `output: arrow:-`; `SampleAsync` binds them as
   `--bind-input`/`--bind-output` do (`AliasBindingApplier`, before validation): never a second

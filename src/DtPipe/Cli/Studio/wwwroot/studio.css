@@ -379,7 +379,29 @@ td.null { color: var(--muted); font-style: italic; }
 
 /* The coordinator's bricks and versions */
 .palette h4 { margin: 8px 0 4px; font-size: 12px; color: var(--muted); }
-.palette h4.offline, .pal-item.offline { opacity: .55; }
+.pal-item.offline { opacity: .55; }
+.pal-search { width: 100%; box-sizing: border-box; margin: 2px 0 4px; }
+.pal-facets { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.pal-facets .chip-facet { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; }
+.pal-facets .chip-facet.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.pal-fold { display: flex; align-items: baseline; gap: 4px; width: 100%; padding: 2px 0; border: none; background: transparent; color: inherit; text-align: left; cursor: pointer; font-size: 12.5px; }
+.pal-fold.node { font-size: 12px; color: var(--muted); padding-left: 10px; }
+.pal-fold .caret { width: 1em; flex: none; }
+.pal-fold .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-block.level-node { margin-left: 4px; }
+.pal-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ico { width: 13px; height: 13px; flex: none; vertical-align: -2px; }
+.pmark, .cmark { display: inline-flex; align-items: center; gap: 2px; flex: none; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.cmark.unknown { opacity: .8; }
+.cmark .ctext { overflow: hidden; text-overflow: ellipsis; max-width: 11em; }
+.dcard-sub.one-line { height: 16px; white-space: nowrap; text-overflow: ellipsis; }
+.dcard-marks, .dcard-params { display: flex; gap: 6px; align-items: center; height: 16px; padding: 0 10px; overflow: hidden; white-space: nowrap; }
+.dcard-params { gap: 4px; }
+.pchip { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; font-size: 10.5px; line-height: 14px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); }
+.pchip .v { color: var(--ink); }
+.pchip.fallback .v { font-style: italic; }
+.pchip.unset { border-style: dashed; }
+.pchip.unset .v { color: var(--muted); }
 .versions { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
 .versions li.warn { color: var(--warn); }
 
