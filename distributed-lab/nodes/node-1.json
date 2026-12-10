@@ -8,6 +8,11 @@
       "variable": "LAB_CRM_DB",
       "file": "crm.sqlite",
       "description": "customers"
+    },
+    {
+      "variable": "LAB_CLIENTS_DB",
+      "file": "clients.sqlite",
+      "description": "clients (client_number, client_type), fed by tools/clients_feed.sh"
     }
   ],
   "bricks": [
@@ -76,6 +81,30 @@
         "provider-options": {
           "generate": {
             "rows-per-second": 10000
+          }
+        }
+      }
+    },
+    {
+      "id": "clients-by-type",
+      "kind": "source",
+      "title": "Clients of one type, read past the cursor",
+      "description": "Takes a client type at the launch (business or individual) and reads the clients of that type past client_number. Personal data included.",
+      "branch": {
+        "input": "sqlite:${{LAB_CLIENTS_DB}}",
+        "provider-options": {
+          "sqlite-reader": {
+            "query": "SELECT client_number, client_type, name, email, city, created_at FROM clients WHERE client_type = '${{param://client_type}}' AND client_number > ${{cursor://|0}} ORDER BY client_number"
+          }
+        },
+        "parameters": {
+          "client_type": {
+            "type": "enum",
+            "values": [
+              "business",
+              "individual"
+            ],
+            "default": "business"
           }
         }
       }

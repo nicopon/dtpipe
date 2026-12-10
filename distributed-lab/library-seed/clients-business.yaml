@@ -1,0 +1,9 @@
+# Clients of type business, loaded incrementally
+# The CRM's business clients, read past the cursor and upserted into the business database. Launch it with
+# the parameter client_type=business: the source brick's default is business.
+# lab-check: none
+clients:
+  input: brick:node-1/clients-by-type
+load:
+  from: clients
+  output: brick:node-3/clients-business

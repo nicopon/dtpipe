@@ -8,6 +8,16 @@
       "variable": "LAB_CATALOG_DB",
       "file": "catalog.sqlite",
       "description": "products, legacy_orders"
+    },
+    {
+      "variable": "LAB_CLIENTS_BUSINESS_DB",
+      "file": "clients-business.sqlite",
+      "description": "clients of type business, written by the pipelines"
+    },
+    {
+      "variable": "LAB_CLIENTS_INDIVIDUAL_DB",
+      "file": "clients-individual.sqlite",
+      "description": "clients of type individual, written by the pipelines"
     }
   ],
   "bricks": [
@@ -33,6 +43,38 @@
         "provider-options": {
           "sqlite-reader": {
             "query": "SELECT order_id, customer_id, product_id, quantity, date(order_date) AS order_date, status FROM legacy_orders"
+          }
+        }
+      }
+    },
+    {
+      "id": "clients-business",
+      "kind": "sink",
+      "title": "clients, business base: upserted on client_number, cursor on client_number",
+      "branch": {
+        "output": "sqlite:${{LAB_CLIENTS_BUSINESS_DB}}",
+        "cursor": "client_number",
+        "provider-options": {
+          "sqlite-writer": {
+            "table": "clients",
+            "strategy": "Upsert",
+            "key": "client_number"
+          }
+        }
+      }
+    },
+    {
+      "id": "clients-individual",
+      "kind": "sink",
+      "title": "clients, individual base: upserted on client_number, cursor on client_number",
+      "branch": {
+        "output": "sqlite:${{LAB_CLIENTS_INDIVIDUAL_DB}}",
+        "cursor": "client_number",
+        "provider-options": {
+          "sqlite-writer": {
+            "table": "clients",
+            "strategy": "Upsert",
+            "key": "client_number"
           }
         }
       }

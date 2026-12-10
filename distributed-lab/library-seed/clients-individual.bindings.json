@@ -1,0 +1,8 @@
+{
+  "clients": {
+    "mode": "strict"
+  },
+  "load": {
+    "mode": "strict"
+  }
+}

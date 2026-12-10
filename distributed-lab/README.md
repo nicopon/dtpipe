@@ -78,9 +78,9 @@ open http://lab.localtest.me        # landing page with links, health, and test 
 
 | Node | Group | Database | Holds |
 |:---|:---|:---|:---|
-| `node-1` | `crm` | SQLite `crm.sqlite` | `customers` (20,000) |
+| `node-1` | `crm` | SQLite `crm.sqlite` | `customers` (20,000), `clients` (filled by `tools/clients_feed.sh`) |
 | `node-2` | `sales` | DuckDB `sales.duckdb` | `orders` (300,000, current year) |
-| `node-3` | `catalog` | SQLite `catalog.sqlite` | `products` (500), `legacy_orders` (100,000) |
+| `node-3` | `catalog` | SQLite `catalog.sqlite` | `products` (500), `legacy_orders` (100,000); `clients-business.sqlite` and `clients-individual.sqlite`, written by the clients pipelines |
 | `node-4` | `warehouse` | DuckDB `warehouse.duckdb` | Target populated by pipelines |
 | `runner-1` | `runner` | none | Intermediate steps (`--sql`, joins, transforms) |
 
@@ -122,6 +122,27 @@ Requires `sandbox` node mode (`./lab.sh nodes sandbox` or `LAB_NODE_SANDBOX=1`):
 
 Jobs in `pipelines/` use `# lab-place: unit=node` for preloading `/lab/` and `# lab-check: <SQL>`
 for `smoke.py` witness comparison.
+
+## Example: incremental clients, one parameter, two bases
+
+`clients-business` and `clients-individual` (`library-seed/`) read the one source brick
+`node-1/clients-by-type`, which takes `client_type` at the launch and filters `client_number` past the
+coordinator's cursor, and write the bricks `node-3/clients-business` and `node-3/clients-individual`
+(SQLite, upserted on `client_number`, cursor on it). The source brick's default is `business`, so a launch
+of the other pipeline names its type; a launch whose type differs from the one the cursor was kept
+under is refused by name.
+
+```bash
+cd distributed-lab                           # LAB_TARGET=local for the local lab (default: the stack)
+./lab.sh stack up                            # a lab already running takes the new nodes' files with --build (stack up does)
+tools/clients_feed.sh                        # every 5 s, 1..100 new clients of each type (Ctrl-C to stop)
+python3 tools/clients_demo.py publish        # once: save both pipelines into the library and arm them
+python3 tools/clients_demo.py run            # launch both: only the clients added since the last run cross
+tools/clients_feed.sh counts                 # the source against the two bases
+```
+
+A library that already holds pipelines takes no new seed, hence `publish`; a fresh lab has the two
+pipelines from the start. The feed creates the table on its first tick, so run it before `publish`.
 
 ## Lab limits
 

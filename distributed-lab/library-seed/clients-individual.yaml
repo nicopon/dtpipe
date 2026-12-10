@@ -1,0 +1,9 @@
+# Clients of type individual, loaded incrementally
+# The CRM's individual clients, read past the cursor and upserted into the individual database. Launch it with
+# the parameter client_type=individual: the source brick's default is business.
+# lab-check: none
+clients:
+  input: brick:node-1/clients-by-type
+load:
+  from: clients
+  output: brick:node-3/clients-individual
