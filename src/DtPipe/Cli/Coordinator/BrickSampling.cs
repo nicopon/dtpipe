@@ -120,36 +120,52 @@ public sealed record BrickSampling(
     /// with the values <paramref name="valuesOf"/> gives it) and each sink brick to a throwaway file, so its target is never
     /// reached. <paramref name="sampleFile"/> writes a file (none: an empty one for a sink), and every file is deleted once
     /// <paramref name="run"/> ends. <paramref name="rewrite"/> gives the job to run from the one the bricks left: the debug run's
-    /// cut. <paramref name="run"/> takes the job and its <c>--bind-input</c>/<c>--bind-output</c> values.
+    /// cut, asked before any brick is read, so a brick the cut leaves out or reads back from a level held is never asked for.
+    /// <paramref name="run"/> takes the job and its <c>--bind-input</c>/<c>--bind-output</c> values.
     /// </summary>
+    /// <remarks>
+    /// The bricks of different nodes are read together, those of one node one after the other: a read waits behind none of another
+    /// node, and a node is asked one brick at a time. A link that does not answer, or no longer accepts the session, fails the whole
+    /// call. A brick the coordinator answers it could not read fails the whole call, naming every brick that failed, unless
+    /// <paramref name="rewrite"/> can leave it out: it is then asked again with each failed alias and why, and the job runs without
+    /// them and what reads them. A cut that leaves nothing to run fails as a call with no cut does.
+    /// </remarks>
     public async Task<string> RunBoundAsync(
         CoordinatorLink? link, int rows, Func<CatalogBrick, IReadOnlyDictionary<string, string>?> valuesOf, Func<byte[]?, string> sampleFile,
-        Func<string, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite,
+        Func<string, IReadOnlyDictionary<string, string>, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite,
         Func<string, (string? Input, string? Output), Task<string>> run, CancellationToken ct)
     {
         var files = new List<string>();
         try
         {
+            var nothingFailed = new Dictionary<string, string>();
+            var (yamlToRun, dropped, unread) = rewrite?.Invoke(Yaml, nothingFailed) ?? (Yaml, new HashSet<string>(), new HashSet<string>());
+            // A branch the cut leaves out, or reads back from a checkpoint, reads nothing: its brick is not asked for.
+            var needed = Sources.Where(s => !dropped.Contains(s.Alias) && !unread.Contains(s.Alias)).ToList();
+            if (needed.Count > 0 && link is null)
+                throw new CoordinatorRefusal(RefusalKind.Conflict, $"'{needed[0].Alias}' reads a node's brick, and no coordinator is connected.");
+
+            var (read, failed) = await ReadAsync(link!, needed, rows, valuesOf, ct);
             var inputs = new List<(string Alias, string Path)>();
-            foreach (var (alias, brick) in Sources)
+            foreach (var (alias, arrow) in read)
             {
-                byte[] arrow;
-                // The brick's node reads it with the values chosen for the job and judges them.
-                var chosen = valuesOf(brick);
-                var reading = link ?? throw new CoordinatorRefusal(RefusalKind.Conflict, $"'{alias}' reads a node's brick, and no coordinator is connected.");
-                try { arrow = await reading.SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct, chosen); }
-                catch (CoordinatorLinkException ex) { throw new CoordinatorRefusal(RefusalKind.Unreachable, $"'{alias}': {ex.Message}"); }
                 files.Add(sampleFile(arrow));
                 inputs.Add((alias, Bindable(files[^1])));
             }
+            if (failed.Count > 0)
+            {
+                var refusal = new CoordinatorRefusal(RefusalKind.Unreachable, string.Join(" ", failed.Select(f => $"'{f.Key}': {f.Value}")));
+                if (rewrite is null) throw refusal;
+                (yamlToRun, dropped, unread) = rewrite(Yaml, failed);
+                if (JobYaml.Branches(JobYaml.Parse(Yaml)).All(b => dropped.Contains(b.Alias))) throw refusal;
+            }
+
             var outputs = new List<(string Alias, string Path)>();
             foreach (var alias in Sinks)
             {
                 files.Add(sampleFile(null));
                 outputs.Add((alias, Bindable(files[^1])));
             }
-            // The job to run, and the bindings of the branches it still has.
-            var (yamlToRun, dropped, unread) = rewrite?.Invoke(Yaml) ?? (Yaml, new HashSet<string>(), new HashSet<string>());
             // A branch read back from a checkpoint reads nothing: no input to bind.
             string? Join(List<(string Alias, string Path)> pairs, IReadOnlySet<string> skipped) =>
                 pairs.Where(p => !dropped.Contains(p.Alias) && !skipped.Contains(p.Alias)).Select(p => $"{p.Alias}={p.Path}").ToList() is { Count: > 0 } kept ? string.Join(',', kept) : null;
@@ -159,6 +175,40 @@ public sealed record BrickSampling(
         {
             foreach (var file in files) File.Delete(file);
         }
+    }
+
+    /// <summary>
+    /// The rows of each of <paramref name="needed"/>, in their order, and why each brick the coordinator could not read failed, by
+    /// alias. The values are read before any request and the bytes are written by the caller, so only the requests run together.
+    /// </summary>
+    private static async Task<(List<(string Alias, byte[] Arrow)> Read, IReadOnlyDictionary<string, string> Failed)> ReadAsync(
+        CoordinatorLink link, IReadOnlyList<(string Alias, CatalogBrick Brick)> needed, int rows,
+        Func<CatalogBrick, IReadOnlyDictionary<string, string>?> valuesOf, CancellationToken ct)
+    {
+        // The brick's node reads it with the values chosen for the job and judges them.
+        var values = needed.Select(n => valuesOf(n.Brick)).ToList();
+        var answers = new (byte[]? Arrow, string? Error, bool Link)[needed.Count];
+        async Task ReadNodeAsync(IEnumerable<int> indexes)
+        {
+            foreach (var i in indexes)
+            {
+                var brick = needed[i].Brick;
+                try { answers[i] = (await link.SampleAsync(brick.Node, brick.Id, Math.Min(rows, CoordinatorApi.MaxSampleRows), ct, values[i]), null, false); }
+                catch (CoordinatorLinkException ex) { answers[i] = (null, ex.Message, !ex.Answered); }
+            }
+        }
+        await Task.WhenAll(Enumerable.Range(0, needed.Count).GroupBy(i => needed[i].Brick.Node, StringComparer.Ordinal).Select(ReadNodeAsync));
+
+        // A link that does not answer, or no longer accepts the session, is no brick's failure: nothing can be read through it.
+        if (Enumerable.Range(0, needed.Count).Where(i => answers[i].Link).ToList() is { Count: > 0 } broken)
+            throw new CoordinatorRefusal(RefusalKind.Unreachable, string.Join(" ", broken.Select(i => $"'{needed[i].Alias}': {answers[i].Error}")));
+
+        var read = new List<(string Alias, byte[] Arrow)>();
+        var failed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < needed.Count; i++)
+            if (answers[i].Arrow is { } arrow) read.Add((needed[i].Alias, arrow));
+            else failed[needed[i].Alias] = answers[i].Error!;
+        return (read, failed);
     }
 
     /// <summary>

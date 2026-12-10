@@ -13,7 +13,14 @@ using DtPipe.Jobs.Coordinator;
 namespace DtPipe.Cli.Coordinator;
 
 /// <summary>Why the studio could not reach or use its coordinator, in words a person acts on.</summary>
-public sealed class CoordinatorLinkException(string message) : Exception(message);
+public sealed class CoordinatorLinkException(string message, bool answered = false) : Exception(message)
+{
+    /// <summary>
+    /// The coordinator answered the request and refused what it asked (a brick its node did not read); false when the link itself
+    /// failed: no answer, a session it no longer accepts.
+    /// </summary>
+    public bool Answered { get; } = answered;
+}
 
 /// <summary>
 /// What the page is told of the link: the coordinator's address, whether a person is signed in, why
@@ -345,7 +352,7 @@ public sealed class CoordinatorLink : IDisposable
     {
         using var response = await SendAsync(HttpMethod.Post, $"{CoordinatorApi.Sample(node, id)}?rows={rows}", ReadBody(parameters), ct: ct);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != "application/vnd.apache.arrow.stream")
-            throw new CoordinatorLinkException($"{node}/{id} sent no sample: {await ErrorOf(response, ct)}");
+            throw new CoordinatorLinkException($"{node}/{id} sent no sample: {await ErrorOf(response, ct)}", answered: true);
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 

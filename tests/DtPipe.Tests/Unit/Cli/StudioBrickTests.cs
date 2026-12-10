@@ -193,6 +193,61 @@ public sealed class StudioBrickTests : IAsyncLifetime
         Assert.Equal(CoordinatorApi.MaxSampleRows, _fakes.SampleRows);
     }
 
+    // A brick joined with a branch of this machine: the join needs both, the branch of this machine needs no brick.
+    private const string BrickJoinedWithLocal = """
+        src:
+          input: brick:n1/orders
+        gen:
+          input: generate:3
+        joined:
+          from: src
+          ref: [gen]
+          provider-options:
+            sql:
+              query: "SELECT * FROM gen"
+          output: csv:j.csv
+        """;
+
+    private static readonly object[] SourceBrick = [new { branch = "src", key = StudioFakes.SourceKey }];
+
+    [Fact]
+    public async Task A_brick_its_node_does_not_send_leaves_out_what_reads_it_and_the_rest_of_the_preview_runs()
+    {
+        await SignInAsync();
+        _fakes.SampleStatus = 504;
+
+        var (status, answer) = await CallAsync(HttpMethod.Post, "/api/debug", new { yaml = BrickJoinedWithLocal, rows = 5, path = "a.yaml", bricks = SourceBrick });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var report = answer.GetProperty("report");
+        Assert.True(report.GetProperty("success").GetBoolean(), report.ToString());
+        // The branch that only fed the join still runs, and shows its rows.
+        var gen = report.GetProperty("branches").EnumerateArray().Single(b => b.GetProperty("branch").GetString() == "gen");
+        Assert.Equal(3, gen.GetProperty("stages")[0].GetProperty("rowsSeen").GetInt32());
+        var leftOut = answer.GetProperty("leftOut").EnumerateArray().ToDictionary(l => l.GetProperty("branch").GetString()!, l => l.GetProperty("reason").GetString()!);
+        Assert.Equal(["joined", "src"], leftOut.Keys.Order());
+        Assert.Contains("did not answer within 40s", leftOut["src"]);
+        Assert.Contains("'src'", leftOut["joined"]);
+
+        // A sample has no cut to leave a branch out of: it fails, naming the brick.
+        var (sampled, refusal) = await CallAsync(HttpMethod.Post, "/api/sample", new { yaml = BrickJoinedWithLocal, rows = 5, bricks = SourceBrick });
+        Assert.Equal(HttpStatusCode.BadGateway, sampled);
+        Assert.Contains("'src'", refusal.GetProperty("error").GetString());
+    }
+
+    [Fact]
+    public async Task A_preview_that_stops_where_no_brick_is_read_asks_no_node()
+    {
+        await SignInAsync();
+
+        var (status, answer) = await CallAsync(HttpMethod.Post, "/api/debug",
+            new { yaml = BrickJoinedWithLocal, rows = 5, path = "a.yaml", bricks = SourceBrick, upTo = new { branch = "gen", at = "end" } });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(answer.GetProperty("report").GetProperty("success").GetBoolean(), answer.ToString());
+        Assert.Equal(0, _fakes.SampleCalls);
+    }
+
     [Fact]
     public async Task A_bricks_parameter_is_listed_from_the_catalog_and_a_value_chosen_for_it_is_judged_and_sent_to_the_node_that_reads_the_brick()
     {

@@ -81,6 +81,26 @@ internal sealed class DebugRoutes(
         throw new StudioRefusal(400, "A debug run belongs to a job: name its path, or the draft of a job not saved yet.");
     }
 
+    /// <summary>A branch a preview left out: its brick's node did not send its rows, or it reads one whose node did not.</summary>
+    private sealed record LeftOut(string Branch, string Reason);
+
+    /// <summary>
+    /// Why each of <paramref name="dropped"/> was left out: the failure of its own brick, or the bricks it reads that failed. A
+    /// branch left out only because nothing left reads it any more is no failure and is not named.
+    /// </summary>
+    private static List<LeftOut> LeftOutOf(DebugPlan plan, IReadOnlyDictionary<string, string> failed, IEnumerable<string> dropped)
+    {
+        var named = new List<LeftOut>();
+        foreach (var branch in dropped)
+        {
+            if (failed.TryGetValue(branch, out var own)) { named.Add(new LeftOut(branch, own)); continue; }
+            var reads = failed.Keys.Where(f => plan.Downstream(f).Contains(branch)).Order(StringComparer.Ordinal).ToList();
+            if (reads.Count > 0)
+                named.Add(new LeftOut(branch, $"Not run: it reads {string.Join(", ", reads.Select(r => $"'{r}'"))}, whose brick was not read."));
+        }
+        return named;
+    }
+
     public static DebugPlan PlanOf(DebugCutter cutter, string? yaml, int rows, string? salt = null)
     {
         if (string.IsNullOrWhiteSpace(yaml)) throw new StudioRefusal(400, "A debug request carries {\"yaml\": \"...\", \"rows\": n}.");
@@ -311,15 +331,24 @@ internal sealed class DebugRoutes(
 
         DebugCut? cut = null;
         DebugState? state = null;
-        (string, IReadOnlySet<string>, IReadOnlySet<string>) Rewrite(string yaml)
+        IReadOnlySet<string>? planned = null;
+        List<LeftOut>? leftOut = null;
+        // Asked once before any brick is read, and again, without them, when a brick's node did not send its rows.
+        (string, IReadOnlySet<string>, IReadOnlySet<string>) Rewrite(string yaml, IReadOnlyDictionary<string, string> failed)
         {
             // The engine slot is held here: what is settled and cut cannot change under another action.
             state = LoadDebug(key);
             RefuseWhileSuspended(state);
             Settle(state, plan, []);
-            try { cut = cutter.Cut(yaml, state.Watch, upTo, state.Levels.Select(l => new DebugHeld(l.Branch, l.Level, l.Key)).ToList()); }
+            try
+            {
+                cut = cutter.Cut(yaml, state.Watch, upTo, state.Levels.Select(l => new DebugHeld(l.Branch, l.Level, l.Key)).ToList(),
+                    without: failed.Count > 0 ? failed.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase) : null);
+            }
             catch (InvalidOperationException ex) { throw new StudioRefusal(422, ShownFailure.Of(ex)); }
             SaveDebug(key, state);
+            if (failed.Count == 0) planned = cut.Dropped;
+            else leftOut = LeftOutOf(plan, failed, cut.Dropped.Where(b => planned?.Contains(b) != true));
             return (cut.Yaml, cut.Dropped, cut.Unread);
         }
 
@@ -341,6 +370,8 @@ internal sealed class DebugRoutes(
             // The most rows the engine reads of a source whatever was asked: a stage that reached it may have had more.
             rowCap = DtPipe.DryRun.SampleTapRecorder.MaxQuota,
             upTo = asked.UpTo,
+            // The branches this run left out because a brick's node did not send its rows, each with why: the rest ran.
+            leftOut,
             view = DebugView(plan, state!, cut!.Pieces, cut, RanOf(reported!)),
             notice = "This is a debug run, not the job's run: every cut passes through Arrow, batches differ and so does the concurrency. "
                    + "The cut is never saved or published.",

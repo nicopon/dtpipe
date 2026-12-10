@@ -228,6 +228,7 @@ async function runPreviewNow(place) {
   clearTimeout(debugTimer);
   dbg.running = true;
   dbg.failed = new Set();
+  dbg.leftOut = new Map();
   redrawPreview();
   status("preview…", "warn");
   running = new AbortController();
@@ -240,11 +241,16 @@ async function runPreviewNow(place) {
     takeView(answer.view);
     takeReport(answer);
     if (!answer.report.success) dbg.failed = failedCards(answer.report);
+    // A brick its node did not send is left out with what reads it, and the rest runs: those cards say why, the others show rows.
+    dbg.leftOut = new Map((answer.leftOut || []).map((l) => [l.branch, l.reason]));
+    for (const step of state.cards.model?.steps || []) if (dbg.leftOut.has(cardBranch(step.alias) ?? step.alias)) dbg.failed.add(step.alias);
     dbg.notice = answer.notice;
     dbg.report = answer.report;
     dbg.rowCap = answer.rowCap ?? 0;
     if (place?.card) focusCard(place.card); else showTab("preview");
-    status(answer.report.success ? (place?.card ? `ran up to ${place.card}` : "preview done") : "preview failed", answer.report.success ? "good" : "bad");
+    if (!answer.report.success) status("preview failed", "bad");
+    else if (dbg.leftOut.size) status(`preview partial: ${dbg.leftOut.size} branch${dbg.leftOut.size > 1 ? "es" : ""} not run, a brick was not read (see Preview)`, "warn");
+    else status(place?.card ? `ran up to ${place.card}` : "preview done", "good");
   } catch (e) {
     if (e.name === "AbortError") status("preview stopped (a pending query runs on until it answers)", "warn");
     else {
@@ -285,7 +291,10 @@ function realRunOf(alias) {
 function cardState(alias) {
   const sameText = composedYaml() === dbg.ranYaml;
   if (dbg.running) return { name: "running", glyph: "⟳", text: "running…" };
-  if (sameText && dbg.failed.has(alias)) return { name: "error", glyph: "✕", text: "failed" };
+  if (sameText && dbg.failed.has(alias)) {
+    const why = dbg.leftOut.get(cardBranch(alias) ?? alias);
+    return why ? { name: "error", glyph: "✕", text: "not read", why } : { name: "error", glyph: "✕", text: "failed" };
+  }
   const place = cardWatch(alias);
   if (!place) {
     const waiting = queueOf(alias);
@@ -310,7 +319,7 @@ export function cardBadge(alias) {
   const watcher = watcherOf(alias);
   const place = cardWatch(alias);
   const title = cardState_.name === "held" ? HELD
-    : wholeBranch(place) && place.at === "read" ? "Runs with its whole branch: cannot be pinned." : cardState_.text;
+    : wholeBranch(place) && place.at === "read" ? "Runs with its whole branch: cannot be pinned." : cardState_.why || cardState_.text;
   return el("div", { class: `dcard-badge ${cardState_.name}`, "data-card-state": cardState_.name, title },
     `${cardState_.glyph} ${cardState_.text}${watcher ? " · 📌" : ""}`);
 }
@@ -398,6 +407,8 @@ export function previewView(alias) {
     }
     const watcher = watcherOf(alias);
     const shown = dbg.shown.get(alias);
+    const why = composedYaml() === dbg.ranYaml ? dbg.leftOut.get(cardBranch(alias) ?? alias) : undefined;
+    if (why) parts.push(el("p", { class: "bad" }, `${alias} was not read by the last preview. ${why}`));
     if (shown) {
       const stage = shown.stage;
       const total = rowsOf(stage);
@@ -424,6 +435,10 @@ export function previewView(alias) {
     parts.push(el("p", { class: "bad" }, `The last preview failed${dbg.report.stage ? ` (${dbg.report.stage})` : ""}.`),
       errors.length ? el("ul", { class: "msgs bad" }, errors.map((m) => el("li", {}, m)))
         : el("p", { class: "hint" }, `No reason given. Check each endpoint, or run dtpipe --job on ${state.job ? state.job.path : "the saved file"}.`));
+  }
+  if (dbg.leftOut.size && composedYaml() === dbg.ranYaml) {
+    parts.push(el("p", { class: "hint warn" }, "The last preview ran without the branches below: a brick's node did not send its rows. The other steps ran."),
+      el("ul", { class: "msgs bad" }, [...dbg.leftOut].map(([branch, reason]) => el("li", {}, `${branch}: ${reason}`))));
   }
   if (dbg.notice) parts.push(el("p", { class: "hint warn" }, dbg.notice));
   // The rows take the height the drawer has, and scroll in both directions there: their scrollbars stay in view.

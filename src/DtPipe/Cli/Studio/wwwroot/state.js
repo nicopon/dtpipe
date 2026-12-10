@@ -36,6 +36,7 @@
  *   keeps its name when the branch that runs it is renamed; branches: { branch, transformers, cuttable } as the server
  *   plans them; places: the digest of what each (branch, read|end) depends on, by `branch#at`; shown: what each card
  *   showed last, by card; edited: the cards whose rows an edit made untrue; failed: the cards a failed branch runs;
+ *   leftOut: the branches the last preview ran without, since a brick's node did not send its rows, each with the server's reason;
  *   running: a preview is under way; rowCap: the most rows the engine reads of a source, as the last preview answered (0 before
  *   one); ranYaml: the text the last preview was for; draft: the name a job not saved yet
  *   keeps its pins under, handed to the job at its first save. queue: while a real run is suspended, one entry per branch
@@ -43,7 +44,7 @@
  *   of those keys, by branch, as the server gave them.
  * @typedef {{ rows: number, rowCap: number, loaded: boolean, real: boolean, watch: Watch[], branches: any[], places: Map<string, string>,
  *   shown: Map<string, { stage: any, digest: string | undefined, key?: string }>, edited: Set<string>, failed: Set<string>,
- *   running: boolean, notice: string | null, report: any, ranYaml: string | null, draft: string | null,
+ *   leftOut: Map<string, string>, running: boolean, notice: string | null, report: any, ranYaml: string | null, draft: string | null,
  *   queue: { branch: string, key: string | null, rows: number | null }[], held: Map<string, { stage: any, key: string }> }} Preview
  */
 
@@ -77,7 +78,7 @@
 /** @returns {Preview} */
 export const freshPreview = () => ({
   rows: 1000, rowCap: 0, loaded: false, real: false, watch: [], branches: [], places: new Map(), shown: new Map(), edited: new Set(),
-  failed: new Set(), running: false, notice: null, report: null, ranYaml: null, draft: null, queue: [], held: new Map(),
+  failed: new Set(), leftOut: new Map(), running: false, notice: null, report: null, ranYaml: null, draft: null, queue: [], held: new Map(),
 });
 
 export const state = {

@@ -51,7 +51,9 @@ internal sealed class StudioFakes : IAsyncDisposable
     public EdgeProtectionsResponse EdgeJudgment = new(true, null, []);
     public string? Judged;
     public int EdgeJudgments, EdgeStatus = 200;
-    public int SampleRows, PreviewCalls;
+    public int SampleRows, PreviewCalls, SampleCalls;
+    /// <summary>The status a brick's sample answers with: anything but 200 sends the error a coordinator gives for a node that did not answer.</summary>
+    public int SampleStatus = 200;
     /// <summary>The body of the last preview and of the last sample asked of a brick: empty when the request had none.</summary>
     public string PreviewBody = "", SampleBody = "";
     public readonly Dictionary<string, (string Yaml, string Commit)> Library = [];
@@ -235,8 +237,15 @@ internal sealed class StudioFakes : IAsyncDisposable
                 await context.Response.WriteAsJsonAsync(new BrickPreviewView("id\n1\n", [new CatalogColumn("id", "BIGINT", false)]), JsonSerializerOptions.Web);
                 break;
             case "/api/bricks/n1/orders/sample":
+                SampleCalls++;
                 SampleRows = int.Parse(context.Request.Query["rows"]!);
                 SampleBody = await new StreamReader(context.Request.Body).ReadToEndAsync();
+                if (SampleStatus != 200)
+                {
+                    context.Response.StatusCode = SampleStatus;
+                    await context.Response.WriteAsJsonAsync(new { error = "n1 did not answer within 40s." });
+                    return;
+                }
                 context.Response.ContentType = "application/vnd.apache.arrow.stream";
                 await context.Response.Body.WriteAsync(Arrow(Math.Min(SampleRows, 3)));
                 break;

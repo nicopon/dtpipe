@@ -117,7 +117,7 @@ internal sealed class StudioDesignContext(
     /// </summary>
     public async Task<string> SampleCoreAsync(string yaml, int rows, string? path, List<SampledBrick>? bricks,
         Func<string, int, StudioBindings, CancellationToken, Task<string>> sampler,
-        Func<string, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite, CancellationToken ct,
+        Func<string, IReadOnlyDictionary<string, string>, (string Yaml, IReadOnlySet<string> Dropped, IReadOnlySet<string> Unread)>? rewrite, CancellationToken ct,
         bool slotHeld = false)
     {
         // Each brick's branch is read or written on its node: here, its rows come from the coordinator.

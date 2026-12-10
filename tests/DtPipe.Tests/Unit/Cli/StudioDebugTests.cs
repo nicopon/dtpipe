@@ -173,6 +173,24 @@ public sealed class StudioDebugTests : IAsyncLifetime
     }
 
     [Fact]
+    public void A_branch_left_out_takes_what_reads_it_and_only_that_unless_a_level_held_stands_for_it()
+    {
+        const string job = "a:\n  input: generate:20\nz:\n  input: generate:3\np:\n  from: a\n  ref: [z]\n  provider-options:\n    sql:\n      query: \"SELECT * FROM z\"\n  output: \"null:\"\n";
+
+        var cut = Cutter().Cut(job, [], without: new HashSet<string> { "a" });
+
+        // z fed only the join a was in: nobody that runs reads it, so it ends the run there, its rows still delivered.
+        Assert.Equal(["z"], Parsed(cut).Keys);
+        Assert.Equal("null:", Parsed(cut)["z"].Output);
+        Assert.Equal(["a", "p"], cut.Dropped.Order());
+
+        // A level held stands for its branch and what is upstream of it: what reads it runs from there.
+        var key = "0123456789abcdef0123456789abcdef";
+        var held = Cutter().Cut(Chain, [], End("c"), [new DebugHeld("b", 2, key)], without: new HashSet<string> { "a" });
+        Assert.Equal(["b", "c"], Parsed(held).Keys);
+    }
+
+    [Fact]
     public void A_watcher_at_the_read_cuts_the_branch_there_and_the_last_piece_keeps_its_alias_and_its_output()
     {
         const string job = "a:\n  input: generate:20\n  limit: 8\n  transformers:\n  - type: filter\n    mappings:\n      row.GenerateIndex % 2 == 0: ''\n  - type: compute\n    mappings:\n      x:row.GenerateIndex: ''\n  output: \"null:\"\n  prefix: p\nz:\n  from: a\n  output: \"null:\"\n";

@@ -163,6 +163,16 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   out of the Variables tab: its node resolves those. `BrickSampling.RunBoundAsync` is that binding, for the page's sample and
   `dtpipe mcp`'s `dry-run` alike, and `BrickSampling.RunnableHere` over a link its judgment (`Cli/Coordinator/`, which names
   neither host): a host passes its link, its values and where its files go, never a loop of its own.
+- **A preview reads only the bricks its cut needs, and runs without one its node does not send.** `RunBoundAsync` asks the cut
+  (`rewrite`) before any read, so a brick a stop leaves out or a level held stands for is never asked for; the bricks of different
+  nodes are read together, those of one node one at a time. A brick the coordinator answers it could not read
+  (`CoordinatorLinkException.Answered`) is left out of the cut (`DebugCutter.Cut(without:)`) with every branch that reads it,
+  unless a level held stands for it, and the rest runs; a branch whose every reader was left out ends the run there, as a stop
+  does, so a brick that only fed a join with the failed one still shows its rows. `/api/debug` answers `leftOut` (each branch and
+  why), and the page marks those cards and says the preview is partial, never done. A link that does not answer or refuses the
+  session, a cut that leaves nothing to run, and a caller with no cut (a sample, the agent's and `dtpipe mcp`'s `dry-run`) fail,
+  naming every brick that failed; a real run reads its bricks itself and stops at the first.
+  `[CI: StudioBrickTests, StudioDebugTests]` `[unchecked: the page's marks, which page_smoke.mjs plays without a coordinator]`
 - **What a publication would refuse is the runner's dry run, replayed, never a rule of the studio's.**
   `POST /api/publish/check` (`PublicationCheck`) runs the command a runner runs for a library save's check (`--job`,
   `--dry-run 1`, `--edges-only`) with the binary the studio runs as, as a child process in a directory of its own, each source

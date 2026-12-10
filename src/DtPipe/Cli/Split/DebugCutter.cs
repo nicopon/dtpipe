@@ -165,7 +165,9 @@ public sealed class DebugCutter(
     /// The job to run. <paramref name="upTo"/> stops the run at that level, and drops what it does not need;
     /// <paramref name="beforeWriters"/> stops every branch that has an output at its end instead, whatever its card; <paramref name="held"/>
     /// are the levels the run may read back instead of producing. <paramref name="only"/> keeps, of the branches that have an
-    /// output, the ones named: the others are left out with whatever only they need, and never run.
+    /// output, the ones named: the others are left out with whatever only they need, and never run. <paramref name="without"/> are
+    /// branches whose rows cannot be had (a brick its node did not send): each is left out with every branch that would read it, and
+    /// with whatever only those need, unless a level held stands for it; what does not depend on them runs as it would.
     /// </summary>
     /// <param name="write">The run is the job's own, not a sample: the writer is not neutralised by the engine, so a stop
     /// is a piece with no writer at all, and the cursor and its state file stay with the piece that writes.</param>
@@ -173,11 +175,12 @@ public sealed class DebugCutter(
     /// output to stop before; <paramref name="only"/> is empty or names a branch with no output.</exception>
     public DebugCut Cut(
         string yaml, IEnumerable<DebugWatch> watch, DebugWatch? upTo = null, IReadOnlyList<DebugHeld>? held = null, bool write = false, bool beforeWriters = false,
-        IReadOnlySet<string>? only = null)
+        IReadOnlySet<string>? only = null, IReadOnlySet<string>? without = null)
     {
         var jobs = Parse(yaml);
         var infos = Inspect(jobs);
         held ??= [];
+        var leftOut = new HashSet<string>(without ?? new HashSet<string>(), StringComparer.OrdinalIgnoreCase);
         if (only is not null && (only.Count == 0 || only.Any(a => !infos.TryGetValue(a, out var i) || string.IsNullOrEmpty(i.Job.Output))))
             throw new InvalidOperationException("The targets to write name a branch with no output, or none.");
 
@@ -205,11 +208,27 @@ public sealed class DebugCutter(
         // What must run: the targets (or every branch), each from the highest level held at or below the one it must
         // reach; a branch read back needs nothing upstream of the level.
         var plan = new Dictionary<string, (int Stop, int? From, string? Key)>(StringComparer.OrdinalIgnoreCase);
+        var orphaned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DebugHeld? Back(string alias, Info info, int stop) =>
+            held.Where(h => h.Branch.Equals(alias, StringComparison.OrdinalIgnoreCase) && h.Level <= stop && info.HasLevel(h.Level))
+                .OrderByDescending(h => h.Level).FirstOrDefault();
+        // Whether a branch can deliver its level: a level held stands for everything upstream of it, and a branch left out takes
+        // every branch that reads it with it. Judged before anything is planned, so a branch left out pulls in no upstream that
+        // nothing would then read.
+        var available = new Dictionary<(string, int), bool>();
+        bool Available(string alias, int stop)
+        {
+            if (!infos.TryGetValue(alias, out var info)) return true;
+            if (available.TryGetValue((alias, stop), out var known)) return known;
+            available[(alias, stop)] = true;
+            var can = Back(alias, info, stop) is not null
+                || !leftOut.Contains(alias) && Reads(info.Job).All(read => Available(read, infos.GetValueOrDefault(read)?.Transformers ?? 0));
+            return available[(alias, stop)] = can;
+        }
         void Need(string alias, int stop)
         {
-            if (!infos.TryGetValue(alias, out var info) || plan.ContainsKey(alias)) return;
-            var back = held.Where(h => h.Branch.Equals(alias, StringComparison.OrdinalIgnoreCase) && h.Level <= stop && info.HasLevel(h.Level))
-                .OrderByDescending(h => h.Level).FirstOrDefault();
+            if (!infos.TryGetValue(alias, out var info) || plan.ContainsKey(alias) || !Available(alias, stop)) return;
+            var back = Back(alias, info, stop);
             plan[alias] = (stop, back?.Level, back?.Key);
             if (back is null) foreach (var read in Reads(info.Job)) Need(read, infos.GetValueOrDefault(read)?.Transformers ?? 0);
         }
@@ -220,10 +239,17 @@ public sealed class DebugCutter(
         else
         {
             // The end of the job: every branch that writes or that nobody reads. One read back from a checkpoint
-            // leaves its upstream out, since nothing would read what that upstream delivers.
-            var read = infos.Values.SelectMany(i => Reads(i.Job)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            // leaves its upstream out, since nothing would read what that upstream delivers. A branch whose every reader was
+            // left out is read by nobody that runs: it ends the run there, as a stop does, so what it delivers is still seen.
+            var read = infos.Where(kv => Available(kv.Key, kv.Value.Transformers)).SelectMany(kv => Reads(kv.Value.Job))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var readByAny = infos.Values.SelectMany(i => Reads(i.Job)).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var (alias, info) in infos)
-                if (only is not null ? only.Contains(alias) : !read.Contains(alias) || !string.IsNullOrEmpty(info.Job.Output)) Need(alias, info.Transformers);
+            {
+                if (only is not null ? !only.Contains(alias) : read.Contains(alias) && string.IsNullOrEmpty(info.Job.Output)) continue;
+                if (only is null && readByAny.Contains(alias) && !read.Contains(alias) && string.IsNullOrEmpty(info.Job.Output)) orphaned.Add(alias);
+                Need(alias, info.Transformers);
+            }
         }
 
         var result = new Dictionary<string, JobDefinition>(StringComparer.OrdinalIgnoreCase);
@@ -234,7 +260,7 @@ public sealed class DebugCutter(
         {
             if (!plan.TryGetValue(alias, out var run)) { dropped.Add(alias); continue; }
             if (run.From is not null) unread.Add(alias);
-            Emit(jobs, alias, infos[alias], run.Stop, run.From, run.Key, targets.ContainsKey(alias),
+            Emit(jobs, alias, infos[alias], run.Stop, run.From, run.Key, targets.ContainsKey(alias) || orphaned.Contains(alias),
                 write && targets.Count > 0, write, watched, result, pieces);
         }
         return new DebugCut(JobFileWriter.Serialize(result), pieces, dropped, unread);
