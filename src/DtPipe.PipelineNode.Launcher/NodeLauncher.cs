@@ -92,6 +92,7 @@ public static class NodeLauncher
         }
 
         builder.Logging.AddFilter("TransportR", LogLevel.Warning);
+        builder.Logging.AddFilter(LogCategories.TransportChannel, LogLevel.Information);
         builder.Logging.AddFilter("Microsoft", LogLevel.Warning);
         builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Information);
         builder.Logging.AddSimpleConsole(o => { o.SingleLine = true; o.TimestampFormat = "HH:mm:ss "; });

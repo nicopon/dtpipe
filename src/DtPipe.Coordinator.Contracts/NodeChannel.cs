@@ -408,6 +408,13 @@ public static class LogCategories
     /// <summary>The namespace of the transport library: every category a logger of it carries starts with it.</summary>
     private const string TransportNamespace = "TransportR";
 
+    /// <summary>
+    /// The category of the transport client's channel to the hub, the one logger of the library whose Information lines a node
+    /// shows: the stream of events the hub ends now and then, and the line that says it is back. Without it a node's trace
+    /// carries the loss and never the recovery.
+    /// </summary>
+    public const string TransportChannel = TransportNamespace + ".Client.Internal.ControlChannel";
+
     public static bool IsTransport(string? category) =>
         category is not null && category.StartsWith(TransportNamespace, StringComparison.Ordinal);
 }

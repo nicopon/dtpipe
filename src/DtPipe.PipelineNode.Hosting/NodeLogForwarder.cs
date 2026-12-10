@@ -19,14 +19,15 @@ internal sealed class NodeLogForwarder
     /// A logger factory that writes to the host's own loggers and to the coordinator, tagged with
     /// <paramref name="fragment"/> and the <paramref name="runId"/> it runs in (both null for a line of the node itself).
     /// The child's stderr is logged at Debug, so the coordinator gets Debug and up; TransportR and the framework only from
-    /// Warning. Disposing it leaves the host's factory alone.
+    /// Warning, except the transport's channel to the hub (<see cref="LogCategories.TransportChannel"/>), from Information. Disposing it leaves the host's factory alone.
     /// </summary>
     public ILoggerFactory For(ILoggerFactory host, string node, string? fragment, string? runId) => new Factory(host, this, node, fragment, runId);
 
     private sealed class Factory(ILoggerFactory host, NodeLogForwarder sink, string node, string? fragment, string? runId) : ILoggerFactory
     {
         public ILogger CreateLogger(string categoryName) => new Tee(host.CreateLogger(categoryName), sink, node, fragment, runId, categoryName,
-            LogCategories.IsTransport(categoryName) || categoryName.StartsWith("Microsoft", StringComparison.Ordinal)
+            categoryName == LogCategories.TransportChannel ? LogLevel.Information
+            : LogCategories.IsTransport(categoryName) || categoryName.StartsWith("Microsoft", StringComparison.Ordinal)
                 ? LogLevel.Warning
                 : LogLevel.Debug);
 
