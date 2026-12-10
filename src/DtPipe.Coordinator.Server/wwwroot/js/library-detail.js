@@ -27,7 +27,7 @@ let cursors = null;       // the cursors the server keeps for this pipeline (one
 let cursorError = "";     // what the read of them said when it failed
 let cursorReads = 0;      // the newest read of them: an older answer is dropped
 let cursorDraft = {};     // alias and key (`snk?region=EU`) -> the value typed in its row and not sent yet
-let launchValues = {};    // parameter -> the value chosen or typed for the next run; a parameter left out takes its default at the server
+let launchValues = {};    // parameter -> the value chosen or typed for the next run; a parameter never touched takes launchValue's, and left empty its default at the server
 let asking = 0;           // the newest read of those runs: an older answer is dropped
 let versionsOpen = false; // the Versions section is unfolded; its commits are read when it opens, never at a drawing
 let commits = null;       // the pipeline's commits, newest first, once read
@@ -388,6 +388,25 @@ function onInput(e) {
   if (name !== undefined) launchValues[name] = e.target.value;
 }
 
+// The value every cursor entry the server keeps was kept under for a parameter, when they agree on one: the only value a launch is not
+// refused for when the parameter does not key the cursor, and the last one used when it does. None when there is no entry, or when
+// entries differ (a per-value parameter kept under several values has no last one).
+function keptValue(p) {
+  const seen = new Set();
+  for (const c of cursors ?? []) {
+    const v = c.key?.[p.name] ?? c.parameters?.[p.name];
+    if (v !== undefined && v !== null) seen.add(String(v));
+  }
+  const [only] = seen;
+  return seen.size === 1 && (p.type !== "enum" || (p.values ?? []).includes(only)) ? only : undefined;
+}
+
+// What the next run is sent with: what was chosen or typed (an empty choice is the default, chosen), else the kept value, else nothing.
+// The page judges nothing: the server still refuses a value its cursor does not hold.
+function launchValue(p) {
+  return launchValues[p.name] ?? keptValue(p) ?? "";
+}
+
 // The parameters a launch of this pipeline takes, as the plan's union gives them: the type, the choices of an enum and the default are
 // shown for the person to pick or type from. The page judges nothing: it sends what was chosen and the server's refusal is read on the run.
 function parametersCard() {
@@ -395,16 +414,17 @@ function parametersCard() {
   if (!declared.length) return "";
   const rows = declared.map((p) => {
     const aria = `Value of ${esc(p.name)}`;
+    const value = launchValue(p), kept = keptValue(p);
     const control = p.type === "enum"
       ? `<select data-needs="designer" data-param-value="${esc(p.name)}" aria-label="${aria}">
-          <option value="" ${(launchValues[p.name] ?? "") === "" ? "selected" : ""}>${p.default ? `the default (${esc(p.default)})` : "choose a value"}</option>
-          ${(p.values ?? []).map((v) => `<option value="${esc(v)}" ${launchValues[p.name] === v ? "selected" : ""}>${esc(v)}</option>`).join("")}</select>`
-      : `<input data-needs="designer" class="mono" data-param-value="${esc(p.name)}" value="${esc(launchValues[p.name] ?? "")}" placeholder="${esc(p.default ?? p.type)}" autocomplete="off" aria-label="${aria}">`;
+          <option value="" ${value === "" ? "selected" : ""}>${p.default ? `the default (${esc(p.default)})` : "choose a value"}</option>
+          ${(p.values ?? []).map((v) => `<option value="${esc(v)}" ${value === v ? "selected" : ""}>${esc(v)}${v === kept ? " (last used)" : ""}</option>`).join("")}</select>`
+      : `<input data-needs="designer" class="mono" data-param-value="${esc(p.name)}" value="${esc(value)}" placeholder="${esc(p.default ?? p.type)}" autocomplete="off" aria-label="${aria}"${kept !== undefined && value === kept ? ` title="The value of the last run, which the cursor was kept under"` : ""}>`;
     return `<tr><td><code>${esc(p.name)}</code></td><td>${esc(p.type)}</td><td>${p.default ? `<code>${esc(p.default)}</code>` : `<span class="hint">none</span>`}</td><td>${control}</td></tr>`;
   });
   return `<section class="card"><div class="card-head"><h2>Launch values</h2></div>
     <table class="journal"><tr><th>parameter</th><th>type</th><th>default</th><th>value for the next run</th></tr>${rows.join("")}</table>
-    <p class="hint">A parameter left empty takes its default. Values are public: a secret is never a parameter.</p></section>`;
+    <p class="hint">A parameter left empty takes its default; one a cursor was kept under starts on that value (last used). Values are public: a secret is never a parameter.</p></section>`;
 }
 
 // A cursor is set or reset on the pipeline and the page the click began on. The server refuses a run in flight, another type and a
@@ -550,9 +570,8 @@ async function onClick(e) {
       toast(`Allowed in the flow matrix: ${edges.map((e) => `${e.from} → ${e.to}`).join(", ")}.`, "info");
       await loadPlan(pipeline, mine);
     } else if (b.id === "x-run") {
-      // Only what was chosen or typed goes: a value equal to the default and no value are two requests, as the server keeps them.
-      const shown = new Set((plan.parameters ?? []).map((p) => p.name));
-      const given = Object.fromEntries(Object.entries(launchValues).filter(([name, v]) => v !== "" && shown.has(name)));
+      // What the card shows goes: a value equal to the default and no value are two requests, as the server keeps them.
+      const given = Object.fromEntries((plan.parameters ?? []).map((p) => [p.name, launchValue(p)]).filter(([, v]) => v !== ""));
       const run = await api("/api/runs", Object.keys(given).length ? { pipelineId: pipeline, parameters: given } : { pipelineId: pipeline });
       toast(`${run.runId} ${runStateLabel(run.state)}.`, "info");
     } else if (b.id === "x-undeploy") {
