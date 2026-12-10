@@ -1,7 +1,7 @@
 // Nodes: every node and runner by the group its identity holds, the bricks each offers by the reference a job makes to them,
 // a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects (a node,
-// a brick of that node, the tab of the brick) is in its address, written without a navigation: a `hashchange` would draw the view
-// again from the top.
+// a brick of that node, the tab of the brick, the mode) is in its address, written without a navigation: a `hashchange` would draw the
+// view again from the top.
 import { api, can, csvTable, cursorOrigin, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf, valuesLine } from "./core.js";
 
 const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
@@ -17,6 +17,7 @@ const CAPABILITY_TITLES = {
   "raw-fragments": "Accepts fragments that are not its own bricks (set by its owner).",
   "brick-cursors": "Says what each of its bricks does with a cursor.",
 };
+const ANY = "*";         // the matrix's word for every group, drawn as the pseudo zone "any group"
 const YAML_WORDS = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n", "~"]);
 
 let host = null;
@@ -24,6 +25,7 @@ let parts = null;        // the containers of the shell, by name
 let by = null;           // the bricks of the render in hand, by node, and the nodes by name
 let readSeq = 0;         // the read of the drawer's Preview in hand: an answer that is not the latest is dropped
 let useSeq = 0;          // the same for the read of where the brick is used
+let drawn = [];          // the matrix rows the Map draws as arrows: [from, to] among the zones it shows
 const S = fresh();
 const previews = {};         // brick key -> html, the row shortcut that reads with no value
 
@@ -56,7 +58,7 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   useSeq++;
   for (const key of Object.keys(previews)) delete previews[key];
   S.roomy = store.nodes.length <= SMALL_PAGE;
-  S.view = query.get("view") === "bricks" ? "bricks" : "groups";
+  S.view = ["bricks", "map"].includes(query.get("view")) ? query.get("view") : "groups";
   S.q = query.get("q") ?? "";
   S.group = query.get("group") ?? "";
   S.has = new Set((query.get("has") ?? "").split(",").filter((w) => FACETS_OF_BRICKS.includes(w)));
@@ -81,6 +83,9 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   host.addEventListener("click", onClick);
   host.addEventListener("input", onInput);
   host.addEventListener("change", onChange);
+  host.addEventListener("mouseover", (e) => lightArrows(e.target instanceof Element ? e.target.closest(".map-zone") : null));
+  host.addEventListener("focusin", (e) => lightArrows(e.target instanceof Element ? e.target.closest(".map-zone") : null));
+  host.addEventListener("mouseleave", () => lightArrows(null));
   render();
 }
 
@@ -282,7 +287,7 @@ function modes() {
   const groupBy = S.view === "bricks"
     ? ` <label class="check">group by <select data-by aria-label="Group the bricks by">${[["", "none"], ["node", "node"], ["group", "group"]].map(([v, l]) => `<option value="${v}"${S.by === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>`
     : "";
-  return `<span class="modes">${button("groups", "Groups")}${button("bricks", "Bricks")}</span>${groupBy}`;
+  return `<span class="modes">${button("groups", "Groups")}${button("bricks", "Bricks")}${button("map", "Map")}</span>${groupBy}`;
 }
 
 function facets() {
@@ -401,6 +406,115 @@ function groupsView() {
   const sections = groupNames().map(groupBlock).join("");
   return sections || `<p class="hint">${store.nodes.length ? "Nothing matches." : "No node connected yet."}</p>`;
 }
+
+// ------------------------------------------------------------------ the map
+
+// The home of a node is the first group its identity lists; under each other group it holds, a ghost stands for it, so a node is one
+// tile and is counted once. The arrows are the rows of the flow matrix as the rights write them, among the zones shown: nothing is
+// computed from them, and a row naming a group no zone shows is counted aside, never drawn.
+const mapTile = (n, g) => {
+  const ghost = n.groups[0] !== undefined && n.groups[0] !== g;
+  const kind = isRunner(n) ? "runner" : "data";
+  return `<button type="button" class="map-tile ${ghost ? "ghost" : ""} ${n.online ? "" : "offline"} ${S.sel === n.name ? "sel" : ""}" data-select="${esc(n.name)}" data-fk="${fk("mt", n.name, g)}" title="${esc(n.name)} (${kind})${ghost ? `: listed under ${esc(n.groups[0])}` : ""}"><span class="dot ${dotOf(n)}"></span><span class="tn">${mark(n.name)}</span>${ghost ? `<span class="gh" aria-label="also in ${esc(n.groups[0])}">↗</span>` : `<span class="tk">${kind}</span>`}</button>`;
+};
+
+function mapZone(g, open) {
+  const members = store.nodes.filter((n) => inGroup(n, g));
+  const shown = filtering() ? members.filter(nodeMatches) : members;
+  if (filtering() && !shown.length) return null;
+  const line = matrixLine(g);
+  return `
+    <section class="map-zone ${open.has(g) ? "open" : ""}" data-zone="${esc(g)}">
+      <div class="map-head">
+        <button type="button" class="map-name" data-zone-group="${esc(g)}" data-fk="${fk("mz", g)}" title="${esc(`Show ${groupLabel(g)} in the Groups view${line ? `. ${line}` : ""}`)}">${esc(groupLabel(g))}</button>
+        <span class="chip">${members.filter((n) => n.online).length}/${members.length}</span>
+        ${open.has(g) ? `<span class="chip open" title="A group of a runner: flows to and from it are allowed without a row of the flow matrix">open</span>` : ""}
+      </div>
+      <div class="map-tiles">${shown.map((n) => mapTile(n, g)).join("")}</div>
+    </section>`;
+}
+
+function mapView() {
+  const open = new Set(store.runnerGroups);
+  const rows = Object.entries(store.matrix ?? {}).flatMap(([from, targets]) => (Array.isArray(targets) ? targets : []).map((to) => [from, to]));
+  const zones = groupNames().filter((g) => !S.group || g === S.group).map((g) => [g, mapZone(g, open)]).filter(([, html]) => html);
+  const present = new Set(zones.filter(([g]) => g !== NO_GROUP).map(([g]) => g.toLowerCase()));
+  const hasAny = rows.some(([from, to]) => from === ANY || to === ANY);
+  const key = (g) => (g === ANY ? ANY : g.toLowerCase());
+  const here = (g) => g === ANY ? hasAny : present.has(key(g));
+  drawn = rows.filter(([from, to]) => key(from) !== key(to) && here(from) && here(to));
+  const loops = rows.filter(([from, to]) => key(from) === key(to) && from !== ANY).length;
+  const aside = rows.length - drawn.length - rows.filter(([from, to]) => key(from) === key(to)).length;
+  if (!zones.length) return `<p class="hint">${store.nodes.length ? "Nothing matches." : "No node connected yet."}</p>`;
+  return `
+    <div class="map" id="map">
+      <div class="map-zones">
+        ${zones.map(([, html]) => html).join("")}
+        ${hasAny ? `<section class="map-zone any" data-zone="${ANY}"><div class="map-head"><span class="map-name" title="The matrix's *: every group">any group</span></div></section>` : ""}
+      </div>
+    </div>
+    <p class="hint map-note">Arrows are the rows of the flow matrix as the rights write them, from the group that sends to the group it may send to.${loops ? ` ${plural(loops, "row")} send within their own group.` : ""}${aside > 0 ? ` ${plural(aside, "row")} name a group this map does not show.` : ""}</p>`;
+}
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** The arrows of the matrix, drawn behind the zones once they are laid out: they show in the gaps and end on a zone's border. */
+function drawArrows() {
+  const map = host?.querySelector("#map");
+  if (!map) return;
+  map.querySelector(":scope > svg.map-arrows")?.remove();
+  const zones = new Map([...map.querySelectorAll(".map-zone")].map((z) => [z.dataset.zone === ANY ? ANY : z.dataset.zone.toLowerCase(), z]));
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "map-arrows");
+  svg.setAttribute("aria-hidden", "true");
+  const where = map.getBoundingClientRect();
+  svg.setAttribute("width", String(map.scrollWidth));
+  svg.setAttribute("height", String(map.scrollHeight));
+  svg.innerHTML = `<defs><marker id="map-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>`;
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return { x: r.left - where.left + map.scrollLeft + r.width / 2, y: r.top - where.top + map.scrollTop + r.height / 2, w: r.width / 2, h: r.height / 2 };
+  };
+  // Where the line from a box's centre to a point leaves the box.
+  const edge = (b, to) => {
+    const dx = to.x - b.x, dy = to.y - b.y;
+    const t = Math.min(dx ? b.w / Math.abs(dx) : Infinity, dy ? b.h / Math.abs(dy) : Infinity, 1);
+    return { x: b.x + dx * t, y: b.y + dy * t };
+  };
+  for (const [from, to] of drawn) {
+    const a = zones.get(from === ANY ? ANY : from.toLowerCase());
+    const b = zones.get(to === ANY ? ANY : to.toLowerCase());
+    if (!a || !b) continue;
+    const [ba, bb] = [box(a), box(b)];
+    const len = Math.hypot(bb.x - ba.x, bb.y - ba.y) || 1;
+    // A bend to one side, so that the rows A to B and B to A are two lines; the longer the arrow, the wider the bend.
+    const bend = Math.min(60, Math.max(22, len * 0.1));
+    const mid = { x: (ba.x + bb.x) / 2 - ((bb.y - ba.y) / len) * bend, y: (ba.y + bb.y) / 2 + ((bb.x - ba.x) / len) * bend };
+    const [p, q] = [edge(ba, mid), edge(bb, mid)];
+    const path = document.createElementNS(SVG, "path");
+    path.setAttribute("d", `M${p.x.toFixed(1)} ${p.y.toFixed(1)} Q${mid.x.toFixed(1)} ${mid.y.toFixed(1)} ${q.x.toFixed(1)} ${q.y.toFixed(1)}`);
+    path.setAttribute("marker-end", "url(#map-head)");
+    path.dataset.from = from;
+    path.dataset.to = to;
+    const title = document.createElementNS(SVG, "title");
+    title.textContent = `${from === ANY ? "any group" : from} sends to ${to === ANY ? "any group" : to}`;
+    path.append(title);
+    svg.append(path);
+  }
+  map.append(svg);
+}
+
+/** The arrows that leave or reach a zone stand out; none with no zone. */
+function lightArrows(zone) {
+  const name = zone?.dataset.zone?.toLowerCase();
+  for (const path of host?.querySelectorAll("svg.map-arrows > path") ?? []) {
+    const hot = name !== undefined && (path.dataset.from.toLowerCase() === name || path.dataset.to.toLowerCase() === name);
+    path.classList.toggle("hot", hot);
+    path.classList.toggle("quiet", name !== undefined && !hot);
+  }
+}
+
+window.addEventListener("resize", () => requestAnimationFrame(drawArrows));
 
 // ------------------------------------------------------------------ the bricks
 
@@ -744,7 +858,8 @@ function render() {
   setHtml(parts.strip, strip());
   parts.body.classList.toggle("with-drawer", !!S.sel);
   if (S.sel && S.brick) startUse();
-  setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : groupsView()}</div>${S.sel ? (S.brick ? brickDrawer() : drawer()) : ""}`);
+  setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : S.view === "map" ? mapView() : groupsView()}</div>${S.sel ? (S.brick ? brickDrawer() : drawer()) : ""}`);
+  if (S.view === "map") drawArrows();
   const again = active ? host.querySelector(`[data-fk="${CSS.escape(active)}"]`) : null;
   again?.focus({ preventScroll: true });
   if (again && caret) try { again.setSelectionRange(...caret); } catch { /* a control with no caret */ }
@@ -784,6 +899,12 @@ async function onClick(e) {
   const at = (selector) => t.closest(selector);
   let el;
   if ((el = at("[data-mode]"))) { S.view = el.dataset.mode; S.limit = PAGE; return change(); }
+  if ((el = at("[data-zone-group]"))) {
+    S.view = "groups";
+    S.group = el.dataset.zoneGroup;
+    S.limit = PAGE;
+    return change();
+  }
   if ((el = at("[data-group]"))) { S.group = flip(S.group, el.dataset.group); S.limit = PAGE; return change(); }
   if ((el = at("[data-has]"))) { toggleOf(S.has, el.dataset.has); S.limit = PAGE; return change(); }
   if ((el = at("[data-kind]"))) { S.kind = flip(S.kind, el.dataset.kind); S.limit = PAGE; return change(); }

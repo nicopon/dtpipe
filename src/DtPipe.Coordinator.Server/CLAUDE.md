@@ -591,6 +591,13 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   and its Cursor tab the entries kept on it, both read from `GET /api/bricks/{node}/{id}/usage` once each time the drawer opens, never
   at an event: see "Where a brick is used". A text a node announced reaches the document through `esc` only.
   `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
+- **The Nodes page's Map draws the matrix as the rights write it, and the groups the rights open as the server says them.** The Map is the
+  third mode of the page, written in the address (`?view=map`) like the others: a zone per group, a tile per node (a ghost under
+  each further group it holds, so a node counts once), one arrow per row of `GET /api/flow-matrix`'s `groups`, `*` drawn as the zone "any
+  group", and a click on a zone name opens the Groups view filtered on it. `runnerGroups` of the same answer, read from the rights
+  (`RightsStore.View`, sorted like `GET /api/rights`), marks a zone "open": never derived from a node's announced role. The page
+  computes no reachability and draws no protection or padlock of an edge, which stays on the pipeline's page; a row naming a group
+  with no zone is counted in the note, never drawn. `[CI: RightsRoutesTests]` `[local: ui_check.py]` `[unchecked: pages, no test plays in browser]`
 - **A run names who launched it, and a service may launch it only once.** `RunView.LaunchedBy` is a person's email or the id of
   the identity that launched it, a service or a person verified by a key, or `CallerOf`'s name for a person of the provider with
   none (an id holds no `@`, and no two identities share one, so a

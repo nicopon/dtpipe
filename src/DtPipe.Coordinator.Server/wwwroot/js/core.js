@@ -8,6 +8,7 @@ export const store = {
   nodes: [],
   bricks: [],
   matrix: {},
+  runnerGroups: [],   // the groups of the rights' runners, open without a row: said by the server, never read off a node's role
   deployments: [],
   last: new Map(),   // the latest run that is over of each pipeline, by pipeline id: /api/runs/last, however far back it ended
   queue: [],         // the runs in flight, then the queued ones
@@ -479,7 +480,7 @@ function onRun(run) {
 const STATE_READS = [
   ["/api/nodes", (nodes) => ({ nodes })],
   ["/api/bricks", (bricks) => ({ bricks })],
-  ["/api/flow-matrix", (matrix) => ({ matrix: matrix.groups })],
+  ["/api/flow-matrix", (matrix) => ({ matrix: matrix.groups, runnerGroups: matrix.runnerGroups ?? [] })],
   ["/api/deployments", (deployments) => ({ deployments })],
   ["/api/runs/last", (last) => ({ last: new Map(last.map((r) => [r.pipelineId, r])) })],
   ["/api/runs/queue", (queue) => ({ queue })],
@@ -662,7 +663,7 @@ function onEvent({ type, data, at, seq, boot, replay }) {
     // A cursor was kept, set or reset: a view that lists them reads them again, and the health judges them.
     case "cursors": emit("cursors"); refreshHealth(); break;
     case "rights":
-      api("/api/flow-matrix").then((m) => { store.matrix = m.groups; emit("rights"); }).catch(() => emit("rights"));
+      api("/api/flow-matrix").then((m) => { store.matrix = m.groups; store.runnerGroups = m.runnerGroups ?? []; emit("rights"); }).catch(() => emit("rights"));
       refreshHealth();
       break;
   }

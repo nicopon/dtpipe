@@ -6,7 +6,9 @@ Writes one screenshot per step.
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
   2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
-     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; library, a
+     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; the Map, with a zone
+     per group, a tile per node, a ghost for each further group of a node, an arrow per matrix row and "open" on the groups
+     of the rights' runners; library, a
      pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
      there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
@@ -154,6 +156,35 @@ def brick_usage(browser):
         shot = browser.shot(os.path.join(OUT, f"app-nodes-usage-{tab}.png"))
         ok = ok and shown and not page_errors(browser)
     report(ok, "brick usage", detail, shot)
+
+
+def map_view(browser):
+    """The Map draws what the servers say: a zone per group of the nodes, a tile per node and a ghost under each further group it holds,
+    an arrow per row of the flow matrix whose two ends are zones, and "open" on the groups the rights give to runners."""
+    nodes = SESSION.call("/api/nodes")
+    matrix = SESSION.call("/api/flow-matrix")
+    groups = sorted({g for n in nodes for g in n["groups"]})
+    zones = len(groups) + (1 if any(not n["groups"] for n in nodes) else 0)
+    ghosts = sum(max(len(n["groups"]) - 1, 0) for n in nodes)
+    rows = [(f, t) for f, ts in matrix["groups"].items() for t in ts]
+    anyzone = any("*" in (f, t) for f, t in rows)
+    known = {g.lower() for g in groups} | ({"*"} if anyzone else set())
+    arrows = len([1 for f, t in rows if f.lower() != t.lower() and f.lower() in known and t.lower() in known])
+    opened = len([g for g in groups if g in matrix["runnerGroups"]])
+    zones += 1 if anyzone else 0
+    browser.console.clear()
+    browser.js("location.hash = '#/nodes?view=map'")
+    count = lambda sel: browser.js(f"document.querySelectorAll({json.dumps(sel)}).length")
+    drawn = browser.wait_for(f"document.querySelectorAll('.map .map-zone').length === {zones}"
+                             f" && document.querySelectorAll('svg.map-arrows > path').length === {arrows}", 20)
+    tiles, ghost, shown, open_ = count(".map-tile:not(.ghost)"), count(".map-tile.ghost"), count("svg.map-arrows > path"), count(".map-zone .chip.open")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-map.png"))
+    ok = drawn and tiles == len(nodes) and ghost == ghosts and open_ == opened and not page_errors(browser)
+    # A zone's name leads to the Groups view filtered on it, and the mode stays in the address.
+    if ok and groups:
+        browser.js("document.querySelector('button.map-name[data-zone-group]:not([data-zone-group=\\'\\'])').click()")
+        ok = browser.wait_for("location.hash.startsWith('#/nodes') && location.hash.includes('group=') && !!document.querySelector('.grp')", 20)
+    report(ok, "map", f"{zones} zones, {tiles} tiles, {ghost} ghosts, {shown} arrows ({len(rows)} matrix rows), {open_} open", shot)
 
 
 def library_page(browser):
@@ -331,6 +362,7 @@ try:
     coordinator_views(browser)
     cursor_marks(browser)
     brick_usage(browser)
+    map_view(browser)
     library_page(browser)
     cursors_card(browser)
     no_designer(browser)

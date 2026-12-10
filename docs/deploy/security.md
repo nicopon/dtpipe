@@ -98,7 +98,7 @@ docker run -d --init --cap-add NET_ADMIN -e DTPIPE_EGRESS_ALLOW=10.20.0.0/24 \
 What the coordinator checks and reports:
 
 - **Per node:** Each node announces its level and key fingerprint (never the key); mixed replicas
-  show a warning on **Nodes**, in the strip above the groups and in the node's drawer, to allow
+  show a warning on **Nodes**, in the strip above its views and in the node's drawer, to allow
   rolling updates.
 - **Per edge:** **Deploy** and **Run** refuse mismatched ends before launch, naming the edge and
   each end's state. Studio's **Problems** tab warns before **Publish**.
