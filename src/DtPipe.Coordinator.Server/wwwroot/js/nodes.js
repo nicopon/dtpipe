@@ -2,7 +2,7 @@
 // a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects (a node,
 // a brick of that node, the tab of the brick) is in its address, written without a navigation: a `hashchange` would draw the view
 // again from the top.
-import { api, can, csvTable, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf } from "./core.js";
+import { api, can, csvTable, cursorOrigin, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf, valuesLine } from "./core.js";
 
 const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
 const PAGE = 80;         // the rows of the bricks table before "more"
@@ -23,6 +23,7 @@ let host = null;
 let parts = null;        // the containers of the shell, by name
 let by = null;           // the bricks of the render in hand, by node, and the nodes by name
 let readSeq = 0;         // the read of the drawer's Preview in hand: an answer that is not the latest is dropped
+let useSeq = 0;          // the same for the read of where the brick is used
 const S = fresh();
 const previews = {};         // brick key -> html, the row shortcut that reads with no value
 
@@ -43,6 +44,7 @@ function freshBrick() {
     more: new Set(),              // the parameters whose every value is listed
     values: new Map(),            // the Preview's chosen values, name -> text (an empty text is no value)
     pv: { key: "", html: "" },    // the Preview's last read: the brick it was for, and what it said
+    use: { key: "", data: null, error: "" },   // where the brick is used, read when its drawer opens: the brick it was for, the answer or its refusal
   };
 }
 
@@ -51,6 +53,7 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   parts = null;
   Object.assign(S, fresh());
   readSeq++;
+  useSeq++;
   for (const key of Object.keys(previews)) delete previews[key];
   S.roomy = store.nodes.length <= SMALL_PAGE;
   S.view = query.get("view") === "bricks" ? "bricks" : "groups";
@@ -558,7 +561,52 @@ function overviewTab(b, n) {
     ${row("cursor", cursorState(b) === "none" ? "none" : cursorState(b) === "unknown" ? `${brickCursorMark(b)} <span class="hint">not said by the node</span>` : brickCursorMark(b))}
     <h3>Reference</h3>
     <p class="hint">Jobs reference this brick as below.</p>
-    <pre>${esc(b.yaml)}</pre>`;
+    <pre>${esc(b.yaml)}</pre>
+    <h3>Pipelines</h3>
+    ${usedBy(b, pipelinesOf)}`;
+}
+
+// Where the brick is used is read from the coordinator when the drawer opens, never with the catalog: the pipelines of the library as
+// they are now that reference it, and the cursors kept on it. The page lists what the answer says and judges none of it.
+const useRow = (label, html) => `<div class="kv"><span>${label}</span><span>${html}</span></div>`;
+const pipelineLink = (id) => `<a class="mono" href="#/library/${esc(encodeURIComponent(id))}" title="This pipeline's page">${esc(id)}</a>`;
+
+function usedBy(b, draw) {
+  const u = S.use;
+  if (u.key !== `${b.node}/${b.id}`) return "";
+  if (u.error) return `<p class="mismatch refusal">${esc(u.error)}</p>`;
+  if (!u.data) return `<p class="hint">Reading where this brick is used…</p>`;
+  return draw(u.data);
+}
+
+function pipelinesOf(data) {
+  if (!data.pipelines?.length) return `<p class="hint">No pipeline of the library references this brick.</p>`;
+  return `${data.pipelines.map((p) => useRow(
+    `${pipelineLink(p.id)}${p.header ? ` <span class="hint" title="${esc(p.header)}">${esc(p.header.split("\n")[0])}</span>` : ""}`,
+    `${(p.references ?? []).map((r) => `<code>${esc(r.alias)}</code> <span class="chip">${esc(r.direction)}</span>`).join(" ")} ${p.armed ? `<span class="chip ok" title="This pipeline is armed.">armed</span>` : ""}`)).join("")}
+    <p class="hint">The pipelines as the library holds them now. A pipeline armed at an older version may not reference this brick.</p>`;
+}
+
+function entriesOf(data) {
+  if (!data.cursors?.length) return `<p class="hint">No cursor is kept on this brick.</p>`;
+  return `${data.cursors.map((c) => useRow(
+    `${c.inLibrary ? pipelineLink(c.pipeline) : `<span class="mono">${esc(c.pipeline)}</span> <span class="chip warn">${c.orphan ? "orphan" : "not in the library"}</span>`}`,
+    `<code>${esc(c.alias)}</code>${Object.keys(c.key ?? {}).length ? ` <code>${esc(valuesLine(c.key))}</code>` : ""} <code>${esc(c.value)}</code> <span class="hint">${cursorOrigin(c)}</span>`)).join("")}
+    <p class="hint">Set and Reset are on the page of the pipeline.</p>`;
+}
+
+/** Reads where the brick of the open drawer is used, once each time the drawer opens on it: an event the stream tells draws again, and asks nothing. */
+function startUse() {
+  const key = `${S.sel}/${S.brick}`;
+  if (S.use.key === key) return;
+  const mine = ++useSeq;
+  S.use = { key, data: null, error: "" };
+  api(`/api/bricks/${encodeURIComponent(S.sel)}/${encodeURIComponent(S.brick)}/usage`).then(
+    (data) => ({ data }), (err) => ({ error: err.message })).then((answer) => {
+    if (mine !== useSeq || S.use.key !== key) return;
+    S.use = { key, data: null, error: "", ...answer };
+    render();
+  });
 }
 
 function parametersTab(b) {
@@ -587,6 +635,10 @@ function parametersTab(b) {
 // What the node announced of the brick's cursor, and nothing else: the coordinator's entries are on the pipeline's page. An unknown state is
 // said as it is, since a node that does not say is neither a cursor nor the lack of one.
 function cursorTab(b) {
+  return `${cursorAnnounced(b)}<h3>Entries</h3>${usedBy(b, entriesOf)}`;
+}
+
+function cursorAnnounced(b) {
   const state = cursorState(b);
   const use = b.cursorUse ?? {};
   const row = (label, html) => `<div class="kv"><span class="hint">${label}</span><span>${html}</span></div>`;
@@ -691,6 +743,7 @@ function render() {
   setHtml(parts.facets, facets());
   setHtml(parts.strip, strip());
   parts.body.classList.toggle("with-drawer", !!S.sel);
+  if (S.sel && S.brick) startUse();
   setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : groupsView()}</div>${S.sel ? (S.brick ? brickDrawer() : drawer()) : ""}`);
   const again = active ? host.querySelector(`[data-fk="${CSS.escape(active)}"]`) : null;
   again?.focus({ preventScroll: true });

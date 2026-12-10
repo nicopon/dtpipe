@@ -133,6 +133,29 @@ def cursor_marks(browser):
     report(shown and not page_errors(browser) and ("keeps a cursor" if state(brick) == "keeps" else "reads a cursor") in text, "cursor tab", text[:160], shot)
 
 
+def brick_usage(browser):
+    """The drawer of a brick says where it is used, as the coordinator answers: the pipelines that reference it in the Overview, the
+    cursors kept on it in the Cursor tab, each linking to the page of its pipeline."""
+    bricks = SESSION.call("/api/bricks")
+    usage = {}
+    for brick in bricks:
+        where = "/".join(urllib.parse.quote(part, safe="") for part in (brick["node"], brick["id"]))
+        usage[where] = SESSION.call(f"/api/bricks/{where}/usage")
+    piped = [w for w, u in usage.items() if u["pipelines"]]
+    cursored = [w for w, u in usage.items() if u["cursors"]]
+    links = "document.querySelectorAll('.brick-drawer [role=tabpanel] a[href^=\"#/library/\"]').length"
+    ok, detail, shot = True, f"{len(piped)} of {len(bricks)} bricks show a pipeline, {len(cursored)} a cursor entry", None
+    for tab, found, key in (("overview", piped, "pipelines"), ("cursor", cursored, "cursors")):
+        if not found:
+            continue
+        browser.js(f"location.hash = {json.dumps('#/nodes/' + found[0] + '?tab=' + tab)}")
+        want = len([e for e in usage[found[0]][key] if key == "pipelines" or e["inLibrary"]])
+        shown = browser.wait_for(f"{links} === {want}", 20)
+        shot = browser.shot(os.path.join(OUT, f"app-nodes-usage-{tab}.png"))
+        ok = ok and shown and not page_errors(browser)
+    report(ok, "brick usage", detail, shot)
+
+
 def library_page(browser):
     # The list's row actions agree with the library's and the deployments' state, and Open leads to the pipeline's page.
     entries = SESSION.call("/api/library")
@@ -307,6 +330,7 @@ try:
     lab_view(browser)
     coordinator_views(browser)
     cursor_marks(browser)
+    brick_usage(browser)
     library_page(browser)
     cursors_card(browser)
     no_designer(browser)
