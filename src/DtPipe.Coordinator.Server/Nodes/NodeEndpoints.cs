@@ -1,5 +1,7 @@
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
+using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
@@ -25,8 +27,24 @@ internal static class NodeEndpoints
         // reference (BrickRef), so recognising a branch is reading its reference against the catalog; the studio only
         // reads the answer back.
         api.MapGet(CoordinatorApi.CatalogRoute, (NodeInventory inventory, BrickCatalog bricks) => new BrickCatalogView(
-            [.. inventory.Snapshot().Select(n => new CatalogNode(n.Name, n.Online, n.Role == NodeRole.Runner ? "runner" : "data", n.DtpipeVersion))],
+            [.. inventory.Snapshot().Select(n => new CatalogNode(n.Name, n.Online, n.Role == NodeRole.Runner ? "runner" : "data", n.DtpipeVersion, n.Groups))],
             bricks.Catalog()));
+        // Where a brick is used, read when a person asks and never with the catalog: the pipelines of the library as they are now that
+        // reference it, and the kept cursors built on it. It judges nothing and reads neither the catalog nor a brick's text, so a brick
+        // that is referenced but no longer announced is listed like any other. It is no part of what dtpipe studio calls.
+        api.MapGet("/bricks/{node}/{id}/usage", async (string node, string id, PipelineLibrary library, DeploymentManager deployments, ILibraryHeads heads, CancellationToken ct) =>
+        {
+            var key = $"{node}/{id}";
+            var pipelines = new List<BrickUsePipeline>();
+            foreach (var (pipeline, header, yaml) in await library.JobsAsync(ct))
+            {
+                var uses = BrickReferences.In(yaml).Values.Where(r => r.Key == key)
+                    .Select(r => new BrickUseReference(r.Alias, r.IsSink ? "sink" : "source")).OrderBy(r => r.Alias, StringComparer.Ordinal).ToList();
+                if (uses.Count > 0) pipelines.Add(new BrickUsePipeline(pipeline, header, deployments.ArmedOf(pipeline) is not null, uses));
+            }
+            var kept = deployments.Cursors.All().Where(c => c.Basis?.Any(b => b.Brick == key) == true).ToList();
+            return new BrickUse(pipelines, await RunEndpoints.ListingsAsync(kept, deployments, heads, ct));
+        });
         api.MapPost(CoordinatorApi.RecognizeRoute, (RecognizeRequest request, BrickCatalog bricks) =>
         {
             YamlDotNet.RepresentationModel.YamlMappingNode job;
@@ -80,6 +98,14 @@ internal static class NodeEndpoints
             }
         });
     }
+
+    /// <summary>One way a pipeline references a brick: the branch <see cref="Alias"/>, as a <c>source</c> or a <c>sink</c>.</summary>
+    private sealed record BrickUseReference(string Alias, string Direction);
+
+    /// <summary>A pipeline of the library that references the brick; <see cref="Armed"/> says whether it is armed, whatever the commit.</summary>
+    private sealed record BrickUsePipeline(string Id, string? Header, bool Armed, IReadOnlyList<BrickUseReference> References);
+
+    private sealed record BrickUse(IReadOnlyList<BrickUsePipeline> Pipelines, IReadOnlyList<RunEndpoints.CursorListing> Cursors);
 
     private static void Logged(ILoggerFactory loggers, HttpContext http, string read, string node, string brick, int rows) =>
         loggers.CreateLogger(ReadsLog).LogInformation("{Caller} asked {Node} for {Read} of brick {Brick}, up to {Rows} rows",

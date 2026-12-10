@@ -265,7 +265,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   records): the server maps those routes and writes those records, and the metadata document
   announces `CoordinatorApi.Contract`; a change a deployed studio would misread takes a new number.
   The library's listing and `GET /api/library/{id}` are part of it: the studio opens a pipeline from them.
-  `/api/catalog` lists nodes and bricks by node, id and kind, from which `BrickRef.Branch` makes the reference a job writes, on
+  `/api/catalog` lists nodes (each with the groups the rights give it, an optional member of `CatalogNode`, as `GET /api/nodes` shows them to a reader) and bricks by node, id and kind, from which `BrickRef.Branch` makes the reference a job writes, on
   either side; never a brick's text and never a schema, which depends on the rows; `/api/bricks/recognize`
   says what each top-level branch of a job is: the brick it references in the direction it references it (`BrickRef.Of` against
   the catalog), so the studio never decides a brick itself; `/api/edges/protections` judges the edges of a job text that the library need
@@ -465,6 +465,16 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   and no part of a brick's version or of the replicas' bricks hash, so it moves no `CoordinatorApi.Contract` number. It is not a parameter's
   `cursor` marker. The columns and the default are as public as the title; no other text of a brick leaves the node.
   `[CI: BrickCatalogTests, CoordinatorContractTests; Hosting.Tests BrickCursorAnnouncementTests; PipelineNode.Tests NodeCommandTests]`
+- **Where a brick is used is a read on demand, and it judges nothing.** `GET /api/bricks/{node}/{id}/usage` (the reader group, no
+  part of `CoordinatorApi`, so no contract number: the studio never calls it) lists, at the moment of the request, the pipelines of
+  the library as they are now (`PipelineLibrary.JobsAsync`, the files under the lock, no git) whose job references `<node>/<id>`, read by
+  `BrickReferences.In` like every other reader of a reference: per pipeline its id, its header comments, whether it is armed
+  (`DeploymentManager.ArmedOf`, whatever its commit) and each reference as an alias and a `source` or `sink`; and the kept cursors whose
+  `CursorBasis.Brick` is that key, shown as `GET /api/cursors` shows them (`RunEndpoints.ListingsAsync`, one reading for both routes).
+  It reads neither the catalog nor a brick's text, so a brick no node announces is listed like another and an unknown one answers 200
+  with two empty lists. Never compute it into `GET /api/bricks`, the inventory or an event. It reads the library's current version: a
+  pipeline armed at an older commit may not reference the brick now, and the answer does not say. `[CI: CursorRoutesTests, RouteTableTests]`
+  `[local: ui_check.py]` `[unchecked: the page, which no test plays in a browser]`
 - **A fragment declares each edge alias once**, so a branch that writes somewhere, is read on its own node or feeds
   several nodes sends on through a relay of its own alias, never with a second `output: arrow:-` on itself.
   `[local: the lab's smoke.py lab]`
@@ -577,8 +587,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   whole. Its Cursor tab gives the announced role, the column or the default and the parameters declared `per-value`, and says
   "unknown" as it is; a row's bookmark (`core.js` `icon`) is one mark for a sink that keeps and a source that reads, the dashed
   one with a question mark for a node that does not say, and no mark for none, never drawn from a `per-value` parameter. A row's `preview`
-  button is the designer's, like the drawer's. The drawer launches no run. A text a node announced reaches the document
-  through `esc` only.
+  button is the designer's, like the drawer's. The drawer launches no run. Its Overview lists the pipelines that reference the brick
+  and its Cursor tab the entries kept on it, both read from `GET /api/bricks/{node}/{id}/usage` once each time the drawer opens, never
+  at an event: see "Where a brick is used". A text a node announced reaches the document through `esc` only.
   `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
 - **A run names who launched it, and a service may launch it only once.** `RunView.LaunchedBy` is a person's email or the id of
   the identity that launched it, a service or a person verified by a key, or `CallerOf`'s name for a person of the provider with

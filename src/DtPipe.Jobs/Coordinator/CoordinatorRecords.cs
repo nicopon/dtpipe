@@ -31,8 +31,12 @@ public static class PersonAuth
 /// <summary>Who a signed-in person is, and the roles the coordinator's configuration gives them.</summary>
 public sealed record CoordinatorMe(string? Name, string? Email, IReadOnlyList<string> Roles);
 
-/// <summary>A node as the studio sees it: <see cref="Role"/> is <c>data</c> or <c>runner</c>.</summary>
-public sealed record CatalogNode(string Name, bool Online, string Role, string? DtpipeVersion);
+/// <summary>
+/// A node as the studio sees it: <see cref="Role"/> is <c>data</c> or <c>runner</c>. <see cref="Groups"/> are the groups the rights give
+/// the node, the ones a reader already sees on the nodes' route; absent or null, which a coordinator that does not send them leaves,
+/// reads as none known.
+/// </summary>
+public sealed record CatalogNode(string Name, bool Online, string Role, string? DtpipeVersion, IReadOnlyList<string>? Groups = null);
 
 public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 
