@@ -13,7 +13,12 @@ internal static class RightsEndpoints
 {
     public static void MapRights(this RouteGroupBuilder api, RouteGroupBuilder admin)
     {
-        api.MapGet("/flow-matrix", (RightsStore rights) => new { groups = rights.Snapshot().Matrix });
+        // The matrix as written, beside the groups of the runners: those are open without a row, and only the rights say which they are.
+        api.MapGet("/flow-matrix", (RightsStore rights) =>
+        {
+            var (doc, _, runnerGroups) = rights.View();
+            return new { groups = doc.Matrix, runnerGroups = runnerGroups.Order(StringComparer.Ordinal) };
+        });
 
         api.MapGet("/rights", (RightsStore rights, NodeInventory inventory, EnrollmentQueue enrollment, CoordinatorServerOptions options) =>
         {
