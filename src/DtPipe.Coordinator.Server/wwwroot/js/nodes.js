@@ -1,41 +1,392 @@
-// Nodes: every node and runner, the bricks each offers by the reference a job makes to them, a preview read by
-// the node itself when asked, the replicas that carry it, and the flow matrix.
-import { api, csvTable, esc, info, nodeColor, protectionOf, protectionWord, store, tagOf } from "./core.js";
+// Nodes: every node and runner by the group its identity holds, the bricks each offers by the reference a job makes to them,
+// a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects is in
+// its address, written without a navigation: a `hashchange` would draw the view again from the top.
+import { api, can, csvTable, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf } from "./core.js";
+
+const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
+const PAGE = 80;         // the rows of the bricks table before "more"
+const SORTS = ["kind", "brick", "node", "groups", "parameters", "version", "state"];
+const FACETS_OF_BRICKS = ["params"];
+const STRIP_ALERTS = 8;
+const NO_GROUP = "";
 
 let host = null;
-const open = new Set();      // brick keys whose details are unfolded
+let parts = null;        // the containers of the shell, by name
+let by = null;           // the bricks of the render in hand, by node, and the nodes by name
+const S = fresh();
+const details = new Set();   // brick keys whose reference is unfolded
 const previews = {};         // brick key -> html
 
-export function mount(el) {
+function fresh() {
+  return {
+    view: "groups", q: "", group: "", has: new Set(), kind: "", state: "", sel: "", sort: "brick", desc: false, by: "", limit: PAGE,
+    roomy: true,                  // whether the page is small enough to open every group and node
+    toggled: new Map(),           // "g:<group>" and "n:<node>@<group>" -> whether the person opened it
+  };
+}
+
+export function mount(el, params = [], query = new URLSearchParams()) {
   host = el;
+  parts = null;
+  Object.assign(S, fresh());
+  details.clear();
+  for (const key of Object.keys(previews)) delete previews[key];
+  S.roomy = store.nodes.length <= SMALL_PAGE;
+  S.view = query.get("view") === "bricks" ? "bricks" : "groups";
+  S.q = query.get("q") ?? "";
+  S.group = query.get("group") ?? "";
+  S.has = new Set((query.get("has") ?? "").split(",").filter((w) => FACETS_OF_BRICKS.includes(w)));
+  S.kind = ["source", "sink"].includes(query.get("kind")) ? query.get("kind") : "";
+  S.state = ["problems", "offline"].includes(query.get("state")) ? query.get("state") : "";
+  S.sort = SORTS.includes(query.get("sort")) ? query.get("sort") : "brick";
+  S.desc = query.get("dir") === "desc";
+  S.by = ["node", "group"].includes(query.get("by")) ? query.get("by") : "";
+  S.sel = params[0] ?? "";
+  host.innerHTML = `
+    <div class="view-head"><h1>Nodes</h1><p class="hint">What each node offers, by group. ${info("A brick is a read or a write its owner preconfigured. dtpipe studio assembles pipelines from bricks.")}${can("admin") ? ` <a href="#/access">Flow matrix in Access →</a>` : ""}</p></div>
+    <div class="nodes-bar">
+      <div class="nodes-search"><input type="search" id="nodes-q" placeholder="Search nodes, bricks, parameters, values" aria-label="Search nodes, bricks, parameters and values" autocomplete="off"><span id="nodes-modes"></span></div>
+      <div id="nodes-facets" class="facets"></div>
+      <div id="nodes-strip" class="strip"></div>
+    </div>
+    <div id="nodes-body" class="nodes-layout"></div>`;
+  parts = { modes: host.querySelector("#nodes-modes"), facets: host.querySelector("#nodes-facets"), strip: host.querySelector("#nodes-strip"), body: host.querySelector("#nodes-body") };
+  host.querySelector("#nodes-q").value = S.q;
   host.addEventListener("click", onClick);
+  host.addEventListener("input", onInput);
+  host.addEventListener("change", onChange);
   render();
 }
 
 export function update(kind) {
-  if (["all", "nodes", "bricks", "deployments"].includes(kind)) render();
+  if (["all", "nodes", "bricks", "deployments", "rights"].includes(kind)) render();
 }
 
-function brickRow(b) {
-  const unfolded = open.has(b.key);
+// ------------------------------------------------------------------ the address
+
+// The address says what the page shows: the node of the drawer after the view, the rest in its query. The bare address shows
+// every group, as the page opens.
+function writeAddress() {
+  const query = new URLSearchParams();
+  if (S.view !== "groups") query.set("view", S.view);
+  if (S.q.trim()) query.set("q", S.q.trim());
+  if (S.group) query.set("group", S.group);
+  if (S.has.size) query.set("has", [...S.has].join(","));
+  if (S.kind) query.set("kind", S.kind);
+  if (S.state) query.set("state", S.state);
+  if (S.view === "bricks") {
+    if (S.sort !== "brick") query.set("sort", S.sort);
+    if (S.desc) query.set("dir", "desc");
+    if (S.by) query.set("by", S.by);
+  }
+  const text = query.toString().replace(/%2C/g, ",");
+  history.replaceState(null, "", `#/nodes${S.sel ? `/${encodeURIComponent(S.sel)}` : ""}${text ? `?${text}` : ""}`);
+}
+
+function change() {
+  writeAddress();
+  render();
+}
+
+// ------------------------------------------------------------------ what matches
+
+const needle = () => S.q.trim().toLowerCase();
+const bricksOf = (n) => by.bricks.get(n.name) ?? [];
+const paramsOf = (b) => b.parameters ?? [];
+const isRunner = (n) => n.role === "Runner";
+const hasBrickFilter = () => !!(needle() || S.kind || S.has.size);
+const filtering = () => hasBrickFilter() || !!S.group || !!S.state;
+
+/** What a node's own flags say is amiss, as the server reads it: a line each, never a judgement of the page. */
+function alertsOf(n) {
+  const out = [];
+  if (!n.online) out.push({ id: "offline", level: "bad", text: "offline" });
+  if (n.replicasDisagree) out.push({ id: "bricks", level: "warn", text: "replicas differ in bricks" });
+  if (n.replicasDisagreeOnProtection) out.push({ id: "protection", level: "warn", text: "replicas differ in protection" });
+  const below = n.replicas.filter((r) => r.belowRequiredProtection === true).length;
+  if (below) out.push({ id: "below", level: "warn", text: `${plural(below, "replica")} below the minimum`, short: "replicas below the minimum" });
+  return out;
+}
+
+function brickMatches(b) {
+  if (S.kind && b.kind.toLowerCase() !== S.kind) return false;
+  if (S.has.has("params") && !paramsOf(b).length) return false;
+  const q = needle();
+  if (!q) return true;
+  const hay = [b.title, b.id, b.node, ...paramsOf(b).map((p) => p.name), ...paramsOf(b).flatMap((p) => p.values ?? [])].join("\n").toLowerCase();
+  return hay.includes(q);
+}
+
+// The facets about the node itself: its group and what is amiss.
+function nodeFits(n) {
+  if (S.group && !n.groups.includes(S.group)) return false;
+  if (S.state === "problems" && !alertsOf(n).length) return false;
+  if (S.state === "offline" && n.online) return false;
+  return true;
+}
+
+function nodeMatches(n) {
+  if (!nodeFits(n)) return false;
+  if (!hasBrickFilter()) return true;
+  const q = needle();
+  if (q && !S.kind && !S.has.size && n.name.toLowerCase().includes(q)) return true;
+  return bricksOf(n).some(brickMatches);
+}
+
+const inGroup = (n, g) => (g === NO_GROUP ? n.groups.length === 0 : n.groups.includes(g));
+
+function groupNames() {
+  const names = [...new Set(store.nodes.flatMap((n) => n.groups))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return store.nodes.some((n) => n.groups.length === 0) ? [...names, NO_GROUP] : names;
+}
+
+const groupLabel = (g) => (g === NO_GROUP ? "no group" : g);
+
+// A group's row of the flow matrix as the rights write it, for a reader who cannot open Access: nothing is computed from it.
+function matrixLine(g) {
+  if (g === NO_GROUP) return "";
+  const row = store.matrix?.[g];
+  if (!Array.isArray(row)) return "no row in the flow matrix";
+  return row.length ? `sends to ${row.join(", ")}` : "sends to nobody";
+}
+
+// ------------------------------------------------------------------ small pieces
+
+/** `text` escaped, with what the search matches marked. */
+function mark(text) {
+  const s = String(text ?? "");
+  const q = needle();
+  const low = s.toLowerCase();
+  if (!q || low.length !== s.length) return esc(s);
+  let out = "", at = 0, i;
+  while ((i = low.indexOf(q, at)) !== -1) {
+    out += `${esc(s.slice(at, i))}<mark>${esc(s.slice(i, i + q.length))}</mark>`;
+    at = i + q.length;
+  }
+  return out + esc(s.slice(at));
+}
+
+const fk = (...parts) => esc(parts.join("|"));
+
+function paramsTitle(list) {
+  return list.map((p) => {
+    const values = p.values?.length ? ` (${p.values.length > 6 ? `${p.values.slice(0, 6).join("|")}|… ${p.values.length}` : p.values.join("|")})` : "";
+    return `${p.name}: ${p.type}${values}${p.default != null ? ` · default ${p.default}` : ""}${p.cursor ? ` · cursor ${p.cursor}` : ""}`;
+  }).join("\n");
+}
+
+/** The sliders and their number: `count` parameters of one brick, or the bricks of a set that declare some. */
+function paramMark(count, label, title) {
+  return count ? `<span class="pmark" title="${esc(title)}">${icon("sliders", label)}<span class="n">${count}</span></span>` : "";
+}
+
+const brickParamMark = (b) => {
+  const list = paramsOf(b);
+  return paramMark(list.length, plural(list.length, "parameter"), paramsTitle(list));
+};
+
+const setParamMark = (bricks) => {
+  const n = bricks.filter((b) => paramsOf(b).length).length;
+  return paramMark(n, `${plural(n, "brick")} with parameters`, `${plural(n, "brick")} declare parameters`);
+};
+
+function replicaDots(n) {
+  const connected = n.replicas.filter((r) => r.connected).length;
+  const dots = n.replicas.slice(0, 8).map((r) => `<span class="r ${r.connected ? (r.belowRequiredProtection === true ? "low" : "") : "off"}">●</span>`).join("");
+  const more = n.replicas.length > 8 ? `<span class="hint">+${n.replicas.length - 8}</span>` : "";
+  return `<span class="reps" role="img" aria-label="${connected} of ${plural(n.replicas.length, "replica")} connected" title="${connected} of ${plural(n.replicas.length, "replica")} connected">${dots}${more}<span class="hint">${connected}/${n.replicas.length}</span></span>`;
+}
+
+const alertChips = (n) => alertsOf(n).map((a) => `<span class="chip ${a.level}">${esc(a.text)}</span>`).join(" ");
+
+const dotOf = (n) => (!n.online ? "" : alertsOf(n).length ? "warn" : "on");
+
+// ------------------------------------------------------------------ the bar
+
+function modes() {
+  const button = (view, label) => `<button type="button" class="${S.view === view ? "on" : ""}" data-mode="${view}" aria-pressed="${S.view === view}" data-fk="${fk("m", view)}">${label}</button>`;
+  const groupBy = S.view === "bricks"
+    ? ` <label class="check">group by <select data-by aria-label="Group the bricks by">${[["", "none"], ["node", "node"], ["group", "group"]].map(([v, l]) => `<option value="${v}"${S.by === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>`
+    : "";
+  return `<span class="modes">${button("groups", "Groups")}${button("bricks", "Bricks")}</span>${groupBy}`;
+}
+
+function facets() {
+  const chip = (attr, value, on, label, extra = "") => `<button type="button" class="chip btn ${on ? "on" : ""}" ${attr}="${esc(value)}" aria-pressed="${on}" data-fk="${fk(attr, value)}">${extra}${label}</button>`;
+  const groups = groupNames().filter((g) => g !== NO_GROUP).map((g) => chip("data-group", g, S.group === g, `${esc(g)} <span class="hint">${store.nodes.filter((n) => inGroup(n, g)).length}</span>`)).join("");
+  return `${groups ? `<span class="hint">group</span> ${groups}` : ""}
+    <span class="hint lead">bricks</span>
+    ${chip("data-has", "params", S.has.has("params"), "with parameters", `${icon("sliders", "parameters")} `)}
+    ${chip("data-kind", "source", S.kind === "source", "sources")}${chip("data-kind", "sink", S.kind === "sink", "sinks")}
+    <span class="hint lead">nodes</span>
+    ${chip("data-state", "problems", S.state === "problems", "need attention")}${chip("data-state", "offline", S.state === "offline", "offline")}
+    ${filtering() ? `<button type="button" class="chip btn" data-clear data-fk="clear">clear ✕</button>` : ""}`;
+}
+
+function strip() {
+  const nodes = store.nodes;
+  const online = nodes.filter((n) => n.online).length;
+  const runners = nodes.filter(isRunner).length;
+  const alerts = nodes.flatMap((n) => alertsOf(n).map((a) => ({ n, a })));
+  const shownNodes = nodes.filter(nodeMatches);
+  const shownBricks = shownNodes.flatMap(bricksOf).filter(brickMatches);
   return `
-    <div class="brick ${b.kind.toLowerCase()}" data-key="${esc(b.key)}">
-      <div class="brick-line">
-        <span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span>
-        <span class="brick-title">${esc(b.title)}</span>
-      </div>
-      <div class="brick-meta">
-        <code class="muted" title="id · version: the hash of what the node runs">${esc(b.id)} · ${esc(b.version)}</code>
-        <span class="actions">
-          <button class="small ghost" data-toggle="${esc(b.key)}">${unfolded ? "hide" : "details"}</button>
-          <button class="small ghost" data-preview="${esc(b.key)}">preview</button>
-        </span>
-      </div>
-      ${b.description ? `<div class="hint">${esc(b.description)}</div>` : ""}
-      ${unfolded ? `<div class="brick-details"><p class="hint">Jobs reference this brick as below.</p><pre>${esc(b.yaml)}</pre></div>` : ""}
-      ${previews[b.key] ? `<div class="brick-preview">${previews[b.key]}</div>` : ""}
+    <span><span class="big">${online}/${nodes.length}</span> <span class="hint">nodes online</span></span>
+    <span><span class="big">${nodes.length - runners}</span> <span class="hint">data ·</span> <span class="big">${runners}</span> <span class="hint">runners</span></span>
+    <span><span class="big">${store.bricks.length}</span> <span class="hint">bricks</span> ${setParamMark(store.bricks)}</span>
+    ${alerts.length ? `<span class="hint">|</span>` : ""}
+    ${alerts.slice(0, STRIP_ALERTS).map(({ n, a }) => `<button type="button" class="chip btn ${a.level}" data-select="${esc(n.name)}" title="Open ${esc(n.name)}" data-fk="${fk("alert", n.name, a.text)}">${esc(n.name)}: ${esc(a.text)}</button>`).join("")}
+    ${alerts.length > STRIP_ALERTS ? `<button type="button" class="chip btn" data-state="problems" data-fk="more-alerts">+${alerts.length - STRIP_ALERTS} more</button>` : ""}
+    ${filtering() ? `<span class="hint shown">shown: ${plural(shownNodes.length, "node")} · ${plural(shownBricks.length, "brick")}</span>` : ""}`;
+}
+
+// ------------------------------------------------------------------ the groups
+
+const blockOpen = (g, shown) => {
+  const key = `g:${g}`;
+  if (S.toggled.has(key)) return S.toggled.get(key);
+  return filtering() ? shown > 0 : S.roomy;
+};
+
+const nodeOpen = (n, g) => {
+  const key = `n:${n.name}@${g}`;
+  if (S.toggled.has(key)) return S.toggled.get(key);
+  return hasBrickFilter() ? bricksOf(n).some(brickMatches) : S.roomy;
+};
+
+function brickLine(b, withActions) {
+  const unfolded = details.has(b.key);
+  const dim = hasBrickFilter() && !brickMatches(b);
+  return `
+    <div class="brick brick-row ${b.kind.toLowerCase()} ${dim ? "dim" : ""}" data-key="${esc(b.key)}">
+      <span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span>
+      <span class="t" title="${esc(b.description ?? "")}"><span class="brick-title">${mark(b.title)}</span> <code class="muted" title="id · version: the hash of what the node runs">${mark(b.id)} · ${esc(tagOf(b.version))}</code></span>
+      ${brickParamMark(b)}
+      ${withActions ? `<span class="actions"><button type="button" class="small ghost" data-details="${esc(b.key)}" data-fk="${fk("d", b.key)}">${unfolded ? "hide" : "details"}</button><button type="button" class="small ghost" data-preview="${esc(b.key)}" data-fk="${fk("p", b.key)}">preview</button></span>` : ""}
+      ${withActions && unfolded ? `<div class="brick-details"><p class="hint">Jobs reference this brick as below.</p><pre>${esc(b.yaml)}</pre></div>` : ""}
+      ${withActions && previews[b.key] ? `<div class="brick-preview">${previews[b.key]}</div>` : ""}
     </div>`;
 }
+
+function nodeRow(n, g) {
+  const bricks = bricksOf(n);
+  const open = nodeOpen(n, g);
+  const runner = isRunner(n);
+  const sources = bricks.filter((b) => b.kind === "Source").length;
+  const shownBricks = hasBrickFilter() ? bricks.filter(brickMatches) : bricks;
+  const others = n.groups.filter((x) => x !== g);
+  return `
+    <div class="node-row ${S.sel === n.name ? "sel" : ""} ${n.online ? "" : "offline"}" data-node="${esc(n.name)}">
+      ${bricks.length ? `<button type="button" class="fold" data-fold="${esc(`${n.name}@${g}`)}" aria-expanded="${open}" aria-label="${open ? "Hide" : "Show"} the bricks of ${esc(n.name)}" data-fk="${fk("f", n.name, g)}">${open ? "▾" : "▸"}</button>` : `<span></span>`}
+      <span class="nm"><span class="dot ${dotOf(n)}"></span><button type="button" class="link" data-select="${esc(n.name)}" title="Open ${esc(n.name)}" data-fk="${fk("s", n.name, g)}">${mark(n.name)}</button>${others.map((o) => ` <span class="also" title="Also listed under ${esc(o)}">+${esc(o)}</span>`).join("")}</span>
+      <span class="chip">${runner ? "runner" : "data"}</span>
+      <span>${replicaDots(n)}</span>
+      <span class="hint">${runner ? "—" : `${plural(bricks.length, "brick")} · ${sources} src · ${bricks.length - sources} sink`}</span>
+      <span>${setParamMark(bricks)}</span>
+      <span class="alerts">${alertChips(n)}</span>
+    </div>
+    ${open && bricks.length ? `<div class="node-bricks">${hasBrickFilter() ? `<p class="hint">${shownBricks.length} of ${plural(bricks.length, "brick")} match.</p>` : ""}${shownBricks.map((b) => brickLine(b, true)).join("")}</div>` : ""}
+    ${!bricks.length && !runner && open ? `<p class="hint pad">No brick offered.</p>` : ""}`;
+}
+
+function groupBlock(g) {
+  const members = store.nodes.filter((n) => inGroup(n, g));
+  const shown = members.filter(nodeMatches);
+  if (filtering() && !shown.length) return "";
+  if (S.group && g !== S.group) return "";
+  const bricks = members.flatMap(bricksOf);
+  const open = blockOpen(g, shown.length);
+  // Per kind of alert, how many nodes of the group have it.
+  const tally = new Map();
+  for (const a of members.flatMap(alertsOf)) {
+    const seen = tally.get(a.id) ?? { a, count: 0 };
+    seen.count++;
+    tally.set(a.id, seen);
+  }
+  const chips = [...tally.values()].map(({ a, count }) => `<span class="chip ${a.level}">${esc(a.short ?? a.text)} · ${count}</span>`).join(" ");
+  const line = matrixLine(g);
+  const rows = (filtering() ? shown : members).map((n) => nodeRow(n, g)).join("");
+  return `
+    <section class="grp">
+      <div class="grp-head">
+        <button type="button" class="grp-toggle" data-toggle-group="${esc(g)}" aria-expanded="${open}" data-fk="${fk("tg", g)}"><span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span><span class="name">${esc(groupLabel(g))}</span></button>
+        <span class="chip">${members.filter((n) => n.online).length}/${members.length} online</span>
+        <span class="chip">${plural(bricks.length, "brick")}</span> ${setParamMark(bricks)}
+        ${chips}
+        ${line ? `<span class="hint matrix-line" title="This group's row of the flow matrix, as the rights write it">${esc(line)}</span>` : ""}
+      </div>
+      ${open ? `<div class="grp-body">${rows}</div>` : ""}
+    </section>`;
+}
+
+function groupsView() {
+  const sections = groupNames().map(groupBlock).join("");
+  return sections || `<p class="hint">${store.nodes.length ? "Nothing matches." : "No node connected yet."}</p>`;
+}
+
+// ------------------------------------------------------------------ the bricks
+
+function sortKey(b) {
+  const n = by.nodes.get(b.node);
+  switch (S.sort) {
+    case "kind": return b.kind;
+    case "node": return b.node.toLowerCase();
+    case "groups": return (n?.groups ?? []).join(" + ").toLowerCase();
+    case "parameters": return paramsOf(b).length;
+    case "version": return b.version;
+    case "state": return b.online ? 1 : 0;
+    default: return b.title.toLowerCase();
+  }
+}
+
+const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+function groupKey(b) {
+  if (S.by === "node") return b.node;
+  if (S.by === "group") return (by.nodes.get(b.node)?.groups ?? []).join(" + ") || groupLabel(NO_GROUP);
+  return "";
+}
+
+function paramCell(b) {
+  const q = needle();
+  return paramsOf(b).map((p) => {
+    const hits = q ? (p.values ?? []).filter((v) => String(v).toLowerCase().includes(q)).slice(0, 3) : [];
+    const title = `${p.type}${p.values?.length ? `: ${p.values.join(", ")}` : ""}${p.default != null ? ` · default ${p.default}` : ""}${p.cursor ? ` · cursor ${p.cursor}` : ""}`;
+    return `<span class="pn" title="${esc(title)}">${mark(p.name)}${p.values?.length ? `<span class="hint">(${p.values.length})</span>` : ""}${hits.length ? `<span class="hint">= ${hits.map(mark).join(", ")}</span>` : ""}</span>`;
+  }).join(" ");
+}
+
+function bricksView() {
+  const shown = store.bricks.filter((b) => {
+    const n = by.nodes.get(b.node);
+    return (!n || nodeFits(n)) && brickMatches(b);
+  });
+  const sign = S.desc ? -1 : 1;
+  const sorted = [...shown].sort((a, b) => compare(groupKey(a), groupKey(b)) || sign * compare(sortKey(a), sortKey(b)) || compare(a.title.toLowerCase(), b.title.toLowerCase()) || compare(a.key, b.key));
+  const counts = new Map();
+  for (const b of sorted) counts.set(groupKey(b), (counts.get(groupKey(b)) ?? 0) + 1);
+  let rows = "", last = null;
+  for (const b of sorted.slice(0, S.limit)) {
+    const k = groupKey(b);
+    if (S.by && k !== last) { last = k; rows += `<tr class="gh"><td colspan="7">${esc(k)} <span class="hint">· ${counts.get(k)}</span></td></tr>`; }
+    const n = by.nodes.get(b.node);
+    rows += `<tr class="brick-row" data-key="${esc(b.key)}">
+      <td><span class="kind-badge ${b.kind.toLowerCase()}">${b.kind === "Source" ? "source" : "sink"}</span></td>
+      <td class="wrap"><b>${mark(b.title)}</b> <code class="muted">${mark(b.id)}</code></td>
+      <td><span class="dot ${n?.online ? "on" : ""}"></span><button type="button" class="link" data-select="${esc(b.node)}" data-fk="${fk("s", b.key)}">${mark(b.node)}</button></td>
+      <td class="wrap">${(n?.groups ?? []).map((g) => `<span class="chip">${esc(g)}</span>`).join(" ")}</td>
+      <td class="wrap">${paramCell(b)}</td>
+      <td><code class="muted" title="${esc(b.version)}">${esc(tagOf(b.version))}</code></td>
+      <td>${b.online ? `<span class="chip ok">online</span>` : `<span class="chip bad">offline</span>`}</td></tr>`;
+  }
+  const head = [["kind", "kind"], ["brick", "brick"], ["node", "node"], ["groups", "groups"], ["parameters", "parameters"], ["version", "version"], ["state", "state"]]
+    .map(([id, label]) => `<th aria-sort="${S.sort === id ? (S.desc ? "descending" : "ascending") : "none"}"><button type="button" class="sort" data-sort="${id}" data-fk="${fk("sort", id)}">${label}${S.sort === id ? (S.desc ? " ▼" : " ▲") : ""}</button></th>`).join("");
+  return `
+    <div class="table-wrap"><table class="cat"><thead><tr>${head}</tr></thead><tbody>${rows || `<tr><td colspan="7" class="hint">Nothing matches.</td></tr>`}</tbody></table></div>
+    ${shown.length > S.limit ? `<p class="hint">Showing ${S.limit} of ${shown.length} · <button type="button" class="small" data-more data-fk="more">more</button></p>` : `<p class="hint">${plural(shown.length, "brick")}</p>`}`;
+}
+
+// ------------------------------------------------------------------ the drawer
 
 // How a replica protects the data plane, as the server reads its announcement: a chip with the level, and its key's fingerprint cut
 // short when it has one. None given is unknown, said so, never "in clear". A replica under the deployment's minimum says so, with the
@@ -52,64 +403,144 @@ function protectionChips(r, required) {
   return ` ${chip}${below}`;
 }
 
-function render() {
-  if (!host) return;
-  const cards = store.nodes.map((n) => {
-    const bricks = store.bricks.filter((b) => b.node === n.name);
-    const replicas = n.replicas;
-    return `
-      <section class="card node-card ${n.online ? "" : "offline"}" style="--node-color:${nodeColor(n.name)}">
-        <div class="node-head">
-          <span class="node-name"><span class="dot ${n.online ? "on" : ""}"></span>${esc(n.name)}</span>
-          <span><a href="#/events?node=${esc(encodeURIComponent(n.name))}" title="This node's log lines, in Events">events →</a> <span class="chip">${esc(n.role === "Runner" ? "runner" : "data")}</span> <span class="chip">${n.groups.length > 1 ? "groups" : "group"} ${esc(n.groups.join(" + "))}</span>${n.capabilities.includes("raw-fragments") && n.role !== "Runner" ? ` <span class="chip" title="Accepts fragments that are not its own bricks (set by its owner).">raw fragments</span>` : ""}</span>
-        </div>
-        <p class="hint">${esc(n.description)}</p>
+function drawer() {
+  const n = by.nodes.get(S.sel);
+  const close = `<button type="button" class="small ghost" data-close aria-label="Close the node" data-fk="close">✕</button>`;
+  if (!n) {
+    return `<aside class="drawer" aria-label="Node"><div class="head"><h2>${esc(S.sel)}</h2>${close}</div><div class="body"><p class="hint">No node by this name is known.</p></div></aside>`;
+  }
+  const bricks = bricksOf(n);
+  const runner = isRunner(n);
+  const connected = n.replicas.filter((r) => r.connected).length;
+  return `
+    <aside class="drawer" aria-label="Node ${esc(n.name)}">
+      <div class="head">
+        <div class="head-line"><h2><span class="dot ${dotOf(n)}"></span>${esc(n.name)}</h2>${close}</div>
+        <div class="hint"><span class="chip">${runner ? "runner" : "data"}</span> ${n.groups.map((g) => `<span class="chip">${esc(g)}</span>`).join(" ") || `<span class="chip">no group</span>`}${n.dtpipeVersion ? ` <span class="chip" title="${esc(n.dtpipeVersion)}">dtpipe ${esc(tagOf(n.dtpipeVersion))}</span>` : ""}</div>
+        <div class="hint"><a href="#/events?node=${esc(encodeURIComponent(n.name))}" title="This node's log lines, in Events">events →</a></div>
+      </div>
+      <div class="body">
+        ${n.description ? `<p class="hint">${esc(n.description)}</p>` : ""}
+        ${alertsOf(n).length ? `<p>${alertChips(n)}</p>` : ""}
         ${n.datasets.map((d) => `<div class="dataset"><code>\${{${esc(d.variable)}}}</code> ${esc(d.description)}</div>`).join("")}
-        ${n.role === "Runner" ? `<p class="hint">Carries every step between the bricks: transformers, SQL, merges.</p>` : ""}
-        ${bricks.length ? `<h3>Bricks</h3>${bricks.map(brickRow).join("")}` : n.role === "Runner" ? "" : `<p class="hint">No brick offered.</p>`}
-        ${replicas.length ? `<h3 title="A replica is one host with this node's identity. Runs go to one that can run the fragment; its chip shows data-plane protection.">Replicas (${replicas.filter((r) => r.connected).length}/${replicas.length})</h3>
+        ${n.capabilities.length ? `<h3>Capabilities</h3><p>${n.capabilities.map((c) => `<span class="chip"${c === "raw-fragments" ? ` title="Accepts fragments that are not its own bricks (set by its owner)."` : ""}>${esc(c)}</span>`).join(" ")}</p>` : ""}
+        ${runner ? `<p class="hint">Carries every step between the bricks: transformers, SQL, merges.</p>` : ""}
+        ${bricks.length ? `<h3>Bricks <span class="hint">· ${plural(bricks.length, "brick")} ${setParamMark(bricks)}</span></h3>${bricks.map((b) => brickLine(b, false)).join("")}` : runner ? "" : `<p class="hint">No brick offered.</p>`}
+        ${n.replicas.length ? `<h3 title="A replica is one host with this node's identity. Runs go to one that can run the fragment; its chip shows data-plane protection.">Replicas (${connected}/${n.replicas.length})</h3>
         ${n.replicasDisagree ? `<p class="hint mismatch">⚠ Replicas differ in bricks (rolling update?). Runs go to one that fits the plan.</p>` : ""}
         ${n.replicasDisagreeOnProtection ? `<p class="hint mismatch">⚠ Replicas differ in protection (rolling update?). Runs go to matching ones.</p>` : ""}
-        ${replicas.map((r) => `
+        ${n.replicas.map((r) => `
           <div class="frag-line" title="${esc(r.origin ?? "")}"><span><code>${esc(r.id)}</code>${r.dtpipeVersion ? ` <span class="chip" title="${esc(r.dtpipeVersion)}">dtpipe ${esc(tagOf(r.dtpipeVersion))}</span>` : ""}${protectionChips(r, n.requiredProtection)} <span class="hint">${esc(r.origin ?? "")}</span></span>
           <span class="state ${r.connected ? "Registered" : "Failed"}">${r.connected ? "connected" : "away"}${r.runs ? ` · ${r.runs} run${r.runs > 1 ? "s" : ""}` : ""}</span></div>`).join("")}`
           : `<p class="hint">No replica of this node has announced itself.</p>`}
-      </section>`;
-  }).join("");
+      </div>
+    </aside>`;
+}
 
-  const groups = Object.keys(store.matrix);
-  const matrix = `
-    <table class="matrix">
-      <tr><th>from \\ to</th>${groups.map((g) => `<th>${esc(g)}</th>`).join("")}</tr>
-      ${groups.map((g) => `<tr><th>${esc(g)}</th>${groups.map((t) => `<td class="${store.matrix[g].includes(t) ? "yes" : "no"}">${store.matrix[g].includes(t) ? "✓" : "·"}</td>`).join("")}</tr>`).join("")}
-    </table>`;
+// ------------------------------------------------------------------ drawing
 
-  host.innerHTML = `
-    <div class="view-head"><h1>Nodes</h1><p class="hint">What each node offers. ${info("A brick is a read or a write its owner preconfigured. dtpipe studio assembles pipelines from bricks.")}</p></div>
-    <div class="node-grid">${cards || `<p class="hint">No node connected yet.</p>`}</div>
-    <section class="card"><div class="card-head"><h2>Flow matrix</h2><a href="#/access">edit in Access →</a></div><p class="hint">Which group may send to which. ${info("Checked by the hub on every transfer and by the planner on every plan. A node's group comes from its token.")}</p>${matrix}</section>`;
+function setHtml(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+}
+
+function render() {
+  if (!host?.isConnected || !parts) return;
+  by = {
+    bricks: Map.groupBy(store.bricks, (b) => b.node),
+    nodes: new Map(store.nodes.map((n) => [n.name, n])),
+  };
+  // What the person was on stays on it: a control is found again by the key it was drawn with.
+  const active = host.contains(document.activeElement) ? document.activeElement.dataset?.fk : null;
+  setHtml(parts.modes, modes());
+  setHtml(parts.facets, facets());
+  setHtml(parts.strip, strip());
+  parts.body.classList.toggle("with-drawer", !!S.sel);
+  setHtml(parts.body, `<div class="nodes-main">${S.view === "bricks" ? bricksView() : groupsView()}</div>${S.sel ? drawer() : ""}`);
+  if (active) host.querySelector(`[data-fk="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
+}
+
+// ------------------------------------------------------------------ what the person does
+
+function toggleOf(set, value) {
+  set.has(value) ? set.delete(value) : set.add(value);
+}
+
+const flip = (current, value) => (current === value ? "" : value);
+
+function onInput(e) {
+  if (e.target.id !== "nodes-q") return;
+  S.q = e.target.value;
+  S.limit = PAGE;
+  change();
+}
+
+function onChange(e) {
+  if (!e.target.matches("[data-by]")) return;
+  S.by = e.target.value;
+  S.limit = PAGE;
+  change();
 }
 
 async function onClick(e) {
-  const toggle = e.target.closest("[data-toggle]");
-  const preview = e.target.closest("[data-preview]");
-  if (toggle) {
-    const key = toggle.dataset.toggle;
-    open.has(key) ? open.delete(key) : open.add(key);
-    render();
+  const t = e.target instanceof Element ? e.target : null;
+  if (!t) return;
+  const at = (selector) => t.closest(selector);
+  let el;
+  if ((el = at("[data-mode]"))) { S.view = el.dataset.mode; S.limit = PAGE; return change(); }
+  if ((el = at("[data-group]"))) { S.group = flip(S.group, el.dataset.group); S.limit = PAGE; return change(); }
+  if ((el = at("[data-has]"))) { toggleOf(S.has, el.dataset.has); S.limit = PAGE; return change(); }
+  if ((el = at("[data-kind]"))) { S.kind = flip(S.kind, el.dataset.kind); S.limit = PAGE; return change(); }
+  if ((el = at("[data-state]"))) { S.state = flip(S.state, el.dataset.state); S.limit = PAGE; return change(); }
+  if (at("[data-clear]")) {
+    Object.assign(S, { q: "", group: "", kind: "", state: "", has: new Set(), limit: PAGE });
+    host.querySelector("#nodes-q").value = "";
+    return change();
   }
-  if (preview) {
-    const key = preview.dataset.preview;
-    if (previews[key]) { delete previews[key]; render(); return; }
-    const [node, id] = key.split("/");
-    previews[key] = `<p class="hint">Reading on ${esc(node)}…</p>`;
-    render();
-    try {
-      const { csv, columns } = await api(`/api/bricks/${encodeURIComponent(node)}/${encodeURIComponent(id)}/preview`, {});
-      previews[key] = csvTable(csv, 200, columns) + `<p class="hint">First rows, read by ${esc(node)} through the brick's declared branch.</p>`;
-    } catch (err) {
-      previews[key] = `<p class="mismatch">${esc(err.message)}</p>`;
-    }
-    render();
+  if ((el = at("[data-toggle-group]"))) {
+    const key = `g:${el.dataset.toggleGroup}`;
+    const g = el.dataset.toggleGroup;
+    const shown = store.nodes.filter((n) => inGroup(n, g) && nodeMatches(n)).length;
+    S.toggled.set(key, !blockOpen(g, shown));
+    return render();
   }
+  if ((el = at("[data-fold]"))) {
+    const [name, g] = splitFold(el.dataset.fold);
+    const n = by.nodes.get(name);
+    if (n) S.toggled.set(`n:${name}@${g}`, !nodeOpen(n, g));
+    return render();
+  }
+  if ((el = at("[data-select]"))) { S.sel = el.dataset.select; return change(); }
+  if (at("[data-close]")) { S.sel = ""; return change(); }
+  if ((el = at("[data-sort]"))) {
+    const id = el.dataset.sort;
+    S.desc = S.sort === id ? !S.desc : false;
+    S.sort = id;
+    return change();
+  }
+  if (at("[data-more]")) { S.limit += PAGE; return render(); }
+  if ((el = at("[data-details]"))) { toggleOf(details, el.dataset.details); return render(); }
+  if ((el = at("[data-preview]"))) return preview(el.dataset.preview);
+}
+
+// "node@group": a node name may hold an "@", the group is what follows the last one.
+function splitFold(value) {
+  const i = value.lastIndexOf("@");
+  return [value.slice(0, i), value.slice(i + 1)];
+}
+
+async function preview(key) {
+  const brick = store.bricks.find((b) => b.key === key);
+  if (!brick) return;
+  if (previews[key]) { delete previews[key]; return render(); }
+  previews[key] = `<p class="hint">Reading on ${esc(brick.node)}…</p>`;
+  render();
+  try {
+    const { csv, columns } = await api(`/api/bricks/${encodeURIComponent(brick.node)}/${encodeURIComponent(brick.id)}/preview`, {});
+    previews[key] = csvTable(csv, 200, columns) + `<p class="hint">First rows, read by ${esc(brick.node)} through the brick's declared branch.</p>`;
+  } catch (err) {
+    previews[key] = `<p class="mismatch">${esc(err.message)}</p>`;
+  }
+  render();
 }

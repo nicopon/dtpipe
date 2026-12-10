@@ -5,8 +5,9 @@ Writes one screenshot per step.
   0. Sign in: the coordinator's page sends the browser to the IdP's form, filled and submitted as
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
-  2. Coordinator: each view rendered (nodes, library, a pipeline's page with its job read only, its recent runs and its
-     versions, runs, the page of the latest run when there is one, events, access).
+  2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix; library, a
+     pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
+     there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
   2c. Cursors: a value set through the API on a sink branch of a pipeline that keeps none and does not run is listed by
       the pipeline's Cursors card, with its value and its Set value and Reset buttons, and by the Cursors view, with the pipeline's
@@ -77,7 +78,8 @@ def coordinator_views(browser):
     pid = library[0]["id"] if library else ""
     last = SESSION.call("/api/runs/last")
     checks = [
-        ("nodes", "document.querySelectorAll('.node-card').length > 0 && document.querySelectorAll('.brick').length > 0"),
+        ("nodes", "document.querySelectorAll('.node-row').length > 0 && document.querySelectorAll('.node-bricks .brick-row').length > 0"
+                 " && !document.querySelector('table.matrix') && !!document.getElementById('nodes-strip')"),
         ("library", f"document.querySelectorAll('.lib-item').length === {len(library)}"),
         (f"library/{pid}", "document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)"
                            " && (document.getElementById('x-job')?.textContent || '').length > 0"

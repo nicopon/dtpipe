@@ -89,7 +89,7 @@ docker run -d --init --cap-add NET_ADMIN -e DTPIPE_EGRESS_ALLOW=10.20.0.0/24 \
   ghcr.io/nicopon/dtpipe-runner:latest
 ```
 
-| Level | Configuration | Nodes page | Protects against |
+| Level | Configuration | Node drawer | Protects against |
 |:---|:---|:---|:---|
 | `none` | default | `in clear` | Nothing: the hub and a TLS-terminating proxy read the rows |
 | `encrypted` | `--e2e` / `Enabled=true` | `sealed` | Hub and TLS-terminating proxies reading row payloads (tampering undetected) |
@@ -98,7 +98,8 @@ docker run -d --init --cap-add NET_ADMIN -e DTPIPE_EGRESS_ALLOW=10.20.0.0/24 \
 What the coordinator checks and reports:
 
 - **Per node:** Each node announces its level and key fingerprint (never the key); mixed replicas
-  show a warning on **Nodes** to allow rolling updates.
+  show a warning on **Nodes**, in the strip above the groups and in the node's drawer, to allow
+  rolling updates.
 - **Per edge:** **Deploy** and **Run** refuse mismatched ends before launch, naming the edge and
   each end's state. Studio's **Problems** tab warns before **Publish**.
 - **Minimum policy:** Set `Coordinator__DataPlane__RequiredProtection` (`none`, `encrypted`, or

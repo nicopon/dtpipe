@@ -159,6 +159,18 @@ export function infoChip(label, cls, text, heading = "Why") {
   const tipId = `info-tip-${++tipSeq}`;
   return `<button type="button" class="info-chip ${cls}" aria-expanded="false" aria-describedby="${tipId}">${esc(label)}<span id="${tipId}" class="info-text" role="tooltip">${heading ? `<b>${esc(heading)}</b>` : ""}${esc(text)}</span></button>`;
 }
+// The marks the pages draw, inline: `currentColor`, no file, no font, no CDN. A mark says what it means in its `aria-label`;
+// the colour of what holds it is one hint more, never the only one.
+const ICONS = {
+  // Sliders: a brick that declares parameters, followed by their number.
+  sliders: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11"/></g><g fill="currentColor"><circle cx="9" cy="6" r="2.6"/><circle cx="15" cy="12" r="2.6"/><circle cx="7" cy="18" r="2.6"/></g>`,
+};
+
+/** The mark `name`, as an inline SVG that reads as `label`; nothing for a name this table does not hold. */
+export function icon(name, label) {
+  const body = ICONS[name];
+  return body ? `<svg class="ico" viewBox="0 0 24 24" role="img" aria-label="${esc(label)}">${body}</svg>` : "";
+}
 // A version without its build metadata: "1.17.0+<commit>" reads "1.17.0".
 export const tagOf = (version) => (version ? String(version).split("+")[0] : "");
 export const fmt = (n) => (n ?? 0).toLocaleString("en-US");
