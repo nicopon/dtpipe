@@ -39,7 +39,7 @@ DDL="CREATE TABLE IF NOT EXISTS clients (
 add() {
     local out
     out="$(run node-1 -i "generate:$2" --fake "name:name.fullName" --fake "email:internet.email" --fake "city:address.city" \
-        --fake-locale fr --alias g \
+        --fake-locale en --alias g \
         --from g --sql "SELECT '$1' AS client_type, name, email, city, strftime(now(), '%Y-%m-%d %H:%M:%S') AS created_at FROM g" \
         -o "sqlite:$SOURCE" --table clients --strategy Append --pre-exec "$DDL" --no-schema-validation --no-stats 2>&1)" \
         || { echo "$out" >&2; return 1; }
