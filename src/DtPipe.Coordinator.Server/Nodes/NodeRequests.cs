@@ -59,6 +59,22 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
         return await AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
     }
 
+    /// <summary>
+    /// The text of the brick <paramref name="id"/> as <paramref name="node"/> declared it, asked only of a replica that names
+    /// <see cref="NodeAnnouncement.BrickTexts"/>, which its host's own configuration decides. A replica that does not is refused by the
+    /// node's name and asked nothing. The answer is the caller's to give back: nothing here keeps it. Throws
+    /// <see cref="ConflictException"/> as <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken)"/> does.
+    /// </summary>
+    public async Task<BrickText> ReadBrickTextAsync(string node, string id, TimeSpan bound, CancellationToken ct)
+    {
+        var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
+        if (!replica.Announcement.Offers(NodeAnnouncement.BrickTexts))
+            throw new ConflictException(
+                $"{node} does not send the text of its bricks: the host of its replica {replica.Key.Short} does not enable it "
+                + "(DtPipeNode__ServeBrickText), or runs a dtpipe that cannot. The text stays on the node.");
+        return await AskAsync<BrickText>(node, replica, NodeChannel.ReadBrickText, [id], bound, ct);
+    }
+
     private async Task<T> AskAsync<T>(string node, ReplicaView replica, string method, object?[] args, TimeSpan bound, CancellationToken ct)
     {
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);

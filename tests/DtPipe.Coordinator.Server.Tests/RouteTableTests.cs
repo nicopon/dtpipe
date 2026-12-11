@@ -60,6 +60,8 @@ public sealed class RouteTableTests
         "GET /account/login [none]",
         "GET /account/logout [none]",
         "GET /api/bricks [reader]",
+        "GET /api/bricks/{node}/{id}/text [reader > designer]",
+        "GET /api/bricks/{node}/{id}/usage [reader]",
         "GET /api/catalog [reader]",
         "GET /api/cursors [reader]",
         "GET /api/deployments [reader]",

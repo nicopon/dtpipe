@@ -124,11 +124,19 @@ public sealed class NodeCommandTests
             var replica = Assert.Single(registry.Replicas("node-cmd"));
             Assert.True(replica.Announcement.Offers(NodeChannel.PreviewBrickWithValues));
             Assert.True(replica.Announcement.Offers(NodeChannel.SampleBrickWithValues));
+            Assert.True(replica.Announcement.Offers(NodeAnnouncement.BrickCursors));
+            // A host whose configuration says nothing keeps its bricks' text: it names no capability, and refuses the request by its name.
+            Assert.False(replica.Announcement.Offers(NodeAnnouncement.BrickTexts));
 
             var node = coordinator.Host.Services.GetRequiredService<IHubContext<TestNodeHub>>().Clients.Client(replica.ConnectionId!);
             var earlier = await node.InvokeCoreAsync<BrickPreview>(NodeChannel.PreviewBrick, ["numbers", 5], Ct);
             var extended = await node.InvokeCoreAsync<BrickPreview>(NodeChannel.PreviewBrickWithValues, ["numbers", 5, null], Ct);
             var sample = await node.InvokeCoreAsync<BrickSample>(NodeChannel.SampleBrick, ["numbers", 1], Ct);
+            var text = await node.InvokeCoreAsync<BrickText>(NodeChannel.ReadBrickText, ["numbers"], Ct);
+
+            Assert.Null(text.Text);
+            Assert.Contains("node-cmd", text.Error, StringComparison.Ordinal);
+            Assert.Contains("ServeBrickText", text.Error, StringComparison.Ordinal);
 
             Assert.Null(earlier.Error);
             Assert.False(string.IsNullOrEmpty(earlier.Csv));

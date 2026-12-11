@@ -163,7 +163,8 @@ dtpipe node --name shop --coordinator "$COORDINATOR_URL" \
   --client-secret '${{DTPIPE_NODE_KEY}}' --job bricks.yaml
 ```
 
-**Nodes** now lists `orders` and `report` under `shop`, where you can preview rows.
+**Nodes** now lists `orders` and `report` under `shop`: open a brick to read its
+parameters and preview rows.
 
 ## 5. Open the studio (optional)
 

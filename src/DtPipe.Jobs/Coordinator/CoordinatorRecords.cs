@@ -31,8 +31,12 @@ public static class PersonAuth
 /// <summary>Who a signed-in person is, and the roles the coordinator's configuration gives them.</summary>
 public sealed record CoordinatorMe(string? Name, string? Email, IReadOnlyList<string> Roles);
 
-/// <summary>A node as the studio sees it: <see cref="Role"/> is <c>data</c> or <c>runner</c>.</summary>
-public sealed record CatalogNode(string Name, bool Online, string Role, string? DtpipeVersion);
+/// <summary>
+/// A node as the studio sees it: <see cref="Role"/> is <c>data</c> or <c>runner</c>. <see cref="Groups"/> are the groups the rights give
+/// the node, the ones a reader already sees on the nodes' route; absent or null, which a coordinator that does not send them leaves,
+/// reads as none known.
+/// </summary>
+public sealed record CatalogNode(string Name, bool Online, string Role, string? DtpipeVersion, IReadOnlyList<string>? Groups = null);
 
 public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 
@@ -40,13 +44,39 @@ public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 /// One brick of the catalog. <see cref="Kind"/> is <see cref="StepKinds.Source"/> or <see cref="StepKinds.Sink"/>; the reference
 /// a job makes to the brick follows from its node, id and kind (<see cref="BrickRef.Branch"/>), and the catalog never holds the
 /// text its node declares, nor a schema, which depends on the rows a source reads: <see cref="CoordinatorApi.Preview"/> reads them
-/// when a person looks at the brick. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
+/// when a person looks at the brick. The text reaches no studio: a designer reads it on the coordinator's own pages, from a node
+/// whose host sends it, through a route that is no part of this contract. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
 /// <see cref="Parameters"/> is the declaration its node announced, null for a brick that declares none: a branch that references
 /// the brick declares nothing, so the studio reads its parameters here, and a coordinator that sends none gives it none.
+/// <see cref="CursorUse"/> is what its node announced of the brick's cursor; absent or null, which a coordinator that does not send it leaves, reads as
+/// <see cref="CursorStates.Unknown"/>, never as none: <see cref="CursorStates.None"/> is a state a coordinator states.
 /// </summary>
 public sealed record CatalogBrick(
     string Key, string Node, string Id, string Kind, string Title, string Description, string Version, bool Online,
-    IReadOnlyList<ParameterDeclaration>? Parameters = null);
+    IReadOnlyList<ParameterDeclaration>? Parameters = null, CursorUseView? CursorUse = null);
+
+/// <summary>The states of <see cref="CursorUseView.State"/>.</summary>
+public static class CursorStates
+{
+    /// <summary>The brick's node says it does nothing with a cursor.</summary>
+    public const string None = "none";
+
+    /// <summary>A sink brick keeps the highest value of <see cref="CursorUseView.Column"/>.</summary>
+    public const string Keeps = "keeps";
+
+    /// <summary>A source brick reads the value a run starts from, <see cref="CursorUseView.Default"/> when none is kept.</summary>
+    public const string Reads = "reads";
+
+    /// <summary>Its node does not say (a host of another release): neither a cursor nor the lack of one.</summary>
+    public const string Unknown = "unknown";
+}
+
+/// <summary>
+/// What a brick does with a cursor, as its node announced it: <see cref="State"/> is a word of <see cref="CursorStates"/>, <see cref="Column"/> the
+/// column of a sink that keeps one, <see cref="Default"/> the default of a source that reads one. Not a parameter's <c>cursor</c> marker
+/// (<see cref="ParameterDeclaration.Cursor"/>), which is its own field.
+/// </summary>
+public sealed record CursorUseView(string State, string? Column = null, string? Default = null);
 
 /// <summary>
 /// The first rows of a brick, read by its node when a person looks at it: <see cref="Csv"/> holds them and

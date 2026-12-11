@@ -207,6 +207,31 @@ export function svg(tag, attrs = {}) {
   return node;
 }
 
+/**
+ * The marks of a brick, built node by node: `currentColor`, no file, no font, no CDN. `sliders` is a brick that declares parameters,
+ * `bookmark` one that keeps or reads a cursor, `bookmark-unknown` (dashed, with a question mark) a node that does not say. The mark
+ * reads as `label`; the colour of what holds it is one hint more, never the only one.
+ * @param {"sliders" | "bookmark" | "bookmark-unknown"} name @param {string} label
+ */
+export function mark(name, label) {
+  const root = svg("svg", { class: "ico", viewBox: "0 0 24 24", role: "img", "aria-label": label });
+  const stroke = { fill: "none", stroke: "currentColor", "stroke-width": "2" };
+  if (name === "sliders") {
+    root.append(
+      svg("path", { ...stroke, "stroke-linecap": "round", d: "M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11" }),
+      svg("circle", { cx: "9", cy: "6", r: "2.6", fill: "currentColor" }),
+      svg("circle", { cx: "15", cy: "12", r: "2.6", fill: "currentColor" }),
+      svg("circle", { cx: "7", cy: "18", r: "2.6", fill: "currentColor" }));
+    return root;
+  }
+  const outline = { ...stroke, "stroke-linejoin": "round", d: "M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z" };
+  if (name === "bookmark") { root.append(svg("path", outline)); return root; }
+  const question = svg("text", { x: "12", y: "13.5", "text-anchor": "middle", "font-size": "9", "font-weight": "700", fill: "currentColor" });
+  question.textContent = "?";
+  root.append(svg("path", { ...outline, "stroke-dasharray": "3 3" }), question);
+  return root;
+}
+
 // Said when a request got no answer at all: the studio is stopped, or its address gone. That is the link's failure, never the
 // content's: every module that shows an error's message shows this one, and the header keeps saying it until an answer comes.
 export const STUDIO_SILENT = "The studio does not answer: it may have stopped. Start it again and reload this page.";

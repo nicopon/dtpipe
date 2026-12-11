@@ -60,6 +60,12 @@ public class ProviderConfigurationService
                 if (job.ProviderOptions != null && HandlesActiveConnection(factory, activeConnection))
                 {
                     bool strict = globals?.StrictBindings == true;
+                    var suffix = isWriter ? "-writer" : "-reader";
+
+                    // Options borrowed from another provider (a Delta table's Azure credentials) bind first from that
+                    // provider's own blocks, so this component's blocks below win a key both carry.
+                    foreach (var borrowed in factory.BorrowedOptionTypesFor(activeConnection))
+                        BindBorrowedBlocks(job.ProviderOptions, borrowed, suffix, strict);
 
                     // Shared plain key ("csv:" feeding both sides of a same-named pair): some keys
                     // legitimately target only one side. Those are dropped here, before the binder
@@ -81,7 +87,6 @@ public class ProviderConfigurationService
                         BindComposedYaml(instance, activeOptionTypes, filtered, strict);
                     }
 
-                    var suffix = isWriter ? "-writer" : "-reader";
                     if (job.ProviderOptions.TryGetValue(factory.ComponentName + suffix, out var specificOpts))
                     {
                         BindComposedYaml(instance, activeOptionTypes, specificOpts, strict);
@@ -125,6 +130,28 @@ public class ProviderConfigurationService
         else if (globals?.AllFlags.TryGetValue("-k", out var kVal) == true)
             globalKey = kVal?.ToString();
         PropagateKey(globalKey);
+    }
+
+    /// <summary>
+    /// Binds an option set a component borrows from its own provider's blocks, plain then suffixed (<c>azure</c>, then
+    /// <c>azure-writer</c>). Only the keys the set declares: the rest of such a block belongs to that provider (a file format's
+    /// keys, a key of the other side), and the job's validation already names a key nobody declares.
+    /// </summary>
+    private void BindBorrowedBlocks(
+        Dictionary<string, Dictionary<string, object?>> blocks, Type borrowed, string suffix, bool strict)
+    {
+        var prefix = FlagNameDeriver.GetPrefix(borrowed);
+        if (prefix.Length == 0) return;
+        foreach (var name in new[] { prefix, prefix + suffix })
+        {
+            if (!blocks.TryGetValue(name, out var block) || block is null) continue;
+            var accepted = block.Where(kv => Pipeline.OptionBinder.Accepts(borrowed, kv.Key))
+                .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+            if (accepted.Count == 0) continue;
+            var instance = _registry.Get(borrowed);
+            Pipeline.OptionBinder.BindYaml(instance, accepted, strict);
+            _registry.RegisterByType(borrowed, instance);
+        }
     }
 
     private void BindComposedYaml(

@@ -12,20 +12,24 @@ namespace DtPipe.PipelineNode.Hosting;
 /// environment its fragments inherit: a source's schema, a preview
 /// and a sample come from a bounded read, asked for, a source's verdict on its pinned contract from that read and
 /// <c>dtpipe contract diff</c>, a sink's verdict on a contract from <c>dtpipe contract check</c>.
-/// The coordinator never opens a brick's database for this.
+/// The coordinator never opens a brick's database for this. <paramref name="servesText"/> is the host's own setting
+/// (<see cref="DtPipeNodeOptions.ServeBrickText"/>): only with it does a brick's text leave the node (<see cref="TextOf"/>).
 /// </summary>
-internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> declared, DtPipeCommand dtpipe, ILogger logger)
+internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> declared, DtPipeCommand dtpipe, ILogger logger, bool servesText = false)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>A brick the node offers: what the owner declared, text included, which never leaves the node, and what is announced of it.</summary>
+    /// <summary>
+    /// A brick the node offers: what the owner declared, text included, which leaves the node only through <see cref="TextOf"/>, and
+    /// what is announced of it.
+    /// </summary>
     private sealed record Offered(BrickDeclaration Declaration, BrickInfo Announced);
 
     private IReadOnlyList<Offered> _offered = [];
 
     /// <summary>
     /// What the node announces: each brick as the coordinator needs it and nothing more (no text, no schema), with the
-    /// version its text gives.
+    /// version its text gives and what it does with a cursor (the column a sink tracks, the default a source reads).
     /// </summary>
     public IReadOnlyList<BrickInfo> Bricks { get; private set; } = [];
 
@@ -64,12 +68,31 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             // announces none, and its form and version are what they were.
             var (declarations, _) = ParameterValues.Read(brick.Id, brick.Branch);
             IReadOnlyList<ParameterInfo>? parameters = declarations.Count == 0 ? null : declarations.Select(ParameterInfo.Of).ToList();
-            offered.Add(new Offered(brick, new BrickInfo(brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version, parameters)));
+            offered.Add(new Offered(brick, new BrickInfo(
+                brick.Id, brick.Kind, brick.Title, brick.Description ?? "", version, parameters, BrickRules.CursorOf(brick.Kind, brick.Branch))));
         }
         _offered = offered;
         Bricks = offered.Select(o => o.Announced).ToList();
         Forms = offered.Select(o => BrickRules.Declared(o.Declaration.Kind, o.Declaration.Branch)).ToList();
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// The text of the offered brick <paramref name="id"/>: its declared branch written by <see cref="JobYaml.Serialize(YamlMappingNode)"/>,
+    /// the tree its announced version hashes, so <see cref="BrickRules.VersionOf"/> over the text read back gives that version. It carries
+    /// no comment, since the tree holds none, and a brick this node does not offer has no text to send. Without
+    /// <see cref="DtPipeNodeOptions.ServeBrickText"/> the request is refused by the node's name and logged; the text never enters a log.
+    /// </summary>
+    public BrickText TextOf(string id)
+    {
+        if (!servesText)
+        {
+            logger.LogWarning("The coordinator asked for the text of brick {Brick}, which this host does not send: ServeBrickText is off in its configuration", id);
+            return new BrickText(null, $"{node} does not send the text of its bricks: its host does not enable it (ServeBrickText). The text stays on the node.");
+        }
+        if (_offered.FirstOrDefault(o => o.Announced.Id == id) is not { } offered) return new BrickText(null, $"{node} offers no brick '{id}'.");
+        logger.LogInformation("Sent the text of brick {Brick} to the coordinator", id);
+        return new BrickText(JobYaml.Serialize(offered.Declaration.Branch), null);
     }
 
     /// <summary>

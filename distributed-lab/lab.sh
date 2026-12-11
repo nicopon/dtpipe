@@ -245,11 +245,19 @@ exec_node() {
 
 # A data node holds its fragments to its bricks unless LAB_NODE_SANDBOX=1 is in its own environment;
 # a strict host has the variable removed, whatever this shell exports. A runner runs any fragment.
+# TEXT_NODE alone sends its bricks' text when a designer asks (DtPipeNode__ServeBrickText, every
+# replica of it alike); every other host has the variable removed, so ui_check.py sees both answers.
+# env reads its -u options before its assignments: both variables go, then come back where they apply.
+TEXT_NODE=node-1
 start_nodes() {
-    local setting=(-u LAB_NODE_SANDBOX)
-    [[ "$1" == sandbox ]] && setting=(LAB_NODE_SANDBOX=1)
+    local sandbox=()
+    [[ "$1" == sandbox ]] && sandbox=(LAB_NODE_SANDBOX=1)
     for proc in "${PROCS[@]}"; do
-        start "$proc" env "${setting[@]}" "$LAB/lab.sh" exec-node "$(node_of "$proc")" "$URL"
+        local node text=()
+        node="$(node_of "$proc")"
+        [[ "$node" == "$TEXT_NODE" ]] && text=(DtPipeNode__ServeBrickText=true)
+        start "$proc" env -u LAB_NODE_SANDBOX -u DtPipeNode__ServeBrickText ${sandbox[@]+"${sandbox[@]}"} ${text[@]+"${text[@]}"} \
+            "$LAB/lab.sh" exec-node "$node" "$URL"
     done
 }
 

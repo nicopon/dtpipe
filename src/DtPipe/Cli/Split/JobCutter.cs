@@ -181,17 +181,17 @@ public static class JobCutter
         var reader = PipelineToJobConverter.ResolveFactory(input, readerFactories);
         var writer = PipelineToJobConverter.ResolveFactory(output, writerFactories);
 
-        var readerKeys = KeysOwnedBy(reader?.ComponentName, "-reader");
-        var writerKeys = KeysOwnedBy(writer?.ComponentName, "-writer");
+        var readerKeys = KeysOwnedBy(reader?.ComponentName, "-reader", reader?.BorrowedOptionTypesFor(input));
+        var writerKeys = KeysOwnedBy(writer?.ComponentName, "-writer", writer?.BorrowedOptionTypesFor(output));
 
-        // The plain key belongs to whichever side's component answers to it — unless both do, which
-        // is why the exporter suffixes both entries when a csv: reader feeds a csv: writer. A plain
-        // key that survives that case is owned by neither side in a way anyone can read off it.
-        if (reader is not null && writer is not null
-            && reader.ComponentName.Equals(writer.ComponentName, StringComparison.OrdinalIgnoreCase))
+        // The plain key belongs to whichever side answers to it — unless both do, which is why the
+        // exporter suffixes both entries when a csv: reader feeds a csv: writer, and why an azure: block
+        // between an az:// reader and a Delta table in Azure is not guessed at. A plain key that survives
+        // that case is owned by neither side in a way anyone can read off it.
+        foreach (var shared in readerKeys.Where(writerKeys.Contains).ToList())
         {
-            readerKeys.Remove(reader.ComponentName);
-            writerKeys.Remove(writer.ComponentName);
+            readerKeys.Remove(shared);
+            writerKeys.Remove(shared);
         }
 
         var unplaceable = blocks.Where(b => !readerKeys.Contains(b) && !writerKeys.Contains(b)).ToList();
@@ -220,8 +220,21 @@ public static class JobCutter
         return copy;
     }
 
-    private static HashSet<string> KeysOwnedBy(string? component, string suffix)
-        => string.IsNullOrEmpty(component)
-            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(new[] { component, component + suffix }, StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// The blocks a side answers to: its component's, plain and suffixed, and those of the providers it borrows options from
+    /// (<see cref="IDataFactory.BorrowedOptionTypesFor"/>: a Delta table in Azure answers to <c>azure</c> and <c>azure-writer</c>).
+    /// </summary>
+    private static HashSet<string> KeysOwnedBy(string? component, string suffix, IEnumerable<Type>? borrowed)
+    {
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(component)) return keys;
+        keys.Add(component);
+        keys.Add(component + suffix);
+        foreach (var prefix in (borrowed ?? []).Select(FlagNameDeriver.GetPrefix).Where(p => p.Length > 0))
+        {
+            keys.Add(prefix);
+            keys.Add(prefix + suffix);
+        }
+        return keys;
+    }
 }

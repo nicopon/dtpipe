@@ -148,11 +148,15 @@ the control plane, over each replica's node channel; TransportR carries the data
   are not the ones the handler takes, and a coordinator meets hosts of another release during a rolling update and through a host
   built on an older package. A new argument makes a new request, which a host names in `NodeAnnouncement.Capabilities` and the
   coordinator asks only of a replica that names it; a request that cannot fall back to the older one is refused by the node's name,
-  never answered by it with other rows. `[CI: Hosting.Tests BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests]`
+  never answered by it with other rows. `[CI: Hosting.Tests BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests;
+  Server.Tests BrickTextRouteTests]`
   `[unchecked: a request changed in place]`
 - **A node host decides what it runs**: its `FragmentPolicy` comes from its own configuration, never
   from a message the coordinator sends. So does whether it ends a run's child (`FaultInjection`): a host
-  that did not enable it answers the coordinator's `Kill` with `0` and logs why.
+  that did not enable it answers the coordinator's `Kill` with `0` and logs why. So does whether a brick's
+  text leaves it (`ServeBrickText`): a host that did not enable it names no `brick-texts` and refuses
+  `ReadBrickText` by its name. `[CI: Hosting.Tests FragmentIntakeTests, FaultInjectionOptionTests, BrickTextTests;
+  PipelineNode.Tests FaultInjectionTests, NodeCommandTests]`
 - **A person never reaches the data plane, a service never `/api`**: told apart by the claims of a
   token the issuer made from the identity's kind, whichever issuer (a service's `sub` is its `client_id`, a person's `client_id`
   the studio's), each scheme failing the other's tokens. `dtpipe studio` and `dtpipe mcp --coordinator`

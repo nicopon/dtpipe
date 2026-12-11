@@ -3,7 +3,7 @@
 // opening a job, Preview, a click on each card, pins, an edit while a preview or a run holds the engine,
 // Save then Run for real…, review before writing, Write and Abandon from a sink, a run left suspended by an earlier
 // session, Forget pins, typing in the inspector; the agent's panel against a scripted endpoint that speaks Ollama's API (a
-// save refused then accepted, a run, a question, a plan put on the cards, a job holding a credential, Stop, a reload mid-turn, an
+// save refused then accepted, a run, a question, an answer in Markdown, a plan put on the cards, a job holding a credential, Stop, a reload mid-turn, an
 // edit made while a save waits, the person's save over the file the agent saved, a turn that fails); Undo of a deleted card and of
 // a plan, and the cards a plan names; a preview stopped
 // a model connected from the page with no flag, and read back by a studio started again; another folder opened from the page,
@@ -313,6 +313,13 @@ function session(ws) {
 const AGENT_JOB = 'main:\n  input: "generate:5"\n  output: "csv:agent-out.csv"\n';
 const PLAN_JOB = 'main:\n  input: "generate:7"\n  output: "csv:plan-out.csv"\n';
 const REFUSED_PLAN = 'main:\n  input: [\n';
+// An answer in Markdown: what the panel draws as nodes, a link it must not open and markup it must leave as text.
+const MARKDOWN_REPLY = [
+  "## Summary", "", "The job reads **orders** and writes `out.csv`:", "", "- one branch", "- one *sink*", "",
+  "```yaml", "main:", "  input: x", "```", "", "| column | rows |", "|---|--:|", "| id | 5 |", "",
+  "See [the docs](https://example.com/docs) or [this](javascript:alert(1)).", "",
+  "<script>window.injected = 1</script> and password=***",
+].join("\n");
 
 function startFakeLlm() {
   const llm = { seen: [], open: 0 };
@@ -337,6 +344,7 @@ function startFakeLlm() {
         : /refused plan/.test(text) ? call("validate-yaml-job", { yamlContent: REFUSED_PLAN })
         : /plan/.test(text) ? call("validate-yaml-job", { yamlContent: PLAN_JOB })
         : /secret/.test(text) ? { role: "assistant", content: job }
+        : /markdown/.test(text) ? { role: "assistant", content: MARKDOWN_REPLY }
         : null;
       if (reply) { line({ message: reply, done: false }); line({ done: true }); res.end(); return; }
       if (/slow/.test(text)) {
@@ -410,6 +418,21 @@ const scenarios = {
     await p.clickText("#agent-now button", "b.csv");
     check("a choice is the next message", await p.until(`[...document.querySelectorAll("#agent-log .msg.user")].pop()?.textContent === "b.csv"`));
     check("the answer comes back", await p.until(`/ok: b\.csv/.test([...document.querySelectorAll("#agent-log .msg.agent")].pop()?.textContent ?? "")`));
+
+    await send("answer in markdown");
+    const md = (expr) => p.ev(`(() => { const m = [...document.querySelectorAll("#agent-log .msg.agent")].pop(); return ${expr}; })()`);
+    check("an answer's Markdown is drawn as nodes", await p.until(`(() => { const m = [...document.querySelectorAll("#agent-log .msg.agent")].pop();
+      return m?.querySelector("h4")?.textContent === "Summary" && m.querySelector("strong")?.textContent === "orders"
+        && m.querySelector("p > code")?.textContent === "out.csv" && m.querySelectorAll("li").length === 2 && !!m.querySelector("li em")
+        && m.querySelector("pre code")?.textContent === "main:\\n  input: x"
+        && m.querySelectorAll("th").length === 2 && m.querySelector("td.md-right")?.textContent === "5"; })()`), String(await md("m?.innerText")));
+    check("a link opens only an http address, in another tab", await md(`m.querySelectorAll("a").length === 1
+      && m.querySelector("a").getAttribute("href") === "https://example.com/docs" && m.querySelector("a").target === "_blank"
+      && /noopener/.test(m.querySelector("a").rel) && m.textContent.includes("[this](javascript:alert(1))")`));
+    check("markup the model writes stays text, and so does a mask", await md(`!m.querySelector("script") && window.injected === undefined
+      && m.textContent.includes("<script>") && m.textContent.includes("password=***")`));
+    await p.shot("4b-markdown");
+    check("the Markdown turn ends", await idle());
 
     check("a job opens", await p.openJob("chain.yaml"));
     await send("make a plan");

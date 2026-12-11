@@ -7,6 +7,7 @@ using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
+using DtPipe.Coordinator.Server.Stores;
 using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -139,6 +140,51 @@ public sealed class CursorRoutesTests : IDisposable
             [("billing", false, false), ("gone", false, true), ("orders", true, false)],
             listed.EnumerateArray().Select(c => (c.GetProperty("pipeline").GetString(), c.GetProperty("inLibrary").GetBoolean(), c.GetProperty("orphan").GetBoolean())));
         Assert.Equal("snk", listed[0].GetProperty("alias").GetString());
+    }
+
+    /// <summary>
+    /// Where a brick is used is read when asked: the library's pipelines that reference it, armed or not, and the cursors kept on it;
+    /// a pipeline or a cursor of another brick is not among them, and a brick no node announces is listed all the same.
+    /// </summary>
+    [Fact]
+    public async Task A_Brick_Lists_The_Pipelines_That_Reference_It_And_The_Cursors_Kept_On_It_And_No_Other_Brick_Does()
+    {
+        static string Kept(string pipeline, string brick) => $$"""
+            {"pipeline":"{{pipeline}}","alias":"snk","column":"id","type":"integer","value":"42",
+             "basis":[{"role":"sink","brick":"{{brick}}","version":"v1","parameters":null}],
+             "runId":"7","updatedAt":"2026-11-01T00:00:00+00:00","setBy":null}
+            """;
+        var store = new MemoryCursorStore();
+        store.Save("orders", "snk", Kept("orders", "n1/archive"));
+        store.Save("elsewhere", "snk", Kept("elsewhere", "n1/other"));
+        using var host = new CoordinatorHost(replace: services =>
+        {
+            services.AddSingleton<INodeLink>(new Link());
+            services.AddSingleton<ICursorStore>(store);
+        });
+        var armed = new ArmedDeployment("orders", "0123456789abcdef", "job", null, new Dictionary<string, Binding>(), DateTimeOffset.UtcNow, "ann@x.test");
+        MemoryDeploymentStore.At(host.StateDirectory).Save("orders", JsonSerializer.Serialize(armed, Web));
+        var library = host.Services.GetRequiredService<PipelineLibrary>();
+        const string Reference = "read:\n  input: sqlite:x\nsnk:\n  output: brick:n1/archive\n  from: read\n";
+        await library.SaveAsync("orders", "# Orders\n" + Reference, "create", Ct);
+        await library.SaveAsync("idle", Reference, "create", Ct);
+        await library.SaveAsync("elsewhere", Reference.Replace("n1/archive", "n1/other"), "create", Ct);
+        using var reader = host.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        reader.DefaultRequestHeaders.Authorization = new("Bearer", CoordinatorHost.Person(CoordinatorHost.Reader));
+
+        var use = await reader.GetFromJsonAsync<JsonElement>("/api/bricks/n1/archive/usage", Web, Ct);
+
+        Assert.Equal(
+            [("idle", false, "snk:sink"), ("orders", true, "snk:sink")],
+            use.GetProperty("pipelines").EnumerateArray().Select(p => (
+                p.GetProperty("id").GetString(), p.GetProperty("armed").GetBoolean(),
+                string.Join(",", p.GetProperty("references").EnumerateArray().Select(r => $"{r.GetProperty("alias").GetString()}:{r.GetProperty("direction").GetString()}")))));
+        Assert.Equal("Orders", use.GetProperty("pipelines")[1].GetProperty("header").GetString());
+        var cursor = Assert.Single(use.GetProperty("cursors").EnumerateArray());
+        Assert.Equal(("orders", "snk", "42"), (cursor.GetProperty("pipeline").GetString(), cursor.GetProperty("alias").GetString(), cursor.GetProperty("value").GetString()));
+        var unknown = await reader.GetFromJsonAsync<JsonElement>("/api/bricks/n1/gone/usage", Web, Ct);
+        Assert.Empty(unknown.GetProperty("pipelines").EnumerateArray());
+        Assert.Empty(unknown.GetProperty("cursors").EnumerateArray());
     }
 
     [Fact]

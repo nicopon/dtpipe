@@ -111,6 +111,15 @@ public sealed class DtPipeNodeOptions
     /// </summary>
     public bool FaultInjection { get; set; }
 
+    /// <summary>
+    /// Whether this host sends a brick's text, as it declared it, when the coordinator asks for it (<c>ReadBrickText</c>), which a
+    /// designer does from the coordinator's Nodes page. Off by default: a host that did not enable it does not name the capability and
+    /// refuses the request by its name. Only the host's own configuration enables it, never a message. <c>dtpipe node</c> refuses a
+    /// brick that holds a credential as a value before it offers it; a host built on this library judges nothing, so whoever enables
+    /// this keeps every secret of its bricks in <c>${{NAME}}</c> or <c>keyring://</c> references.
+    /// </summary>
+    public bool ServeBrickText { get; set; }
+
     /// <summary>Arrow IPC buffer compression codec used by fragment child processes ('none', 'lz4' or 'zstd'), passed as <c>--bind-compression</c>. Defaults to 'lz4'.</summary>
     public string ArrowCompression { get; set; } = "lz4";
 

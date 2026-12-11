@@ -112,12 +112,25 @@ none. One node per process, which is one replica of its node's identity; a secon
   (`DeclaredBranch`, the sample's and the check's own run), since a run sets its endpoints on the branch it gets and a replica
   serves several runs at once. A scalar is matched by the text dtpipe reads, so a brick written as YAML or as JSON has one version.
   `[CI: Server.Tests BrickFormTests; Hosting.Tests BrickPreviewTests, DtPipeNodeBuilderTests]`
-- **A brick is announced by its version.** `BrickHost` announces each brick without its text and with
+- **A brick is announced by its version, and its text leaves the node only when the host's own configuration says so.**
+  `BrickHost` announces each brick without its text and with
   `BrickRules.VersionOf(kind, branch)`, the SHA-256 of its canonical text, so two replicas of a node that declare the same bricks announce
   the same versions. The text is the owner's: a secret written into it would let anyone who sees the version test guesses offline, so a
   brick holds `${{NAME}}` or `keyring://` references, never a value. `dtpipe node` refuses a brick that holds one; a host built on
-  this library keeps the rule itself, since the library cannot read the connection-string grammar. `[CI: Hosting.Tests
-  DtPipeNodeBuilderTests; Server.Tests BrickFormTests]` `[unchecked: a brick of a .NET host that holds a secret]`
+  this library keeps the rule itself, since the library cannot read the connection-string grammar. The text leaves the node by one
+  request, `ReadBrickText`, answered by `BrickHost.TextOf` only when `DtPipeNodeOptions.ServeBrickText` is on (off by default,
+  `DtPipeNode__ServeBrickText` for a host configured by its environment, never a message): `NodeAgent.CapabilitiesOf` then names
+  `brick-texts`, and with it off the handler stays bound and refuses by the node's name, logging why. It sends the declared branch of
+  an offered brick as `JobYaml.Serialize` writes it, the tree the version hashes (comments are not in it), so the text read back gives
+  the announced version; a brick refused at inspection has none, and the text enters no log. The library judges nothing before it
+  sends: enabling the setting on a host of this library makes its owner answerable for what its bricks hold. `[CI: Hosting.Tests
+  DtPipeNodeBuilderTests, BrickTextTests; Server.Tests BrickFormTests; PipelineNode.Tests NodeCommandTests]`
+  `[unchecked: a brick of a .NET host that holds a secret]`
+- **A brick's cursor is announced from its text, and nothing else of it.** `BrickHost` fills `BrickInfo.CursorUse` with
+  `BrickRules.CursorOf` (the column of a sink's `cursor:`, the default of a source's `${{cursor://|default}}`) and `NodeAgent` names
+  `brick-cursors` in the announcement: without the capability a coordinator reads a brick's cursor as unknown, with it a brick that
+  has none announces none. The version is the text's alone, and `FragmentCursors` reads which
+  branch keeps a cursor through the same function. `[CI: Hosting.Tests BrickCursorAnnouncementTests; PipelineNode.Tests NodeCommandTests]`
 - **A variable's value never leaves the node.** The announcement names it, with an engine for a
   database, so the coordinator never holds a path or a secret to open. Variables reach a child through `FragmentLaunch.ChildEnvironment`
   and `DtPipeCommand` (the node's own reads), never through this process's environment: the host

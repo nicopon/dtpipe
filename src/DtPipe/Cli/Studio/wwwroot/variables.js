@@ -22,7 +22,8 @@ export async function loadVariables(result) {
   } catch (e) {
     if (!loading.stale(ticket)) state.vars = { variables: [], aliases: [], error: e.message };
   }
-  invalidate("drawer");
+  // A brick's card shows the value chosen here for each of its parameters.
+  invalidate("drawer", ...(brickBranches().length ? ["canvas"] : []));
 }
 
 /** How many variables the job cannot run without. */

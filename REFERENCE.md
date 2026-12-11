@@ -1201,7 +1201,10 @@ null counts and the bounds of its numbers, dates and timestamps. A file system w
 creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
 
 In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`;
-`delta` (or `delta-reader`) takes `version` for a read.
+`delta` (or `delta-reader`) takes `version` for a read. The credentials of an Azure location
+(`account-name`, `sas-token` and the others) go in `azure` (or `azure-writer`, `azure-reader`), or
+in the Delta block itself, which wins a key both carry. Between an `az://` reader and a Delta table
+in Azure, a plain `azure` block belongs to neither side: suffix it.
 
 A run that commits a version that is a multiple of the table's `delta.checkpointInterval` (10 when
 unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint
@@ -1623,7 +1626,8 @@ must list you, and `Coordinator:Studio:ClientId` names the studio's client.
 
 | Action | What it does |
 |:---|:---|
-| Palette | Offers the bricks of the coordinator's nodes, an offline node greyed out, with each node's dtpipe version |
+| Palette | Offers the bricks of the coordinator's nodes, searchable (title, id, node, parameter name, enum value) and filterable (with parameters, with a cursor, sources, sinks), folded by group then node (by node alone when the coordinator sends no group), an offline node greyed out, with each node's dtpipe version. A brick shows sliders and the number of parameters it declares, and one bookmark with its role when its node announced a cursor; a dashed bookmark with `?` is a node that does not say |
+| Brick card and inspector | A brick's card shows one `name=value` chip per parameter: the value chosen in **Variables**, else the node's default in italics, else `name=unset`. The inspector lists the parameters as announced and the cursor (role, column or token); values are chosen in **Variables** only |
 | **Publish** | Sends the saved job to the library through a modal dialog under an id you choose, after runner and edge pre-checks. Replaces only the version you last read; on conflict (412), shows a diff to pull first or overwrite. A deployed pipeline keeps running its armed version until deployed again |
 | **Library** panel | Separate left-bar panel listing the coordinator's pipelines with **Preview** (read-only), **Pull…** (with target path and collision options), **Open local**, and **Pull update…** (with line diff) |
 
@@ -1708,6 +1712,7 @@ in environment variables or `@path` files.
 | `Policy` | `Bricks` (default, data nodes) or `AnyFragment` (runners) |
 | `UnwiredRunTimeout` | Timeout waiting for edge wiring after launch. Default: 5 min |
 | `FaultInjection` | `true` enables coordinator-triggered fragment kills for testing. Default: `false` |
+| `ServeBrickText` | `true` lets a designer read the text of this node's bricks, `GET /api/bricks/{node}/{id}/text`, logged under their name; a node without it refuses the read by name. Only the host's configuration sets it. Default: `false` |
 | `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited) |
 | `ArrowCompression` / `ArrowCompressionLevel` | Arrow IPC codec (`none`, `lz4`, `zstd`; default `lz4`) and optional level |
 | `BatchBytes` | TransportR batch target size in bytes. Default: `262144` (256 KB; 256–512 KB recommended for WAN) |
@@ -1831,6 +1836,7 @@ a value; anything else is a 400 that names the fault. No query is the empty key.
 | Route | Caller | Description |
 |---|---|---|
 | `GET /api/cursors` | reader | Every pipeline's cursors, by pipeline then alias: the fields below plus `pipeline`, `inLibrary` and `orphan` (in no library pipeline and in no deployment, so nothing reads it) |
+| `GET /api/bricks/{node}/{id}/usage` | reader | Where a brick is used, read when asked: `pipelines`, those of the library as they are now that reference it (`id`, `header`, `armed`, and each `references` entry with its `alias` and `direction`, `source` or `sink`), and `cursors`, the entries `GET /api/cursors` lists whose basis names the brick. A brick no node announces answers 200 with both lists empty |
 | `GET /api/library/{id}/cursors` | reader | The pipeline's cursors, one per entry: alias, `key` (an object of name to value, empty when no parameter keys the cursor), column, type, value, the values of the parameters with no `cursor` key, the run that kept it or who set it |
 | `PUT /api/library/{id}/cursors/{alias}?<name>=<value>` | the right to launch (designer) | Sets a value, `{"value": "…", "type": "integer"}`; the type may be left out for a cursor that exists and must be its own: another type is refused until a reset. The next run adopts the value with the bricks it meets, so a value set after a brick changed lets the pipeline run again |
 | `DELETE /api/library/{id}/cursors/{alias}?<name>=<value>` | the right to launch (designer) | Resets the entry of that key (404 when there is none); without a query, every entry of the alias. The next run starts from the token's default |

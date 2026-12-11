@@ -5,8 +5,13 @@ Writes one screenshot per step.
   0. Sign in: the coordinator's page sends the browser to the IdP's form, filled and submitted as
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
-  2. Coordinator: each view rendered (nodes, library, a pipeline's page with its job read only, its recent runs and its
-     versions, runs, the page of the latest run when there is one, events, access).
+  2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
+     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; the YAML tab's "Read from"
+     showing the text of a brick of the node whose host sends it and, on another node, the refusal that names it; the Map, with a zone
+     per group, a tile per node, a ghost for each further group of a node, an arrow per matrix row and "open" on the groups
+     of the rights' runners; library, a
+     pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
+     there is one, events, access).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
   2c. Cursors: a value set through the API on a sink branch of a pipeline that keeps none and does not run is listed by
       the pipeline's Cursors card, with its value and its Set value and Reset buttons, and by the Cursors view, with the pipeline's
@@ -23,7 +28,7 @@ import json, os, sys, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Browser
 from enroll_host import CLIENT, UnknownHost, forget
-from lab_session import ADMIN, Session
+from lab_session import ADMIN, ApiError, Session
 
 URL = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:5180").rstrip("/")
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), "..", ".state", "ui")
@@ -76,8 +81,12 @@ def coordinator_views(browser):
     library = SESSION.call("/api/library")
     pid = library[0]["id"] if library else ""
     last = SESSION.call("/api/runs/last")
+    bricks = SESSION.call("/api/bricks")
+    brick_view = "nodes/" + "/".join(urllib.parse.quote(part, safe="") for part in (bricks[0]["node"], bricks[0]["id"])) if bricks else ""
     checks = [
-        ("nodes", "document.querySelectorAll('.node-card').length > 0 && document.querySelectorAll('.brick').length > 0"),
+        ("nodes", "document.querySelectorAll('.node-row').length > 0 && document.querySelectorAll('.node-bricks .brick-row').length > 0"
+                 " && !document.querySelector('table.matrix') && !!document.getElementById('nodes-strip')"),
+        *([(brick_view, "document.querySelectorAll('.brick-drawer [role=tab]').length === 6 && !!document.querySelector('.brick-drawer [role=tabpanel] pre')")] if bricks else []),
         ("library", f"document.querySelectorAll('.lib-item').length === {len(library)}"),
         (f"library/{pid}", "document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)"
                            " && (document.getElementById('x-job')?.textContent || '').length > 0"
@@ -98,6 +107,119 @@ def coordinator_views(browser):
         errors = page_errors(browser)
         shot = browser.shot(os.path.join(OUT, "app-" + view.split("/")[0] + ("-detail" if "/" in view else "") + ".png"))
         report(rendered and not errors, "view " + view, "rendered" if rendered else "not rendered" + (f"  errors: {errors}" if errors else ""), shot)
+
+
+def cursor_marks(browser):
+    """The bookmarks follow what the nodes announce: one per brick that keeps or reads a cursor, the dashed one for a node that does not
+    say, and the Cursor tab of a brick that has one says its role."""
+    bricks = SESSION.call("/api/bricks")
+    state = lambda b: (b.get("cursorUse") or {}).get("state")
+    kept = [b for b in bricks if state(b) in ("keeps", "reads")]
+    unknown = [b for b in bricks if state(b) not in ("none", "keeps", "reads")]
+    browser.console.clear()
+    browser.js("location.hash = '#/nodes?view=bricks'")
+    listed = browser.wait_for(f"document.querySelectorAll('table.cat tr.brick-row').length === {len(bricks)}", 20)
+    marks = browser.js("document.querySelectorAll('table.cat tr.brick-row .cmark:not(.unknown)').length")
+    dashed = browser.js("document.querySelectorAll('table.cat tr.brick-row .cmark.unknown').length")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-cursors.png"))
+    report(listed and marks == len(kept) and dashed == len(unknown) and not page_errors(browser), "cursor marks",
+           f"{marks} of {len(bricks)} bricks show a bookmark ({len([b for b in kept if state(b) == 'keeps'])} sinks keep, "
+           f"{len([b for b in kept if state(b) == 'reads'])} sources read), {dashed} dashed", shot)
+    if not kept:
+        return
+    brick = kept[0]
+    where = "/".join(urllib.parse.quote(part, safe="") for part in (brick["node"], brick["id"]))
+    browser.js(f"location.hash = {json.dumps('#/nodes/' + where + '?tab=cursor')}")
+    shown = browser.wait_for("!!document.querySelector('.brick-drawer [role=tabpanel] .kv')", 20)
+    text = browser.js("(document.querySelector('.brick-drawer [role=tabpanel]')?.textContent || '').replace(/\\s+/g, ' ').trim()")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-cursor-tab.png"))
+    report(shown and not page_errors(browser) and ("keeps a cursor" if state(brick) == "keeps" else "reads a cursor") in text, "cursor tab", text[:160], shot)
+
+
+def brick_usage(browser):
+    """The drawer of a brick says where it is used, as the coordinator answers: the pipelines that reference it in the Overview, the
+    cursors kept on it in the Cursor tab, each linking to the page of its pipeline."""
+    bricks = SESSION.call("/api/bricks")
+    usage = {}
+    for brick in bricks:
+        where = "/".join(urllib.parse.quote(part, safe="") for part in (brick["node"], brick["id"]))
+        usage[where] = SESSION.call(f"/api/bricks/{where}/usage")
+    piped = [w for w, u in usage.items() if u["pipelines"]]
+    cursored = [w for w, u in usage.items() if u["cursors"]]
+    links = "document.querySelectorAll('.brick-drawer [role=tabpanel] a[href^=\"#/library/\"]').length"
+    ok, detail, shot = True, f"{len(piped)} of {len(bricks)} bricks show a pipeline, {len(cursored)} a cursor entry", None
+    for tab, found, key in (("overview", piped, "pipelines"), ("cursor", cursored, "cursors")):
+        if not found:
+            continue
+        browser.js(f"location.hash = {json.dumps('#/nodes/' + found[0] + '?tab=' + tab)}")
+        want = len([e for e in usage[found[0]][key] if key == "pipelines" or e["inLibrary"]])
+        shown = browser.wait_for(f"{links} === {want}", 20)
+        shot = browser.shot(os.path.join(OUT, f"app-nodes-usage-{tab}.png"))
+        ok = ok and shown and not page_errors(browser)
+    report(ok, "brick usage", detail, shot)
+
+
+def brick_text(browser):
+    """A designer reads a brick's text from its node in the YAML tab of the drawer: the node whose host sends it (the capability
+    brick-texts) shows the text the route answers, and a node whose host does not shows the refusal that names it."""
+    nodes = [n for n in SESSION.call("/api/nodes") if n["online"]]
+    bricks = SESSION.call("/api/bricks")
+    sends = lambda n: "brick-texts" in (n.get("capabilities") or [])
+    serving = [n["name"] for n in nodes if sends(n) and any(b["node"] == n["name"] for b in bricks)]
+    keeping = [n["name"] for n in nodes if not sends(n) and any(b["node"] == n["name"] for b in bricks)]
+    if not serving or not keeping:
+        report(False, "brick text", f"a node that sends its text {serving} and one that does not {keeping} are both needed", "")
+        return
+    ok, said, shot = True, [], None
+    for node, sent in ((serving[0], True), (keeping[0], False)):
+        brick = next(b for b in bricks if b["node"] == node)
+        where = "/".join(urllib.parse.quote(part, safe="") for part in (node, brick["id"]))
+        try:
+            text, status = SESSION.call(f"/api/bricks/{where}/text")["text"], 200
+        except ApiError as e:
+            text, status = None, e.status
+        browser.console.clear()
+        browser.js(f"location.hash = {json.dumps('#/nodes/' + where + '?tab=yaml')}")
+        ready = browser.wait_for("!!document.querySelector('.brick-drawer [data-read-text]:not([disabled])')", 20)
+        browser.js("document.querySelector('.brick-drawer [data-read-text]')?.click()")
+        if sent:
+            shown = browser.wait_for(f"document.querySelector('.brick-drawer pre.brick-text')?.textContent === {json.dumps(text)}", 20)
+        else:
+            shown = browser.wait_for("(document.querySelector('.brick-drawer .refusal')?.textContent || '')"
+                                     f".includes({json.dumps(node + ' does not send the text of its bricks')})", 20)
+        shot = browser.shot(os.path.join(OUT, f"app-nodes-text-{'sent' if sent else 'refused'}.png"))
+        ok = ok and ready and shown and status == (200 if sent else 409) and (text is not None) == sent and not page_errors(browser)
+        said.append(f"{node}/{brick['id']} {'text of ' + str(len(text or '')) + ' chars' if sent else 'refused'} ({status})")
+    report(ok, "brick text", ", ".join(said), shot)
+
+
+def map_view(browser):
+    """The Map draws what the servers say: a zone per group of the nodes, a tile per node and a ghost under each further group it holds,
+    an arrow per row of the flow matrix whose two ends are zones, and "open" on the groups the rights give to runners."""
+    nodes = SESSION.call("/api/nodes")
+    matrix = SESSION.call("/api/flow-matrix")
+    groups = sorted({g for n in nodes for g in n["groups"]})
+    zones = len(groups) + (1 if any(not n["groups"] for n in nodes) else 0)
+    ghosts = sum(max(len(n["groups"]) - 1, 0) for n in nodes)
+    rows = [(f, t) for f, ts in matrix["groups"].items() for t in ts]
+    anyzone = any("*" in (f, t) for f, t in rows)
+    known = {g.lower() for g in groups} | ({"*"} if anyzone else set())
+    arrows = len([1 for f, t in rows if f.lower() != t.lower() and f.lower() in known and t.lower() in known])
+    opened = len([g for g in groups if g in matrix["runnerGroups"]])
+    zones += 1 if anyzone else 0
+    browser.console.clear()
+    browser.js("location.hash = '#/nodes?view=map'")
+    count = lambda sel: browser.js(f"document.querySelectorAll({json.dumps(sel)}).length")
+    drawn = browser.wait_for(f"document.querySelectorAll('.map .map-zone').length === {zones}"
+                             f" && document.querySelectorAll('svg.map-arrows > path').length === {arrows}", 20)
+    tiles, ghost, shown, open_ = count(".map-tile:not(.ghost)"), count(".map-tile.ghost"), count("svg.map-arrows > path"), count(".map-zone .chip.open")
+    shot = browser.shot(os.path.join(OUT, "app-nodes-map.png"))
+    ok = drawn and tiles == len(nodes) and ghost == ghosts and open_ == opened and not page_errors(browser)
+    # A zone's name leads to the Groups view filtered on it, and the mode stays in the address.
+    if ok and groups:
+        browser.js("document.querySelector('button.map-name[data-zone-group]:not([data-zone-group=\\'\\'])').click()")
+        ok = browser.wait_for("location.hash.startsWith('#/nodes') && location.hash.includes('group=') && !!document.querySelector('.grp')", 20)
+    report(ok, "map", f"{zones} zones, {tiles} tiles, {ghost} ghosts, {shown} arrows ({len(rows)} matrix rows), {open_} open", shot)
 
 
 def library_page(browser):
@@ -273,6 +395,10 @@ try:
     sign_in(browser)
     lab_view(browser)
     coordinator_views(browser)
+    cursor_marks(browser)
+    brick_usage(browser)
+    brick_text(browser)
+    map_view(browser)
     library_page(browser)
     cursors_card(browser)
     no_designer(browser)

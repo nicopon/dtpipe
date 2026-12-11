@@ -27,7 +27,7 @@ internal static class FragmentCursors
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (alias, branch) in JobYaml.Branches(job))
         {
-            if (string.IsNullOrWhiteSpace(JobYaml.Scalar(branch, BrickRules.CursorKey))) continue;
+            if (BrickRules.CursorOf(BrickKind.Sink, branch) is not { Role: CursorRoles.Keeps }) continue;
             var path = Path.Combine(directory, $"{stem}-{alias}.cursor.json");
             JobYaml.Set(branch, "state", path);
             files[alias] = path;

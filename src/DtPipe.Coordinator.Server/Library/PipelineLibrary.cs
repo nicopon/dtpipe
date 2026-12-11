@@ -112,6 +112,24 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         return entries;
     }, ct);
 
+    /// <summary>
+    /// The job each pipeline holds now, with its header comments, and nothing else of it: no history, no bindings. What a read asks of
+    /// every pipeline at once, such as where a brick is referenced, never the listing, which asks git for each commit.
+    /// </summary>
+    public async Task<IReadOnlyList<(string Id, string? Header, string Yaml)>> JobsAsync(CancellationToken ct) => await Locked(async () =>
+    {
+        var dir = Path.Combine(_root, "pipelines");
+        var jobs = new List<(string, string?, string)>();
+        foreach (var path in Directory.Exists(dir) ? Directory.GetDirectories(dir).Order(StringComparer.Ordinal).ToArray() : [])
+        {
+            var yamlPath = Path.Combine(path, "pipeline.yaml");
+            if (!File.Exists(yamlPath)) continue;
+            var yaml = await File.ReadAllTextAsync(yamlPath, ct);
+            jobs.Add((Path.GetFileName(path), DesignService.ReadHeader(yaml), yaml));
+        }
+        return (IReadOnlyList<(string, string?, string)>)jobs;
+    }, ct);
+
     public async Task<LibraryDocument?> GetAsync(string id, CancellationToken ct) => await Locked(async () =>
     {
         var dir = PipelineDir(id);

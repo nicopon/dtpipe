@@ -4,10 +4,12 @@ using System.IO;
 using System.Linq;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Csv;
+using DtPipe.Adapters.Delta;
 using DtPipe.Cli;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Services;
+using DtPipe.Cli.Split;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
@@ -143,5 +145,104 @@ public class ComposedOptionsBindingTests
         var configSvc = CreateConfigService(sp);
         Assert.Throws<InvalidOperationException>(() =>
             configSvc.BindOptions(parsed.Jobs["main"], globals: new GlobalOptions { StrictBindings = true }));
+    }
+
+    [Fact]
+    public void Yaml_Binds_The_Azure_Block_Of_A_Delta_Table_In_Azure_And_The_Delta_Block_Wins()
+    {
+        using var sp = BuildProvider();
+        var analysis = sp.GetRequiredService<JobAnalysis>();
+
+        var yaml = """
+            main:
+              input: "generate:5"
+              output: "delta:az://lake/tables/sales"
+              provider-options:
+                azure:
+                  account-name: "from-azure"
+                  sas-token: "token-value"
+                delta-writer:
+                  strategy: "Truncate"
+                  account-name: "from-delta"
+            """;
+
+        var parsed = analysis.Parse(yaml);
+        Assert.Empty(parsed.Errors);
+
+        var registry = sp.GetRequiredService<OptionsRegistry>();
+        CreateConfigService(sp).BindOptions(parsed.Jobs["main"], globals: new GlobalOptions { StrictBindings = true });
+
+        Assert.Equal("from-delta", registry.Get<AzureWriterOptions>().AccountName);
+        Assert.Equal("token-value", registry.Get<AzureWriterOptions>().SasToken);
+        Assert.Equal(DeltaWriteStrategy.Truncate, registry.Get<DeltaWriterOptions>().Strategy);
+    }
+
+    [Fact]
+    public void Yaml_Binds_The_Azure_Reader_Block_Of_A_Delta_Table_In_Azure()
+    {
+        using var sp = BuildProvider();
+        var analysis = sp.GetRequiredService<JobAnalysis>();
+
+        var yaml = """
+            main:
+              input: "delta:abfss://lab@acct.dfs.core.windows.net/tables/sales"
+              output: "csv:out.csv"
+              provider-options:
+                azure-reader:
+                  sas-token: "token-value"
+                delta-reader:
+                  version: 3
+            """;
+
+        var parsed = analysis.Parse(yaml);
+        Assert.Empty(parsed.Errors);
+
+        var registry = sp.GetRequiredService<OptionsRegistry>();
+        CreateConfigService(sp).BindOptions(parsed.Jobs["main"], globals: new GlobalOptions { StrictBindings = true });
+
+        Assert.Equal("token-value", registry.Get<AzureReaderOptions>().SasToken);
+        Assert.Equal(3, registry.Get<DeltaReaderOptions>().Version);
+    }
+
+    [Fact]
+    public void Yaml_Does_Not_Lend_The_Azure_Block_To_A_Local_Delta_Table()
+    {
+        using var sp = BuildProvider();
+        var analysis = sp.GetRequiredService<JobAnalysis>();
+
+        var yaml = """
+            main:
+              input: "generate:5"
+              output: "delta:lake/sales"
+              provider-options:
+                azure:
+                  account-name: "acct"
+            """;
+
+        var parsed = analysis.Parse(yaml);
+        var registry = sp.GetRequiredService<OptionsRegistry>();
+        CreateConfigService(sp).BindOptions(parsed.Jobs["main"]);
+
+        Assert.Null(registry.Get<AzureWriterOptions>().AccountName);
+    }
+
+    [Theory]
+    [InlineData("generate:5", "delta:az://lake/t", "azure", "writer")]
+    [InlineData("generate:5", "delta:az://lake/t", "azure-writer", "writer")]
+    [InlineData("delta:az://lake/t", "csv:out.csv", "azure-reader", "reader")]
+    [InlineData("az://c/in.csv", "delta:az://lake/t", "azure", "none")]
+    [InlineData("az://c/in.csv", "delta:az://lake/t", "azure-writer", "writer")]
+    [InlineData("generate:5", "delta:lake/t", "azure", "none")]
+    public void An_Azure_Block_Follows_The_Side_Of_The_Delta_Table_That_Borrows_It(
+        string input, string output, string block, string side)
+    {
+        using var sp = BuildProvider();
+
+        var owners = JobCutter.OwnersOf(input, output, [block],
+            sp.GetServices<IStreamReaderFactory>(), sp.GetServices<IDataWriterFactory>());
+
+        Assert.Equal(side == "reader", owners.Reader.Contains(block));
+        Assert.Equal(side == "writer", owners.Writer.Contains(block));
+        Assert.Equal(side == "none", owners.Unplaceable.Contains(block));
     }
 }

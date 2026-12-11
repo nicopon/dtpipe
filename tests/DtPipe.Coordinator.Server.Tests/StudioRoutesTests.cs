@@ -60,7 +60,9 @@ public sealed class StudioRoutesTests : IDisposable
     {
         Announce();
         var catalog = await As(CoordinatorHost.Reader).GetFromJsonAsync<BrickCatalogView>(CoordinatorApi.Catalog, Ct);
-        Assert.Equal(new CatalogNode("n1", true, "data", "9.9.9+abc"), Assert.Single(catalog!.Nodes));
+        var node = Assert.Single(catalog!.Nodes);
+        Assert.Equal(("n1", true, "data", "9.9.9+abc"), (node.Name, node.Online, node.Role, node.DtpipeVersion));
+        Assert.Equal(["g"], node.Groups);
         var source = catalog.Bricks.Single(b => b.Id == "orders");
         var sink = catalog.Bricks.Single(b => b.Id == "archive");
         Assert.Equal(("n1/orders", "source", "Orders"), (source.Key, source.Kind, source.Title));

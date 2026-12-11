@@ -2,6 +2,7 @@ using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 using Xunit;
 using YamlDotNet.RepresentationModel;
 using DtPipe.Tests.Shared;
@@ -62,6 +63,34 @@ public sealed class BrickCatalogTests
         Assert.Equal([new ParameterDeclaration("region", "enum", ["EU", "US"], "EU")], catalogued.Parameters);
         Assert.Null(Assert.Single(_catalog.Catalog(), c => c.Id == "dst").Parameters);
         Assert.Equal("input: brick:node-x/src\n", JobYaml.Serialize(_catalog.BranchOf(_catalog.Find("node-x/src")!)));
+    }
+
+    [Fact]
+    public void A_Brick_Carries_The_Cursor_Its_Node_Announced_And_Unknown_When_The_Host_Does_Not_Offer_The_Capability()
+    {
+        BrickInfo[] bricks =
+        [
+            Brick("keeper", BrickKind.Sink, Sink) with { CursorUse = new BrickCursor(CursorRoles.Keeps, Column: "updated_at") },
+            Brick("reader", BrickKind.Source, Source) with { CursorUse = new BrickCursor(CursorRoles.Reads, Default: "7") },
+            Brick("plain", BrickKind.Source, ChangedSource),
+            Brick("newer", BrickKind.Source, Source + " ") with { CursorUse = new BrickCursor("a-role-of-a-later-release") },
+        ];
+        var capable = new NodeAnnouncement("node-x", "", [], NodeRole.Data, bricks, [NodeAnnouncement.BrickCursors], InstanceId: _instance);
+        _registry.Announce("c1", Subject, capable, ["crm"], () => { });
+        _inventory.Announced("node-x", Subject, capable, ["crm"]);
+        // A host of an earlier release names no capability and sends no cursor: nothing it announces is read as "no cursor".
+        var earlier = new NodeAnnouncement("node-old", "", [], NodeRole.Data, [Brick("old", BrickKind.Source, Source)], InstanceId: Guid.NewGuid());
+        _registry.Announce("c2", "node-old-subject", earlier, ["crm"], () => { });
+        _inventory.Announced("node-old", "node-old-subject", earlier, ["crm"]);
+
+        CursorUseView? Of(string key) => _catalog.List().Single(b => b.Key == key).CursorUse;
+        Assert.Equal(new CursorUseView(CursorStates.Keeps, Column: "updated_at"), Of("node-x/keeper"));
+        Assert.Equal(new CursorUseView(CursorStates.Reads, Default: "7"), Of("node-x/reader"));
+        Assert.Equal(new CursorUseView(CursorStates.None), Of("node-x/plain"));
+        Assert.Equal(new CursorUseView(CursorStates.Unknown), Of("node-x/newer"));
+        Assert.Equal(new CursorUseView(CursorStates.Unknown), Of("node-old/old"));
+        // The studio reads the same states from the catalog.
+        Assert.Equal(new CursorUseView(CursorStates.Keeps, Column: "updated_at"), Assert.Single(_catalog.Catalog(), c => c.Id == "keeper").CursorUse);
     }
 
     [Fact]

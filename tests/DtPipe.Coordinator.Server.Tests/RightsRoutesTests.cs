@@ -130,6 +130,22 @@ public sealed class RightsRoutesTests : IDisposable
     }
 
     [Fact]
+    public async Task The_Flow_Matrix_Names_The_Groups_Of_The_Runners_To_A_Reader()
+    {
+        using var runner = await _admin.PostAsJsonAsync("/api/rights/identities",
+            new { clientId = "run", name = "run", groups = new[] { "zeta-run", "alpha-run" }, runner = true }, Web, Ct);
+        runner.EnsureSuccessStatusCode();
+        using var data = await _admin.PostAsJsonAsync("/api/rights/identities", new { clientId = "crm", name = "crm", groups = new[] { "crm" } }, Web, Ct);
+        data.EnsureSuccessStatusCode();
+        using var reader = _host.Bearer(CoordinatorHost.Person(CoordinatorHost.Reader));
+
+        var matrix = await reader.GetFromJsonAsync<JsonElement>("/api/flow-matrix", Web, Ct);
+
+        Assert.Equal(["alpha-run", "zeta-run"], matrix.GetProperty("runnerGroups").EnumerateArray().Select(g => g.GetString()));
+        Assert.Equal(JsonValueKind.Object, matrix.GetProperty("groups").ValueKind);
+    }
+
+    [Fact]
     public async Task An_Admin_Adds_A_Launcher_With_Its_Pipelines_And_Edits_Them()
     {
         using var created = await _admin.PostAsJsonAsync("/api/rights/identities",

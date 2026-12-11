@@ -4,7 +4,7 @@
 // (POST /api/design/decompose); this page never writes YAML itself. Built with DOM calls only: the
 // page's policy forbids inline script and style, and every value is set as text.
 
-import { $, api, el, fill, info, plural, status, svg, tabOf, tagOf, targetOf } from "./dom.js";
+import { $, api, el, fill, info, mark, plural, status, svg, tabOf, tagOf, targetOf } from "./dom.js";
 import { KEPT_TABS } from "./prefs.js";
 import { flush, invalidate, onZone } from "./render.js";
 import { sequence, state } from "./state.js";
@@ -201,6 +201,80 @@ export function setCatalog(next) {
 }
 
 const brickOf = (key) => state.catalog.bricks.find((b) => b.key === key);
+
+// What a node announced of a brick, shown as the coordinator sent it: the page never derives a cursor from a parameter, nor a value.
+const paramsOf = (b) => b.parameters ?? [];
+
+// `keeps` (a sink, with its column), `reads` (a source, with the default of its token) or `none`, as announced. An absent state, or a
+// word this page does not know, is unknown (a coordinator that does not send it), never none.
+const cursorStateOf = (b) => {
+  const word = b.cursorUse?.state;
+  return word === "none" || word === "keeps" || word === "reads" ? word : "unknown";
+};
+const hasCursor = (b) => cursorStateOf(b) === "keeps" || cursorStateOf(b) === "reads";
+const perValueOf = (b) => paramsOf(b).filter((p) => p.cursor === "per-value").map((p) => p.name);
+const UNKNOWN_CURSOR = "This node does not say whether the brick keeps or reads a cursor";
+
+function cursorWords(b) {
+  const per = perValueOf(b);
+  const role = cursorStateOf(b) === "keeps" ? `keeps${b.cursorUse?.column ? ` ${b.cursorUse.column}` : ""}` : "reads";
+  return per.length ? `${role} · per ${per.join(", ")}` : role;
+}
+
+function cursorTitle(b) {
+  const per = perValueOf(b);
+  const what = cursorStateOf(b) === "keeps"
+    ? `Keeps the highest value of ${b.cursorUse?.column ?? "its column"}`
+    : `Reads \${{cursor://|${b.cursorUse?.default ?? ""}}}`;
+  return `${what}${per.length ? `; one cursor per value of ${per.join(", ")}` : ""}`;
+}
+
+function paramsTitle(list) {
+  return list.map((p) => {
+    const values = p.values?.length ? ` (${p.values.length > 6 ? `${p.values.slice(0, 6).join("|")}|… ${p.values.length}` : p.values.join("|")})` : "";
+    return `${p.name}: ${p.type}${values}${p.default != null ? ` · default ${p.default}` : ""}${p.cursor ? ` · cursor ${p.cursor}` : ""}`;
+  }).join("\n");
+}
+
+/** The sliders and the number of parameters a brick declares; nothing for a brick that declares none. */
+function paramMark(b) {
+  const list = paramsOf(b);
+  return list.length
+    ? el("span", { class: "pmark", title: paramsTitle(list) }, mark("sliders", plural(list.length, "parameter")), el("span", { class: "n" }, String(list.length)))
+    : null;
+}
+
+/** The one bookmark, whether the brick keeps or reads a cursor, with its role when asked; the dashed one for a node that does not say; nothing for `none`. */
+function cursorMark(b, withRole) {
+  const word = cursorStateOf(b);
+  if (word === "none") return null;
+  if (word === "unknown") return el("span", { class: "cmark unknown", title: UNKNOWN_CURSOR }, mark("bookmark-unknown", "cursor unknown"));
+  return el("span", { class: "cmark", title: cursorTitle(b) },
+    mark("bookmark", word === "keeps" ? "keeps a cursor" : "reads a cursor"),
+    withRole ? el("span", { class: "ctext" }, cursorWords(b)) : null);
+}
+
+/**
+ * The value a card shows for one parameter of a brick: the one chosen in Variables, else the default its node announced (`fallback`,
+ * drawn in italics), else nothing, which the card says as `unset`.
+ */
+function shownValue(p) {
+  const chosen = state.vars.variables.find((v) => v.kind === "param" && v.name === p.name)?.override?.value;
+  if (chosen != null) return { text: String(chosen), how: "chosen" };
+  if (p.default != null) return { text: String(p.default), how: "fallback" };
+  return { text: "unset", how: "unset" };
+}
+
+/** A brick card's two extra lines: its marks, then one chip `name=value` per parameter. Empty lines keep the card's rows where they are. */
+function brickLines(brick) {
+  const marks = [paramMark(brick), cursorMark(brick, true)];
+  const chips = paramsOf(brick).map((p) => {
+    const shown = shownValue(p);
+    const how = { chosen: "its value, chosen in Variables", fallback: "its default (no value chosen)", unset: "no value chosen and no default" }[shown.how];
+    return el("span", { class: `pchip ${shown.how}`, title: `${p.name}=${shown.text}: ${how}` }, `${p.name}=`, el("span", { class: "v" }, shown.text));
+  });
+  return [el("div", { class: "dcard-marks" }, marks), el("div", { class: "dcard-params" }, chips)];
+}
 
 /** Each brick card, by the branch of the composed job that runs it: a sample takes its rows from its node. */
 export function brickBranches() {
@@ -620,6 +694,97 @@ function renderToolbarState() {
     : `Undo ${entry.label}: the steps changed since, and undoing would lose that change`;
 }
 
+// The palette's bricks: searched, filtered by facet, and folded group by node. What is typed, chosen and folded is kept here, so a draw
+// of the palette (a catalog read, a card added) leaves it as the person left it.
+const paletteUi = {
+  q: "",
+  /** The facets chosen: `parameters` and `cursor` each narrow, `source` and `sink` pick the kinds wanted. @type {Set<string>} */
+  facets: new Set(),
+  /** What the person folded or opened, by `g:<group>` or `n:<node>@<group>`; the rest follows the number of nodes. @type {Map<string, boolean>} */
+  toggled: new Map(),
+  search: el("input", { type: "search", class: "pal-search", placeholder: "Search bricks", "aria-label": "Search bricks by title, id, node, parameter or value" }),
+};
+paletteUi.search.addEventListener("input", () => { paletteUi.q = paletteUi.search.value; invalidate("palette"); });
+
+const NO_GROUP = "";
+// Up to this many nodes the groups and the nodes are open as the palette draws, as on the coordinator's Nodes page.
+const SMALL_PALETTE = 12;
+
+/** The bricks a search and the facets leave: the words of the search each hit its title, id, node, a parameter's name or one of its values. */
+function brickMatches(b) {
+  const words = paletteUi.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = [b.title, b.id, b.node, ...paramsOf(b).flatMap((p) => [p.name, ...(p.values || [])])].filter(Boolean).join("\n").toLowerCase();
+  if (!words.every((w) => text.includes(w))) return false;
+  if (paletteUi.facets.has("parameters") && !paramsOf(b).length) return false;
+  if (paletteUi.facets.has("cursor") && !hasCursor(b)) return false;
+  const kinds = ["source", "sink"].filter((k) => paletteUi.facets.has(k));
+  return !kinds.length || kinds.includes(b.kind);
+}
+
+const paletteFiltering = () => !!paletteUi.q.trim() || paletteUi.facets.size > 0;
+
+function brickItem(b) {
+  const name = b.title || b.id;
+  return el("div",
+    { class: `pal-item kind-${b.kind}${b.online ? "" : " offline"}`, draggable: "true", "data-kind": b.kind, "data-brick": b.key,
+      title: `${b.kind} brick of ${b.node} · version ${b.version}${b.online ? "" : " · its node is offline"}${b.description ? "\n" + b.description : ""}` },
+    el("span", { class: "pal-name" }, name, b.online ? "" : el("span", { class: "hint" }, " offline")),
+    paramMark(b), cursorMark(b, true),
+    el("button", { class: "small ghost", "data-add": true, "aria-label": `Add ${name} to the canvas`, title: "Add to the canvas" }, "+"));
+}
+
+/** A block that folds: a button that says so, and its content while open. */
+function foldBlock(key, open, level, head, count, content) {
+  return el("div", { class: `pal-block level-${level}` },
+    el("button", { class: `pal-fold${level === "node" ? " node" : ""}`, "data-fold": key, "aria-expanded": String(open) },
+      el("span", { class: "caret", "aria-hidden": "true" }, open ? "▾" : "▸"), el("span", { class: "name" }, head), el("span", { class: "hint" }, ` ${count}`)),
+    open ? content : null);
+}
+
+function brickSection() {
+  const all = state.catalog.bricks;
+  if (!all.length) return null;
+  paletteUi.search.value = paletteUi.q;
+  const facet = (name, label, ...marks) => el("button",
+    { class: `small ghost chip-facet${paletteUi.facets.has(name) ? " on" : ""}`, "data-facet": name, "aria-pressed": String(paletteUi.facets.has(name)) }, marks, label);
+  const shown = all.filter(brickMatches);
+  const nodes = state.catalog.nodes.filter((n) => all.some((b) => b.node === n.name));
+  const roomy = nodes.length <= SMALL_PALETTE;
+  const filtering = paletteFiltering();
+  const open = (key, hasShown) => paletteUi.toggled.has(key) ? paletteUi.toggled.get(key) : filtering ? hasShown : roomy;
+  const bricksOf = (n) => shown.filter((b) => b.node === n.name);
+  const nodeBlock = (n, group) => {
+    const list = bricksOf(n);
+    if (filtering && !list.length) return null;
+    const head = [n.name, n.online ? "" : el("span", { class: "hint" }, " (offline)")];
+    return foldBlock(`n:${n.name}@${group}`, open(`n:${n.name}@${group}`, list.length > 0), "node", head, list.length, list.map(brickItem));
+  };
+  // A coordinator that sends no group (an older one) leaves the palette by node alone.
+  const grouped = nodes.some((n) => n.groups?.length);
+  let body;
+  if (!grouped) body = nodes.map((n) => nodeBlock(n, NO_GROUP));
+  else {
+    const names = [...new Set(nodes.flatMap((n) => n.groups || []))].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+    const orphans = nodes.some((n) => !n.groups?.length);
+    // A node of two groups is listed under each.
+    body = [...names, ...(orphans ? [NO_GROUP] : [])].map((g) => {
+      const members = nodes.filter((n) => (g === NO_GROUP ? !n.groups?.length : n.groups.includes(g)));
+      const count = members.reduce((sum, n) => sum + bricksOf(n).length, 0);
+      if (filtering && !count) return null;
+      return foldBlock(`g:${g}`, open(`g:${g}`, count > 0), "group", g === NO_GROUP ? "no group" : g, count, members.map((n) => nodeBlock(n, g)));
+    });
+  }
+  return [
+    el("h3", {}, "Bricks ", el("span", { class: "hint" }, "of the coordinator's nodes")),
+    paletteUi.search,
+    el("div", { class: "pal-facets" },
+      facet("parameters", " with parameters", mark("sliders", "parameters")), facet("cursor", " with a cursor", mark("bookmark", "cursor")),
+      facet("source", "sources"), facet("sink", "sinks")),
+    filtering ? el("p", { class: "hint" }, `${plural(shown.length, "brick")} of ${all.length}`, shown.length ? "" : ". Nothing matches.") : null,
+    body,
+  ];
+}
+
 function renderPalette() {
   const view = $("d-palette");
   // A panel that does not show the palette leaves it as it is: opening Steps draws it again.
@@ -630,13 +795,6 @@ function renderPalette() {
   const endpoints = (list, kind) => list.length
     ? list.map((c) => item(kind, c.name, `${c.category} · ${kind === "source" ? "reads" : "writes"} through the ${c.name} component`, c.name))
     : el("p", { class: "hint" }, "none");
-  const brickItem = (b) => {
-    const node = el("div",
-      { class: `pal-item kind-${b.kind}${b.online ? "" : " offline"}`, draggable: "true", "data-kind": b.kind, "data-brick": b.key,
-        title: `${b.kind} brick of ${b.node} · version ${b.version}${b.online ? "" : " · its node is offline"}${b.description ? "\n" + b.description : ""}` },
-      el("span", {}, b.title || b.id), el("button", { class: "small ghost", "data-add": true, "aria-label": `Add ${b.title || b.id} to the canvas`, title: "Add to the canvas" }, "+"));
-    return node;
-  };
   // A job that uses a brick runs its other steps on a runner, which reaches no file and no database: the composition warns of
   // each card that does, and the palette says it before one is added.
   paletteWithBricks = usesBricks();
@@ -644,14 +802,9 @@ function renderPalette() {
     ? el("p", { class: "hint warn" }, "This job uses a brick: a source or an output of this machine cannot join it. ",
       info("Each step that is not a brick runs on a runner of the coordinator, which holds no data. Use bricks for every source and output, or leave the bricks out to run the job here."))
     : null;
-  const nodes = state.catalog.nodes.filter((n) => state.catalog.bricks.some((b) => b.node === n.name));
-  const bricks = state.catalog.bricks.length ? [
-    el("h3", {}, "Bricks ", el("span", { class: "hint" }, "of the coordinator's nodes")),
-    nodes.map((n) => [
-      el("h4", { class: n.online ? "" : "offline" }, n.name, n.online ? "" : " (offline)"),
-      state.catalog.bricks.filter((b) => b.node === n.name).map(brickItem),
-    ]),
-  ] : null;
+  const searching = view.contains(paletteUi.search) && document.activeElement === paletteUi.search;
+  const caret = searching ? [paletteUi.search.selectionStart, paletteUi.search.selectionEnd] : null;
+  const bricks = brickSection();
   fill(view,
     bricks,
     el("h3", {}, "Sources"), local(), endpoints(state.components.readers, "source"),
@@ -662,6 +815,7 @@ function renderPalette() {
     el("h3", {}, "Outputs"), local(), endpoints(state.components.writers, "sink"),
     el("p", { class: "hint" }, "Wire output (right) → input (left). ", info("Drag a wire end to another input to move it, or off the ports to remove it.")),
     versions());
+  if (caret) { paletteUi.search.focus(); paletteUi.search.setSelectionRange(caret[0], caret[1]); }
 }
 
 // This studio's dtpipe and each node's: a difference is shown, never refused, since the coordinator
@@ -698,7 +852,7 @@ function cardInfo(step) {
   // A card the server joined into another branch says which: the job dtpipe runs has that branch.
   const branch = info?.branch && info.branch !== step.alias ? `in branch ${info.branch}` : "";
   // In a job that uses a brick, a card that reaches this machine cannot run with it: the server says why, the page shows it.
-  return { subtitle, branch, runnerRefusal: info?.runnerRefusal || null };
+  return { subtitle, branch, runnerRefusal: info?.runnerRefusal || null, brick };
 }
 
 /** Whether the open job uses a brick: its other steps then run on a runner, and the palette says what that leaves out. */
@@ -720,7 +874,7 @@ function renderCanvas() {
   let width = 900, height = 520;
   for (const step of cards.model.steps) {
     const pos = cards.model.layout[step.alias] || { x: 20, y: 20 };
-    const { subtitle, branch, runnerRefusal } = cardInfo(step);
+    const { subtitle, branch, runnerRefusal, brick } = cardInfo(step);
     const card = el("div", {
       class: `dcard kind-${step.kind} ${cards.selected?.alias === step.alias ? "selected" : ""} ${problems.has(step.alias) ? "problem" : ""} ${runnerRefusal ? "runner-refusal" : ""}`,
       title: runnerRefusal, "aria-description": runnerRefusal,
@@ -730,7 +884,8 @@ function renderCanvas() {
       el("div", { class: "dcard-head" }, el("span", { class: "kind" }, KIND_LABEL[step.kind] || step.kind), el("span", { class: "alias" }, step.alias)),
       step.kind === "transform" ? el("button", { class: "dcard-zoom", title: "Zoom into the transformers (or double-click the step)", "aria-label": `Zoom into ${step.alias}` }, "⌕") : null,
       hooks.cardTools?.(step.alias) || null,
-      el("div", { class: "dcard-sub" }, subtitle),
+      el("div", { class: `dcard-sub${brick ? " one-line" : ""}`, title: brick ? subtitle : null }, subtitle),
+      brick ? brickLines(brick) : null,
       hooks.cardBadge?.(step.alias) || null,
       el("div", { class: "dcard-branch", title: branch || null }, branch),
       step.kind !== "source" ? el("span", { class: "port in", "data-port": "in", title: step.kind === "merge" ? "inputs (several)" : "input" }) : null,
@@ -1019,6 +1174,15 @@ function bindPalette() {
     e.dataTransfer.effectAllowed = "copy";
   });
   view.addEventListener("click", (e) => {
+    const fold = targetOf(e).closest("[data-fold]");
+    if (fold) { paletteUi.toggled.set(fold.dataset.fold, fold.getAttribute("aria-expanded") !== "true"); invalidate("palette"); return; }
+    const facet = targetOf(e).closest("[data-facet]");
+    if (facet) {
+      const name = facet.dataset.facet;
+      if (!paletteUi.facets.delete(name)) paletteUi.facets.add(name);
+      invalidate("palette");
+      return;
+    }
     if (!targetOf(e).closest("[data-add]")) return;
     const item = targetOf(e).closest(".pal-item");
     // Placed after the cards already there, in the column its kind usually takes.
@@ -1240,10 +1404,48 @@ function brickView(step) {
       el("tr", {}, el("td", {}, "node"), el("td", {}, brick.node, brick.online ? "" : " (offline)")),
       el("tr", {}, el("td", {}, "brick"), el("td", {}, el("code", {}, brick.key))),
       el("tr", {}, el("td", {}, "version"), el("td", {}, el("code", {}, brick.version))))),
+    brickParametersView(brick),
+    brickCursorView(brick),
     brickRowsView(brick),
     el("p", { class: "hint" }, step.kind === "source"
       ? "A sample reads its rows from its node, through the coordinator."
       : "Samples write a temporary file."),
+  ];
+}
+
+// The declaration as the node announced it. The value of each parameter is chosen in Variables, never here.
+function brickParametersView(brick) {
+  const list = paramsOf(brick);
+  const head = el("h3", {}, mark("sliders", "parameters"), " Parameters");
+  if (!list.length) return [head, el("p", { class: "hint" }, "This brick announces no parameter.")];
+  return [
+    head,
+    el("table", { class: "vars" }, el("tbody", {}, list.map((p) => el("tr", {},
+      el("td", {}, el("code", {}, p.name)),
+      el("td", {}, p.type),
+      el("td", { class: "wrap" }, p.values?.length ? p.values.join(" | ") : ""),
+      el("td", {}, p.default != null ? el("span", {}, "default ", el("code", {}, String(p.default))) : el("span", { class: "hint" }, "no default")),
+      el("td", {}, p.cursor ? el("span", { class: "chip", title: p.cursor === "per-value" ? "One cursor per value of this parameter" : "Its value does not key the cursor" }, p.cursor) : ""))))),
+    el("p", { class: "hint" }, "Choose their values in ", el("button", { class: "small ghost", "data-tab": "variables" }, "Variables"), "."),
+  ];
+}
+
+// What the node announced of the cursor, said as announced: an unknown state is neither a cursor nor the lack of one.
+function brickCursorView(brick) {
+  const word = cursorStateOf(brick);
+  const head = el("h3", {}, mark(word === "unknown" ? "bookmark-unknown" : "bookmark", "cursor"), " Cursor");
+  if (word === "unknown") return [head, el("p", { class: "hint" }, `${UNKNOWN_CURSOR}: its host is of a release that does not announce it. This is neither a cursor nor the lack of one.`)];
+  if (word === "none") return [head, el("p", { class: "hint" }, "This brick does nothing with a cursor.")];
+  const use = brick.cursorUse ?? {};
+  const per = perValueOf(brick);
+  return [
+    head,
+    el("table", { class: "vars" }, el("tbody", {},
+      el("tr", {}, el("td", {}, "role"), el("td", {}, word === "keeps" ? "keeps a cursor: tracks the highest value of its column" : "reads a cursor: its query is filtered by its token")),
+      word === "keeps"
+        ? el("tr", {}, el("td", {}, "column"), el("td", {}, use.column ? el("code", {}, use.column) : el("span", { class: "hint" }, "not announced")))
+        : el("tr", {}, el("td", {}, "token"), el("td", {}, el("code", {}, `\${{cursor://|${use.default ?? ""}}}`))),
+      per.length ? el("tr", {}, el("td", {}, "per value of"), el("td", {}, per.join(", "))) : null)),
   ];
 }
 
@@ -1335,6 +1537,7 @@ function bindInspector() {
     const step = current();
     if (b.dataset.insertSql !== undefined) { insertIntoQuery(b.dataset.insertSql); return; }
     if (b.dataset.readBrick !== undefined) { readBrick(b.dataset.readBrick); return; }
+    if (b.dataset.tab !== undefined) { showTab(b.dataset.tab); return; }
     if (b.dataset.unwire !== undefined) { disconnect({ from: b.dataset.unwire, to: b.dataset.to || step.alias, port: b.dataset.port }); return; }
     if (!step) return;
     if (b.dataset.connect !== undefined) { connectChosen(step); return; }

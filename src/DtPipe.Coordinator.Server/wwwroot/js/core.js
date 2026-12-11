@@ -8,6 +8,7 @@ export const store = {
   nodes: [],
   bricks: [],
   matrix: {},
+  runnerGroups: [],   // the groups of the rights' runners, open without a row: said by the server, never read off a node's role
   deployments: [],
   last: new Map(),   // the latest run that is over of each pipeline, by pipeline id: /api/runs/last, however far back it ended
   queue: [],         // the runs in flight, then the queued ones
@@ -158,6 +159,21 @@ export function info(text, { label = "More information", heading = "", preline =
 export function infoChip(label, cls, text, heading = "Why") {
   const tipId = `info-tip-${++tipSeq}`;
   return `<button type="button" class="info-chip ${cls}" aria-expanded="false" aria-describedby="${tipId}">${esc(label)}<span id="${tipId}" class="info-text" role="tooltip">${heading ? `<b>${esc(heading)}</b>` : ""}${esc(text)}</span></button>`;
+}
+// The marks the pages draw, inline: `currentColor`, no file, no font, no CDN. A mark says what it means in its `aria-label`;
+// the colour of what holds it is one hint more, never the only one.
+const ICONS = {
+  // Sliders: a brick that declares parameters, followed by their number.
+  // Bookmark: a brick that keeps or reads a cursor, one mark for both. The dashed one with a question mark is a node that does not say.
+  bookmark: `<path d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>`,
+  "bookmark-unknown": `<path d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 3" stroke-linejoin="round"/><text x="12" y="13.5" text-anchor="middle" font-size="9" font-weight="700" fill="currentColor" font-family="system-ui">?</text>`,
+  sliders: `<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h3M11 6h9M4 12h9M17 12h3M4 18h1M9 18h11"/></g><g fill="currentColor"><circle cx="9" cy="6" r="2.6"/><circle cx="15" cy="12" r="2.6"/><circle cx="7" cy="18" r="2.6"/></g>`,
+};
+
+/** The mark `name`, as an inline SVG that reads as `label`; nothing for a name this table does not hold. */
+export function icon(name, label) {
+  const body = ICONS[name];
+  return body ? `<svg class="ico" viewBox="0 0 24 24" role="img" aria-label="${esc(label)}">${body}</svg>` : "";
 }
 // A version without its build metadata: "1.17.0+<commit>" reads "1.17.0".
 export const tagOf = (version) => (version ? String(version).split("+")[0] : "");
@@ -464,7 +480,7 @@ function onRun(run) {
 const STATE_READS = [
   ["/api/nodes", (nodes) => ({ nodes })],
   ["/api/bricks", (bricks) => ({ bricks })],
-  ["/api/flow-matrix", (matrix) => ({ matrix: matrix.groups })],
+  ["/api/flow-matrix", (matrix) => ({ matrix: matrix.groups, runnerGroups: matrix.runnerGroups ?? [] })],
   ["/api/deployments", (deployments) => ({ deployments })],
   ["/api/runs/last", (last) => ({ last: new Map(last.map((r) => [r.pipelineId, r])) })],
   ["/api/runs/queue", (queue) => ({ queue })],
@@ -647,7 +663,7 @@ function onEvent({ type, data, at, seq, boot, replay }) {
     // A cursor was kept, set or reset: a view that lists them reads them again, and the health judges them.
     case "cursors": emit("cursors"); refreshHealth(); break;
     case "rights":
-      api("/api/flow-matrix").then((m) => { store.matrix = m.groups; emit("rights"); }).catch(() => emit("rights"));
+      api("/api/flow-matrix").then((m) => { store.matrix = m.groups; store.runnerGroups = m.runnerGroups ?? []; emit("rights"); }).catch(() => emit("rights"));
       refreshHealth();
       break;
   }

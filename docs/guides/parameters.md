@@ -97,7 +97,8 @@ The files and the refusals: [State File Format](../../REFERENCE.md#state-file-fo
 ## In the studio
 
 The **Variables** tab lists the job's parameters. Pick a value for a preview or a run, or leave it
-empty to take the default.
+empty to take the default. The card of a brick shows each of its parameters as `name=value`: the
+value chosen there, else the default its node announced (in italics), else `unset`.
 
 ## In a distributed pipeline
 

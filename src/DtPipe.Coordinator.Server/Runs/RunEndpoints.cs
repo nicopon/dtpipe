@@ -54,9 +54,24 @@ internal static partial class RunEndpoints
     /// A kept cursor with its pipeline, for the page that lists them all. <see cref="Orphan"/>: no library pipeline and no deployment
     /// holds the pipeline, so no run can read the cursor. A pipeline deleted from the library but still deployed is not one.
     /// </summary>
-    private sealed record CursorListing(
+    internal sealed record CursorListing(
         string Pipeline, string Alias, string Column, string Type, string Value, string? RunId, DateTimeOffset UpdatedAt, string? SetBy, bool InLibrary, bool Orphan,
         IReadOnlyDictionary<string, string>? Parameters = null, IReadOnlyDictionary<string, string>? Key = null);
+
+    /// <summary>
+    /// <paramref name="kept"/> as the page that lists cursors reads them: with, per pipeline, whether the library holds it and whether it
+    /// is an orphan. One reading for the list of every cursor and for the cursors a brick is the basis of.
+    /// </summary>
+    internal static async Task<List<CursorListing>> ListingsAsync(
+        IReadOnlyList<CursorRecord> kept, DeploymentManager deployments, ILibraryHeads library, CancellationToken ct)
+    {
+        var inLibrary = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var pipeline in kept.Select(c => c.Pipeline).Distinct(StringComparer.Ordinal))
+            inLibrary[pipeline] = CoordinatorApi.IsPipelineId(pipeline) && await library.HeadAsync(pipeline, ct) is not null;
+        return kept.Select(c => new CursorListing(
+            c.Pipeline, c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy,
+            inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null, ParametersOf(c), c.Key)).ToList();
+    }
 
     public static void MapRuns(this RouteGroupBuilder api, RouteGroupBuilder designer)
     {
@@ -75,15 +90,7 @@ internal static partial class RunEndpoints
                 : Results.BadRequest(new { error = $"'{id}' is no pipeline id." }));
         // Every pipeline's cursors, with where each pipeline stands: the server says what is in the library and what is deployed, the page infers nothing.
         api.MapGet("/cursors", async (DeploymentManager deployments, ILibraryHeads library, CancellationToken ct) =>
-        {
-            var kept = deployments.Cursors.All();
-            var inLibrary = new Dictionary<string, bool>(StringComparer.Ordinal);
-            foreach (var pipeline in kept.Select(c => c.Pipeline).Distinct(StringComparer.Ordinal))
-                inLibrary[pipeline] = CoordinatorApi.IsPipelineId(pipeline) && await library.HeadAsync(pipeline, ct) is not null;
-            return kept.Select(c => new CursorListing(
-                c.Pipeline, c.Alias, c.Column, c.Type, c.Value, c.RunId, c.UpdatedAt, c.SetBy,
-                inLibrary[c.Pipeline], !inLibrary[c.Pipeline] && deployments.DeployedPlanId(c.Pipeline) is null, ParametersOf(c), c.Key)).ToList();
-        });
+            await ListingsAsync(deployments.Cursors.All(), deployments, library, ct));
         // The entry is named by the query string (CoordinatorApi.CursorRoute): a DELETE with none forgets every entry of the alias.
         designer.MapDelete(CoordinatorApi.CursorRoute, (string id, string alias, HttpRequest request, DeploymentManager deployments, HttpContext http) =>
         {

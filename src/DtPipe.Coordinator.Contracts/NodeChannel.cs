@@ -43,6 +43,10 @@ public static class NodeChannel
     public const string PreviewBrick = nameof(PreviewBrick);
     public const string PreviewBrickWithValues = nameof(PreviewBrickWithValues);
 
+    // Coordinator -> node host, answered: a brick's text as its node holds it (id), which a host sends only when its own configuration
+    // enables it and it names NodeAnnouncement.BrickTexts; a host that does not enable it refuses the request by its name.
+    public const string ReadBrickText = nameof(ReadBrickText);
+
     // Coordinator -> node host, answered: what checking a designer's job needs from a node, which
     // never lets the coordinator open its database. A source brick's first rows as its fragment would
     // send them, with the brick's defaults (SampleBrick: id, rows) or the values chosen for its parameters
@@ -82,7 +86,8 @@ public enum NodeRole { Data, Runner }
 /// What a node host says of itself. <see cref="Name"/> and <see cref="Description"/> are proposals: the
 /// coordinator names the node from its rights, and a host its rights do not know only waits for
 /// approval. <see cref="Capabilities"/> are what the host offers: <see cref="RawFragments"/> when its own
-/// configuration lets it run a fragment that is no brick, and the name of each request it answers that extends an older one
+/// configuration lets it run a fragment that is no brick, <see cref="BrickTexts"/> when it lets a brick's text leave the node,
+/// <see cref="BrickCursors"/>, and the name of each request it answers that extends an older one
 /// (<see cref="NodeChannel"/>), which a host of an earlier release does not name. Admission reads
 /// <see cref="RawFragments"/> to tell the replicas that can run a fragment from the others. The coordinator shows them
 /// and never sets them; the host enforces what it offers.
@@ -106,6 +111,18 @@ public sealed record NodeAnnouncement(
 {
     /// <summary>The capability of a host that accepts a fragment written as a job, not only one made of its bricks.</summary>
     public const string RawFragments = "raw-fragments";
+
+    /// <summary>
+    /// The capability of a host that says, in each <see cref="BrickInfo.CursorUse"/>, what its brick does with a cursor. Its absence in a
+    /// brick of such a host means the brick does nothing with one; from a host that does not name it, the coordinator knows nothing.
+    /// </summary>
+    public const string BrickCursors = "brick-cursors";
+
+    /// <summary>
+    /// The capability of a host whose own configuration lets it send a brick's text when the coordinator asks for it
+    /// (<see cref="NodeChannel.ReadBrickText"/>). A host that does not name it, by its configuration or its release, is asked nothing.
+    /// </summary>
+    public const string BrickTexts = "brick-texts";
 
     public bool Offers(string capability) => Capabilities?.Contains(capability, StringComparer.Ordinal) == true;
 }
@@ -164,14 +181,33 @@ public sealed record BrickColumn(string Name, string Type, bool IsNullable);
 /// <summary>
 /// A read or a write the node's owner preconfigured on one of its databases, as the node announces it: the id, kind, title,
 /// description and <see cref="Version"/>, the hash of the declared text taken on the node
-/// (<see cref="BrickRules.VersionOf"/>). The text, its variables and its schema stay on the node; a job
-/// references the brick as <c>brick:&lt;node&gt;/&lt;id&gt;</c> and the node composes the branch from its own declarations. A schema
+/// (<see cref="BrickRules.VersionOf"/>). The announcement carries neither the text, its variables nor its schema; a job
+/// references the brick as <c>brick:&lt;node&gt;/&lt;id&gt;</c> and the node composes the branch from its own declarations. The text
+/// leaves the node only as the answer to <see cref="NodeChannel.ReadBrickText"/>, from a host that names
+/// <see cref="NodeAnnouncement.BrickTexts"/>. A schema
 /// depends on the rows, so it is read on demand (<c>PreviewBrick</c>), never announced. <see cref="Parameters"/> is what the brick
 /// declares under <c>parameters:</c>, whole: a node announces them so the coordinator can join those of a pipeline's bricks and judge a
-/// value before it launches; null for a brick that declares none.
+/// value before it launches; null for a brick that declares none. <see cref="CursorUse"/> is what the brick does with a cursor
+/// (<see cref="BrickRules.CursorOf"/>), read by a host that names <see cref="NodeAnnouncement.BrickCursors"/>: with that capability a null
+/// means none, without it a null means the host did not say. It is no part of <see cref="Version"/>, which the text alone gives.
 /// </summary>
 public sealed record BrickInfo(
-    string Id, BrickKind Kind, string Title, string Description, string Version, IReadOnlyList<ParameterInfo>? Parameters = null);
+    string Id, BrickKind Kind, string Title, string Description, string Version, IReadOnlyList<ParameterInfo>? Parameters = null,
+    BrickCursor? CursorUse = null);
+
+/// <summary>The words of <see cref="BrickCursor.Role"/>: a sink brick keeps the highest value of a column, a source brick reads the value a run starts from.</summary>
+public static class CursorRoles
+{
+    public const string Keeps = "keeps";
+    public const string Reads = "reads";
+}
+
+/// <summary>
+/// What a brick does with a cursor, as its node announces it: <see cref="Role"/> is a word of <see cref="CursorRoles"/>, <see cref="Column"/>
+/// the column a sink tracks (the value of its <c>cursor:</c> key), <see cref="Default"/> the default of a source's <c>${{cursor://|default}}</c>.
+/// Both are as public as the brick's title. Never a <see cref="ParameterInfo.Cursor"/>, which is a parameter's marker.
+/// </summary>
+public sealed record BrickCursor(string Role, string? Column = null, string? Default = null);
 
 /// <summary>
 /// A parameter a brick declares, as the node announces it: <see cref="ParameterDeclaration"/> over the wire. <see cref="Values"/> is the
@@ -193,6 +229,12 @@ public sealed record ParameterInfo(string Name, string Type, IReadOnlyList<strin
 /// <see cref="Columns"/> are the types of the Arrow the preview was read from, which the CSV cannot carry.
 /// </summary>
 public sealed record BrickPreview(string? Csv, string? Error, IReadOnlyList<BrickColumn>? Columns = null);
+
+/// <summary>
+/// What <c>ReadBrickText</c> answers: the brick's branch as its node declared it, written as YAML (the tree whose canonical text
+/// <see cref="BrickInfo.Version"/> hashes, so the text read back gives that version), or why the node will not send it.
+/// </summary>
+public sealed record BrickText(string? Text, string? Error);
 
 /// <summary>
 /// What <c>SampleBrick</c> answers: the source brick's first rows as an Arrow IPC stream, written by

@@ -3,7 +3,11 @@
 One screenshot per step. Not run by CI: it needs the lab up and the release binary built.
 
   1. Sign in to the coordinator, as the lab's designer, through the IdP's own form.
-  2. Open from library: a pipeline lands as a new file of the folder, and is never written over.
+  2. Open from library: the Library pane's Pull dialog saves a pipeline as a new file of the folder, and never writes over one.
+  2b. Palette: the Steps pane lists the bricks the coordinator's nodes announce (`/api/bricks`), folded by group then by node,
+     each brick with its sliders when it declares parameters and its bookmark by what its node says of its cursor; the
+     counts on the page agree with the catalog's. No job of the lab reads a brick that declares parameters, so no card's
+     `name=value` chips are checked here.
   3. Preview a job that reads a source brick and writes a sink brick, with a transformer between: every
      step shows a badge, and the transformer's rows show in the Preview panel.
   4. Pin the transformer, then the source brick, and run up to the transformer with its ▶: the run starts
@@ -17,8 +21,10 @@ One screenshot per step. Not run by CI: it needs the lab up and the release bina
 
 Usage: studio_check.py [lab-url] [dtpipe-binary] [out-dir]
        (defaults: http://127.0.0.1:5180, dist/release/dtpipe, .state/studio)
-Exits 1 if any step fails. On macOS the keychain may block a headless run: this check uses no keyring
-value, so the studio never opens it.
+Exits 1 if any step fails. The check names no key, but the studio opens the person's own settings file (`studio.json` under the
+state root, which `DTPIPE_STATE_HOME` moves) and reads the keyring when that file holds a remembered model that needs a key, and
+when the page asks for the connection history (the keyring's aliases are listed for each recent coordinator or model but the
+one in place). On macOS the Keychain may then hold a headless run until it is answered; with no such entry, nothing is read.
 """
 import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse
 
@@ -62,6 +68,34 @@ def click_text(browser, selector, label):
     browser.mouse("mouseMoved", *point)
     browser.mouse("mousePressed", *point)
     browser.mouse("mouseReleased", *point)
+
+
+def show_side(browser, name):
+    """Opens a pane of the side panel (jobs, library or steps) unless it is the one showing: its button toggles the panel shut."""
+    if browser.js(f"document.getElementById('side-{name}')?.getAttribute('aria-pressed')") != "true":
+        click(browser, f"#side-{name}")
+    browser.wait_for(f"!document.getElementById('side-{name}-view')?.hidden", 20)
+
+
+def open_job(browser, path):
+    """Opens a file of the workspace from its list and waits until the page names it: the page may still hold the job it restored."""
+    show_side(browser, "jobs")
+    browser.wait_for(f"[...document.querySelectorAll('#jobs button.job')].some(b => b.textContent.trim() === {json.dumps(path)})", 20)
+    click_text(browser, "#jobs button.job", path)
+    browser.wait_for(f"document.getElementById('job-name')?.textContent.startsWith({json.dumps(path)})", 20)
+    browser.wait_for("document.querySelectorAll('.dcard').length > 0", 20)
+
+
+def publish_dialog(browser, pipeline_id):
+    """Opens the Publish dialog, waits for its pre-publication checks to end, and names the pipeline: the submit button is then
+    enabled unless a check refused the job."""
+    click(browser, "#d-publish")
+    browser.wait_for("!!document.getElementById('d-publish-dialog')", 30)
+    browser.wait_for("!(document.querySelector('#d-publish-dialog .dialog-checks')?.textContent || '').includes('Running pre-publication')", 120)
+    if not browser.js("!!document.getElementById('d-publish-id')"):  # a job pulled from the library offers to update its pipeline
+        click_text(browser, "#d-publish-dialog button", "Change ID…")
+    browser.js(f"(() => {{ const e = document.getElementById('d-publish-id'); e.value = {json.dumps(pipeline_id)};"
+               " e.dispatchEvent(new Event('input', {bubbles: true})); })()")
 
 
 def text(browser, selector):
@@ -114,13 +148,46 @@ def main():
 
         # 2. Open from library
         target = "customers-anonymized"
-        browser.wait_for("document.querySelectorAll('#library button.job').length > 0", 20)
-        click_text(browser, "#library button.job", target)
+        show_side(browser, "library")
+        entry = f"#library li.lib-entry:has(.lib-title[title={json.dumps(target)}])"
+        browser.wait_for(f"!!document.querySelector('{entry}')", 20)
+        click(browser, f"{entry} .lib-actions button.primary")
+        browser.wait_for("!!document.querySelector('#d-pull-submit:not([disabled])')", 20)
+        click(browser, "#d-pull-submit")
         opened = browser.wait_for(f"document.getElementById('job-name')?.textContent === {json.dumps(target + '.yaml')}", 20)
         written = os.path.exists(os.path.join(folder, target + ".yaml"))
         report(opened and written, "open from library", f"{target}.yaml written={written}", shot(browser, "opened"))
         again = studio_api(browser, token, "POST", "/api/library/open", {"id": target})
         report(again["status"] == 409, "a library file is not overwritten", f"HTTP {again['status']}")
+
+        # 2b. Palette: the bricks the studio read from the coordinator, as the Steps pane draws them
+        show_side(browser, "steps")
+        catalog = json.loads(studio_api(browser, token, "GET", "/api/bricks")["body"])
+        bricks, nodes = catalog["bricks"], [n for n in catalog["nodes"] if any(b["node"] == n["name"] for b in catalog["bricks"])]
+        browser.wait_for(f"document.querySelectorAll('#d-palette .pal-item[data-brick]').length >= {len(bricks)}", 20)
+        folds = browser.js("[...document.querySelectorAll('#d-palette .pal-fold')].map(f => ({key: f.dataset.fold, open: f.getAttribute('aria-expanded') === 'true',"
+                           " count: Number(f.querySelector('.hint').textContent), items: f.parentElement.querySelectorAll('.pal-item[data-brick]').length}))")
+        shown = browser.js("({items: document.querySelectorAll('#d-palette .pal-item[data-brick]').length,"
+                           " sliders: document.querySelectorAll('#d-palette .pal-item[data-brick] .pmark').length,"
+                           " bookmarks: document.querySelectorAll('#d-palette .pal-item[data-brick] .cmark:not(.unknown)').length,"
+                           " unknown: document.querySelectorAll('#d-palette .pal-item[data-brick] .cmark.unknown').length})")
+        # A node of two groups is listed under each, with its bricks.
+        groups = sorted({g for n in nodes for g in n.get("groups") or []})
+        orphans = any(not n.get("groups") for n in nodes)
+        listings = {n["name"]: max(len(n.get("groups") or []), 1) for n in nodes}
+        cursor_of = lambda b: (b.get("cursorUse") or {}).get("state")
+        expected = {"items": sum(listings[b["node"]] for b in bricks),
+                    "sliders": sum(listings[b["node"]] for b in bricks if b.get("parameters")),
+                    "bookmarks": sum(listings[b["node"]] for b in bricks if cursor_of(b) in ("keeps", "reads")),
+                    "unknown": sum(listings[b["node"]] for b in bricks if cursor_of(b) not in ("keeps", "reads", "none"))}
+        group_folds = [f for f in folds if f["key"].startswith("g:")]
+        node_folds = [f for f in folds if f["key"].startswith("n:")]
+        expected_groups = len(groups) + orphans if groups else 0
+        agree = bool(bricks) and len(group_folds) == expected_groups and len(node_folds) == sum(listings.values()) \
+            and all(f["open"] and f["count"] == f["items"] for f in folds) and shown == expected
+        report(agree, "the palette lists the coordinator's bricks",
+               f"{len(group_folds)} groups, {len(node_folds)} nodes, {shown['items']} bricks of {len(bricks)}, {shown['sliders']} with sliders, "
+               f"{shown['bookmarks']} bookmarks, {shown['unknown']} unknown", shot(browser, "palette"))
 
         # 3. Preview: every step has rows and a badge, the transformer's rows show in the panel
         browser.wait_for("document.querySelectorAll('.dcard').length > 0", 20)
@@ -154,8 +221,15 @@ def main():
         report(off, "forget the pins", "no step is pinned")
 
         # 5. Import, save, run, stop
-        stub_dialogs(browser, ["dtpipe --input generate:2000000000 --output null:", "long.yaml"])
-        click(browser, "#import-command")
+        stub_dialogs(browser)
+        show_side(browser, "jobs")
+        click(browser, "#new-job-trigger")
+        click(browser, "#new-from-cli")
+        browser.wait_for("!!document.getElementById('d-cli-command')", 20)
+        browser.js("(() => { for (const [id, value] of [['d-cli-command', 'dtpipe --input generate:2000000000 --output null:'], ['d-cli-name', 'long.yaml']]) {"
+                   " const e = document.getElementById(id); e.value = value; e.dispatchEvent(new Event('input', {bubbles: true})); } })()")
+        browser.wait_for("!document.getElementById('d-cli-submit')?.disabled", 20)
+        click(browser, "#d-cli-submit")
         imported = browser.wait_for("document.getElementById('job-name')?.textContent === 'long.yaml (new)'", 30)
         click(browser, "#d-save")
         saved = browser.wait_for("document.getElementById('job-name')?.textContent === 'long.yaml'", 30)
@@ -194,9 +268,7 @@ def main():
         browser.js("location.reload()")  # the address alone only changes the hash: the list of jobs is read again on a load
         time.sleep(2)
         stub_dialogs(browser)
-        browser.wait_for("[...document.querySelectorAll('#jobs button.job')].some(b => b.textContent.includes('sample-refused.yaml'))", 20)
-        click_text(browser, "#jobs button.job", "sample-refused.yaml")
-        browser.wait_for("document.querySelectorAll('.dcard').length > 0", 20)
+        open_job(browser, "sample-refused.yaml")
         browser.js("(() => { window.__prepare = null; const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a);"
                    " if (String(a[0]).includes('/api/run/prepare')) window.__prepare = r.status; return r; }; })()")
         browser.js("document.getElementById('status').textContent = ''")
@@ -213,18 +285,17 @@ def main():
         with open(os.path.join(folder, "refused.yaml"), "w") as f:
             f.write(bad)
         browser.goto(address, 2)
-        stub_dialogs(browser, ["studio-check-copy", "studio check"])
-        browser.wait_for("document.querySelectorAll('#jobs button.job').length > 0", 20)
-        click_text(browser, "#jobs button.job", target + ".yaml")
-        browser.wait_for("document.querySelectorAll('.dcard').length > 0", 20)
-        click(browser, "#d-publish")
+        stub_dialogs(browser)
+        open_job(browser, target + ".yaml")
+        publish_dialog(browser, "studio-check-copy")
         published.append("studio-check-copy")
-        ok_publish = browser.wait_for("(document.getElementById('d-drawer')?.textContent || '').includes('is published')", 60)
-        report(ok_publish, "publish a pipeline", text(browser, "#d-drawer")[:80], shot(browser, "published"))
-        stub_dialogs(browser, ["studio-check-refused", "studio check"])
-        click_text(browser, "#jobs button.job", "refused.yaml")
-        browser.wait_for("document.querySelectorAll('.dcard').length > 0", 20)
-        click(browser, "#d-publish")
+        click(browser, "#d-publish-submit")
+        ok_publish = browser.wait_for("(document.getElementById('d-drawer')?.textContent || '').includes('published at')", 60)
+        report(ok_publish, "publish a pipeline", text(browser, "#d-drawer")[-60:], shot(browser, "published"))
+        open_job(browser, "refused.yaml")
+        publish_dialog(browser, "studio-check-refused")
+        if browser.js("!document.getElementById('d-publish-submit')?.disabled"):
+            click(browser, "#d-publish-submit")
         refused = browser.wait_for("(document.getElementById('d-drawer')?.textContent || '').includes('was not published')", 60)
         report_text = text(browser, "#d-drawer")
         try:
