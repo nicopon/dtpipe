@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using DtPipe.Cli.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Readers;
@@ -74,5 +75,23 @@ public class LocalFileGlobTests : IDisposable
     {
         var act = () => LocalFileGlob.Expand(Path.Combine(_dir, "absent", "*.csv"));
         act.Should().Throw<DirectoryNotFoundException>();
+    }
+    [Fact]
+    public void A_wildcard_in_a_connection_string_is_not_expanded_as_files()
+    {
+        var registry = new DtPipe.Core.Options.OptionsRegistry();
+        registry.Register(new ConnectionRoute
+        {
+            Input = "Server=localhost,1433;Database=db;User Id=sa;Password=Test123*;TrustServerCertificate=True"
+        });
+        registry.Register(new DtPipe.Core.Models.PipelineOptions());
+        registry.Register(new DtPipe.Adapters.SqlServer.SqlServerReaderOptions { Query = "SELECT 1" });
+
+        var factory = new CliStreamReaderFactory(
+            new DtPipe.Adapters.SqlServer.SqlServerReaderDescriptor(), registry, new ServiceCollection().AddLogging().BuildServiceProvider());
+
+        var act = () => factory.Create(registry);
+
+        act.Should().NotThrow("a reader that opens nothing until it is read: the password's '*' is no pattern");
     }
 }

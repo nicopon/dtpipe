@@ -159,7 +159,9 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
             return built;
         }
 
-        if (!LocalFileGlob.IsPattern(input)) return Build(input);
+        // A provider that reads through a query takes a connection (string or database file), never a pattern of
+        // files: the '*' of a password is not a wildcard.
+        if (_descriptor.RequiresQuery || !LocalFileGlob.IsPattern(input)) return Build(input);
 
         var matches = LocalFileGlob.Expand(input);
 
