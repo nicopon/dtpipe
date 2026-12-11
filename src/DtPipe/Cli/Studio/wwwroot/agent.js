@@ -7,6 +7,7 @@
 import { $, api, el, fill, status, svg } from "./dom.js";
 import { applySizes, bindSplit, cardChanges, editingText, showTab } from "./designer.js";
 import { openAgentConnectDialog } from "./connect-dialogs.js";
+import { markdown } from "./markdown.js";
 import { invalidate, onZone } from "./render.js";
 import { sequence, state } from "./state.js";
 
@@ -348,7 +349,10 @@ function entryView(entry) {
     [STATUS_LABEL[entry.status] || entry.status, entry.reason, entry.tools, entry.duration].filter(Boolean).join(" · "));
   return entry.turn ? el("div", { class: "verdict-row" }, line, feedbackView(entry.turn)) : line;
   }
-  if (!entry.tool) return el("div", { class: `msg agent${entry.error ? " bad" : ""}` }, entry.text);
+  // The model writes Markdown; an error is the studio's own words, shown as they are.
+  if (!entry.tool) return entry.error
+    ? el("div", { class: "msg agent bad" }, entry.text)
+    : el("div", { class: "msg agent md" }, markdown(entry.text));
   return el("details", { class: `step${entry.error ? " bad" : ""}` },
     el("summary", {}, `${entry.error ? "✗" : "·"} ${entry.tool}`),
     entry.text ? el("p", { class: "hint" }, entry.text) : null,

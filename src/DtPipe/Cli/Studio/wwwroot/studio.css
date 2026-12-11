@@ -435,6 +435,26 @@ main.with-agent.side-closed { grid-template-columns: 40px minmax(0, 1fr) var(--a
 .feedback-comment input { flex: 1; min-width: 0; }
 .agent-log .step summary { cursor: pointer; font: 12.5px ui-monospace, SFMono-Regular, Menlo, monospace; }
 .agent-log .verdict { font-size: 12px; }
+/* The model's words drawn from its Markdown (markdown.js): blocks keep their own spacing, a code block keeps the pane's pre. */
+.agent-log .msg.md { white-space: normal; }
+.agent-log .md > :first-child { margin-top: 0; }
+.agent-log .md > :last-child { margin-bottom: 0; }
+.agent-log .md p, .agent-log .md ul, .agent-log .md ol, .agent-log .md blockquote, .agent-log .md .md-table { margin: 0 0 6px; }
+.agent-log .md ul, .agent-log .md ol { padding-left: 20px; }
+.agent-log .md li > ul, .agent-log .md li > ol { margin: 2px 0; }
+.agent-log .md .md-h { margin: 8px 0 4px; font-size: 13px; font-weight: 600; }
+.agent-log .md h3.md-h { font-size: 14.5px; }
+.agent-log .md :not(pre) > code { background: var(--code); padding: 0 3px; border-radius: 3px; }
+.agent-log .md pre.md-code { border-radius: 4px; }
+.agent-log .md blockquote { border-left: 3px solid var(--line); padding-left: 8px; margin-left: 0; color: var(--muted); }
+.agent-log .md hr { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
+.agent-log .md .md-table { overflow-x: auto; }
+.agent-log .md table { border-collapse: collapse; font-size: 12.5px; }
+.agent-log .md th, .agent-log .md td { border: 1px solid var(--line); padding: 3px 6px; text-align: left; vertical-align: top; }
+.agent-log .md th { background: var(--code); font-weight: 600; }
+.agent-log .md .md-center { text-align: center; }
+.agent-log .md .md-right { text-align: right; }
+.agent-log .md a { color: var(--accent); }
 .agent-pane pre { max-height: 220px; overflow: auto; background: var(--code); padding: 6px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-card { border: 1px solid var(--accent); border-radius: 8px; padding: 8px; margin: 4px 0; }
 .agent-card p { margin: 0 0 6px; }

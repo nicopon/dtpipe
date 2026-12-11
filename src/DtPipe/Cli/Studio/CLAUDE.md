@@ -419,7 +419,10 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   **The panel shows what the trace holds, never more**: every text of the conversation the page reads (the person's message, the
   model's words and question, a call's arguments and results, the plan's message) goes through `AgentTrace.Safe`, the trace's own
   mask, while the model keeps the words as typed; a message that spells a credential out is told so by a notice and is never held
-  back. A job (a plan, a save card) is shown as written: it is the text to save. A refusal's words go through the same mask in
+  back. A job (a plan, a save card) is shown as written: it is the text to save. **The model's words are drawn from their Markdown
+  as nodes, never as HTML** (`markdown.js`, every piece of text through `el`): a link opens an http(s) address only, in another tab
+  with no referrer, and any other stays as written; a run of three asterisks stays text, since it is the mask; an error is the
+  studio's own words and is shown as written. `[local: page_smoke.mjs agent]` A refusal's words go through the same mask in
   `HandleAsync`'s catch. `[CI: StudioAgentTests — the conversation]` `[unchecked: a refusal's mask]` The
   panel's width is the `agent` pane, resized and kept as the designer's (`bindSplit`, `applySizes`).
   `[CI: StudioAgentTests]` `[local: page_smoke.mjs agent, agent-edit — a scripted endpoint that speaks Ollama's API]`
