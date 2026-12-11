@@ -2,13 +2,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading.Channels;
 using Apache.Arrow;
-using Apache.Arrow.C;
-using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DtPipe.Processors.DuckDB;
 
@@ -19,8 +16,6 @@ namespace DtPipe.Processors.DuckDB;
 /// </summary>
 internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 {
-    private const int StandardVectorSize = 2048;
-
     // The column identifiers DuckDB reserves past any column: COLUMN_IDENTIFIER_ROW_ID and
     // COLUMN_IDENTIFIER_EMPTY. It passes them only to a table function that declares virtual columns, and
     // this one declares none: a scan that reads no column (COUNT(*)) is given column 0.
@@ -36,14 +31,11 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
     private readonly string _alias;
     private readonly bool _isRef;
     private readonly string[] _fieldNames;
-    private readonly Schema[] _singleColSchemas;
-    private readonly IntPtr[] _convertedColSchemas;
-    private readonly DuckDBLogicalType[] _logicalTypes;
+    private readonly DuckDbArrowColumn[] _columns;
     private readonly IReadOnlyList<RecordBatch>? _refBatches;
     private readonly ulong _refTotalRows;
     private readonly ChannelReader<RecordBatch>? _channelReader;
     private readonly CancellationToken _ct;
-    private readonly ILogger _logger;
 
     private GCHandle _selfHandle;
     private volatile bool _inPrepare;
@@ -66,7 +58,6 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         _refBatches = refBatches;
         _channelReader = channelReader;
         _ct = ct;
-        _logger = logger ?? NullLogger.Instance;
 
         if (refBatches is not null)
         {
@@ -77,24 +68,15 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
         var count = sourceSchema.FieldsList.Count;
         _fieldNames = new string[count];
-        _singleColSchemas = new Schema[count];
-        _convertedColSchemas = new IntPtr[count];
-        _logicalTypes = new DuckDBLogicalType[count];
+        _columns = new DuckDbArrowColumn[count];
 
         try
         {
-            // Convert one column at a time: DuckDB v1.5.6's duckdb_data_chunk_from_arrow allocates
-            // owned_data inside its column loop while nulling arrow_array->release on column 0, so a
-            // multi-column call can release the array before later columns are read.
             for (var i = 0; i < count; i++)
             {
                 var field = sourceSchema.FieldsList[i];
                 _fieldNames[i] = field.Name;
-                var colSchema = new Schema([field], null);
-                _singleColSchemas[i] = colSchema;
-
-                _convertedColSchemas[i] = ConvertSingleColumnSchema(connection, colSchema);
-                _logicalTypes[i] = ResolveLogicalType(connection, colSchema, _convertedColSchemas[i], field.DataType);
+                _columns[i] = new DuckDbArrowColumn(connection, field, logger);
             }
 
             _selfHandle = GCHandle.Alloc(this);
@@ -178,64 +160,6 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         }
     }
 
-    private static IntPtr ConvertSingleColumnSchema(DuckDBNativeConnection connection, Schema singleColSchema)
-    {
-        CArrowSchema ffiSchema = default;
-        CArrowSchemaExporter.ExportSchema(singleColSchema, &ffiSchema);
-        try
-        {
-            var err = DuckDbArrowNative.DuckDBSchemaFromArrow(connection, &ffiSchema, out var converted);
-            ThrowIfArrowError(err, "duckdb_schema_from_arrow");
-            return converted;
-        }
-        finally
-        {
-            // Release exporter's native schema allocations without requiring DuckDB ownership transfer.
-            CArrowSchemaImporter.ImportSchema(&ffiSchema);
-        }
-    }
-
-    private static DuckDBLogicalType ResolveLogicalType(
-        DuckDBNativeConnection connection,
-        Schema singleColSchema,
-        IntPtr convertedSchema,
-        IArrowType arrowType)
-    {
-        using var emptyArray = EmptyArrowArrayFactory.CreateEmpty(arrowType);
-        using var emptyBatch = new RecordBatch(singleColSchema, [emptyArray], 0);
-        CArrowArray ffiArray = default;
-        CArrowArrayExporter.ExportRecordBatch(emptyBatch, &ffiArray);
-
-        IntPtr chunk = IntPtr.Zero;
-        try
-        {
-            var err = DuckDbArrowNative.DuckDBDataChunkFromArrow(connection, &ffiArray, convertedSchema, out chunk);
-            ThrowIfArrowError(err, "duckdb_data_chunk_from_arrow");
-            var vector = DuckDbArrowNative.DuckDBDataChunkGetVector(chunk, 0);
-            return NativeMethods.Vectors.DuckDBVectorGetColumnType(vector);
-        }
-        finally
-        {
-            if (chunk != IntPtr.Zero)
-                DuckDbArrowNative.DuckDBDestroyDataChunk(ref chunk);
-            CArrowArrayReleaseHook.ReleaseExportedIfUnclaimed(&ffiArray);
-        }
-    }
-
-    private static void ThrowIfArrowError(IntPtr errData, string apiName)
-    {
-        if (errData == IntPtr.Zero) return;
-        var msg = ExtractAndDestroyError(errData);
-        throw new InvalidOperationException($"{apiName} failed: {msg}");
-    }
-
-    private static string ExtractAndDestroyError(IntPtr errData)
-    {
-        var msg = Marshal.PtrToStringUTF8(DuckDbArrowNative.DuckDBErrorDataMessage(errData)) ?? "unknown error";
-        DuckDbArrowNative.DuckDBDestroyErrorData(ref errData);
-        return msg;
-    }
-
     private static string ScannedMoreThanOnceMessage(string alias)
         => $"DuckDBSqlProcessor: the plan scans '{alias}' more than once, and a source is a stream a scan reads to its end: a second scan would find nothing. Read '{alias}' once in a CTE (WITH c AS MATERIALIZED (SELECT * FROM {alias}) ...) and select from that.";
 
@@ -286,7 +210,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
             }
 
             for (var i = 0; i < source._fieldNames.Length; i++)
-                NativeMethods.TableFunction.DuckDBBindAddResultColumn(info, source._fieldNames[i], source._logicalTypes[i]);
+                NativeMethods.TableFunction.DuckDBBindAddResultColumn(info, source._fieldNames[i], source._columns[i].LogicalType);
 
             if (source._isRef)
                 NativeMethods.TableFunction.DuckDBBindSetCardinality(info, source._refTotalRows, isExact: true);
@@ -374,7 +298,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
             }
 
             var remaining = batch.Length - state.RowOffset;
-            var sliceLen = Math.Min(StandardVectorSize, remaining);
+            var sliceLen = Math.Min(DuckDbArrowColumn.VectorSize, remaining);
             var isWholeBatch = state.RowOffset == 0 && sliceLen == batch.Length;
 
             using var sliceBatch = isWholeBatch ? null : batch.SliceShared(state.RowOffset, sliceLen);
@@ -393,16 +317,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
                     var colIdx = (int)colId;
                     var retained = ArrowOwnership.RetainArray(activeBatch.Column(colIdx));
-                    var colBatch = new RecordBatch(source._singleColSchemas[colIdx], [retained], sliceLen);
-
-                    if (!TryExportColumnToVector(
-                            source._connection,
-                            colBatch,
-                            source._convertedColSchemas[colIdx],
-                            output,
-                            (ulong)k,
-                            source._logger,
-                            out var errorMsg))
+                    if (!source._columns[colIdx].TryReference(retained, output, (ulong)k, out var errorMsg))
                     {
                         NativeMethods.TableFunction.DuckDBFunctionSetError(info, errorMsg!);
                         return;
@@ -469,50 +384,6 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         return state.StreamCurrentBatch;
     }
 
-    private static bool TryExportColumnToVector(
-        DuckDBNativeConnection connection,
-        RecordBatch colBatch,
-        IntPtr convertedColSchema,
-        IntPtr outputChunk,
-        ulong outputColIndex,
-        ILogger logger,
-        out string? errorMessage)
-    {
-        CArrowArray ffiArray = default;
-        try
-        {
-            CArrowArrayExporter.ExportRecordBatch(colBatch, &ffiArray);
-        }
-        catch
-        {
-            colBatch.Dispose();
-            throw;
-        }
-
-        CArrowArrayReleaseHook.Chain(&ffiArray, colBatch, logger);
-
-        var errData = DuckDbArrowNative.DuckDBDataChunkFromArrow(connection, &ffiArray, convertedColSchema, out var tempChunk);
-        if (errData != IntPtr.Zero)
-        {
-            CArrowArrayReleaseHook.ReleaseExportedIfUnclaimed(&ffiArray);
-            errorMessage = ExtractAndDestroyError(errData);
-            return false;
-        }
-
-        try
-        {
-            var srcVec = DuckDbArrowNative.DuckDBDataChunkGetVector(tempChunk, 0);
-            var dstVec = DuckDbArrowNative.DuckDBDataChunkGetVector(outputChunk, outputColIndex);
-            DuckDbArrowNative.DuckDBVectorReferenceVector(dstVec, srcVec);
-            errorMessage = null;
-            return true;
-        }
-        finally
-        {
-            DuckDbArrowNative.DuckDBDestroyDataChunk(ref tempChunk);
-        }
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
@@ -532,14 +403,8 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
     private void DisposeNativeResources()
     {
-        for (var i = 0; i < _convertedColSchemas.Length; i++)
-        {
-            if (_convertedColSchemas[i] != IntPtr.Zero)
-                DuckDbArrowNative.DuckDBDestroyArrowConvertedSchema(ref _convertedColSchemas[i]);
-        }
-
-        for (var i = 0; i < _logicalTypes.Length; i++)
-            _logicalTypes[i]?.Dispose();
+        foreach (var column in _columns)
+            column?.Dispose();
     }
 
     private sealed class ScanState : IDisposable
@@ -572,68 +437,6 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         {
             StreamCurrentBatch?.Dispose();
             StreamCurrentBatch = null;
-        }
-    }
-}
-
-/// <summary>
-/// Builds 0-row Arrow arrays so DuckDB can resolve <see cref="DuckDBLogicalType"/> during
-/// registration without waiting for the first data batch.
-/// </summary>
-internal static class EmptyArrowArrayFactory
-{
-    // A buffer is owned by the array built on it, and the caller disposes that array: one shared across
-    // calls would be freed by the first.
-    private static ArrowBuffer ZeroInt32Buffer() => new ArrowBuffer.Builder<int>(1).Append(0).Build();
-    private static ArrowBuffer ZeroInt64Buffer() => new ArrowBuffer.Builder<long>(1).Append(0).Build();
-
-    public static IArrowArray CreateEmpty(IArrowType type)
-    {
-        switch (type)
-        {
-            case NullType:
-                return new NullArray(0);
-            case StringType:
-                return new StringArray.Builder().Build();
-            case BinaryType:
-                return new BinaryArray.Builder().Build();
-            case LargeStringType:
-            case LargeBinaryType:
-                return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
-                    new ArrayData(type, 0, 0, 0, [ArrowBuffer.Empty, ZeroInt64Buffer(), ArrowBuffer.Empty]));
-            case StringViewType:
-                return new StringViewArray.Builder().Build();
-            case BinaryViewType:
-                return new BinaryViewArray.Builder().Build();
-            case ListType lt:
-                return new ListArray(lt, 0, ZeroInt32Buffer(), CreateEmpty(lt.ValueDataType), ArrowBuffer.Empty);
-            case LargeListType llt:
-                return new LargeListArray(llt, 0, ZeroInt64Buffer(), CreateEmpty(llt.ValueDataType), ArrowBuffer.Empty);
-            case FixedSizeListType fsl:
-                return new FixedSizeListArray(fsl, 0, CreateEmpty(fsl.ValueDataType), ArrowBuffer.Empty);
-            case ListViewType lvt:
-                return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
-                    new ArrayData(lvt, 0, 0, 0, [ArrowBuffer.Empty, ArrowBuffer.Empty, ArrowBuffer.Empty], [CreateEmpty(lvt.ValueDataType).Data]));
-            case LargeListViewType llvt:
-                return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
-                    new ArrayData(llvt, 0, 0, 0, [ArrowBuffer.Empty, ArrowBuffer.Empty, ArrowBuffer.Empty], [CreateEmpty(llvt.ValueDataType).Data]));
-            case StructType st:
-                return new StructArray(st, 0, st.Fields.Select(f => CreateEmpty(f.DataType)).ToArray(), ArrowBuffer.Empty);
-            case MapType mt:
-                return new MapArray(mt, 0, ZeroInt32Buffer(), CreateEmpty(mt.Fields[0].DataType), ArrowBuffer.Empty);
-            case DictionaryType dt:
-                return new DictionaryArray(dt, CreateEmpty(dt.IndexType), CreateEmpty(dt.ValueType));
-            case RunEndEncodedType ree:
-                return new RunEndEncodedArray(CreateEmpty(ree.RunEndsDataType), CreateEmpty(ree.ValuesDataType));
-            case UnionType ut:
-                return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
-                    new ArrayData(
-                        ut, 0, 0, 0,
-                        ut.Mode == UnionMode.Dense ? [ArrowBuffer.Empty, ArrowBuffer.Empty] : [ArrowBuffer.Empty],
-                        ut.Fields.Select(f => CreateEmpty(f.DataType).Data).ToArray()));
-            default:
-                return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
-                    new ArrayData(type, 0, 0, 0, [ArrowBuffer.Empty, ArrowBuffer.Empty]));
         }
     }
 }

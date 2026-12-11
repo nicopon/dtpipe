@@ -1,6 +1,7 @@
-# DtPipe.Adapters.Shared — the DuckDB read path
+# DtPipe.Adapters.Shared — Arrow out of DuckDB, Arrow into it
 
-Mechanics behind the rule "One way to read DuckDB" of `.claude/rules/adapters.md`.
+Mechanics behind the rule "One way to read DuckDB, one way to hand it Arrow" of
+`.claude/rules/adapters.md`.
 
 `DuckDbArrowNative` + `DuckDbArrowResultReader` (`Infrastructure/DuckDb/`) own the whole
 prepare-to-batch half: `duckdb_prepare` → schema off the prepared statement →
@@ -11,6 +12,26 @@ here: a copy in either is a second P/Invoke surface onto one native library, and
 (`ENUM`, decoded by `ArrowDictionaries`; `ARRAY`, `BOOLEAN`, `HUGEINT`) drifts between the copies.
 
 `[unchecked — validate_core_boundary.sh does not look here]`
+
+## Arrow handed to DuckDB
+
+`DuckDbArrowColumn` is the one way in. It converts a field once (`duckdb_schema_from_arrow`), gives the
+DuckDB type the field reads as, and makes a vector of that type reference a slice of the column
+(`duckdb_data_chunk_from_arrow`, then `duckdb_vector_reference_vector`), without a copy.
+
+**One column per call, never a whole batch.** DuckDB 1.5.6 clears `arrow_array->release` on column 0
+while allocating `owned_data` inside the column loop, so a multi-column call releases the array before
+later columns are read. `[CI: DuckDBSqlProcessorTests]`
+
+**A vector only references a vector of its own type.** DuckDB ends the process on any other, so a chunk
+to fill takes its types from `DuckDbArrowColumn.LogicalType`. `[unchecked]`
+
+**A slice is released once, when DuckDB lets go of its vector.** `CArrowArrayReleaseHook` chains a
+release onto the exported `CArrowArray`: the exporter's release runs once, the slice is disposed once,
+and an array DuckDB did not take is released on the error path. The hook reaches Apache.Arrow's internal
+`release` field at the address the C Data Interface gives it, immediately before `private_data`.
+`[CI: DuckDBSqlProcessorTests; CArrowArrayReleaseHookTests — the chain without DuckDB, and the struct's
+layout]`
 
 ## Ownership of imported batches
 

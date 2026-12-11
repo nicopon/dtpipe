@@ -109,7 +109,7 @@ What the site shows, what `REFERENCE.md` enumerates and the checks its pages pas
 | `src/DtPipe` | CLI entry, DI wiring, the engine (`Engine/`, namespace `DtPipe.Engine`), `JobService` (its CLI host), MCP server, the agent loop (no command of its own), studio |
 | `src/DtPipe.Core` | Abstractions, DAG engine, pipeline models, helpers |
 | `src/DtPipe.Adapters` | Readers and writers (`Adapters/<Name>/`) |
-| `src/DtPipe.Adapters.Shared` | Infrastructure shared by adapters and processors (DuckDB read path) |
+| `src/DtPipe.Adapters.Shared` | Infrastructure shared by adapters and processors (Arrow out of DuckDB and into it) |
 | `src/DtPipe.Transformers` | Row and columnar transformers (one subdirectory each) |
 | `src/DtPipe.Processors` | SQL stream processors (DuckDB, Merge) |
 | `src/Apache.Arrow.Ado` | Standalone ADO.NET → Arrow; depends on `Apache.Arrow.Serialization` only |
@@ -156,7 +156,7 @@ accepts is the processor's business, not the grammar's. Semantics: `REFERENCE.md
 
 The invariants of an area load with it: `.claude/rules/engine-invariants.md` (engine, core,
 processors, Arrow mapping, ownership, runs, sample mode, checkpoints, redaction) and
-`.claude/rules/adapters.md` (selectors, DuckDB read path, adding an adapter). Guards are tagged as
+`.claude/rules/adapters.md` (selectors, DuckDB and Arrow, adding an adapter). Guards are tagged as
 above.
 
 ### Distributed pipelines
