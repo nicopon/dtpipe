@@ -401,8 +401,10 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
             var cast = $"CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, source.Name)} AS {target.NativeType})";
             return new DuckDbColumnSource(i, source.Name,
-                $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
-                $"which the writer does not convert: cast it in the query, {cast}.");
+                NotConverted: $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
+                              $"which the writer does not convert: cast it in the query, {cast}.",
+                NotKept: $"Column '{source.Name}' is {target.NativeType} and would keep only a part of a value of the source: " +
+                         $"round or cast it in the query, {cast}.");
         }
         return null;
     }

@@ -6,10 +6,11 @@ namespace DtPipe.Tests.Unit.Adapters;
 
 /// <summary>
 /// The duck writer appending to an existing table refuses a value its column cannot hold, a decimal
-/// with more digits or an integer or floating-point number out of range, and a value the writer does
-/// not bring to its column's type: exit 1, the column named, and none of the rows it still buffers
-/// written. A source wider than the target column is written while its values fit, and a value the
-/// column holds after a conversion (a timestamp into a date, a text into a BLOB) is written too.
+/// with more digits or an integer or floating-point number out of range, one the column would round or
+/// cut, and a value the writer does not bring to its column's type: exit 1, the column named, and none of
+/// the rows it still buffers written. A source wider than the target column is written while its values
+/// fit, and a value the column holds after a conversion (midnight into a date, a text into a BLOB) is
+/// written too.
 /// </summary>
 [Collection("console-serial")]
 public sealed class DuckDbWriterValueOverflowTests : IDisposable
@@ -65,6 +66,51 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
         Assert.Contains("Column 'n' cannot hold a value of the source.", output);
     }
 
+    [Theory]
+    [InlineData("DOUBLE", "2.5", "INTEGER")]
+    [InlineData("DOUBLE", "-0.4", "UBIGINT")]
+    [InlineData("DECIMAL(10,2)", "999.99", "SMALLINT")]
+    [InlineData("DOUBLE", "2.999", "DECIMAL(5,2)")]
+    [InlineData("VARCHAR", "2.5", "DECIMAL(5,0)")]
+    [InlineData("DOUBLE", "1e300", "FLOAT")]
+    [InlineData("BIGINT", "9007199254740993", "DOUBLE")]
+    [InlineData("INTEGER", "5", "BOOLEAN")]
+    [InlineData("TIMESTAMP", "2024-01-02 22:30:00", "DATE")]
+    [InlineData("TIMESTAMP", "2024-01-02 00:00:00", "VARCHAR")]
+    [InlineData("DOUBLE[]", "[1.0, 2.5]", "INTEGER[]")]
+    public async Task A_Value_The_Column_Would_Round_Or_Cut_Is_Refused_With_The_Way_Out(string sourceType, string value, string targetType)
+    {
+        var target = CreateTarget("n", targetType, "NULL");
+
+        var (code, output) = await AppendAsync(target,
+            $"select * from (values (2, NULL::{sourceType}), (3, '{value}'::{sourceType})) v(id, n)");
+
+        Assert.Equal(1, code);
+        var message = Regex.Replace(output, @"\s+", " ");
+        Assert.Contains($"Column 'n' is {targetType} and would keep only a part of a value of the source: round or cast it in the query, CAST(n AS {targetType}).", message);
+        Assert.Equal(["1 | NULL"], ReadBack(target, "n"));
+    }
+
+    [Theory]
+    [InlineData("DOUBLE", "2.0", "INTEGER", "2")]
+    [InlineData("DECIMAL(10,4)", "1.2300", "DECIMAL(5,2)", "1.23")]
+    [InlineData("DOUBLE", "1234567890.123456", "DECIMAL(38,18)", "1234567890.123456000000000000")]
+    [InlineData("BIGINT", "9007199254740992", "DOUBLE", "9007199254740992.0")]
+    [InlineData("DOUBLE", "0.1", "FLOAT", "0.1")]
+    [InlineData("DOUBLE", "-Infinity", "FLOAT", "-inf")]
+    [InlineData("DECIMAL(10,2)", "4.29", "DOUBLE", "4.29")]
+    [InlineData("INTEGER", "1", "BOOLEAN", "true")]
+    [InlineData("BOOLEAN", "true", "INTEGER", "1")]
+    public async Task A_Value_The_Column_Keeps_Is_Written(string sourceType, string value, string targetType, string expected)
+    {
+        var target = CreateTarget("n", targetType, "NULL");
+
+        var (code, _) = await AppendAsync(target, $"select 2 as id, '{value}'::{sourceType} as n");
+
+        Assert.Equal(0, code);
+        Assert.Equal(["1 | NULL", $"2 | {expected}"], ReadBack(target, "n"));
+    }
+
     [Fact]
     public async Task A_Wider_Integer_Whose_Values_Fit_The_Target_Column_Is_Written()
     {
@@ -77,7 +123,7 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Timestamp_Is_Written_To_A_Date_Column()
+    public async Task A_Midnight_Is_Written_To_A_Date_Column()
     {
         var target = CreateTarget("n", "DATE", "DATE '2024-01-01'");
 
@@ -164,7 +210,7 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
         using var connection = new DuckDBConnection($"Data Source={target}");
         connection.Open();
         using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT id::VARCHAR || ' | ' || {column}::VARCHAR FROM t ORDER BY id";
+        command.CommandText = $"SELECT id::VARCHAR || ' | ' || coalesce({column}::VARCHAR, 'NULL') FROM t ORDER BY id";
         using var reader = command.ExecuteReader();
         var rows = new List<string>();
         while (reader.Read()) rows.Add(reader.GetString(0));

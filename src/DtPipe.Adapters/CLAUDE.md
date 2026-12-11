@@ -81,8 +81,11 @@ unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused
   text that is not UTF-8.
 - A DuckDB type `DuckDbCellForm.ArrowForm` does not name is refused: never give it a text form, which
   would read whatever DuckDB's own parser takes.
+- A conversion that would round or cut a value refuses it (`DuckDbCellForm.Keeps`), whose way out is a
+  `CAST` in the query.
 
-`[CI: DuckDbWriterColumnTests, WriteConformanceTests, CDataOwnershipTests]`
+`[CI: DuckDbWriterColumnTests, DuckDbWriterValueOverflowTests, WriteConformanceTests,
+CDataOwnershipTests]`
 
 ## Object storage stays native and commits once
 

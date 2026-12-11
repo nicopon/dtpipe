@@ -11,8 +11,9 @@ using DuckTypes = DuckDB.NET.Native.NativeMethods.LogicalType;
 
 namespace DtPipe.Adapters.DuckDB;
 
-/// <summary>The source column that fills a column of the target, and what the refusal of a value it sends says.</summary>
-internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotConverted);
+/// <summary>The source column that fills a column of the target, and what the refusal of a value it sends says:
+/// one of a type the writer does not convert, one the conversion would round or cut.</summary>
+internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotConverted, string NotKept);
 
 /// <summary>
 /// One column of a DuckDB table being written. Its source's cells reach DuckDB by one of three roads, chosen on
@@ -163,6 +164,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
     {
         try { rebuilt.Append(_form!.Convert(value)); }
         catch (OverflowException ex) { throw NotHeld(ex); }
+        catch (DuckDbCellForm.LossException) { throw new InvalidOperationException(_source!.NotKept); }
         catch (InvalidCastException) { throw NotConverted(); }
         // Not chained: the engine words the cause it finds in the chain, and this one knows only the cell's form.
         catch (ArrowValueException ex) { throw ex.CauseTypeName == nameof(OverflowException) ? NotHeld() : NotConverted(); }

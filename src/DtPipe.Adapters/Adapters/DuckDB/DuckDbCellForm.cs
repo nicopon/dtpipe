@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Globalization;
 using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
@@ -67,13 +68,14 @@ internal sealed class DuckDbCellForm
     /// the column's builder to widen.
     /// </summary>
     /// <exception cref="OverflowException">The column does not hold the value.</exception>
+    /// <exception cref="LossException">The column holds a part of the value.</exception>
     /// <exception cref="InvalidCastException">A value of this type is not converted to the column's.</exception>
     public object Convert(object value)
     {
         if (_element is not null) return Elements(value);
 
         object? converted;
-        try { converted = _convert(value); }
+        try { converted = value is double or float && _type == DuckDBType.Decimal ? DigitsOf(value) : _convert(value); }
         catch (Exception ex) when (ex is not OverflowException) { converted = value; }
 
         converted = (converted, _type) switch
@@ -81,12 +83,39 @@ internal sealed class DuckDbCellForm
             (DateTime day, DuckDBType.Date) when !_isElement => DateOnly.FromDateTime(day),
             (string text, DuckDBType.Blob) => Encoding.UTF8.GetBytes(text),
             (Int128 number, DuckDBType.UnsignedHugeInt) => checked((UInt128)number),
-            (decimal number, DuckDBType.Decimal) when number.Scale > _scale => decimal.Round(number, _scale, MidpointRounding.ToZero),
+            (decimal number, DuckDBType.Decimal) => DecimalWidth.Keeps(number, _scale) ? DecimalWidth.ForBuilder(number, _scale) : throw new LossException(),
             (string member, DuckDBType.Enum) when !_members!.Contains(member) => throw new OverflowException(),
             _ => converted
         };
-        return converted?.GetType() == _clr ? converted : throw new InvalidCastException();
+        if (converted?.GetType() != _clr) throw new InvalidCastException();
+        return Keeps(value, converted) ? converted : throw new LossException();
     }
+
+    /// <summary>A conversion that would round or cut the value.</summary>
+    public sealed class LossException : Exception;
+
+    // Every digit of a binary number's shortest spelling, where .NET's own conversion to a decimal rounds to 15.
+    private static decimal DigitsOf(object number)
+    {
+        var spelling = ((IFormattable)number).ToString("R", CultureInfo.InvariantCulture);
+        return decimal.TryParse(spelling, NumberStyles.Float, CultureInfo.InvariantCulture, out var digits) && TextNumber.KeepsDigits(spelling, digits)
+            ? digits
+            : throw new OverflowException();
+    }
+
+    // A number keeps its value when it converts back to it. A float or a double takes the nearest value it has of
+    // a decimal, as does a float of a double: only an infinity stands for none of its numbers.
+    private static bool Keeps(object value, object converted) => (value, converted) switch
+    {
+        (DateTime moment, DateOnly) => moment.TimeOfDay == TimeSpan.Zero,
+        // .NET spells it without its fraction, the month first.
+        (DateTime, string) => false,
+        (double number, float nearest) => float.IsFinite(nearest) || !double.IsFinite(number),
+        (decimal, float or double) => true,
+        (float or double or decimal, not (string or decimal)) or (not string, float or double or bool)
+            => value.Equals(ValueConverter.ConvertValue(converted, value.GetType())),
+        _ => true
+    };
 
     private List<object?> Elements(object value)
     {
