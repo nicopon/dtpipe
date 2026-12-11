@@ -45,6 +45,14 @@ public interface IDataFactory : IComponentDescriptor
     IReadOnlyList<Type> OptionTypesFor(string? connectionString) => [OptionsType];
 
     /// <summary>
+    /// The option types of <see cref="OptionTypesFor"/> that this component borrows from another provider, and that a job may
+    /// therefore also set in that provider's own provider-options block (<c>azure:</c>, <c>azure-writer:</c>), beside this
+    /// component's block, which wins a key both carry: a Delta table in Azure takes the Azure provider's credentials. Empty for
+    /// most components, and for a transport whose secondary options (its file format) are set in its own block only.
+    /// </summary>
+    IReadOnlyList<Type> BorrowedOptionTypesFor(string? connectionString) => [];
+
+    /// <summary>
     /// Every option type this factory may bind for any connection: help, the flag catalogue and
     /// the validation of a connection that is still a template read it.
     /// </summary>

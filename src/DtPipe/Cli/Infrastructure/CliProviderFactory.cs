@@ -42,6 +42,9 @@ public class CliProviderFactory<TService> : ICliContributor, IDataFactory
     public IReadOnlyList<Type> OptionTypesFor(string? connectionString)
         => _descriptor.OptionTypesFor(connectionString);
 
+    public IReadOnlyList<Type> BorrowedOptionTypesFor(string? connectionString)
+        => _descriptor.BorrowedOptionTypesFor(connectionString);
+
     public IReadOnlyList<Type> AllOptionTypes => _descriptor.AllOptionTypes;
 
     /// <summary>

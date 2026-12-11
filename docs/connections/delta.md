@@ -58,8 +58,23 @@ dtpipe -i delta:abfss://lab@account.dfs.core.windows.net/tables/sales -o sales.p
 
 The credential options are those of the Azure provider and resolve in the same order, down to
 `AZURE_*` variables and managed identity when none is given; see
-[Credentials](object-storage.md#credentials). Everything else on this page holds as it does
-locally: reading, the strategies, the types, one version per run, and `--dry-run`.
+[Credentials](object-storage.md#credentials). In a job, they go in the `azure` block, or in the
+Delta block, which wins a key both carry:
+
+```yaml
+sales:
+  input: sales.parquet
+  output: delta:az://lake/tables/sales
+  provider-options:
+    azure:
+      account-name: myaccount
+      sas-token: ${{AZURE_STORAGE_SAS_TOKEN}}
+    delta-writer:
+      strategy: Truncate
+```
+
+Everything else on this page holds as it does locally: reading, the strategies, the types, one
+version per run, and `--dry-run`.
 
 Two runs on two machines that append at once both succeed: the store creates a commit only if no
 blob has its name, so one of them takes the next version. An account with a hierarchical namespace

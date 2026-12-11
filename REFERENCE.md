@@ -1201,7 +1201,10 @@ null counts and the bounds of its numbers, dates and timestamps. A file system w
 creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
 
 In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`;
-`delta` (or `delta-reader`) takes `version` for a read.
+`delta` (or `delta-reader`) takes `version` for a read. The credentials of an Azure location
+(`account-name`, `sas-token` and the others) go in `azure` (or `azure-writer`, `azure-reader`), or
+in the Delta block itself, which wins a key both carry. Between an `az://` reader and a Delta table
+in Azure, a plain `azure` block belongs to neither side: suffix it.
 
 A run that commits a version that is a multiple of the table's `delta.checkpointInterval` (10 when
 unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint

@@ -36,6 +36,9 @@ public sealed class DeltaWriterDescriptor : IProviderDescriptor<IDataWriter>
         return AzureBlobUri.TryParse(location ?? string.Empty, out _) ? AllOptionTypes : [OptionsType];
     }
 
+    /// <summary>An Azure location's credentials may also stand in the YAML's <c>azure:</c> or <c>azure-writer:</c> block.</summary>
+    public IReadOnlyList<Type> BorrowedOptionTypesFor(string? connectionString) => OptionTypesFor(connectionString).Skip(1).ToList();
+
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
         => Create(connectionString, options, new OptionsRegistry(), serviceProvider);
 
