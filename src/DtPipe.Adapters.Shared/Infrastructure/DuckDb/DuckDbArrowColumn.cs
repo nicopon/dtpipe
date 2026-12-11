@@ -53,6 +53,8 @@ public sealed unsafe class DuckDbArrowColumn : IDisposable
     /// <paramref name="cells"/>, at most <see cref="VectorSize"/> of them, and takes ownership of them: they
     /// are disposed when DuckDB releases the last vector on them, or here when DuckDB refuses them.
     /// </summary>
+    /// <param name="cells">Cells of the field's own Arrow type: DuckDB reads their buffers by the field, and
+    /// tells no other layout from it.</param>
     /// <param name="chunk">A chunk whose vector <paramref name="index"/> is of <see cref="LogicalType"/>:
     /// DuckDB ends the process on any other.</param>
     /// <param name="error">DuckDB's message when it refuses the cells. Returned, so a callback of DuckDB's,

@@ -69,6 +69,21 @@ open, which only a failure leaves. The staging table of Upsert and Ignore is TEM
 target's catalog. `[CI: DuckDbWriterTransactionTests]` `[unchecked: a lake catalog, which needs its
 extension]`
 
+## The DuckDB writer hands DuckDB Arrow columns
+
+`DuckDbTargetColumn` chooses how a column's cells go, on the source's Arrow field: as they are when
+DuckDB reads that field as the column's own type, counted in microseconds for a timestamp of another
+unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused naming the column.
+
+- **Leave DuckDB no other cast**: it rounds and truncates without saying so.
+- **DuckDB judges no buffer it is handed.** A type goes as it is once `DuckDbHeldCells` names it and
+  checks what it can hold that DuckDB does not: a date out of range, a decimal past its precision, a
+  text that is not UTF-8.
+- A DuckDB type `DuckDbCellForm.ArrowForm` does not name is refused: never give it a text form, which
+  would read whatever DuckDB's own parser takes.
+
+`[CI: DuckDbWriterColumnTests, WriteConformanceTests, CDataOwnershipTests]`
+
 ## Object storage stays native and commits once
 
 The object-storage providers read and write over each store's own SDK and through the readers and writers of

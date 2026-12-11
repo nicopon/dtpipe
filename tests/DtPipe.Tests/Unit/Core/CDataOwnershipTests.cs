@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.DuckDB;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -228,6 +229,50 @@ public class CDataOwnershipTests
         rows[5][0].Should().Be(5);
         probe.Released.Should().Be(1);
     }
+
+    /// <summary>
+    /// The duck: writer hands the batch's own buffers to DuckDB, which copies what it keeps before the call
+    /// returns: a batch written is a batch released, whether its cells go as they are or are rebuilt.
+    /// </summary>
+    [Theory]
+    [InlineData("INTEGER")]
+    [InlineData("BIGINT")]
+    public async Task DuckDbDataWriter_ReleasesEachImportedBatch_OnceItIsWritten(string idType)
+    {
+        using var probe = new CDataReleaseProbe();
+        await using var writer = DuckWriter($"CREATE TABLE t (id {idType}, val DOUBLE)");
+        await writer.InitializeAsync(Columns(), TestContext.Current.CancellationToken);
+
+        for (int b = 1; b <= 3; b++)
+        {
+            using (var source = MakeBatch(5_000, b * 5_000))
+                await writer.WriteRecordBatchAsync(probe.Import(source), TestContext.Current.CancellationToken);
+            probe.Released.Should().Be(b);
+        }
+    }
+
+    /// <summary>Refused past its first rows, or cancelled before them, a batch is released all the same, once.</summary>
+    [Fact]
+    public async Task DuckDbDataWriter_ReleasesTheImportedBatch_ItDoesNotWrite()
+    {
+        using var probe = new CDataReleaseProbe();
+        await using var writer = DuckWriter("CREATE TABLE t (id SMALLINT, val DOUBLE)");
+        await writer.InitializeAsync(Columns(), TestContext.Current.CancellationToken);
+
+        using var pastASmallInt = MakeBatch(5_000, short.MaxValue - 3_000);
+        var refused = async () => await writer.WriteRecordBatchAsync(probe.Import(pastASmallInt), TestContext.Current.CancellationToken);
+        await refused.Should().ThrowAsync<InvalidOperationException>();
+        probe.Released.Should().Be(1);
+
+        using var whole = MakeBatch(5_000);
+        var cancelled = async () => await writer.WriteRecordBatchAsync(probe.Import(whole), new CancellationToken(canceled: true));
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+        probe.Released.Should().Be(2);
+    }
+
+    private static DuckDbDataWriter DuckWriter(string createTable)
+        => new("Data Source=:memory:", new DuckDbWriterOptions { Table = "t", Strategy = DuckDbWriteStrategy.Append, InitSql = createTable },
+            NullLogger<DuckDbDataWriter>.Instance, DuckDbTypeConverter.Instance);
 
     private sealed class RecordingColumnarWriter : IColumnarDataWriter
     {
