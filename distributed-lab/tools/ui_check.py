@@ -6,7 +6,8 @@ Writes one screenshot per step.
      the lab's admin, and comes back naming them with the admin role.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
   2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
-     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; the Map, with a zone
+     brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; the YAML tab's "Read from"
+     showing the text of a brick of the node whose host sends it and, on another node, the refusal that names it; the Map, with a zone
      per group, a tile per node, a ghost for each further group of a node, an arrow per matrix row and "open" on the groups
      of the rights' runners; library, a
      pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
@@ -27,7 +28,7 @@ import json, os, sys, time, urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Browser
 from enroll_host import CLIENT, UnknownHost, forget
-from lab_session import ADMIN, Session
+from lab_session import ADMIN, ApiError, Session
 
 URL = (sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:5180").rstrip("/")
 OUT = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(__file__), "..", ".state", "ui")
@@ -156,6 +157,40 @@ def brick_usage(browser):
         shot = browser.shot(os.path.join(OUT, f"app-nodes-usage-{tab}.png"))
         ok = ok and shown and not page_errors(browser)
     report(ok, "brick usage", detail, shot)
+
+
+def brick_text(browser):
+    """A designer reads a brick's text from its node in the YAML tab of the drawer: the node whose host sends it (the capability
+    brick-texts) shows the text the route answers, and a node whose host does not shows the refusal that names it."""
+    nodes = [n for n in SESSION.call("/api/nodes") if n["online"]]
+    bricks = SESSION.call("/api/bricks")
+    sends = lambda n: "brick-texts" in (n.get("capabilities") or [])
+    serving = [n["name"] for n in nodes if sends(n) and any(b["node"] == n["name"] for b in bricks)]
+    keeping = [n["name"] for n in nodes if not sends(n) and any(b["node"] == n["name"] for b in bricks)]
+    if not serving or not keeping:
+        report(False, "brick text", f"a node that sends its text {serving} and one that does not {keeping} are both needed", "")
+        return
+    ok, said, shot = True, [], None
+    for node, sent in ((serving[0], True), (keeping[0], False)):
+        brick = next(b for b in bricks if b["node"] == node)
+        where = "/".join(urllib.parse.quote(part, safe="") for part in (node, brick["id"]))
+        try:
+            text, status = SESSION.call(f"/api/bricks/{where}/text")["text"], 200
+        except ApiError as e:
+            text, status = None, e.status
+        browser.console.clear()
+        browser.js(f"location.hash = {json.dumps('#/nodes/' + where + '?tab=yaml')}")
+        ready = browser.wait_for("!!document.querySelector('.brick-drawer [data-read-text]:not([disabled])')", 20)
+        browser.js("document.querySelector('.brick-drawer [data-read-text]')?.click()")
+        if sent:
+            shown = browser.wait_for(f"document.querySelector('.brick-drawer pre.brick-text')?.textContent === {json.dumps(text)}", 20)
+        else:
+            shown = browser.wait_for("(document.querySelector('.brick-drawer .refusal')?.textContent || '')"
+                                     f".includes({json.dumps(node + ' does not send the text of its bricks')})", 20)
+        shot = browser.shot(os.path.join(OUT, f"app-nodes-text-{'sent' if sent else 'refused'}.png"))
+        ok = ok and ready and shown and status == (200 if sent else 409) and (text is not None) == sent and not page_errors(browser)
+        said.append(f"{node}/{brick['id']} {'text of ' + str(len(text or '')) + ' chars' if sent else 'refused'} ({status})")
+    report(ok, "brick text", ", ".join(said), shot)
 
 
 def map_view(browser):
@@ -362,6 +397,7 @@ try:
     coordinator_views(browser)
     cursor_marks(browser)
     brick_usage(browser)
+    brick_text(browser)
     map_view(browser)
     library_page(browser)
     cursors_card(browser)

@@ -1712,6 +1712,7 @@ in environment variables or `@path` files.
 | `Policy` | `Bricks` (default, data nodes) or `AnyFragment` (runners) |
 | `UnwiredRunTimeout` | Timeout waiting for edge wiring after launch. Default: 5 min |
 | `FaultInjection` | `true` enables coordinator-triggered fragment kills for testing. Default: `false` |
+| `ServeBrickText` | `true` lets a designer read the text of this node's bricks, `GET /api/bricks/{node}/{id}/text`, logged under their name; a node without it refuses the read by name. Only the host's configuration sets it. Default: `false` |
 | `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited) |
 | `ArrowCompression` / `ArrowCompressionLevel` | Arrow IPC codec (`none`, `lz4`, `zstd`; default `lz4`) and optional level |
 | `BatchBytes` | TransportR batch target size in bytes. Default: `262144` (256 KB; 256–512 KB recommended for WAN) |

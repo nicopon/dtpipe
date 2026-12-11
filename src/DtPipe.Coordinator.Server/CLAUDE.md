@@ -266,7 +266,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   announces `CoordinatorApi.Contract`; a change a deployed studio would misread takes a new number.
   The library's listing and `GET /api/library/{id}` are part of it: the studio opens a pipeline from them.
   `/api/catalog` lists nodes (each with the groups the rights give it, an optional member of `CatalogNode`, as `GET /api/nodes` shows them to a reader) and bricks by node, id and kind, from which `BrickRef.Branch` makes the reference a job writes, on
-  either side; never a brick's text and never a schema, which depends on the rows; `/api/bricks/recognize`
+  either side; never a brick's text and never a schema, which depends on the rows (the route that reads a brick's text is no part of the
+  contract, so the studio never receives one: see "A job names a brick by reference"); `/api/bricks/recognize`
   says what each top-level branch of a job is: the brick it references in the direction it references it (`BrickRef.Of` against
   the catalog), so the studio never decides a brick itself; `/api/edges/protections` judges the edges of a job text that the library need
   not hold, by the rule a launch applies now (`Launch.EdgeProtections`, which `GET /api/library/{id}/plan` writes): a text has no pin, which
@@ -439,21 +440,30 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   way; the lab's coordinator's `/api/plan` and `/api/deploy` do, and only to a host that announces `raw-fragments`; every other
   caller plans in `Library`. `[CI: PlanModeTests] [local: the lab's smoke.py lab and sandbox (through /api/deploy), ui_check.py
   (the Lab view plans through /api/plan)]` `[unchecked: a new route that plans in Manual]`
-- **A job names a brick by reference, a node holds its text, and the reference decides the placement.** A source is read
+- **A job names a brick by reference, a node holds its text and sends it only on a designer's request, and the reference decides
+  the placement.** A source is read
   by `input: brick:<node>/<brick>`, a sink written by `output: brick:<node>/<brick>` with the one branch it reads in `from`
   (`DtPipe.Jobs/BrickRef`, which only the distributed family and the designer read: the engine never sees `brick:`); a branch that
   says more, or reads none or several, is a misuse (`BrickRef.Misuse`, `not-a-brick`). A node announces a brick by its id, kind,
   title, description and **version**, never its text, its variables or its schema: the version is the SHA-256 of the canonical
   text (`BrickRules.Canonical`), so it changes exactly when what dtpipe would run changes. A secret written in the text would be an
-  oracle for offline guesses, so a brick keeps its secrets in `${{NAME}}` or `keyring://` references. The coordinator composes a fragment from ids and versions it by the versions of its bricks
+  oracle for offline guesses, so a brick keeps its secrets in `${{NAME}}` or `keyring://` references. **The text leaves its node at
+  one route**, `GET /api/bricks/{node}/{id}/text`: the designer group, each read logged under `NodeEndpoints.ReadsLog` as a read of
+  rows is (the caller, the node, the brick; never the text), asked by `NodeRequests.ReadBrickTextAsync` (`NodeChannel.ReadBrickText`)
+  only of a replica that names `brick-texts` (`NodeAnnouncement.BrickTexts`), which the node's host takes from its own configuration
+  and never from a message; any other replica is refused by the node's name and asked nothing (409), and a node's own refusal is a 400
+  that carries it whole. The answer goes back as the node sent it: no store, cache, event or log of the server holds it. Nothing here
+  judges a secret: `dtpipe node` refused at load a brick that holds one (`NodeBricks.SecretRefusal`), and a host of the library that
+  enables the setting answers for its own bricks. The route is no part of `CoordinatorApi`. The coordinator composes a fragment from ids and versions it by the versions of its bricks
   (`FragmentJob.VersionOf`); the node composes the job from its own declarations and compares. A reference names its node and its
   brick, so `bindings.json` keeps for it the mode and the pin only: `BrickReferences.Expand` puts the node and the brick back for
   everything that reads a `Binding`, and `Strip` takes them out before a write. `BrickCatalog` keeps what it reads of each
   announced brick and reads a brick announced again anew; the node's name and whether it is online are read at every call, so a
   brick is offline as soon as its node has no connected replica, one in its grace period included. A branch that holds text is
   no brick: nothing matches a branch against a text. The planner never takes a branch apart.
-  `[CI: BrickCatalogTests, MinimalBrickTests] [local: the lab's smoke.py, ui_check.py]` `[unchecked: concurrent readers of the branch
-  kept per brick; that an entry goes with its announcement]`
+  `[CI: BrickCatalogTests, MinimalBrickTests, BrickTextRouteTests, RouteTableTests; Hosting.Tests BrickTextTests; PipelineNode.Tests
+  NodeCommandTests] [local: the lab's smoke.py, ui_check.py (brick text)]` `[unchecked: concurrent readers of the branch
+  kept per brick; that an entry goes with its announcement; the log of a read of the text]`
 - **A node announces what a brick does with a cursor, read from its text by one function, and an absence means two things.**
   `BrickRules.CursorOf` is the only reading of a branch's cursor (a sink that sets `cursor:` keeps that column, a source that holds
   `${{cursor://|default}}` reads from the default); `BrickHost` puts it in `BrickInfo.CursorUse` and announces `brick-cursors`
@@ -463,7 +473,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   replica with the rest of the brick, never merged across replicas. An absent or null `CursorUse` on the catalog, which a coordinator that
   does not send it leaves, is `unknown` for a reader, never `none`; a role this release does not know is `unknown` too. The field is optional
   and no part of a brick's version or of the replicas' bricks hash, so it moves no `CoordinatorApi.Contract` number. It is not a parameter's
-  `cursor` marker. The columns and the default are as public as the title; no other text of a brick leaves the node.
+  `cursor` marker. The columns and the default are as public as the title; no other text of a brick is announced.
   `[CI: BrickCatalogTests, CoordinatorContractTests; Hosting.Tests BrickCursorAnnouncementTests; PipelineNode.Tests NodeCommandTests]`
 - **Where a brick is used is a read on demand, and it judges nothing.** `GET /api/bricks/{node}/{id}/usage` (the reader group, no
   part of `CoordinatorApi`, so no contract number: the studio never calls it) lists, at the moment of the request, the pipelines of
@@ -581,8 +591,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 - **The Nodes page's drawer of a brick shows what the node announced, and the node judges what a person chooses.** The address
   `#/nodes/<node>/<brick>?tab=` opens it, written by `history.replaceState` and read at mount. Its Parameters tab lists each declaration
   as announced (type, `enum` values, default, cursor marker); its YAML tab gives the reference (`BrickView.Yaml`) and the parameters
-  written in the syntax of `REFERENCE.md#parameters-of-a-branch` **from the announcement**, said so, never as the brick's text, which
-  stays on its node. Its Preview posts `{}` when no value is chosen and `{ "parameters": { … } }` with the chosen values alone when
+  written in the syntax of `REFERENCE.md#parameters-of-a-branch` **from the announcement**, said so, never as the brick's text; its
+  button "Read from <node>", the designer's (`data-needs`), reads the text from `GET /api/bricks/{node}/{id}/text` when clicked, never at
+  an event, and shows it in a code block or the refusal whole, kept by the page only while the drawer shows the brick. Its Preview posts `{}` when no value is chosen and `{ "parameters": { … } }` with the chosen values alone when
   one is, the two requests the contract tells apart (see "What `dtpipe studio` calls is a contract"), and shows the node's refusal
   whole. Its Cursor tab gives the announced role, the column or the default and the parameters declared `per-value`, and says
   "unknown" as it is; a row's bookmark (`core.js` `icon`) is one mark for a sink that keeps and a source that reads, the dashed

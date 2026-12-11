@@ -78,7 +78,8 @@ no node offers yet becomes a brick of a node that holds it
   on. Rows read on `data` and written back to `data` through a runner need `data` → `data`.
 - **People.** A person is an admin, a designer or a reader, and signs in with a key of **Access** or
   through the identity provider. The matrix judges transfers, not people: a designer previews the
-  rows of any brick from the **Nodes** page.
+  rows of any brick from the **Nodes** page, and reads its text where the node's host allows it
+  ([what leaves a data node](deploy/security.md#what-leaves-a-data-node)).
 
 The rules in full: [REFERENCE.md](../REFERENCE.md#rights-and-identities).
 

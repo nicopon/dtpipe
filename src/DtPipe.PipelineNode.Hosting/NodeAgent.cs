@@ -82,7 +82,7 @@ internal sealed class NodeAgent : BackgroundService
         _logger = _forwarder.For(loggers, _options.Name, fragment: null, runId: null).CreateLogger(typeof(NodeAgent).FullName!);
         _dtpipePath = DtPipeLocation.Resolve(_options.DtPipe);
         var dtpipe = new DtPipeCommand(_dtpipePath, _stateDir, _environment);
-        _bricks = new BrickHost(_options.Name, definition.Bricks, dtpipe, _logger);
+        _bricks = new BrickHost(_options.Name, definition.Bricks, dtpipe, _logger, _options.ServeBrickText);
         _gate = definition.Gate;
         _command = dtpipe;
         _jobs = new DelegatedJobs(_options.Name, _policy == FragmentPolicy.AnyFragment, dtpipe);
@@ -128,6 +128,8 @@ internal sealed class NodeAgent : BackgroundService
         hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrickWithValues, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
         hub.On<string, string, string, SourceCheck>(NodeChannel.CheckSource, (id, contract, mode) => _bricks.CheckSourceAsync(id, contract, mode));
         hub.On<string, string, SinkCheck>(NodeChannel.CheckSink, (id, contract) => _bricks.CheckSinkAsync(id, contract));
+        // Registered whatever the setting: a host that does not send a brick's text refuses the request by its name rather than leave it unanswered.
+        hub.On<string, BrickText>(NodeChannel.ReadBrickText, id => Task.FromResult(_bricks.TextOf(id)));
         hub.On<JobCheck, JobCheckResult>(NodeChannel.ValidateJob, check => _jobs.ValidateAsync(check));
         hub.Reconnecting += _ =>
         {
@@ -379,6 +381,15 @@ internal sealed class NodeAgent : BackgroundService
     /// <summary>The requests this host answers that extend an older one, named in its announcement so that a coordinator asks them of it alone.</summary>
     internal static readonly string[] ExtendedRequests = [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues];
 
+    /// <summary>
+    /// What a host announces it offers: <see cref="NodeAnnouncement.RawFragments"/> when it registered a gate, the cursors of its bricks,
+    /// the requests that extend an older one, and <see cref="NodeAnnouncement.BrickTexts"/> only when its own configuration sends a brick's
+    /// text (<see cref="DtPipeNodeOptions.ServeBrickText"/>).
+    /// </summary>
+    internal static IReadOnlyList<string> CapabilitiesOf(DtPipeNodeOptions options, bool rawFragments) =>
+        [.. rawFragments ? new[] { NodeAnnouncement.RawFragments } : [], NodeAnnouncement.BrickCursors, .. ExtendedRequests,
+            .. options.ServeBrickText ? new[] { NodeAnnouncement.BrickTexts } : []];
+
     private async Task AnnounceAsync()
     {
         // Bounded: a connection the coordinator aborts as it refuses the announcement may never answer it.
@@ -387,7 +398,7 @@ internal sealed class NodeAgent : BackgroundService
         {
             await _hub!.InvokeAsync(NodeChannel.Announce,
                 new NodeAnnouncement(_options.Name, _options.Description, _datasets, Role, _bricks.Bricks,
-                    Capabilities: [.. _gate is null ? [] : new[] { NodeAnnouncement.RawFragments }, NodeAnnouncement.BrickCursors, .. ExtendedRequests],
+                    Capabilities: CapabilitiesOf(_options, rawFragments: _gate is not null),
                     DtpipeVersion: _dtpipeVersion, InstanceId: _instanceId, Origin: $"{Environment.MachineName}:{Environment.ProcessId}",
                     DataPlaneClientId: _node?.ClientId, DataPlaneProtection: _endToEnd.Protection, KeyId: _endToEnd.KeyId), bounded.Token);
         }

@@ -9,7 +9,8 @@ using DtPipe.Jobs.Coordinator;
 namespace DtPipe.Coordinator.Server.Nodes;
 
 /// <summary>
-/// The nodes and the bricks they declare: what the pages and <c>dtpipe studio</c> read, and the two reads a brick's own node answers.
+/// The nodes and the bricks they declare: what the pages and <c>dtpipe studio</c> read, the two reads of its rows a brick's own node
+/// answers, and the read of its text that a node answers when its host enables it.
 /// </summary>
 internal static class NodeEndpoints
 {
@@ -97,7 +98,27 @@ internal static class NodeEndpoints
                 return Results.Json(new { error = $"{node} did not answer within {bound.TotalSeconds:F0}s." }, statusCode: StatusCodes.Status504GatewayTimeout);
             }
         });
+        // A brick's text, read from its node when a designer asks and logged like a read of its rows: only a node whose host enables it
+        // sends it (NodeRequests.ReadBrickTextAsync), and the answer goes back as it came, kept nowhere and in no event or log. It is no
+        // part of what dtpipe studio calls, which never receives a brick's text.
+        designer.MapGet("/bricks/{node}/{id}/text", async (string node, string id, NodeRequests nodes, HttpContext http, ILoggerFactory loggers, CancellationToken ct) =>
+        {
+            var bound = TimeSpan.FromSeconds(20);
+            Logged(loggers, http, "the text", node, id);
+            try
+            {
+                var text = await nodes.ReadBrickTextAsync(node, id, bound, ct);
+                return text is { Error: null, Text: { } yaml } ? Results.Ok(new BrickTextView(yaml)) : Results.BadRequest(new { error = text.Error ?? $"{node} sent no text." });
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return Results.Json(new { error = $"{node} did not answer within {bound.TotalSeconds:F0}s." }, statusCode: StatusCodes.Status504GatewayTimeout);
+            }
+        });
     }
+
+    /// <summary>A brick's text as its node sent it.</summary>
+    private sealed record BrickTextView(string Text);
 
     /// <summary>One way a pipeline references a brick: the branch <see cref="Alias"/>, as a <c>source</c> or a <c>sink</c>.</summary>
     private sealed record BrickUseReference(string Alias, string Direction);
@@ -110,4 +131,7 @@ internal static class NodeEndpoints
     private static void Logged(ILoggerFactory loggers, HttpContext http, string read, string node, string brick, int rows) =>
         loggers.CreateLogger(ReadsLog).LogInformation("{Caller} asked {Node} for {Read} of brick {Brick}, up to {Rows} rows",
             TrustedIdp.CallerOf(http), node, read, brick, rows);
+
+    private static void Logged(ILoggerFactory loggers, HttpContext http, string read, string node, string brick) =>
+        loggers.CreateLogger(ReadsLog).LogInformation("{Caller} asked {Node} for {Read} of brick {Brick}", TrustedIdp.CallerOf(http), node, read, brick);
 }

@@ -1,7 +1,7 @@
 // Nodes: every node and runner by the group its identity holds, the bricks each offers by the reference a job makes to them,
-// a preview read by the node itself when asked, and what each replica announces. What the page filters, shows and selects (a node,
-// a brick of that node, the tab of the brick, the mode) is in its address, written without a navigation: a `hashchange` would draw the
-// view again from the top.
+// a preview and a brick's text read by the node itself when asked, and what each replica announces. What the page filters, shows
+// and selects (a node, a brick of that node, the tab of the brick, the mode) is in its address, written without a navigation: a
+// `hashchange` would draw the view again from the top.
 import { api, can, csvTable, cursorOrigin, esc, icon, info, plural, protectionOf, protectionWord, store, tagOf, valuesLine } from "./core.js";
 
 const SMALL_PAGE = 12;   // up to this many nodes the groups and the nodes are open as the page opens
@@ -25,6 +25,7 @@ let parts = null;        // the containers of the shell, by name
 let by = null;           // the bricks of the render in hand, by node, and the nodes by name
 let readSeq = 0;         // the read of the drawer's Preview in hand: an answer that is not the latest is dropped
 let useSeq = 0;          // the same for the read of where the brick is used
+let textSeq = 0;         // the same for the read of the brick's text from its node
 let drawn = [];          // the matrix rows the Map draws as arrows: [from, to] among the zones it shows
 const S = fresh();
 const previews = {};         // brick key -> html, the row shortcut that reads with no value
@@ -47,6 +48,7 @@ function freshBrick() {
     values: new Map(),            // the Preview's chosen values, name -> text (an empty text is no value)
     pv: { key: "", html: "" },    // the Preview's last read: the brick it was for, and what it said
     use: { key: "", data: null, error: "" },   // where the brick is used, read when its drawer opens: the brick it was for, the answer or its refusal
+    tx: { key: "", html: "" },    // the brick's text, read from its node when a designer asks: the brick it was for, the text or the refusal
   };
 }
 
@@ -56,6 +58,7 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   Object.assign(S, fresh());
   readSeq++;
   useSeq++;
+  textSeq++;
   for (const key of Object.keys(previews)) delete previews[key];
   S.roomy = store.nodes.length <= SMALL_PAGE;
   S.view = ["bricks", "map"].includes(query.get("view")) ? query.get("view") : "groups";
@@ -778,6 +781,7 @@ function cursorAnnounced(b) {
     <p class="hint">The coordinator gives the run the value it kept. Its entries are on the page of the pipeline that reads this brick.</p>`;
 }
 
+// The brick's text is the node's: read when a designer asks, never at an event, and shown as the node sent it or with its refusal whole.
 function yamlTab(b) {
   const list = paramsOf(b);
   return `
@@ -785,7 +789,10 @@ function yamlTab(b) {
     <pre>${esc(b.yaml)}</pre>
     ${list.length
       ? `<p class="hint">Reconstructed from the node's announcement, not the brick's text.</p><pre>${esc(paramsYaml(list))}</pre>`
-      : noParameters}`;
+      : noParameters}
+    <h3>Declaration on the node</h3>
+    <p><button type="button" class="small" data-needs="designer" data-read-text data-fk="read-text">Read from ${esc(b.node)}</button></p>
+    ${S.tx.key === b.key ? S.tx.html : `<p class="hint">The text stays on ${esc(b.node)}: a node sends it only when its host allows it, and each read is logged under your name.</p>`}`;
 }
 
 function replicasTab(b, n) {
@@ -941,6 +948,10 @@ async function onClick(e) {
     const brick = store.bricks.find((b) => b.node === S.sel && b.id === S.brick);
     return brick ? readBrick(brick) : undefined;
   }
+  if (at("[data-read-text]")) {
+    const brick = store.bricks.find((b) => b.node === S.sel && b.id === S.brick);
+    return brick ? readText(brick) : undefined;
+  }
   if ((el = at("[data-sort]"))) {
     const id = el.dataset.sort;
     S.desc = S.sort === id ? !S.desc : false;
@@ -973,6 +984,23 @@ async function readBrick(brick) {
   }
   if (mine !== readSeq || S.pv.key !== brick.key) return;
   S.pv = { key: brick.key, html };
+  render();
+}
+
+/** The brick's text, asked of its node by the coordinator: the page keeps it while the drawer shows the brick, the coordinator never. */
+async function readText(brick) {
+  const mine = ++textSeq;
+  S.tx = { key: brick.key, html: `<p class="hint">Reading on ${esc(brick.node)}…</p>` };
+  render();
+  let html;
+  try {
+    const { text } = await api(`/api/bricks/${encodeURIComponent(brick.node)}/${encodeURIComponent(brick.id)}/text`);
+    html = `<pre class="brick-text">${esc(text)}</pre><p class="hint">Read from ${esc(brick.node)} just now, logged under your name; the coordinator keeps nothing.</p>`;
+  } catch (err) {
+    html = `<p class="mismatch refusal">${esc(err.message)}</p>`;
+  }
+  if (mine !== textSeq || S.tx.key !== brick.key) return;
+  S.tx = { key: brick.key, html };
   render();
 }
 

@@ -71,8 +71,12 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   `seed.sh` wrote, located from the node files, never from the coordinator. Every lab node also enables
   fault injection (`FaultInjection` in `Lab.NodeHost`'s options, `DtPipeNode__FaultInjection` in the
   environment of the runner `lab.sh exec-node` starts and of `runner-1` in `compose.yaml`), so the kill
-  route of the lab's coordinator reaches the hosts of a plan. Node mechanics: `src/DtPipe.PipelineNode.Hosting/CLAUDE.md`.
-  `[local: smoke.py, for the two requests; tools/campaign.py F1 (the data hosts) and F12 (the runner `lab.sh` starts), named]`
+  route of the lab's coordinator reaches the hosts of a plan. `lab.sh` starts the hosts of `node-1` alone with
+  `DtPipeNode__ServeBrickText=true` (`TEXT_NODE`; every other host has the variable removed), so `ui_check.py` reads a
+  brick's text there and the refusal that names another node; the stack's `compose.yaml` enables it nowhere.
+  Node mechanics: `src/DtPipe.PipelineNode.Hosting/CLAUDE.md`.
+  `[local: smoke.py, for the two requests; tools/campaign.py F1 (the data hosts) and F12 (the runner `lab.sh` starts), named;
+  ui_check.py brick text]`
   `[unchecked: runner-1 of compose.yaml enabling it]`
 - **The lab is stopped only when nothing of it runs.** A process of the lab is one whose command line names
   the state directory (`.state/`, or `LAB_STATE`). `lab.sh down` stops the processes the pid files name, then

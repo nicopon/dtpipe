@@ -44,7 +44,8 @@ public sealed record CatalogColumn(string Name, string Type, bool IsNullable);
 /// One brick of the catalog. <see cref="Kind"/> is <see cref="StepKinds.Source"/> or <see cref="StepKinds.Sink"/>; the reference
 /// a job makes to the brick follows from its node, id and kind (<see cref="BrickRef.Branch"/>), and the catalog never holds the
 /// text its node declares, nor a schema, which depends on the rows a source reads: <see cref="CoordinatorApi.Preview"/> reads them
-/// when a person looks at the brick. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
+/// when a person looks at the brick. The text reaches no studio: a designer reads it on the coordinator's own pages, from a node
+/// whose host sends it, through a route that is no part of this contract. <see cref="Version"/> is the coordinator's, which changes exactly when what dtpipe would run does.
 /// <see cref="Parameters"/> is the declaration its node announced, null for a brick that declares none: a branch that references
 /// the brick declares nothing, so the studio reads its parameters here, and a coordinator that sends none gives it none.
 /// <see cref="CursorUse"/> is what its node announced of the brick's cursor; absent or null, which a coordinator that does not send it leaves, reads as
