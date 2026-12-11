@@ -8,7 +8,7 @@ namespace DtPipe.Core.Infrastructure.Readers;
 /// temporal unit and zone, decimal precision and scale, fixed width, nested value types and the
 /// extension name. Nullability is left out, so a required column and an optional one are the same type.
 /// </summary>
-internal static class ArrowTypeSignature
+public static class ArrowTypeSignature
 {
     private const string ExtensionNameKey = "ARROW:extension:name";
 
@@ -20,7 +20,8 @@ internal static class ArrowTypeSignature
             : signature;
     }
 
-    private static string Of(IArrowType type) => type switch
+    /// <summary>The same of a type alone, with no extension to name.</summary>
+    public static string Of(IArrowType type) => type switch
     {
         TimestampType t => $"timestamp[{t.Unit}, {(string.IsNullOrEmpty(t.Timezone) ? "no zone" : t.Timezone)}]",
         Time32Type t => $"time32[{t.Unit}]",

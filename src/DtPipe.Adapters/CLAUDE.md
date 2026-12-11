@@ -71,10 +71,12 @@ extension]`
 
 ## The DuckDB writer hands DuckDB Arrow columns
 
-`DuckDbTargetColumn` chooses how a column's cells go, on the source's Arrow field: as they are when
-DuckDB reads that field as the column's own type, counted in microseconds for a timestamp of another
+`DuckDbTargetColumn` chooses how a column's cells go, on the Arrow type of the source's array: as they
+are when DuckDB reads that type as the column's own, counted in microseconds for a timestamp of another
 unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused naming the column.
 
+- **Judge the array, never the field that announces it**: a step may announce a type it did not convert
+  the cells to, and DuckDB reads the buffers by the type it is given.
 - **Leave DuckDB no other cast**: it rounds and truncates without saying so.
 - **DuckDB judges no buffer it is handed.** A type goes as it is once `DuckDbHeldCells` names it and
   checks what it can hold that DuckDB does not: a date out of range, a decimal past its precision, a

@@ -64,7 +64,7 @@ internal sealed class DuckDbArrowAppender : IDisposable
     /// <summary>Appends the rows of <paramref name="batch"/>, which stays the caller's. A failure leaves the rows already appended buffered.</summary>
     public void Append(RecordBatch batch, CancellationToken ct)
     {
-        foreach (var column in _columns) column.Read(batch.Schema);
+        foreach (var column in _columns) column.Read(batch);
         var types = System.Array.ConvertAll(_columns, column => column.HandedType.DangerousGetHandle());
 
         for (var offset = 0; offset < batch.Length; offset += DuckDbArrowColumn.VectorSize)

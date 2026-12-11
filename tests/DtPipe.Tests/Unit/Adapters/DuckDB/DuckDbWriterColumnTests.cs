@@ -330,6 +330,49 @@ public sealed class DuckDbWriterColumnTests : IDisposable
         Query("SELECT naive::VARCHAR, (instant AT TIME ZONE 'UTC')::VARCHAR FROM t").Should().Equal($"{expected}|{expected}");
     }
 
+    /// <summary>A step may announce a column as another type than the array it passes on, whose buffers DuckDB would read by it.</summary>
+    [Theory]
+    [InlineData(TimeUnit.Second, 1_700_000_000)]
+    [InlineData(TimeUnit.Millisecond, 1_700_000_000_000)]
+    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_000_000_000)]
+    public async Task A_Cell_Is_What_Its_Array_Says_And_Not_What_The_Schema_Announces(TimeUnit unit, long count)
+    {
+        var sent = new TimestampType(unit, (string?)null);
+
+        await WriteAsync(DuckDbWriteStrategy.Recreate, new Field("v", Microseconds, true), Stored(sent, [count]));
+
+        Query("SELECT v::VARCHAR FROM t").Should().Equal("2023-11-14 22:13:20");
+    }
+
+    [Fact]
+    public async Task A_Text_Announced_As_A_Number_Is_Read_As_The_Text_It_Is()
+    {
+        var announced = new Field("v", Int32Type.Default, true);
+
+        await WriteAsync(DuckDbWriteStrategy.Recreate, announced, Text("42"u8.ToArray()));
+        await WriteAsync(DuckDbWriteStrategy.Append, announced, new NullArray(1));
+        var write = () => WriteAsync(DuckDbWriteStrategy.Append, announced, Text("forty"u8.ToArray()));
+
+        await write.Should().ThrowAsync<InvalidOperationException>().WithMessage("Column 'v' is INTEGER*");
+        Query("SELECT v FROM t ORDER BY v").Should().Equal("42", "NULL");
+    }
+
+    /// <summary>The road changes with the array, the schema staying the same.</summary>
+    [Fact]
+    public async Task Batches_Of_One_Schema_Are_Each_Read_By_Their_Own_Array()
+    {
+        var schema = new Schema([new("v", Microseconds, true)], null);
+        await using (var writer = Writer(DuckDbWriteStrategy.Recreate))
+        {
+            await writer.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(schema));
+            foreach (var (type, count) in new (TimestampType, long)[] { (Seconds, 1), (Microseconds, 2_000_000), (Seconds, 3), (new(TimeUnit.Second, (string?)null), 4), (Milliseconds, 5_000) })
+                await writer.WriteRecordBatchAsync(new RecordBatch(schema, [Stored(type, [count])], 1));
+            await writer.CompleteAsync();
+        }
+
+        Query("SELECT epoch(v)::INTEGER FROM t ORDER BY v").Should().Equal("1", "2", "3", "4", "5");
+    }
+
     [Fact]
     public async Task A_Column_Of_Nanoseconds_Keeps_Them()
     {

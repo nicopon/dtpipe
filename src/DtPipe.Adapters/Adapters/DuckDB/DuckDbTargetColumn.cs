@@ -4,6 +4,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
@@ -17,9 +18,9 @@ internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotCo
 
 /// <summary>
 /// One column of a DuckDB table being written. Its source's cells reach DuckDB by one of three roads, chosen on
-/// the source's Arrow field:
+/// the Arrow type of the source's array:
 /// <list type="bullet">
-/// <item>as they are, their buffers handed over, when DuckDB reads the field as the column's own type or as one
+/// <item>as they are, their buffers handed over, when DuckDB reads that type as the column's own or as one
 /// it casts to it with no value changed (<see cref="Carries"/>), each cell within what the type holds
 /// (<see cref="DuckDbHeldCells.Require"/>);</item>
 /// <item>counted in microseconds, for a timestamp of another unit into a column that counts in them
@@ -41,8 +42,10 @@ internal sealed class DuckDbTargetColumn : IDisposable
     private readonly DuckDbCellForm? _form;
     private readonly ILogger _logger;
 
-    // The road, chosen for this field of the source and kept while the batches bring the same one.
+    // The road, chosen for this field and kept while the batches bring the same one.
     private Field? _field;
+    private Field? _announced;
+    private IArrowType? _sent;
     private Road _road;
     private DuckDbArrowColumn? _handed;
 
@@ -72,10 +75,10 @@ internal sealed class DuckDbTargetColumn : IDisposable
     /// <summary>The DuckDB type of the cells <see cref="Fill"/> references, once <see cref="Read"/> chose the road.</summary>
     public DuckDBLogicalType HandedType => _handed!.LogicalType;
 
-    /// <summary>Chooses the road of the batches of <paramref name="schema"/>.</summary>
-    public void Read(Schema schema)
+    /// <summary>Chooses the road of the cells of <paramref name="batch"/>.</summary>
+    public void Read(RecordBatch batch)
     {
-        var field = _source is null ? Nulls : schema.GetFieldByIndex(_source.Ordinal);
+        var field = _source is null ? Nulls : FieldOf(batch, _source.Ordinal);
         if (ReferenceEquals(field, _field)) return;
 
         _handed?.Dispose();
@@ -89,6 +92,20 @@ internal sealed class DuckDbTargetColumn : IDisposable
 
         _field = field;
         if (_source is not null) _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.Name, _road);
+    }
+
+    // What the array is, which the schema may not say: a step may announce a column as another type than it passes
+    // on, and DuckDB reads the buffers by the type it is given.
+    private Field FieldOf(RecordBatch batch, int ordinal)
+    {
+        var (announced, sent) = (batch.Schema.GetFieldByIndex(ordinal), batch.Column(ordinal).Data.DataType);
+        if (ReferenceEquals(announced, _announced) && ReferenceEquals(sent, _sent)) return _field ?? announced;
+        (_announced, _sent) = (announced, sent);
+
+        if (ReferenceEquals(sent, announced.DataType)) return announced;
+        var type = ArrowTypeSignature.Of(sent);
+        if (type == ArrowTypeSignature.Of(announced.DataType)) return announced;
+        return _field is not null && type == ArrowTypeSignature.Of(_field.DataType) ? _field : new Field(announced.Name, sent, announced.IsNullable);
     }
 
     // Opens the hand-over of cells under this field, when the column takes what DuckDB reads there.
