@@ -620,6 +620,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | A decimal other than zero in a column of more than 28 decimals | `parquet:` writer | A cast to a narrower scale or to text |
 | A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
+| A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
 | A text a column of numeric affinity would store as a `REAL` that rounds it | `sqlite:` writer | A `TEXT` column |
 | A decimal with more decimals than the existing column it goes to keeps: `1.23456` into a `DECIMAL(18,3)` | The database writers, under a strategy that keeps the table | Round it in a SQL step, or widen the column |
 

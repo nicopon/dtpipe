@@ -20,6 +20,9 @@ namespace DtPipe.Core.Helpers;
 ///   <see cref="Guid.TryParse(string, out Guid)"/>), and only as what the column keeps: more decimals than its scale,
 ///   more digits than a binary number gives back, more of a second than its fraction keeps, a time of day in a date
 ///   column are refused. A binary column takes a text's UTF-8 bytes.</item>
+///   <item>A binary number into an exact column (a decimal, an integer) is read at the digits it guarantees, 15 for a
+///   double and 7 for a float, every digit of its shortest spelling when the column keeps them all, and refused when
+///   even those digits exceed the column's scale.</item>
 ///   <item>A timestamp into a date column is its date when its time of day is midnight, refused otherwise.</item>
 /// </list>
 /// Any other pair converts as <see cref="ValueConverter.ConvertValue"/> does. A null, a <see cref="DBNull"/> and an
@@ -48,6 +51,9 @@ public static class ColumnConverterFactory
 
         if (source == typeof(string))
             return FromText(target, columnName, keeps);
+
+        if ((source == typeof(double) || source == typeof(float)) && IsExactNumber(target))
+            return FromBinaryNumber(target, columnName, keeps);
 
         if ((source == typeof(DateTime) || source == typeof(DateTimeOffset)) && target == typeof(DateOnly))
             return v => v is null || v == DBNull.Value ? DBNull.Value
@@ -78,7 +84,7 @@ public static class ColumnConverterFactory
 
     /// <summary>
     /// Whether a value of <paramref name="sourceType"/> reaches a column of <paramref name="targetType"/> only through
-    /// a judgement of the value (a text into a typed column, a timestamp into a date),
+    /// a judgement of the value (a text into a typed column, a binary number into an exact one, a timestamp into a date),
     /// which a writer then hands to <see cref="Build"/>'s delegate on every path, a batch's included.
     /// </summary>
     public static bool JudgesValues(Type sourceType, Type targetType)
@@ -87,6 +93,7 @@ public static class ColumnConverterFactory
         var target = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (target == source || target.IsAssignableFrom(source)) return false;
         return source == typeof(string)
+               || ((source == typeof(double) || source == typeof(float)) && IsExactNumber(target))
                || ((source == typeof(DateTime) || source == typeof(DateTimeOffset)) && target == typeof(DateOnly));
     }
 
@@ -187,6 +194,41 @@ public static class ColumnConverterFactory
             : TextNumber.TryReadInteger(s, out BigInteger _) ? throw OutOfRange(column, typeof(T))
             : Unreadable(column, typeof(T));
 
+    // A binary number into an exact column: its shortest spelling when the column keeps every decimal of it, else the
+    // digits the type guarantees (the conversion .NET makes, 15 for a double, 7 for a float), refused when the column
+    // does not keep those.
+    private static Func<object?, object?> FromBinaryNumber(Type target, string column, ColumnKeeps keeps)
+    {
+        var scale = target == typeof(decimal) ? keeps.Scale : 0;
+        return v =>
+        {
+            if (v is null || v == DBNull.Value) return DBNull.Value;
+            var read = Guaranteed(v, scale, column, target);
+            if (target == typeof(decimal)) return Kept(read, column, keeps);
+            try { return Whole(read, target); }
+            catch (OverflowException) { throw OutOfRange(column, target); }
+        };
+    }
+
+    private static decimal Guaranteed(object number, int? scale, string column, Type target)
+    {
+        var spelling = ((IFormattable)number).ToString("R", CultureInfo.InvariantCulture);
+        if (decimal.TryParse(spelling, NumberStyles.Float, CultureInfo.InvariantCulture, out var shortest)
+            && TextNumber.KeepsDigits(spelling, shortest)
+            && (scale is not int keeps || DecimalWidth.Keeps(shortest, keeps)))
+            return shortest;
+
+        decimal guaranteed;
+        try { guaranteed = number is float f ? (decimal)f : (decimal)(double)number; }
+        catch (OverflowException) { throw OutOfRange(column, target); }
+
+        if (scale is int kept && !DecimalWidth.Keeps(guaranteed, kept))
+            throw new ValueNotKeptException(
+                $"Column '{column}' keeps {kept} decimals and the source sends a {number.GetType().Name} with more at the " +
+                $"digits it guarantees, which the writer does not round: round it in the query.");
+        return guaranteed;
+    }
+
     // A decimal the column keeps: no more decimals than its scale, no more whole digits than its precision leaves.
     private static decimal Kept(decimal value, string column, ColumnKeeps keeps)
     {
@@ -207,6 +249,14 @@ public static class ColumnConverterFactory
         var power = 1m;
         for (var i = 0; i < digits; i++) power *= 10m;
         return power;
+    }
+
+    // A whole number, which Guaranteed has made sure of, as the integer type of the column.
+    private static object Whole(decimal read, Type target)
+    {
+        if (target == typeof(Int128)) return (Int128)read;
+        if (target == typeof(UInt128)) return (UInt128)read;
+        return Convert.ChangeType(read, target, CultureInfo.InvariantCulture);
     }
 
     private static T Fraction<T>(T value, long ticks, string column, ColumnKeeps keeps)
@@ -235,6 +285,11 @@ public static class ColumnConverterFactory
                 $"{moment.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture)}, " +
                 $"whose time of day the column does not hold and the writer does not drop: cast it in the query, CAST({column} AS DATE).",
                 moment);
+
+    private static bool IsExactNumber(Type type)
+        => type == typeof(decimal) || type == typeof(int) || type == typeof(long) || type == typeof(short)
+           || type == typeof(sbyte) || type == typeof(byte) || type == typeof(ushort) || type == typeof(uint)
+           || type == typeof(ulong) || type == typeof(Int128) || type == typeof(UInt128);
 
     // Kept out of the parse lambdas so the per-cell delegate stays small. The value is not quoted.
     [DoesNotReturn]

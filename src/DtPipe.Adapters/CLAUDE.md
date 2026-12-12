@@ -83,9 +83,8 @@ unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused
 - A DuckDB type `DuckDbCellForm.ArrowForm` does not name is refused: never give it a text form, which
   would read whatever DuckDB's own parser takes.
 - A conversion that would round or cut a value refuses it, whose way out is a `CAST` in the query: the
-  writers' conversion (`ColumnConverterFactory`) for a text and a timestamp into a date, then
-  `DuckDbCellForm.Keeps` for the other pairs; a double or a float into a DECIMAL or an integer column is
-  written as much as the column keeps, since no binary number is an exact value.
+  writers' conversion (`ColumnConverterFactory`) for a text, a binary number into an exact column and a
+  timestamp into a date, then `DuckDbCellForm.Keeps` for the other pairs.
 
 `[CI: DuckDbWriterColumnTests, DuckDbWriterValueOverflowTests, WriteConformanceTests,
 CDataOwnershipTests]`

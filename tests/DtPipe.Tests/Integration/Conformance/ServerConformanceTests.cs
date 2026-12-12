@@ -151,10 +151,10 @@ public sealed class ServerConformanceTests : IDisposable
     private static readonly string[] Roads = ["row", "columnar"];
 
     /// <summary>
-    /// What a server's column already there gives back of a text, written with no step (the row path) and behind
-    /// <c>--filter "true"</c> (the columnar path): the same on both, the value the column keeps whole or <c>named</c>,
-    /// a refusal naming the column. A text reads as the column's type and is refused where the column would round or
-    /// cut it.
+    /// What a server's column already there gives back of a text, or of a double, written with no step (the row path)
+    /// and behind <c>--filter "true"</c> (the columnar path): the same on both, the value the column keeps whole or
+    /// <c>named</c>, a refusal naming the column. A text reads as the column's type and is refused where the column
+    /// would round or cut it; a double is read at its 15 digits.
     /// </summary>
     private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TextIntoTypedColumns =
     [
@@ -170,6 +170,10 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "TIMESTAMP", "text", "2024-01-02 03:04:05.123456", "2024-01-02T03:04:05.1234560"),
         ("pg", "TIMESTAMP", "text", "2024-01-02 03:04:05.1234567", "named"),
         ("pg", "UUID", "text", Uuid, Uuid),
+        ("pg", "NUMERIC(18,3)", "double", "1.23456", "named"),
+        ("pg", "NUMERIC(18,2)", "double", "0.30000000000000004", "0.30"),
+        ("pg", "INTEGER", "double", "2.5", "named"),
+        ("pg", "INTEGER", "double", "1998.9999999999998", "1999"),
         ("mssql", "DECIMAL(10,2)", "text", "12.345", "named"),
         ("mssql", "DECIMAL(10,2)", "text", "1,5", "named"),
         ("mssql", "FLOAT", "text", "1,5", "named"),
@@ -178,14 +182,20 @@ public sealed class ServerConformanceTests : IDisposable
         ("mssql", "DATETIME2(6)", "text", "2024-01-02 03:04:05.1234567", "named"),
         ("mssql", "TIME(6)", "text", "10:11:12.123456", "10:11:12.123456"),
         ("mssql", "UNIQUEIDENTIFIER", "text", Uuid, Uuid),
+        ("mssql", "DECIMAL(18,3)", "double", "1.23456", "named"),
+        ("mssql", "INT", "double", "1998.9999999999998", "1999"),
         ("mysql", "DECIMAL(10,2)", "text", "12.345", "named"),
         ("mysql", "DATE", "text", "2024-01-02 03:04:05", "named"),
         ("mysql", "DATETIME(6)", "text", "2024-01-02 03:04:05.1234567", "named"),
         ("mysql", "INT", "text", "42", "42"),
+        ("mysql", "DECIMAL(18,2)", "double", "0.30000000000000004", "0.30"),
+        ("mysql", "INT", "double", "2.5", "named"),
         ("ora", "NUMBER(10,2)", "text", "12.345", "named"),
         ("ora", "NUMBER(10)", "text", "2.5", "named"),
         ("ora", "NUMBER(10,2)", "text", "4.29", "4.29"),
         ("ora", "DATE", "text", "2024-01-02 03:04:05", "2024-01-02T03:04:05.0000000"),
+        ("ora", "NUMBER(18,3)", "double", "1.23456", "named"),
+        ("ora", "NUMBER(10)", "double", "1998.9999999999998", "1999"),
     ];
 
     public static TheoryData<string, string, string, string, string> TextIntoTypedColumnCells()

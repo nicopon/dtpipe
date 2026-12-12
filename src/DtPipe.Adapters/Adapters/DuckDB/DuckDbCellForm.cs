@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Globalization;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
@@ -100,14 +99,13 @@ internal sealed class DuckDbCellForm
         return value =>
         {
             object? converted;
-            try { converted = value is double or float && _type == DuckDBType.Decimal ? IntoDecimal(value) : convert(value); }
+            try { converted = convert(value); }
             catch (ValueNotKeptException) { throw new LossException(); }
             catch (Exception ex) when (ex is not OverflowException) { converted = value; }
 
             converted = (converted, _type) switch
             {
                 (Int128 number, DuckDBType.UnsignedHugeInt) => checked((UInt128)number),
-                (decimal number, DuckDBType.Decimal) when value is double or float => number,
                 (decimal number, DuckDBType.Decimal) => DecimalWidth.Keeps(number, _scale) ? DecimalWidth.ForBuilder(number, _scale) : throw new LossException(),
                 (string member, DuckDBType.Enum) when !_members!.Contains(member) => throw new OverflowException(),
                 _ => converted
@@ -120,23 +118,9 @@ internal sealed class DuckDbCellForm
     /// <summary>A conversion that would round or cut the value.</summary>
     public sealed class LossException : Exception;
 
-    // A binary number into a DECIMAL: every digit of its shortest spelling when the column's scale holds them all,
-    // where .NET's own conversion rounds to 15; else that conversion, cut to the scale.
-    private decimal IntoDecimal(object number)
-    {
-        var spelling = ((IFormattable)number).ToString("R", CultureInfo.InvariantCulture);
-        if (decimal.TryParse(spelling, NumberStyles.Float, CultureInfo.InvariantCulture, out var digits)
-            && digits.Scale <= _scale && TextNumber.KeepsDigits(spelling, digits))
-            return digits;
-        var converted = number is float f ? (decimal)f : (decimal)(double)number;
-        return converted.Scale > _scale ? decimal.Round(converted, _scale, MidpointRounding.ToZero) : converted;
-    }
-
     // A number keeps its value when it converts back to it. A float or a double takes the nearest value it has of
-    // a decimal, as does a float of a double: only an infinity stands for none of its numbers. One is no exact value
-    // either: what a DECIMAL or an integer column keeps of it is written, since a computed amount carries a binary
-    // remainder that refusing would make a failure. What a text and a timestamp into a date keep, the writers'
-    // conversion has judged.
+    // a decimal, as does a float of a double: only an infinity stands for none of its numbers. What a text, a
+    // binary number into an exact column and a timestamp into a date keep, the writers' conversion has judged.
     private static bool Keeps(object value, object converted) => (value, converted) switch
     {
         (double or float, decimal or sbyte or byte or short or ushort or int or uint or long or ulong or Int128 or UInt128) => true,

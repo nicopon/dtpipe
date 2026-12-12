@@ -132,11 +132,12 @@ already rounded a number past its own digits.
 `ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
 inspector). It is exact where a part can be lost: a text reads by the readers' forms and only as what the
-column keeps, a timestamp into a date at midnight; the rest is refused naming the column, never left to a
+column keeps, a double or a float into an exact column at the digits it guarantees (15, 7) or its shortest
+spelling, a timestamp into a date at midnight; the rest is refused naming the column, never left to a
 driver or a server that rounds in code 0. A writer's columnar path hands the cells of each column
 `JudgesValues` names to the same delegate as its row path, so a step before the writer changes no answer.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
-`[CI: ColumnConverterFactoryTests, DuckDbWriterValueOverflowTests]`
+`[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
 `[local: validate_type_conformance.sh — ServerConformanceTests, both paths on the four servers]`
 
 **Never set `Npgsql.DisableDateTimeInfinityConversions`**: it is an `AppContext` value of the process,
