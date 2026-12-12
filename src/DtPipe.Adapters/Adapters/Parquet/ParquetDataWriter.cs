@@ -19,7 +19,7 @@ namespace DtPipe.Adapters.Parquet;
 /// Writes data to Parquet format with row group streaming.
 /// Supports safe dry-run inspection.
 /// </summary>
-public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate, IHoldsDeclaredColumns
 {
     private readonly WriterOutput _output;
     private readonly Func<PipeColumnInfo, DataField?>? _dataFieldOverride;

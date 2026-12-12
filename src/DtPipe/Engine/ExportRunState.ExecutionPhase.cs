@@ -70,7 +70,7 @@ internal sealed partial class ExportRunState
 
         // Schema Validation
         var targetReport = await _svc.SchemaValidator.ValidateAndMigrateAsync(Writer, exportableSchema, writerSchemaSettings, ct);
-        EffectiveWriter = TargetDecimalGuard.Wrap(EffectiveWriter, targetReport, exportableSchema);
+        EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, targetReport, exportableSchema);
         AnnounceOnChannel();
 
         // Execute Pre-Hook (from writer options)
@@ -188,9 +188,11 @@ internal sealed partial class ExportRunState
             }
         }
 
-        // The run refuses a value its target would round, so a sample of it does too.
-        if (InspectedTarget is { } inspected)
-            EffectiveWriter = TargetDecimalGuard.Wrap(EffectiveWriter, DtPipe.Core.Validation.SchemaCompatibilityAnalyzer.Analyze(exportableSchema, inspected, (Writer as IHasSqlDialect)?.Dialect), exportableSchema);
+        // The run refuses a value its target column would not keep, so a sample of it does too.
+        var report = InspectedTarget is { } inspected
+            ? DtPipe.Core.Validation.SchemaCompatibilityAnalyzer.Analyze(exportableSchema, inspected, (Writer as IHasSqlDialect)?.Dialect)
+            : null;
+        EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, report, exportableSchema);
 
         await EffectiveWriter.InitializeAsync(exportableSchema, ct);
 

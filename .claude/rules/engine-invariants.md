@@ -99,7 +99,8 @@ what it wrote, and a channel announces, before any row, the fields of the column
 none, decimal scale, width), naming the column and what handed it over: at the source, after each
 columnar step, and at the entry of a SQL step, where `ReadsAlike` then judges the cells against the
 branch's announcement. `--merge` relays batches the engine of each branch has judged, so it has no
-guard of its own. `[CI: DeclaredTypeGuardTests, StepConformanceTests, SqlStepAnnouncedTypeTests]`
+guard of its own; a writer's column judges a batch of another field by the value (`TargetColumnGuard`,
+`.claude/rules/adapters.md`). `[CI: DeclaredTypeGuardTests, StepConformanceTests, SqlStepAnnouncedTypeTests]`
 
 ## RecordBatch ownership
 

@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.SqlServer;
 
-public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate
+public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// SQL Server's only unsigned integer is TINYINT, and it has no signed 8-bit one: the other

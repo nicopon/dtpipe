@@ -26,6 +26,30 @@ public static class TemporalUnits
         _ => throw new NotSupportedException($"No conversion to the time unit {unit}."),
     };
 
+    /// <summary>
+    /// Whether a column counting in <paramref name="column"/> keeps exactly the moment counted <paramref name="stored"/>
+    /// in <paramref name="unit"/>: a whole number of the column's unit, within the range it counts. A zone changes no
+    /// count, so it has no part here.
+    /// </summary>
+    public static bool Holds(long stored, TimeUnit unit, TimeUnit column)
+    {
+        var (from, to) = (PerSecond(unit), PerSecond(column));
+        if (from == to) return true;
+        if (from > to) return stored % (from / to) == 0;
+
+        var factor = to / from;
+        return stored >= long.MinValue / factor && stored <= long.MaxValue / factor;
+    }
+
+    private static long PerSecond(TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => 1,
+        TimeUnit.Millisecond => 1_000,
+        TimeUnit.Microsecond => 1_000_000,
+        TimeUnit.Nanosecond => 1_000_000_000,
+        _ => throw new NotSupportedException($"No count in the time unit {unit}."),
+    };
+
     /// <summary>Whether <paramref name="value"/> is a time of day: from midnight, under 24 hours.</summary>
     public static bool IsTimeOfDay(TimeSpan value) => value >= TimeSpan.Zero && value < TimeSpan.FromDays(1);
 

@@ -803,6 +803,11 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 > decimal widths, stops the run at the first batch of the other type, naming the column: cast it to
 > one type in each branch.
 
+> **A writer that types its columns types them by the first branch of a `--merge`.** A value of
+> another branch that its column does not keep exactly (more decimals or integer digits, digits
+> below its time unit) stops the run at that value, naming the column and both types; a value the
+> column keeps is written. Rows already written stay. Cast the column to one type in each branch.
+
 > **An alias list is comma-separated; repeating a flag never adds to it.** Repetition has one
 > meaning in this grammar — `-i` and `--from` open a new branch — so `--from a --from b`
 > declares two branches, not one branch reading two sources. Write `--ref a,b`; `--ref a --ref b`

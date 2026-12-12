@@ -9,7 +9,7 @@ using DtPipe.Adapters.Oracle;
 using Microsoft.Extensions.Logging;
 using DtPipe.Core.Helpers;
 
-public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate
+public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// Oracle has no type for a time of day (INTERVAL is a duration): such a column is refused.

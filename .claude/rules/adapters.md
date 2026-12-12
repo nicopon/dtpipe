@@ -92,9 +92,15 @@ over without a batch calls `TryRead`, which also refuses what a batch would. **A
 a reader is in UTC**, for the same reason. `[CI: ReadConformanceTests]`
 `[local: validate_type_conformance.sh, validate_declared_decimals.sh]`
 
-**A decimal finer than the existing column it goes to is refused, not rounded.** `TargetDecimalGuard`
-stands in front of the writer, armed from the compatibility report, so a new database writer is covered
-through its `ISchemaInspector`, which must report the target's scale. `[CI: WriteConformanceTests]`
+**A value its column would not keep exactly is refused, naming the column, not rounded.**
+`TargetColumnGuard` (engine) stands in front of every writer. It judges a decimal against an existing
+column's scale, armed from the compatibility report, so a new database writer is covered through its
+`ISchemaInspector`, which must report the target's scale. It judges a batch whose field is not the one
+a created column was typed from (a `--merge` branch of another scale, width or unit) against that field,
+for a writer that declares it types its columns so (`IHoldsDeclaredColumns`): by the value, unless the
+field widens to the column's (`ArrowWidening`). A writer whose columns take any value of their type, or
+that fixes them from its first batch and refuses any other, does not declare it. A row carries no field,
+so a row writer's created columns are not judged. `[CI: WriteConformanceTests, TargetColumnGuardTests]`
 `[local: validate_type_conformance.sh]`
 
 **A reader that walks a column reads it through `ArrowTypeMap.CompileValueReader`**, never a switch of

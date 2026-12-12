@@ -523,6 +523,124 @@ public sealed class WriteConformanceTests : IDisposable
     }
 
     /// <summary>
+    /// A branch of <c>--merge</c> keeps its own field, so the writer receives a batch of another decimal than the column
+    /// the first branch's created: a writer that fixes its columns refuses, naming the column, a value the column would not
+    /// keep exactly, and writes exactly one it keeps; a writer whose columns take any decimal writes both as they came.
+    /// <c>arrow:</c> fixes its stream from the first batch and refuses any other.
+    /// </summary>
+    [Theory]
+    [InlineData("finer", "csv", "1.25 | 1.125")]
+    [InlineData("finer", "jsonl", "1.25 | 1.125")]
+    [InlineData("finer", "parquet", "named")]
+    [InlineData("finer", "arrow", "named")]
+    [InlineData("finer", "duck", "named")]
+    [InlineData("finer", "sqlite", "1.25 | 1.125")]
+    [InlineData("finer", "checksum", "ok")]
+    [InlineData("finer", "delta", "named")]
+    [InlineData("kept", "parquet", "1.25 | 1.12")]
+    [InlineData("kept", "duck", "1.25 | 1.12")]
+    [InlineData("kept", "arrow", "named")]
+    [InlineData("coarser", "parquet", "1.125 | 1.250")]
+    [InlineData("coarser", "duck", "1.125 | 1.250")]
+    [InlineData("coarser", "csv", "1.125 | 1.25")]
+    [InlineData("wider", "parquet", "named")]
+    [InlineData("wider", "duck", "named")]
+    [InlineData("wider", "delta", "named")]
+    public async Task A_Merge_Branch_Of_Another_Decimal_Is_Written_Exactly_Or_Refused_Naming_The_Column(string @case, string writer, string expected)
+    {
+        var (first, second) = @case switch
+        {
+            "finer" => ("1.25::DECIMAL(10,2)", "1.125::DECIMAL(10,3)"),
+            "kept" => ("1.25::DECIMAL(10,2)", "1.120::DECIMAL(10,3)"),
+            "coarser" => ("1.125::DECIMAL(10,3)", "1.25::DECIMAL(10,2)"),
+            _ => ("123.45::DECIMAL(5,2)", "1234567.89::DECIMAL(12,2)"),
+        };
+
+        Assert.Equal(expected, await MergeAsync(writer, first, second));
+    }
+
+    /// <summary>
+    /// A branch in nanoseconds after one in microseconds: the column the first created counts microseconds, so a value
+    /// with digits below them is refused naming the column, and one without passes, written exactly.
+    /// </summary>
+    [Theory]
+    [InlineData("parquet", "123456789", "named")]
+    [InlineData("parquet", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
+    [InlineData("delta", "123456789", "named")]
+    [InlineData("duck", "123456001", "named")]
+    [InlineData("duck", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
+    public async Task A_Merge_Branch_In_Nanoseconds_Passes_Only_With_Nothing_Below_The_Column_s_Microseconds(string writer, string fraction, string expected)
+        => Assert.Equal(expected, await MergeAsync(writer,
+            "TIMESTAMP '2024-01-02 03:04:05.123456'", $"TIMESTAMP_NS '2024-01-02 03:04:05.{fraction}'", "--delta-wall-clock", "ntz"));
+
+    // Two branches of one row each, merged into the writer; the values read back in order, or how the run failed.
+    private async Task<string> MergeAsync(string writer, string first, string second, params string[] deltaOptions)
+    {
+        var target = Path.Combine(_dir, Guid.NewGuid().ToString("N") + (writer == "duck" ? ".duckdb" : "." + writer));
+        string[] output = writer switch
+        {
+            "duck" or "sqlite" => ["-o", $"{writer}:{target}", "-t", "t"],
+            "delta" => ["-o", $"delta:{target}", .. deltaOptions],
+            _ => ["-o", $"{writer}:{target}"],
+        };
+
+        var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main([
+            "-i", "duck::memory:", "-q", $"SELECT {first} AS d", "--alias", "a",
+            "-i", "duck::memory:", "-q", $"SELECT {second} AS d", "--alias", "b",
+            "--from", "a,b", "--merge", .. output, "--no-stats"]));
+
+        if (exit != 0)
+        {
+            var text = Regex.Replace(captured, @"\s+", " ");
+            return text.Contains("'d'") ? "named" : $"raw: exit {exit}";
+        }
+
+        return writer switch
+        {
+            "csv" => string.Join(" | ", File.ReadAllLines(target).Skip(1)),
+            "jsonl" => string.Join(" | ", File.ReadAllLines(target).Select(l => l[(l.IndexOf(':') + 1)..^1])),
+            "checksum" => "ok",
+            "sqlite" => SqliteValues(target),
+            _ => DuckValues(writer, target),
+        };
+    }
+
+    private static string SqliteValues(string target)
+    {
+        using var connection = new SqliteConnection($"Data Source={target};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT d FROM t ORDER BY rowid";
+        using var reader = command.ExecuteReader();
+        var values = new List<string>();
+        while (reader.Read()) values.Add(Convert.ToString(reader.GetValue(0), System.Globalization.CultureInfo.InvariantCulture)!);
+        return string.Join(" | ", values);
+    }
+
+    private static string DuckValues(string writer, string target)
+    {
+        using var duck = new DuckDBConnection("DataSource=:memory:");
+        duck.Open();
+        using var query = duck.CreateCommand();
+        var from = writer switch
+        {
+            "delta" => $"read_parquet('{Path.Combine(target, "*.parquet")}')",
+            "duck" => "f.t",
+            _ => $"read_parquet('{target}')",
+        };
+        if (writer == "duck")
+        {
+            query.CommandText = $"ATTACH '{target}' AS f (READ_ONLY)";
+            query.ExecuteNonQuery();
+        }
+        query.CommandText = $"SET TimeZone = 'UTC'; SELECT d::VARCHAR FROM {from}";
+        using var reader = query.ExecuteReader();
+        var values = new List<string>();
+        while (reader.Read()) values.Add(reader.GetString(0));
+        return string.Join(" | ", values);
+    }
+
+    /// <summary>
     /// A checksum does not depend on the road the reader took: one row step reads the reader's rows and
     /// takes no batch, and the columnar step behind it pulls the same pipeline through Arrow from the start.
     /// The added column is what both hash beside the column under test, which no script writes.

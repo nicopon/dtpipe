@@ -15,7 +15,7 @@ using Npgsql;
 
 namespace DtPipe.Adapters.PostgreSQL;
 
-public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate
+public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// PostgreSQL has no 8-bit and no unsigned integer: such a column is refused, never widened.

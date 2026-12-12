@@ -12,7 +12,7 @@ using MySqlConnector;
 
 namespace DtPipe.Adapters.MySql;
 
-public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate
+public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// MySQL has no type for an instant: DATETIME is a wall clock, and TIMESTAMP stops at 2038. An

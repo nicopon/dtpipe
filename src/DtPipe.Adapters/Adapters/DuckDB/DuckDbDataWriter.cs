@@ -26,7 +26,7 @@ namespace DtPipe.Adapters.DuckDB;
 /// the hooks run outside it.
 /// </para>
 /// </summary>
-public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate
+public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// What the type mapper has no column type for is refused before the target is touched, never converted:
