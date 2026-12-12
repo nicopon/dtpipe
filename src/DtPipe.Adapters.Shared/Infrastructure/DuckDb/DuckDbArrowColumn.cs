@@ -73,8 +73,8 @@ public sealed unsafe class DuckDbArrowColumn : IDisposable
             {
                 cells.Dispose();
                 error = $"Column '{field.Name}' is announced as {ArrowTypeSignature.Of(field.DataType)} and its cells are "
-                        + $"{ArrowTypeSignature.Of(sent)}, which DuckDB would read as other values: a step before the SQL "
-                        + "declares a type it does not produce. Cast the column in the source query, or move that step after the SQL step.";
+                        + $"{ArrowTypeSignature.Of(sent)}, which DuckDB would read as other values: the branch sends the column in "
+                        + "more than one type, as a --merge of branches that send it in two units does. Cast it to one type in each branch.";
                 return false;
             }
             _alike = sent;

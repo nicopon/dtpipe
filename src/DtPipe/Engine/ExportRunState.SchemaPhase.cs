@@ -94,22 +94,6 @@ internal sealed partial class ExportRunState
         }
     }
 
-    internal void PublishBranchSchema()
-    {
-        if (string.IsNullOrEmpty(Alias) || _svc.ChannelRegistry == null || !_svc.ChannelRegistry.ContainsChannel(Alias))
-            return;
-
-        Schema? sourceSchema = (Reader as IStreamTransformer)?.Schema ?? (Reader as IColumnarStreamReader)?.Schema;
-        if (!string.IsNullOrEmpty(Alias) && sourceSchema != null)
-        {
-            var evolvedSchema = ExportService.EvolveSchema(sourceSchema, CurrentSchema);
-            _svc.ChannelRegistry.UpdateArrowChannelSchema(Alias, evolvedSchema);
-        }
-        // The only publication for a reader with no Arrow schema of its own; the registry keeps
-        // a richer schema published above over this flat one.
-        _svc.ChannelRegistry.UpdateArrowChannelSchema(Alias, ArrowSchemaFactory.Create(CurrentSchema ?? System.Array.Empty<PipeColumnInfo>()));
-    }
-
     internal async Task InferAdvisoryAsync(CancellationToken ct)
     {
         if (Options.DryRunCount <= 0 || Reader is not IColumnTypeInferenceCapable inferCapable) return;

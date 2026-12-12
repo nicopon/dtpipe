@@ -1,8 +1,5 @@
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Abstractions.Dag;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using System.Threading.Channels;
@@ -16,38 +13,25 @@ namespace DtPipe.Adapters.MemoryChannel;
 public sealed class ArrowMemoryChannelDataWriter : IColumnarDataWriter
 {
     private readonly ChannelWriter<RecordBatch> _writer;
-    private readonly IMemoryChannelRegistry _registry;
     private readonly string _alias;
     private readonly ILogger<ArrowMemoryChannelDataWriter> _logger;
 
-
     public ArrowMemoryChannelDataWriter(
         ChannelWriter<RecordBatch> writer,
-        IMemoryChannelRegistry registry,
         string alias,
         ILogger<ArrowMemoryChannelDataWriter> logger)
     {
         _writer = writer;
-        _registry = registry;
         _alias = alias;
         _logger = logger;
     }
 
+    /// <remarks>
+    /// Announces nothing: the engine announces the channel's schema from the first batch its branch sends
+    /// (<c>ChannelAnnouncement</c>), since a schema read off the columns describes no unit, zone or extension.
+    /// </remarks>
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        // Only publish the schema if the registry doesn't already have a richer one.
-        // Columnar readers (e.g. JsonLStreamReader) publish the correct Arrow schema — including
-        // StructType / ListType fields — during OpenAsync. Publishing a flat PipeColumnInfo-derived
-        // schema first would resolve the channel's TaskCompletionSource with the wrong schema, which
-        // downstream consumers cannot undo even if the reader publishes the rich schema later.
-        var existing = _registry.GetArrowChannel(_alias);
-        bool existingIsRicher = existing != null && ArrowSchemaFactory.IsRichSchema(existing.Value.Schema);
-
-        if (!existingIsRicher)
-        {
-            _registry.UpdateArrowChannelSchema(_alias, BuildSchema(columns));
-        }
-
         _logger.LogInformation("Arrow channel '{Alias}' initialized (Pure Columnar).", _alias);
         return ValueTask.CompletedTask;
     }
@@ -70,15 +54,4 @@ public sealed class ArrowMemoryChannelDataWriter : IColumnarDataWriter
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-    private Schema BuildSchema(IReadOnlyList<PipeColumnInfo> columns)
-    {
-        var builder = new Schema.Builder();
-        foreach (var col in columns)
-        {
-            builder.Field(ArrowTypeMapper.GetField(col.Name, col.ClrType, col.IsNullable, col.Precision, col.Scale));
-        }
-        return builder.Build();
-    }
-
 }

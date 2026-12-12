@@ -194,6 +194,8 @@ public sealed class PipelineExecutor
             IAsyncEnumerable<RecordBatch> currentColumnarSource = null!;
             IAsyncEnumerable<IReadOnlyList<object?>> currentRowSource = null!;
             bool isCurrentColumnar = false;
+            // What the rows came from, once the stream is in rows: a bridge back to Arrow reads its fields there.
+            RowOrigin? rowOrigin = null;
 
             if (reader is IColumnarStreamReader columnarReader
                 && (hasColumnarSegments || (writer is IColumnarDataWriter && !takesEitherShape)))
@@ -218,6 +220,7 @@ public sealed class PipelineExecutor
                 currentRowSource = TapRowsAsync(
                     ProduceRowStreamAsync(reader, options.BatchSize, options.Limit, options.SamplingRate, options.SamplingSeed, progress, ct),
                     tap, ReaderStage, ct);
+                rowOrigin = new RowOrigin(segments[0].InputSchema, (reader as IColumnarStreamReader)?.Schema);
                 isCurrentColumnar = false;
             }
 
@@ -230,7 +233,7 @@ public sealed class PipelineExecutor
                 {
                     if (!isCurrentColumnar)
                     {
-                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct, segment.InputSchemaArrow);
+                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct, rowOrigin);
                         isCurrentColumnar = true;
                     }
                     currentColumnarSource = ApplyColumnarSegmentAsync(currentColumnarSource, segment.Transformers, progress, ct, tap, stageBase);
@@ -240,7 +243,8 @@ public sealed class PipelineExecutor
                     if (isCurrentColumnar)
                     {
                         var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                        currentRowSource = BridgeColumnarToRowsAsync(currentColumnarSource, bridgeFac, ct);
+                        rowOrigin = new RowOrigin(segment.InputSchema, fields: null);
+                        currentRowSource = BridgeColumnarToRowsAsync(rowOrigin.TakeFieldsOf(currentColumnarSource, ct), bridgeFac, ct);
                         isCurrentColumnar = false;
                     }
                     currentRowSource = ApplyRowSegmentAsync(currentRowSource, segment.Transformers, progress, ct, tap, stageBase);
@@ -252,17 +256,7 @@ public sealed class PipelineExecutor
             if (writer is IColumnarDataWriter columnarWriter && (isCurrentColumnar || !takesEitherShape))
             {
                 if (!isCurrentColumnar)
-                {
-                    // Use the reader's native Arrow schema as an override only when no transformers
-                    // changed the schema (i.e. the final column set matches the reader's schema).
-                    // If transformers added/removed/renamed columns, the reader schema is stale and
-                    // using it as an override would cause an appender count mismatch (IndexOutOfRange).
-                    var readerSchema = (reader as IColumnarStreamReader)?.Schema;
-                    bool schemaUnchanged = readerSchema != null && readerSchema.FieldsList.Count == columns.Count;
-                    // A column the CLR type cannot describe (a struct) has only the reader's field to go by.
-                    var richSchema = schemaUnchanged ? readerSchema : readerSchema is null ? null : ArrowSchemaFactory.FieldsWithNoClrForm(readerSchema);
-                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, richSchema);
-                }
+                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, rowOrigin);
                 // The materialisation point sits at the end of the chain, so a checkpoint holds
                 // exactly what the writer would have received — which is what makes resuming
                 // from it replay the same rows rather than an earlier approximation of them.
@@ -314,28 +308,27 @@ public sealed class PipelineExecutor
         }
     }
 
+    /// <summary>
+    /// The rows of <paramref name="columns"/> as batches. A column a row step handed on keeps the field it entered the
+    /// rows with (<paramref name="origin"/>), so a timestamp of milliseconds stays one; any other column takes the field
+    /// its type describes, which is what its values are. The schema is read at the first row, once the batch the rows
+    /// came from has been taken apart.
+    /// </summary>
     internal async IAsyncEnumerable<RecordBatch> BridgeRowsToColumnarAsync(
         IAsyncEnumerable<IReadOnlyList<object?>> rows,
         IReadOnlyList<PipeColumnInfo> columns,
         int batchSize,
         long maxBatchBytes,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
-        Schema? richSchema = null)
+        RowOrigin? origin = null)
     {
-        var schema = richSchema != null
-            ? ArrowSchemaFactory.CreateEnriched(columns, richSchema)
-            : ArrowSchemaFactory.Create(columns);
-
-        if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
-            throw new InvalidOperationException(
-                $"Column '{unbuilt.Name}' is {unbuilt.DataType.Name}, which a row step cannot hand on to this writer: " +
-                "cast it to text at the source, or drop it before the row step.");
-
+        Schema? schema = null;
         var buffer = new List<IReadOnlyList<object?>>(batchSize);
         long bufferBytes = 0;
         long firstRecord = 1;
         await foreach (var row in rows.WithCancellation(ct))
         {
+            schema ??= BridgedSchema(columns, origin);
             buffer.Add(row);
             if (maxBatchBytes > 0) bufferBytes += EstimateRowBytes(row);
             if (buffer.Count >= batchSize || (maxBatchBytes > 0 && bufferBytes >= maxBatchBytes))
@@ -346,10 +339,22 @@ public sealed class PipelineExecutor
                 bufferBytes = 0;
             }
         }
+        // An empty stream is judged too: a column no row step can hand on is refused whatever the rows.
+        schema ??= BridgedSchema(columns, origin);
         if (buffer.Count > 0)
         {
             yield return RowsToBatch(schema, buffer, firstRecord);
         }
+    }
+
+    private static Schema BridgedSchema(IReadOnlyList<PipeColumnInfo> columns, RowOrigin? origin)
+    {
+        var schema = origin?.SchemaOf(columns) ?? ArrowSchemaFactory.Create(columns);
+        if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
+            throw new InvalidOperationException(
+                $"Column '{unbuilt.Name}' is {unbuilt.DataType.Name}, which a row step cannot hand on to this writer: " +
+                "cast it to text at the source, or drop it before the row step.");
+        return schema;
     }
 
     /// <summary>

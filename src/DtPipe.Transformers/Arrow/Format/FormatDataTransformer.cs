@@ -139,7 +139,26 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         return newColumns;
     }
 
+    // The fields of the columns this step declares; a column the templates write takes its field from here.
     private Schema? _outputSchema;
+    // The schema of the batches handed on for the last input schema seen, which every batch of a stream shares.
+    private (Schema In, Schema Out)? _batchSchema;
+
+    /// <summary>
+    /// The schema of the batch made of a batch of <paramref name="input"/>: a column the templates write is text, any other
+    /// keeps the field it arrived in, its unit, zone and extension included, since its cells go on as they are.
+    /// </summary>
+    private Schema BatchSchema(Schema input)
+    {
+        if (_batchSchema is { } known && ReferenceEquals(known.In, input)) return known.Out;
+
+        var fields = new Field[_processors!.Length];
+        for (int i = 0; i < fields.Length; i++)
+            fields[i] = _processors[i].Segments == null ? input.GetFieldByIndex(i) : _outputSchema!.GetFieldByIndex(i);
+        var output = new Schema(fields, input.Metadata);
+        _batchSchema = (input, output);
+        return output;
+    }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
@@ -214,7 +233,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             resultArrays[colIdx] = builder.Build();
         }
 
-        return new ValueTask<RecordBatch?>(new RecordBatch(_outputSchema, resultArrays, rowCount));
+        return new ValueTask<RecordBatch?>(new RecordBatch(BatchSchema(batch.Schema), resultArrays, rowCount));
     }
 
     public override object?[]? Transform(IReadOnlyList<object?> row)

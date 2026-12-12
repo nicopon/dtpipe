@@ -71,6 +71,7 @@ internal sealed partial class ExportRunState
         // Schema Validation
         var targetReport = await _svc.SchemaValidator.ValidateAndMigrateAsync(Writer, exportableSchema, writerSchemaSettings, ct);
         EffectiveWriter = TargetDecimalGuard.Wrap(EffectiveWriter, targetReport, exportableSchema);
+        AnnounceOnChannel();
 
         // Execute Pre-Hook (from writer options)
         await _svc.Hooks.ExecuteAsync(Writer, "Pre-Hook", WriterHooks?.PreExec, ct);
@@ -82,8 +83,22 @@ internal sealed partial class ExportRunState
         Progress = CreateProgress();
 
         LinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+    }
 
-        PropagateSegmentArrowSchemas();
+    /// <summary>
+    /// Has the writer of a branch other branches read announce on its channel the schema of the first batch it sends
+    /// (<see cref="ChannelAnnouncement"/>). A branch that writes elsewhere announces nothing.
+    /// </summary>
+    private void AnnounceOnChannel()
+    {
+        Announcement = null;
+        if (string.IsNullOrEmpty(Alias) || _svc.ChannelRegistry is not { } channels || !channels.ContainsChannel(Alias))
+            return;
+
+        var columnar = EffectiveWriter as IColumnarDataWriter
+            ?? throw new InvalidOperationException($"Branch '{Alias}' writes to a channel through a writer that takes no batch.");
+        Announcement = new ChannelAnnouncement(columnar, channels, Alias);
+        EffectiveWriter = Announcement;
     }
 
     /// <summary>
@@ -180,8 +195,6 @@ internal sealed partial class ExportRunState
 
         Progress = CreateProgress();
         LinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-        PropagateSegmentArrowSchemas();
     }
 
     /// <summary>
@@ -279,21 +292,6 @@ internal sealed partial class ExportRunState
         }
     }
 
-    /// <summary>
-    /// Propagates InputSchemaArrow for each segment so the row→columnar bridge can preserve complex
-    /// Arrow type metadata (Timestamp timezone, Decimal precision/scale, arrow.uuid annotations).
-    /// </summary>
-    private void PropagateSegmentArrowSchemas()
-    {
-        Schema? readerArrowSchema = (Reader as IStreamTransformer)?.Schema ?? (Reader as IColumnarStreamReader)?.Schema;
-        foreach (var segment in Segments)
-        {
-            segment.InputSchemaArrow = readerArrowSchema != null
-                ? ArrowSchemaFactory.CreateEnriched(segment.InputSchema, readerArrowSchema)
-                : ArrowSchemaFactory.Create(segment.InputSchema);
-        }
-    }
-
     private IExportProgress CreateProgress()
     {
         var transformerModes = Segments
@@ -353,6 +351,9 @@ internal sealed partial class ExportRunState
 
             await _svc.PipelineExecutor.ExecuteSegmentedPipelineAsync(
                 Reader, EffectiveWriter, Segments, exportableSchema, effectiveOptions, Progress, LinkedCts, effectiveCt, SampleTap, materialise);
+
+            // A stream that sent no batch announces the schema its writer was told, so a branch reading it can open.
+            Announcement?.AnnounceUnsent(WriterArrowSchema(exportableSchema));
 
             // The tee has committed: the stream was consumed to its end.
             if (CheckpointKey is not null) _svc.Reports?.RecordCheckpoint(Alias, CheckpointKey);

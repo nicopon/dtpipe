@@ -119,8 +119,8 @@ order_id,customer_email,amount
 ```
 
 The sources of a merge must have the same columns, in the same order, with the same types; a
-source that differs is refused before any row moves. Their rows may come out in any order: add an
-`--sql` step with an `ORDER BY` if the order matters.
+source that differs is refused, naming the column, before any of its rows moves. Their rows may
+come out in any order: add an `--sql` step with an `ORDER BY` if the order matters.
 
 ## The rules that catch people out
 

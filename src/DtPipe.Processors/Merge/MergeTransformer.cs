@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Abstractions.Dag;
@@ -13,10 +14,10 @@ namespace DtPipe.Processors.Merge;
 /// Arrow channels. Channels are declared via <c>--from a,b,c</c> (comma-separated) and
 /// activated by the boolean flag <c>--merge</c>. All channels must carry Arrow RecordBatches.
 ///
-/// Batches are emitted sequentially in the order the aliases were declared.
+/// Batches are emitted sequentially in the order the aliases were declared, each as its branch sent it.
 /// Schema is taken from the first channel; every other channel must declare the same columns
-/// (count, names, structural types), or <see cref="OpenAsync"/> refuses the merge: nothing is
-/// converted to make them agree.
+/// (count, names, and values of the same type), or the merge is refused when it reaches that channel,
+/// before any of its rows: nothing is converted to make them agree.
 /// </summary>
 public sealed class MergeTransformer : IStreamTransformer
 {
@@ -36,22 +37,21 @@ public sealed class MergeTransformer : IStreamTransformer
         _aliases = aliases;
     }
 
+    /// <remarks>
+    /// Waits for the first channel only. A branch announces its schema with its first batch, which may come only once
+    /// the channels before it in the merge have been read (two branches of one fan-out, the second sorting it): waiting
+    /// here for every channel would wait for rows this merge has not yet taken.
+    /// </remarks>
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        // Wait for all channels to publish their schemas; derive column metadata from the first.
-        var schemas = new List<Schema>(_aliases.Count);
-        foreach (var alias in _aliases)
-            schemas.Add(await _registry.WaitForArrowChannelSchemaAsync(alias, ct));
-
-        for (var i = 1; i < schemas.Count; i++)
-            RequireSameColumns(_aliases[0], schemas[0], _aliases[i], schemas[i]);
-
-        _schema = schemas[0];
+        _schema = await _registry.WaitForArrowChannelSchemaAsync(_aliases[0], ct);
         _columns = ArrowSchemaFactory.ToPipeColumns(_schema).ToList();
     }
 
-    // A published channel schema is built from the branch's columns: it carries no zone and no
-    // extension metadata, so the comparison is on names and structural types only.
+    // A channel announces the schema of the batches it sends, unit, zone, width and extension included. Two columns are
+    // one when their cells read as values of one type: a step that rewrites a column builds it from that type, so a
+    // timestamp of seconds a step rewrote comes as microseconds beside the same column left as it was. Each batch goes
+    // on with its own schema, which a writer reads it by.
     private static void RequireSameColumns(string firstAlias, Schema first, string alias, Schema other)
     {
         var expected = first.FieldsList;
@@ -66,20 +66,36 @@ public sealed class MergeTransformer : IStreamTransformer
                 throw Mismatch(firstAlias, alias,
                     $"column {i} is '{expected[i].Name}' in '{firstAlias}' and '{actual[i].Name}' in '{alias}'");
 
-            var expectedType = TypeKey(expected[i].DataType);
-            var actualType = TypeKey(actual[i].DataType);
-            if (expectedType != actualType)
+            if (ValueKey(expected[i]) != ValueKey(actual[i]))
                 throw Mismatch(firstAlias, alias,
-                    $"column '{expected[i].Name}' is {expectedType} in '{firstAlias}' and {actualType} in '{alias}'");
+                    $"column '{expected[i].Name}' is {Describe(expected[i])} in '{firstAlias}' and {Describe(actual[i])} in '{alias}'");
         }
     }
 
-    private static string TypeKey(IArrowType type) => type switch
+    // What a cell of the column reads as. A timestamp keys alike with a zone or without, so two branches that differ only
+    // by a zone merge. A type with no reading keys by its own name, since it reads as nothing to compare.
+    private static string ValueKey(Field field) => field.DataType switch
     {
-        TimestampType t => $"timestamp[{t.Unit.ToString().ToLowerInvariant()}]",
-        NestedType n => $"{n.Name}<{string.Join(", ", n.Fields.Select(f => $"{f.Name}: {TypeKey(f.DataType)}"))}>",
-        _ => type.Name,
+        NestedType n => $"{n.Name}<{string.Join(", ", n.Fields.Select(f => $"{f.Name}: {ValueKey(f)}"))}>",
+        { TypeId: ArrowTypeId.Null } t => t.Name,
+        var t when !ArrowTypeMap.HasValueReading(t) => t.Name,
+        _ => ArrowTypeMapper.GetClrTypeFromField(field) switch
+        {
+            var clr when clr == typeof(DateTimeOffset) => nameof(DateTime),
+            var clr => clr.Name,
+        },
     };
+
+    private static string Describe(Field field)
+    {
+        var name = field.DataType switch
+        {
+            TimestampType t => $"timestamp[{t.Unit.ToString().ToLowerInvariant()}]",
+            NestedType n => $"{n.Name}<{string.Join(", ", n.Fields.Select(f => $"{f.Name}: {Describe(f)}"))}>",
+            var t => t.Name,
+        };
+        return ArrowExtensionInfo.TryRead(field, out var ext) ? $"{name} ({ext.Name})" : name;
+    }
 
     private static InvalidOperationException Mismatch(string firstAlias, string alias, string detail)
         => new($"--merge: channels '{firstAlias}' and '{alias}' do not share a schema: {detail}. "
@@ -89,8 +105,11 @@ public sealed class MergeTransformer : IStreamTransformer
         IAsyncEnumerable<RecordBatch>? inputStream = null,
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        foreach (var alias in _aliases)
+        for (var i = 0; i < _aliases.Count; i++)
         {
+            var alias = _aliases[i];
+            if (i > 0)
+                RequireSameColumns(_aliases[0], _schema!, alias, await _registry.WaitForArrowChannelSchemaAsync(alias, ct));
             var channel = _registry.GetArrowChannel(alias)
                 ?? throw new InvalidOperationException($"MergeTransformer: channel '{alias}' not found.");
             await foreach (var batch in channel.Channel.Reader.ReadAllAsync(ct))

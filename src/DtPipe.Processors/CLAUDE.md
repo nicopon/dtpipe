@@ -56,9 +56,12 @@ run while `_sources` and its `GCHandle` / converted schemas / `--ref` batches ar
 - `--duck-init` / `--compute` / `--expand` values resolve through `IStringContentResolver`
   (`CompositeStringContentResolver` for the CLI, `DefaultStringContentResolver` headless).
 - `DuckInitSqlRunner` (Core) is the single init-SQL runner for reader, writer and processor.
-- `MergeTransformer.OpenAsync` refuses channels that do not share a schema (count, names, structural
-  types; a zone, nullability or field metadata is not compared, since a published channel schema
-  carries none of them reliably). It never converts. `[CI: MergeTransformerSchemaTests]`
+- `MergeTransformer` judges each channel against the first when it reaches it, before any of its rows:
+  count, names, and the type each cell reads as (`GetClrTypeFromField`), so a unit, a zone, a width or
+  an encoding a rewriting step changes is not compared. It never converts: each batch goes on with
+  its own schema. `OpenAsync` waits for the first channel's announcement alone, since a branch
+  announces with its first batch, which may need the channels before it read.
+  `[CI: MergeTransformerSchemaTests, SqlStepAnnouncedTypeTests]`
 - Each factory validates its own `--from` arity: `--merge` takes several aliases, `--sql` exactly one
   and materialises the rest through `--ref` (cost-based planning, see `REFERENCE.md#dag-syntax`).
 

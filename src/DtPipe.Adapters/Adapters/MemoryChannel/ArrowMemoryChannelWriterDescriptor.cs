@@ -29,7 +29,6 @@ public class ArrowMemoryChannelWriterDescriptor : IProviderDescriptor<IDataWrite
 
         return new ArrowMemoryChannelDataWriter(
             channelData.Channel.Writer,
-            registry,
             alias,
             logger);
     }

@@ -43,6 +43,8 @@ internal sealed partial class ExportRunState
     internal IDataWriter Writer = null!;
     internal IDataWriter EffectiveWriter = null!;
     private ISampleModeSink? SampleSink;
+    // The writer's announcement on the channel other branches read, when the branch writes to one.
+    private ChannelAnnouncement? Announcement;
     internal DtPipe.Core.Cursor.ICursorTracker? CursorTracker;
     internal IReadOnlyList<PipeColumnInfo> CurrentSchema = System.Array.Empty<PipeColumnInfo>();
     internal Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)> TransformerSchemas = new();
@@ -222,7 +224,6 @@ internal sealed partial class ExportRunState
         await InitializeTransformersAsync(ct);
         Segments = PipelineSegmenter.GetSegments(Pipeline);
         FillSegmentSchemas();
-        PublishBranchSchema();
         await InferAdvisoryAsync(ct);
 
         // ── Execution ──────────────────────────────────────────────────────

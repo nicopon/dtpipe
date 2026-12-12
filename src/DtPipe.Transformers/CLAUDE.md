@@ -22,3 +22,9 @@ sub-namespace.
   `--compute`, `--expand`, `--window-script` and `--fake`, on the Arrow path (`ProducedColumn`) and
   the row path alike. A text reads by the type hints' own readings (`TextNumber`,
   `TemporalNormalization`), never a copy of them. `[CI: ComputePathParityTests, FakeTypedColumnTests]`
+- **A step hands on the field of a column it leaves alone.** A columnar step puts the input batch's
+  field in its output schema, never one rebuilt from the column's CLR type, which knows no unit, zone
+  or extension. A row step returns from `InitializeAsync` the same `PipeColumnInfo` instance it
+  received for such a column: the bridge back to Arrow keeps the column's field by that identity
+  (`RowOrigin`). A column the step writes takes the field its type describes.
+  `[CI: StepConformanceTests]`

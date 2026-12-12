@@ -791,18 +791,17 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 | `--ref ALIAS[,ALIAS...]` | Materialized reference source(s) — fully preloaded before query execution. Use for JOIN lookups |
 | `--sql "QUERY"` | Inline SQL executed by the internal DuckDB engine (standard SQL, window functions, CTEs, JSON) |
 | `--duck-init "SQL"` | SQL to run on the DuckDB SQL processor connection after open (e.g. `LOAD httpfs`). See [Value Resolution](#value-resolution) |
-| `--merge` | UNION ALL of all `--from` sources. Requires at least 2 streaming sources that share one schema: same columns, names and types, else the run is refused before any row moves |
+| `--merge` | UNION ALL of all `--from` sources. Requires at least 2 streaming sources that share one schema: same columns, names and types of value (a timestamp's unit or zone and a decimal's width aside); a source that differs is refused, naming the column, before any of its rows moves. Each batch keeps the type its branch sent |
 
 > **`--ref` is read in full into memory** before the query runs; only the `--from` source streams.
 > Filter a large lookup upstream first. A query may name a `--ref` as often as it needs (a
 > self-join); it may read the `--from` source only once, and one that reads it twice is refused:
 > read it once in a CTE and select from that.
 
-> **A SQL step reads a column by the type its branch announces.** A step before it that announces a
-> column as another type than the cells it sends stops the run, naming the column: a `--mask` or an
-> `--overwrite` of a number, a `--rename` or a `--compute` of a millisecond timestamp, a `--format`
-> naming another column beside one. Cast the column in the source query, or move the step after the
-> SQL step.
+> **A SQL step reads a column by the type of the first batch its branch sends.** A branch that sends
+> a column in more than one type, such as a `--merge` of branches that send it in two units or two
+> decimal widths, stops the run at the first batch of the other type, naming the column: cast it to
+> one type in each branch.
 
 > **An alias list is comma-separated; repeating a flag never adds to it.** Repetition has one
 > meaning in this grammar — `-i` and `--from` open a new branch — so `--from a --from b`

@@ -1,0 +1,309 @@
+using System.Runtime.CompilerServices;
+using Apache.Arrow;
+using Apache.Arrow.Ipc;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
+using DtPipe.Cli.Infrastructure;
+using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Models;
+using DtPipe.Core.Options;
+using DtPipe.Core.Pipelines;
+using DtPipe.Engine;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Xunit;
+
+namespace DtPipe.Tests.Unit.Conformance;
+
+/// <summary>
+/// Every step of the catalogue on every type of the conformance catalogue, through the engine, on Arrow alone and through
+/// rows: a batch a step hands on describes its arrays, and a column the step leaves alone comes out in the field and with
+/// the values it went in with. A column the step rewrites is judged on its schema alone, or refused naming it.
+/// </summary>
+public sealed class StepConformanceTests
+{
+    private static readonly ServiceProvider Services = BuildServices();
+
+    private static ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+        Program.ConfigureServices(services, includeMcpServer: false);
+        return services.BuildServiceProvider();
+    }
+
+    private static IReadOnlyList<IDataTransformerFactory> Catalogue => Services.GetServices<IDataTransformerFactory>().ToList();
+
+    /// <summary>
+    /// How each step of the catalogue leaves the column <c>v</c> alone, and how it rewrites it where it can. A step that
+    /// builds every row from a script's values rewrites every column, so it has no case that leaves one alone.
+    /// </summary>
+    private sealed record Step(string[]? LeavesV, string[]? RewritesV);
+
+    private static readonly IReadOnlyDictionary<string, Step> Steps = new Dictionary<string, Step>
+    {
+        ["fake"] = new(["--fake", "o:random.number"], ["--fake", "v:lorem.word"]),
+        ["filter"] = new(["--filter", "row.o > 0"], null),
+        ["format"] = new(["--format", "o:{o}"], ["--format", "v:{v}"]),
+        ["mask"] = new(["--mask", "o:#"], ["--mask", "v:#"]),
+        ["null"] = new(["--null", "o"], ["--null", "v"]),
+        ["overwrite"] = new(["--overwrite", "o:5"], ["--overwrite", "v:x"]),
+        ["project"] = new(["--rename", "o:p"], ["--rename", "v:w"]),
+        ["compute"] = new(["--compute", "x:'k'"], ["--compute", "v:row.v"]),
+        ["expand"] = new(null, ["--expand", "[row]"]),
+        ["window"] = new(null, ["--window-count", "2", "--window-script", "rows"]),
+    };
+
+    private const string StructFails = "lot 2 (S4): a struct column fails a columnar step at its initialisation";
+    private const string RowsRebuild = "lot 5: a row step hands the column on rebuilt from the type its values read as, since no value is written into its own field";
+
+    /// <summary>The cells known false, with the lot that corrects them: such a cell turns red the day it reads right.</summary>
+    private static string? KnownFalse(string type, bool throughRows, string mode) => type switch
+    {
+        "struct" or "list<struct>" or "map" => StructFails,
+        "null" or "decimal32" or "decimal64" or "dictionary" or "fixedlist" when throughRows && mode == "untouched" => RowsRebuild,
+        _ => null,
+    };
+
+    // A template that reads another column runs on rows: one before the step and one after send the stream through rows.
+    private static readonly string[] RowsBefore = ["--format", "lbl:{o}"];
+    private static readonly string[] RowsAfter = ["--format", "lbl2:{lbl}"];
+
+    public static TheoryData<string> CatalogueSteps()
+    {
+        var data = new TheoryData<string>();
+        foreach (var factory in Catalogue) data.Add(factory.ComponentName);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Hands_On_Batches_That_Describe_Their_Arrays_And_Leaves_A_Column_It_Does_Not_Touch_As_It_Was(string step)
+    {
+        Assert.True(Steps.TryGetValue(step, out var spec), $"Step '{step}' of the catalogue has no case in this table.");
+
+        var failures = new List<string>();
+        foreach (var typeCase in ArrowTypeCases.All)
+        {
+            foreach (var throughRows in new[] { false, true })
+            {
+                var cell = $"{step} {(throughRows ? "rows" : "arrow")} {typeCase.Name}";
+                foreach (var (mode, args) in new[] { ("untouched", spec.LeavesV), ("rewritten", spec.RewritesV) })
+                {
+                    if (args is null) continue;
+                    var found = await JudgeAsync($"{cell} {mode}", typeCase, args, throughRows, leavesV: mode == "untouched");
+                    if (KnownFalse(typeCase.Name, throughRows, mode) is not { } known) failures.AddRange(found);
+                    else if (found.Count == 0) failures.Add($"{cell} {mode} reads right: take it out of the known false cells ({known})");
+                }
+            }
+        }
+
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    private static async Task<IReadOnlyList<string>> JudgeAsync(string cell, ArrowTypeCase typeCase, string[] stepArgs, bool throughRows, bool leavesV)
+    {
+        var input = InputBatch(typeCase);
+        var args = throughRows ? [.. RowsBefore, .. stepArgs, .. RowsAfter] : stepArgs;
+        IReadOnlyList<RecordBatch> output;
+        try
+        {
+            output = await RunAsync(input, args);
+        }
+        catch (Exception ex)
+        {
+            var message = Flatten(ex);
+            TestContext.Current.TestOutputHelper?.WriteLine($"{cell}: refused: {message}");
+            return message.Contains("'v'") ? [] : [$"{cell}: refused without naming the column: {message}"];
+        }
+
+        try
+        {
+            var failures = new List<string>();
+            foreach (var batch in output)
+            {
+                for (var i = 0; i < batch.ColumnCount; i++)
+                {
+                    var field = batch.Schema.FieldsList[i];
+                    var declared = Spell(field.DataType);
+                    var built = Spell(batch.Column(i).Data.DataType);
+                    if (declared != built)
+                        failures.Add($"{cell}: column '{field.Name}' is declared {declared} over an array of {built}");
+                }
+            }
+            if (leavesV && failures.Count == 0)
+                failures.AddRange(SameColumn(cell, input, output));
+            return failures;
+        }
+        finally
+        {
+            input.Dispose();
+            foreach (var batch in output) batch.Dispose();
+        }
+    }
+
+    // The column v of the output against the input's: its field as it was, and each cell read as it was.
+    private static IEnumerable<string> SameColumn(string cell, RecordBatch input, IReadOnlyList<RecordBatch> output)
+    {
+        var field = input.Schema.GetFieldByName("v");
+        var expected = Cells(input.Column("v"), field);
+        var actual = new List<string>();
+        foreach (var batch in output)
+        {
+            var index = batch.Schema.GetFieldIndex("v");
+            if (index < 0) { yield return $"{cell}: column 'v' is gone"; yield break; }
+            var outField = batch.Schema.GetFieldByIndex(index);
+            if (Describe(outField) != Describe(field))
+            {
+                yield return $"{cell}: column 'v' went in as {Describe(field)} and came out as {Describe(outField)}";
+                yield break;
+            }
+            actual.AddRange(Cells(batch.Column(index), outField));
+        }
+        if (!expected.SequenceEqual(actual))
+            yield return $"{cell}: column 'v' went in as [{string.Join(", ", expected)}] and came out as [{string.Join(", ", actual)}]";
+    }
+
+    private static List<string> Cells(IArrowArray array, Field field)
+    {
+        if (!ArrowTypeMap.HasValueReading(field.DataType))
+            return [Convert.ToHexString(Ipc(field, array))];
+        var cells = new List<string>(array.Length);
+        for (var i = 0; i < array.Length; i++)
+            cells.Add(ConformanceValue.Of(ArrowTypeMapper.GetValueForField(array, field, i)));
+        return cells;
+    }
+
+    private static byte[] Ipc(Field field, IArrowArray array)
+    {
+        using var stream = new MemoryStream();
+        using (var batch = new RecordBatch(new Schema([field], null), [array], array.Length))
+        using (var writer = new ArrowStreamWriter(stream, batch.Schema, leaveOpen: true))
+        {
+            writer.WriteRecordBatch(batch);
+            writer.WriteEnd();
+        }
+        return stream.ToArray();
+    }
+
+    private static RecordBatch InputBatch(ArrowTypeCase typeCase)
+    {
+        var v = typeCase.Build();
+        var o = new Int32Array.Builder();
+        for (var i = 0; i < v.Length; i++) o.Append(i + 1);
+        var schema = new Schema([new Field("o", Int32Type.Default, true), typeCase.Field], null);
+        return new RecordBatch(schema, [o.Build(), v], v.Length);
+    }
+
+    private static async Task<IReadOnlyList<RecordBatch>> RunAsync(RecordBatch input, string[] args)
+    {
+        var pipeline = new TransformerPipelineBuilder(Catalogue).Build(args);
+        var reader = new OneBatchReader(input);
+        IReadOnlyList<PipeColumnInfo> columns = reader.Columns!;
+        var schemas = new Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)>();
+        foreach (var transformer in pipeline)
+        {
+            var inColumns = columns;
+            columns = await transformer.InitializeAsync(columns);
+            schemas[transformer] = (inColumns, columns);
+        }
+
+        var segments = PipelineSegmenter.GetSegments(pipeline);
+        foreach (var segment in segments)
+        {
+            segment.InputSchema = schemas[segment.Transformers[0]].In;
+            segment.OutputSchema = schemas[segment.Transformers[^1]].Out;
+        }
+
+        var writer = new KeepingWriter();
+        using var cts = new CancellationTokenSource();
+        var executor = Services.GetRequiredService<PipelineExecutor>();
+        try
+        {
+            await executor.ExecuteSegmentedPipelineAsync(
+                reader, writer, segments, columns, new PipelineOptions { BatchSize = 1024 }, Mock.Of<IExportProgress>(), cts, cts.Token);
+        }
+        catch
+        {
+            foreach (var batch in writer.Batches) batch.Dispose();
+            throw;
+        }
+        finally
+        {
+            foreach (var transformer in pipeline)
+                if (transformer is IAsyncDisposable disposable) await disposable.DisposeAsync();
+        }
+        return writer.Batches;
+    }
+
+    private static string Flatten(Exception ex)
+    {
+        var messages = new List<string>();
+        for (var e = ex; e is not null; e = e.InnerException) messages.Add(e.Message);
+        return string.Join(" -> ", messages);
+    }
+
+    private static string Describe(Field field)
+    {
+        var metadata = field.HasMetadata ? string.Join(",", field.Metadata.OrderBy(m => m.Key).Select(m => $"{m.Key}={m.Value}")) : "";
+        return $"{field.Name}:{Spell(field.DataType)}{(field.IsNullable ? "?" : "")}{{{metadata}}}";
+    }
+
+    // The type in full: every parameter that changes how its buffers read, children included.
+    private static string Spell(IArrowType type) => type switch
+    {
+        TimestampType t => $"timestamp[{t.Unit},{t.Timezone}]",
+        Time32Type t => $"time32[{t.Unit}]",
+        Time64Type t => $"time64[{t.Unit}]",
+        DurationType t => $"duration[{t.Unit}]",
+        Decimal32Type t => $"decimal32[{t.Precision},{t.Scale}]",
+        Decimal64Type t => $"decimal64[{t.Precision},{t.Scale}]",
+        Decimal128Type t => $"decimal128[{t.Precision},{t.Scale}]",
+        Decimal256Type t => $"decimal256[{t.Precision},{t.Scale}]",
+        FixedSizeBinaryType t => $"{t.Name}[{t.ByteWidth}]",
+        IntervalType t => $"interval[{t.Unit}]",
+        DictionaryType t => $"dictionary[{Spell(t.IndexType)},{Spell(t.ValueType)},{t.Ordered}]",
+        UnionType t => $"union[{t.Mode},{string.Join(",", t.TypeIds)}]<{Children(t)}>",
+        FixedSizeListType t => $"fixedlist[{t.ListSize}]<{Children(t)}>",
+        RunEndEncodedType t => $"runend<{Spell(t.RunEndsDataType)},{Spell(t.ValuesDataType)}>",
+        NestedType t => $"{t.Name}<{Children(t)}>",
+        _ => type.Name,
+    };
+
+    private static string Children(NestedType type)
+        => string.Join(",", type.Fields.Select(f => $"{f.Name}:{Spell(f.DataType)}{(f.IsNullable ? "?" : "")}"));
+
+    private sealed class OneBatchReader(RecordBatch batch) : IColumnarStreamReader
+    {
+        public IReadOnlyList<PipeColumnInfo>? Columns { get; } = ArrowSchemaFactory.ToPipeColumns(batch.Schema);
+        public Schema? Schema => batch.Schema;
+        public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+        // The batch stays the test's: the engine gets its own reference to every column.
+        public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync([EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.Yield();
+            yield return ArrowOwnership.RetainAll(batch);
+        }
+
+        public IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, CancellationToken ct = default)
+            => throw new NotSupportedException("The engine reads this source in Arrow.");
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class KeepingWriter : IColumnarDataWriter
+    {
+        public List<RecordBatch> Batches { get; } = [];
+        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+        {
+            Batches.Add(batch);
+            return ValueTask.CompletedTask;
+        }
+        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+}
