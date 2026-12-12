@@ -27,8 +27,8 @@ public sealed class ArrowMemoryChannelDataWriter : IColumnarDataWriter
     }
 
     /// <remarks>
-    /// Announces nothing: the engine announces the channel's schema from the first batch its branch sends
-    /// (<c>ChannelAnnouncement</c>), since a schema read off the columns describes no unit, zone or extension.
+    /// Announces nothing: the engine announces the channel's schema, from the columns it hands this writer
+    /// (<c>ChannelAnnouncement</c>).
     /// </remarks>
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {

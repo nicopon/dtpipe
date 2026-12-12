@@ -24,9 +24,9 @@ sub-namespace.
   `TemporalNormalization`), never a copy of them. `[CI: ComputePathParityTests, FakeTypedColumnTests]`
 - **A step hands on the field of a column it leaves alone.** A columnar step puts the input batch's
   field in its output schema, never one rebuilt from the column's CLR type, which knows no unit, zone
-  or extension. A row step returns from `InitializeAsync` the same `PipeColumnInfo` instance it
-  received for such a column: the bridge back to Arrow keeps the column's field by that identity
-  (`RowOrigin`). A column the step writes takes a new `PipeColumnInfo` (`Rewritten`) whose field
-  describes what it writes; a column a script writes keeps no width the source declared
-  (`ProducedValue.WrittenField`). Its nullability stays the source's, and the batches declare it
-  nullable when a script may return null. `[CI: StepConformanceTests]`
+  or extension, and every step returns from `InitializeAsync` the `PipeColumnInfo` it received for
+  such a column: the bridge back to Arrow builds each column in its `Field`. A column the step writes
+  takes a new `PipeColumnInfo` (`Rewritten`) whose field describes what it writes; a column a script
+  writes keeps no width the source declared (`ProducedValue.WrittenField`). Its nullability stays the
+  source's, and the batches declare it nullable when a script may return null.
+  `[CI: StepConformanceTests]`

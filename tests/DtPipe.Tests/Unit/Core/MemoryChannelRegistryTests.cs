@@ -10,28 +10,24 @@ namespace DtPipe.Tests.Unit.Core;
 public class MemoryChannelRegistryTests
 {
     /// <summary>
-    /// A branch announces once, with its first batch: a struct column is announced as the batch carries it, and a schema
-    /// built from the columns at the end of the stream does not replace it.
+    /// A branch announces before its first row, by the fields of the columns its writer is told: a struct column is
+    /// announced as its field describes it, the field the batches carry.
     /// </summary>
     [Fact]
-    public async Task A_Struct_Column_Is_Announced_As_The_First_Batch_Carries_It()
+    public async Task A_Struct_Column_Is_Announced_As_Its_Field_Describes_It()
     {
         var registry = new MemoryChannelRegistry();
         registry.RegisterArrowChannel("orders", System.Threading.Channels.Channel.CreateUnbounded<RecordBatch>(), new Schema([], null));
         var user = new StructType([new Field("name", StringType.Default, true)]);
         var sent = new Schema([new Field("id", Int32Type.Default, true), new Field("user", user, true)], null);
-        var names = new StringArray.Builder().Append("ann").Build();
-        using var batch = new RecordBatch(sent,
-            [new Int32Array.Builder().Append(1).Build(), new StructArray(user, 1, [names], ArrowBuffer.Empty)], 1);
         var announcement = new DtPipe.Engine.ChannelAnnouncement(new KeepingWriter(), registry, "orders");
 
-        await announcement.WriteRecordBatchAsync(batch, TestContext.Current.CancellationToken);
-        announcement.AnnounceUnsent(ArrowSchemaFactory.Create(
-            [new PipeColumnInfo("id", typeof(int), true), new PipeColumnInfo("user", typeof(string), true)]));
+        await announcement.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(sent), TestContext.Current.CancellationToken);
 
         var schema = await registry.WaitForArrowChannelSchemaAsync("orders", TestContext.Current.CancellationToken);
-        Assert.Same(sent, schema);
-        Assert.Same(sent, registry.GetArrowChannel("orders")!.Value.Schema);
+        Assert.Equal(["id", "user"], schema.FieldsList.Select(f => f.Name));
+        Assert.Same(sent.FieldsList[1], schema.FieldsList[1]);
+        Assert.Same(schema, registry.GetArrowChannel("orders")!.Value.Schema);
     }
 
     private sealed class KeepingWriter : DtPipe.Core.Abstractions.IColumnarDataWriter

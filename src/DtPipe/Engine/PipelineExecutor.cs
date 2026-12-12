@@ -195,8 +195,6 @@ public sealed class PipelineExecutor
             IAsyncEnumerable<RecordBatch> currentColumnarSource = null!;
             IAsyncEnumerable<IReadOnlyList<object?>> currentRowSource = null!;
             bool isCurrentColumnar = false;
-            // What the rows came from, once the stream is in rows: a bridge back to Arrow reads its fields there.
-            RowOrigin? rowOrigin = null;
 
             if (reader is IColumnarStreamReader columnarReader
                 && (hasColumnarSegments || (writer is IColumnarDataWriter && !takesEitherShape)))
@@ -221,7 +219,6 @@ public sealed class PipelineExecutor
                 currentRowSource = TapRowsAsync(
                     ProduceRowStreamAsync(reader, options.BatchSize, options.Limit, options.SamplingRate, options.SamplingSeed, progress, ct),
                     tap, ReaderStage, ct);
-                rowOrigin = new RowOrigin(segments[0].InputSchema, (reader as IColumnarStreamReader)?.Schema);
                 isCurrentColumnar = false;
             }
 
@@ -234,7 +231,7 @@ public sealed class PipelineExecutor
                 {
                     if (!isCurrentColumnar)
                     {
-                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct, rowOrigin);
+                        currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct);
                         isCurrentColumnar = true;
                     }
                     currentColumnarSource = ApplyColumnarSegmentAsync(currentColumnarSource, segment.Transformers, progress, ct, tap, stageBase);
@@ -244,8 +241,7 @@ public sealed class PipelineExecutor
                     if (isCurrentColumnar)
                     {
                         var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                        rowOrigin = new RowOrigin(segment.InputSchema, fields: null);
-                        currentRowSource = BridgeColumnarToRowsAsync(rowOrigin.TakeFieldsOf(currentColumnarSource, ct), bridgeFac, ct);
+                        currentRowSource = BridgeColumnarToRowsAsync(currentColumnarSource, bridgeFac, ct);
                         isCurrentColumnar = false;
                     }
                     currentRowSource = ApplyRowSegmentAsync(currentRowSource, segment.Transformers, progress, ct, tap, stageBase);
@@ -257,7 +253,7 @@ public sealed class PipelineExecutor
             if (writer is IColumnarDataWriter columnarWriter && (isCurrentColumnar || !takesEitherShape))
             {
                 if (!isCurrentColumnar)
-                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, rowOrigin);
+                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct);
                 // The materialisation point sits at the end of the chain, so a checkpoint holds
                 // exactly what the writer would have received — which is what makes resuming
                 // from it replay the same rows rather than an earlier approximation of them.
@@ -341,18 +337,16 @@ public sealed class PipelineExecutor
     }
 
     /// <summary>
-    /// The rows of <paramref name="columns"/> as batches. A column a row step handed on keeps the field it entered the
-    /// rows with (<paramref name="origin"/>), so a timestamp of milliseconds stays one; any other column takes the field
-    /// its type describes, which is what its values are. The schema is read at the first row, once the batch the rows
-    /// came from has been taken apart.
+    /// The rows of <paramref name="columns"/> as batches, each column in its field: a column a row step handed on keeps
+    /// the one it entered the rows with, so a timestamp of milliseconds stays one, and a column a step wrote takes the
+    /// one the step declared.
     /// </summary>
     internal async IAsyncEnumerable<RecordBatch> BridgeRowsToColumnarAsync(
         IAsyncEnumerable<IReadOnlyList<object?>> rows,
         IReadOnlyList<PipeColumnInfo> columns,
         int batchSize,
         long maxBatchBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
-        RowOrigin? origin = null)
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         Schema? schema = null;
         var buffer = new List<IReadOnlyList<object?>>(batchSize);
@@ -360,7 +354,7 @@ public sealed class PipelineExecutor
         long firstRecord = 1;
         await foreach (var row in rows.WithCancellation(ct))
         {
-            schema ??= BridgedSchema(columns, origin);
+            schema ??= BridgedSchema(columns);
             buffer.Add(row);
             if (maxBatchBytes > 0) bufferBytes += EstimateRowBytes(row);
             if (buffer.Count >= batchSize || (maxBatchBytes > 0 && bufferBytes >= maxBatchBytes))
@@ -372,16 +366,16 @@ public sealed class PipelineExecutor
             }
         }
         // An empty stream is judged too: a column no row step can hand on is refused whatever the rows.
-        schema ??= BridgedSchema(columns, origin);
+        schema ??= BridgedSchema(columns);
         if (buffer.Count > 0)
         {
             yield return RowsToBatch(schema, buffer, firstRecord);
         }
     }
 
-    private static Schema BridgedSchema(IReadOnlyList<PipeColumnInfo> columns, RowOrigin? origin)
+    private static Schema BridgedSchema(IReadOnlyList<PipeColumnInfo> columns)
     {
-        var schema = origin?.SchemaOf(columns) ?? ArrowSchemaFactory.Create(columns);
+        var schema = ArrowSchemaFactory.Create(columns);
         if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
             throw new InvalidOperationException(
                 $"Column '{unbuilt.Name}' is {unbuilt.DataType.Name}, which a row step cannot hand on to this writer: " +

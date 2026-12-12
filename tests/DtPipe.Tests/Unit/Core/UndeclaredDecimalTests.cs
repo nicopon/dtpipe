@@ -91,7 +91,7 @@ public class UndeclaredDecimalTests
     [Fact]
     public async Task A_Column_Built_From_Rows_Is_Announced_With_Its_Declared_Or_Undeclared_Width()
     {
-        // The rows of a row step, bridged to Arrow for the channel another branch reads: the channel announces the first batch.
+        // The rows of a row step, bridged to Arrow for the channel another branch reads: the channel announces the columns.
         IReadOnlyList<PipeColumnInfo> columns =
         [
             new PipeColumnInfo("id", typeof(int), true),
@@ -103,6 +103,7 @@ public class UndeclaredDecimalTests
         var announcement = new DtPipe.Engine.ChannelAnnouncement(new DisposingWriter(), registry, "a");
         var executor = new DtPipe.Engine.PipelineExecutor([], Microsoft.Extensions.Logging.Abstractions.NullLogger<DtPipe.Engine.PipelineExecutor>.Instance);
 
+        await announcement.InitializeAsync(columns, TestContext.Current.CancellationToken);
         await foreach (var batch in executor.BridgeRowsToColumnarAsync(Rows(), columns, batchSize: 10, maxBatchBytes: 0, TestContext.Current.CancellationToken))
             await announcement.WriteRecordBatchAsync(batch, TestContext.Current.CancellationToken);
         var announced = await registry.WaitForArrowChannelSchemaAsync("a", TestContext.Current.CancellationToken);

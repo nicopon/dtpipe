@@ -17,9 +17,8 @@ namespace DtPipe.Tests.Unit.Transformers;
 /// column A from Int64 → string, the next segment's row→columnar bridge still received
 /// the stale Int64 overrideSchema → created an Int64Array.Builder → FormatException on "Val1".
 ///
-/// Fix: ArrowSchemaFactory.CreateEnriched, which the engine's row→columnar bridge builds its schema
-/// with, uses PipeColumnInfo as the type authority. A richer field is only accepted when the base
-/// Arrow type matches.
+/// The engine's row→columnar bridge builds its schema from the columns' own fields
+/// (ArrowSchemaFactory.Create), which the step that rewrote a column gave it.
 /// </summary>
 public class InterleavedOverwriteFormatTests
 {
@@ -70,20 +69,12 @@ public class InterleavedOverwriteFormatTests
         var overwrite2 = new OverwriteDataTransformer(new OverwriteOptions { Overwrite = ["A:Val2"] });
         var cols3 = (await overwrite2.InitializeAsync(cols2)).ToList();
 
-        // Simulate the row→columnar bridge with a stale Int64 overrideSchema (the bug trigger)
-        var staleSchema = new Schema(new[]
-        {
-            new Field("A", Int64Type.Default, true),
-            new Field("B", Int64Type.Default, true),
-            new Field("C", Int64Type.Default, true),
-        }, null);
-
-        // This must NOT throw FormatException despite the stale Int64 overrideSchema
+        // The row→columnar bridge, as the engine builds it: from the columns the steps handed on
         var bridgedBatch = ArrowRowConverter.ToRecordBatch(
-            ArrowSchemaFactory.CreateEnriched(cols3, staleSchema), [transformedRow1], 1);
+            ArrowSchemaFactory.Create(cols3), [transformedRow1], 1);
 
         bridgedBatch.Schema.GetFieldByIndex(0).DataType.Should().BeOfType<StringType>(
-            "PipeColumnInfo declares string — stale Int64Type must not win");
+            "the column the overwrite rewrote is text");
 
         var result3 = await overwrite2.TransformBatchAsync(bridgedBatch);
         result3.Should().NotBeNull();

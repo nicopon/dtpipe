@@ -16,43 +16,6 @@ public static class ArrowSchemaFactory
         return new Schema(fields, null);
     }
 
-    /// <summary>
-    /// Builds the Arrow schema from <paramref name="columns"/> (PipeColumnInfo — the authoritative
-    /// source for column types after the InitializeAsync chain), then enriches individual fields from
-    /// <paramref name="richSchema"/> when the base Arrow type is compatible, e.g. to preserve
-    /// Timestamp timezone, Decimal precision/scale, or arrow.uuid metadata. If a field's base
-    /// Arrow type in <paramref name="richSchema"/> differs from the PipeColumnInfo-derived type
-    /// (schema mutation by a transformer), the PipeColumnInfo-derived field is kept. A column the CLR type
-    /// cannot describe (a struct has no Arrow form of its own, a type with no reading reads as text) keeps
-    /// the field it arrived in, so a writer's gate answers for the type the column really has.
-    /// </summary>
-    public static Schema CreateEnriched(IReadOnlyList<PipeColumnInfo> columns, Schema richSchema)
-    {
-        var fields = new List<Field>(columns.Count);
-        foreach (var column in columns)
-        {
-            var richIdx = richSchema.GetFieldIndex(column.Name);
-            var richField = richIdx >= 0 ? richSchema.GetFieldByIndex(richIdx) : null;
-
-            if (richField != null
-                && ArrowTypeMapper.GetClrTypeFromField(richField) == column.ClrType
-                && (!ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _) || !ArrowTypeMap.HasValueReading(richField.DataType)))
-            {
-                fields.Add(richField);
-                continue;
-            }
-
-            var baseField = ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale);
-            // Accept the richer field only when the Arrow base type is the same C# class:
-            // - TimestampType vs TimestampType (timezone enrichment): OK.
-            // - StringType vs Int32Type (transformer mutation): NOT OK — keep PipeColumnInfo-derived field.
-            fields.Add(richField != null && richField.DataType.GetType() == baseField.DataType.GetType()
-                ? richField
-                : baseField);
-        }
-        return new Schema(fields, null);
-    }
-
     /// <summary>The columns of <paramref name="schema"/>, each described by its field.</summary>
     public static IReadOnlyList<PipeColumnInfo> ToPipeColumns(Schema schema)
         => schema.FieldsList.Select(f => new PipeColumnInfo(f)).ToList();

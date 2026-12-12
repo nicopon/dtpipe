@@ -54,11 +54,11 @@ Each branch is a `BranchRun` that `LinearPipelineService` resolves once, binds a
 `ExportService`. What a run needs of its process (the interrupt, logging, a choice, a display) it
 asks through `IRunHost`, which `JobService` implements: read the interface for its members.
 
-**A channel announces what its branch sends.** `ChannelAnnouncement` stands in front of the writer of
-a branch other branches read and announces the schema of the first batch; a branch that sends none
-announces, once its stream ends, the schema its writer was told. A consumer waits for the announcement
-before it reads a row. Never announce before the stream: a schema built from the columns describes
-the reader's fields, not what the steps send. `[CI: SqlStepAnnouncedTypeTests, MergeTransformerSchemaTests,
+**A channel announces what its branch sends, before any row.** `ChannelAnnouncement` stands in front of
+the writer of a branch other branches read and announces, when the writer is initialised, the fields of the
+columns it is told: each `PipeColumnInfo` carries the field its batches carry (`StepConformanceTests`), so the
+announcement waits for no row, and a branch that sends none has announced all the same. A consumer waits for
+the announcement before it reads a row. `[CI: SqlStepAnnouncedTypeTests, MergeTransformerSchemaTests,
 StepConformanceTests]`
 
 A message is plain text: the orchestrator raises a `DagLogEvent`, the engine calls

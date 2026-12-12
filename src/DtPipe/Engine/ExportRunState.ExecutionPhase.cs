@@ -86,19 +86,17 @@ internal sealed partial class ExportRunState
     }
 
     /// <summary>
-    /// Has the writer of a branch other branches read announce on its channel the schema of the first batch it sends
-    /// (<see cref="ChannelAnnouncement"/>). A branch that writes elsewhere announces nothing.
+    /// Has the writer of a branch other branches read announce on its channel the schema of the columns it is told, before
+    /// any row (<see cref="ChannelAnnouncement"/>). A branch that writes elsewhere announces nothing.
     /// </summary>
     private void AnnounceOnChannel()
     {
-        Announcement = null;
         if (string.IsNullOrEmpty(Alias) || _svc.ChannelRegistry is not { } channels || !channels.ContainsChannel(Alias))
             return;
 
         var columnar = EffectiveWriter as IColumnarDataWriter
             ?? throw new InvalidOperationException($"Branch '{Alias}' writes to a channel through a writer that takes no batch.");
-        Announcement = new ChannelAnnouncement(columnar, channels, Alias);
-        EffectiveWriter = Announcement;
+        EffectiveWriter = new ChannelAnnouncement(columnar, channels, Alias);
     }
 
     /// <summary>
@@ -128,15 +126,20 @@ internal sealed partial class ExportRunState
     }
 
     /// <summary>
-    /// The Arrow schema the writer receives: the exportable columns, with the zone, decimal width and
-    /// extension the reader's own schema carries wherever a transformer left the column's type alone.
+    /// The Arrow schema the writer's gates judge: each exportable column's field, and a column its source declares text
+    /// (<see cref="PipeColumnInfo.DeclaredTextKey"/>) as text, which every writer writes as JSON whatever its cells hold.
     /// </summary>
-    private Schema WriterArrowSchema(IReadOnlyList<PipeColumnInfo> exportableSchema)
+    private static Schema WriterArrowSchema(IReadOnlyList<PipeColumnInfo> exportableSchema)
     {
-        Schema? readerArrowSchema = (Reader as IStreamTransformer)?.Schema ?? (Reader as IColumnarStreamReader)?.Schema;
-        return readerArrowSchema != null
-            ? ArrowSchemaFactory.CreateEnriched(exportableSchema, readerArrowSchema)
-            : ArrowSchemaFactory.Create(exportableSchema);
+        var fields = new Field[exportableSchema.Count];
+        for (var i = 0; i < fields.Length; i++)
+        {
+            var column = exportableSchema[i];
+            fields[i] = PipeColumnInfo.IsDeclaredText(column.Field)
+                ? ArrowTypeMapper.GetField(column.Name, typeof(string), column.IsNullable)
+                : column.Field;
+        }
+        return new Schema(fields, null);
     }
 
     /// <summary>
@@ -351,9 +354,6 @@ internal sealed partial class ExportRunState
 
             await _svc.PipelineExecutor.ExecuteSegmentedPipelineAsync(
                 Reader, EffectiveWriter, Segments, exportableSchema, effectiveOptions, Progress, LinkedCts, effectiveCt, SampleTap, materialise);
-
-            // A stream that sent no batch announces the schema its writer was told, so a branch reading it can open.
-            Announcement?.AnnounceUnsent(WriterArrowSchema(exportableSchema));
 
             // The tee has committed: the stream was consumed to its end.
             if (CheckpointKey is not null) _svc.Reports?.RecordCheckpoint(Alias, CheckpointKey);

@@ -71,9 +71,8 @@ to correct (`ParquetStreamReader.WallClock`), and a text is read through
 **A gate is the list of what its writer accepts.** `ColumnTypeRefusals.Collect` refuses every type
 `ArrowTypeMap.HasValueReading` does not name, which is the switch of `GetValue`, so an Arrow type
 nobody named is refused before the target rather than failed at its first value. Only a writer that
-reads no value has no gate. `CreateEnriched` hands the gate the field a column arrived in when the CLR
-type cannot describe it: a struct and a type with no reading would otherwise answer as something else,
-or throw. A struct with two fields of one name, case ignored, has no reading: the gate refuses it from
+reads no value has no gate. The engine hands the gate each column's field, a column its source
+declares text (`PipeColumnInfo.DeclaredTextKey`) as text, which every writer writes as JSON. A struct with two fields of one name, case ignored, has no reading: the gate refuses it from
 the schema, rows or none, with that cause and no type instead (`ArrowTypeMap.SameNameFields`).
 `[CI: WriteConformanceTests, ColumnTypeRefusalsTests]`
 

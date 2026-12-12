@@ -38,9 +38,9 @@ public sealed class MergeTransformer : IStreamTransformer
     }
 
     /// <remarks>
-    /// Waits for the first channel only. A branch announces its schema with its first batch, which may come only once
-    /// the channels before it in the merge have been read (two branches of one fan-out, the second sorting it): waiting
-    /// here for every channel would wait for rows this merge has not yet taken.
+    /// Waits for the first channel only. A branch announces its schema before its first row, but a SQL step announces
+    /// only once its references are drained, which may need the channels before it in the merge read: waiting here for
+    /// every channel would wait for rows this merge has not yet taken.
     /// </remarks>
     public async Task OpenAsync(CancellationToken ct = default)
     {
