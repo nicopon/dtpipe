@@ -19,6 +19,9 @@ public class CompositeSqlTransformerFactory : IStreamTransformerFactory, IStream
     public int MinLookups => 0;
     public int MaxLookups => -1;
 
+    /// <summary>Its references are drained before DuckDB prepares the query, which gives the branch its schema.</summary>
+    public bool SchemaFollowsRows => true;
+
     public string Description => "Run a DuckDB SQL query over the branches this branch reads (join, aggregate, filter).";
 
     public string UsageNotes =>

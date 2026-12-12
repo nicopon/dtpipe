@@ -16,36 +16,49 @@ namespace DtPipe.Processors.Merge;
 ///
 /// Batches are emitted sequentially in the order the aliases were declared, each as its branch sent it.
 /// Schema is taken from the first channel; every other channel must declare the same columns
-/// (count, names, and values of the same type), or the merge is refused when it reaches that channel,
-/// before any of its rows: nothing is converted to make them agree.
+/// (count, names, and values of the same type), or the merge is refused, before any of its rows: at the
+/// open for a channel whose schema is known without rows, so the target is not created; when the merge
+/// reaches it for any other. Nothing is converted to make them agree.
 /// </summary>
 public sealed class MergeTransformer : IStreamTransformer
 {
     private readonly IMemoryChannelRegistry _registry;
     private readonly IReadOnlyList<string> _aliases;
+    private readonly IReadOnlySet<string> _judgedAtOpen;
     private IReadOnlyList<PipeColumnInfo>? _columns;
     private Schema? _schema;
 
     public IReadOnlyList<PipeColumnInfo>? Columns => _columns;
     public Schema? Schema => _schema;
 
-    public MergeTransformer(IMemoryChannelRegistry registry, IReadOnlyList<string> aliases)
+    /// <param name="registry">The channels the merge reads.</param>
+    /// <param name="aliases">The channels, in the order their rows are concatenated.</param>
+    /// <param name="judgedAtOpen">
+    /// The channels whose schema is known without rows, judged at the open; any other is judged when the merge reaches
+    /// it, since its branch may announce only once the channels before it have been read. None by default.
+    /// </param>
+    public MergeTransformer(IMemoryChannelRegistry registry, IReadOnlyList<string> aliases, IReadOnlySet<string>? judgedAtOpen = null)
     {
         if (aliases.Count < 2)
             throw new ArgumentException("MergeTransformer requires at least 2 channel aliases.", nameof(aliases));
         _registry = registry;
         _aliases = aliases;
+        _judgedAtOpen = judgedAtOpen ?? new HashSet<string>();
     }
 
     /// <remarks>
-    /// Waits for the first channel only. A branch announces its schema before its first row, but a SQL step announces
-    /// only once its references are drained, which may need the channels before it in the merge read: waiting here for
-    /// every channel would wait for rows this merge has not yet taken.
+    /// Waits for the first channel, then for each channel judged at the open, and refuses there one that differs. A
+    /// branch announces before its first row, once the branches it reads have announced; a SQL step announces only
+    /// once its references are drained, which may wait for rows this merge has not taken: such a channel is not
+    /// waited for here.
     /// </remarks>
     public async Task OpenAsync(CancellationToken ct = default)
     {
         _schema = await _registry.WaitForArrowChannelSchemaAsync(_aliases[0], ct);
         _columns = ArrowSchemaFactory.ToPipeColumns(_schema).ToList();
+        for (var i = 1; i < _aliases.Count; i++)
+            if (_judgedAtOpen.Contains(_aliases[i]))
+                RequireSameColumns(_aliases[0], _schema, _aliases[i], await _registry.WaitForArrowChannelSchemaAsync(_aliases[i], ct));
     }
 
     // A channel announces the schema of the batches it sends, unit, zone, width and extension included. Two columns are
@@ -108,7 +121,7 @@ public sealed class MergeTransformer : IStreamTransformer
         for (var i = 0; i < _aliases.Count; i++)
         {
             var alias = _aliases[i];
-            if (i > 0)
+            if (i > 0 && !_judgedAtOpen.Contains(alias))
                 RequireSameColumns(_aliases[0], _schema!, alias, await _registry.WaitForArrowChannelSchemaAsync(alias, ct));
             var channel = _registry.GetArrowChannel(alias)
                 ?? throw new InvalidOperationException($"MergeTransformer: channel '{alias}' not found.");

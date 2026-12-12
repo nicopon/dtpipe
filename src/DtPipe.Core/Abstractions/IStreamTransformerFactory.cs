@@ -92,4 +92,12 @@ public interface IStreamTransformerFactory
     /// Plain lines, no markup; empty when there is nothing to add.
     /// </summary>
     string UsageNotes => string.Empty;
+
+    /// <summary>
+    /// Whether the processor may need rows of the branches it reads before it knows its schema (a SQL step drains
+    /// its references before its query is prepared). A branch of such a processor, and every branch that reads one,
+    /// directly or through others, is judged by <c>--merge</c> when the merge reaches it, never at its open
+    /// (<see cref="BranchChannelContext.SchemaFollowsRows"/>).
+    /// </summary>
+    bool SchemaFollowsRows => false;
 }

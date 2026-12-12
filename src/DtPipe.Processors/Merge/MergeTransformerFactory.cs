@@ -75,7 +75,13 @@ public class MergeTransformerFactory : IStreamTransformerFactory, IStreamProcess
         if (aliases.Count < 2)
             throw new ArgumentException($"MergeTransformer requires at least 2 streaming sources via 'from a,b,...', got {aliases.Count}.");
 
+        // A branch whose schema may follow rows is judged when the merge reaches it; every other at the open.
+        var judgedAtOpen = fromAliases
+            .Where(a => !ctx.SchemaFollowsRows.Contains(a))
+            .Select(a => ctx.AliasMap.GetValueOrDefault(a, a))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         var registry = serviceProvider.GetRequiredService<IMemoryChannelRegistry>();
-        return new MergeTransformer(registry, aliases);
+        return new MergeTransformer(registry, aliases, judgedAtOpen);
     }
 }

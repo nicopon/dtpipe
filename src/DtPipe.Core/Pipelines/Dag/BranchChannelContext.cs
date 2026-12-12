@@ -36,6 +36,13 @@ public record BranchChannelContext
     public string? DefinitionFingerprint { get; init; }
 
     /// <summary>
+    /// The aliases of the branches of the run whose schema may follow rows: a branch whose processor says so
+    /// (<see cref="Abstractions.IStreamTransformerFactory.SchemaFollowsRows"/>) and every branch that reads one, directly
+    /// or through others. Read off the DAG's shape before it starts, so a job judges at the same moment at every run.
+    /// </summary>
+    public IReadOnlySet<string> SchemaFollowsRows { get; init; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
     /// The run's <c>--edges-only</c>: a stream processor reaches nothing beyond the channels it reads, so a SQL
     /// engine runs without access to files, databases or extensions, and takes no init script.
     /// </summary>

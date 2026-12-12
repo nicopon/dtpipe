@@ -180,6 +180,23 @@ public class MergeTransformerSchemaTests
         Assert.False(await results.MoveNextAsync());
     }
 
+    // A channel whose schema is known without rows is judged at the open, before the merge's target is prepared.
+    [Fact]
+    public async Task A_Channel_Judged_At_The_Open_Is_Refused_By_The_Open()
+    {
+        var registry = new MemoryChannelRegistry();
+        foreach (var (alias, schema) in new[] { ("a", Of(("id", Int32Type.Default))), ("b", Of(("id", StringType.Default))) })
+        {
+            registry.RegisterArrowChannel(alias, Channel.CreateUnbounded<RecordBatch>(), schema);
+            registry.UpdateArrowChannelSchema(alias, schema);
+        }
+        var merge = new MergeTransformer(registry, ["a", "b"], new HashSet<string> { "b" });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => merge.OpenAsync());
+
+        Assert.Contains("column 'id' is int32 in 'a' and utf8 in 'b'", ex.Message);
+    }
+
     private static RecordBatch Batch(Schema schema, int value)
         => new(schema, [new Int32Array.Builder().Append(value).Build()], 1);
 }

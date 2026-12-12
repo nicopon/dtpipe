@@ -59,7 +59,7 @@ the writer of a branch other branches read and announces, when the writer is ini
 columns it is told: each `PipeColumnInfo` carries the field its batches carry (`StepConformanceTests`), so the
 announcement waits for no row, and a branch that sends none has announced all the same. A consumer waits for
 the announcement before it reads a row. `[CI: SqlStepAnnouncedTypeTests, MergeTransformerSchemaTests,
-StepConformanceTests]`
+MergeAtOpenTests, StepConformanceTests]`
 
 A message is plain text: the orchestrator raises a `DagLogEvent`, the engine calls
 `IExportObserver.LogMessage` with a `MessageTone` (Core, `Abstractions/`), and the host picks glyph

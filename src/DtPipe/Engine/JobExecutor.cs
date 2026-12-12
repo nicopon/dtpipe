@@ -114,11 +114,17 @@ public class JobExecutor
                 orchestrator.OnLogEvent = host.ShowDagEvent;
 
             var fingerprints = DtPipe.Cli.Services.BranchFingerprint.ForDag(dag, jobs, contexts);
+            var followRows = SchemasFollowingRows(dag, processorFactories);
             Func<BranchDefinition, BranchChannelContext, CancellationToken, Task<int>> branchExecutor = async (branch, ctx, token) =>
             {
                 var job = jobs[branch.Alias];
                 contexts.TryGetValue(branch.Alias, out var branchCtx);
-                var fingerprinted = ctx with { DefinitionFingerprint = fingerprints.GetValueOrDefault(branch.Alias), EdgesOnly = globals.EdgesOnly };
+                var fingerprinted = ctx with
+                {
+                    DefinitionFingerprint = fingerprints.GetValueOrDefault(branch.Alias),
+                    EdgesOnly = globals.EdgesOnly,
+                    SchemaFollowsRows = followRows,
+                };
                 var run = new BranchRun(job)
                 {
                     Context = branchCtx, Alias = branch.Alias, IsDag = true, Channels = fingerprinted,
@@ -169,6 +175,31 @@ public class JobExecutor
                 new BranchRun(mainJob) { Context = mainContext, Globals = globals, UserCancellation = userCts.Token },
                 host, ct, branchFailures);
         }
+    }
+
+    /// <summary>
+    /// The aliases of the branches whose schema may follow rows: a branch of a processor that says so
+    /// (<see cref="IStreamTransformerFactory.SchemaFollowsRows"/>), and every branch that reads one, by <c>from</c> or
+    /// <c>ref</c>, directly or through others. Read off the DAG's shape alone, never off the order branches announce in.
+    /// </summary>
+    internal static IReadOnlySet<string> SchemasFollowingRows(JobDagDefinition dag, IEnumerable<IStreamTransformerFactory> processors)
+    {
+        var following = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var branch in dag.Branches)
+            if (branch.ProcessorName is { } name
+                && processors.Any(p => p.SchemaFollowsRows && string.Equals(p.ComponentName, name, StringComparison.OrdinalIgnoreCase)))
+                following.Add(branch.Alias);
+
+        // A branch reads its inputs before it knows its schema: it follows rows as soon as one of them does.
+        for (var grew = following.Count > 0; grew;)
+        {
+            grew = false;
+            foreach (var branch in dag.Branches)
+                if (!following.Contains(branch.Alias)
+                    && branch.StreamingAliases.Concat(branch.RefAliases).Any(following.Contains))
+                    grew = following.Add(branch.Alias) || grew;
+        }
+        return following;
     }
 
     private async Task<int> RunSingleJobAsync(BranchRun run, IRunHost host, CancellationToken ct,

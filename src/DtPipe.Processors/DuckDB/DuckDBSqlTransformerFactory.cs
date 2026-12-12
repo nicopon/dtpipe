@@ -26,6 +26,9 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
     public int MinLookups => 0;
     public int MaxLookups => -1;
 
+    /// <summary>Its references are drained before DuckDB prepares the query, which gives the branch its schema.</summary>
+    public bool SchemaFollowsRows => true;
+
     public IReadOnlyList<(string Flag, bool IsBoolean)> CliTriggerFlags => [("--sql", false)];
 
     public bool IsApplicable(string[] branchArgs)
