@@ -252,7 +252,17 @@ public sealed class PipelineExecutor
             if (writer is IColumnarDataWriter columnarWriter && (isCurrentColumnar || !takesEitherShape))
             {
                 if (!isCurrentColumnar)
-                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, RowEndRichSchema(reader, columns.Count));
+                {
+                    // Use the reader's native Arrow schema as an override only when no transformers
+                    // changed the schema (i.e. the final column set matches the reader's schema).
+                    // If transformers added/removed/renamed columns, the reader schema is stale and
+                    // using it as an override would cause an appender count mismatch (IndexOutOfRange).
+                    var readerSchema = (reader as IColumnarStreamReader)?.Schema;
+                    bool schemaUnchanged = readerSchema != null && readerSchema.FieldsList.Count == columns.Count;
+                    // A column the CLR type cannot describe (a struct) has only the reader's field to go by.
+                    var richSchema = schemaUnchanged ? readerSchema : readerSchema is null ? null : ArrowSchemaFactory.FieldsWithNoClrForm(readerSchema);
+                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct, richSchema);
+                }
                 // The materialisation point sits at the end of the chain, so a checkpoint holds
                 // exactly what the writer would have received — which is what makes resuming
                 // from it replay the same rows rather than an earlier approximation of them.
@@ -304,22 +314,6 @@ public sealed class PipelineExecutor
         }
     }
 
-    /// <summary>
-    /// The fields a chain that ends in rows takes from the reader as it bridges to a columnar writer: all of them while
-    /// no step changed the number of columns, else those the CLR type cannot describe (a struct), which have nothing
-    /// else to go by. A step that adds, drops or renames a column leaves the reader's fields stale.
-    /// </summary>
-    internal static Schema? RowEndRichSchema(IStreamReader reader, int columnCount)
-    {
-        var readerSchema = (reader as IColumnarStreamReader)?.Schema;
-        if (readerSchema is null) return null;
-        return readerSchema.FieldsList.Count == columnCount ? readerSchema : ArrowSchemaFactory.FieldsWithNoClrForm(readerSchema);
-    }
-
-    /// <summary>The schema of the batches <see cref="BridgeRowsToColumnarAsync"/> builds of <paramref name="columns"/>.</summary>
-    internal static Schema RowBatchSchema(IReadOnlyList<PipeColumnInfo> columns, Schema? richSchema)
-        => richSchema != null ? ArrowSchemaFactory.CreateEnriched(columns, richSchema) : ArrowSchemaFactory.Create(columns);
-
     internal async IAsyncEnumerable<RecordBatch> BridgeRowsToColumnarAsync(
         IAsyncEnumerable<IReadOnlyList<object?>> rows,
         IReadOnlyList<PipeColumnInfo> columns,
@@ -328,7 +322,9 @@ public sealed class PipelineExecutor
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct,
         Schema? richSchema = null)
     {
-        var schema = RowBatchSchema(columns, richSchema);
+        var schema = richSchema != null
+            ? ArrowSchemaFactory.CreateEnriched(columns, richSchema)
+            : ArrowSchemaFactory.Create(columns);
 
         if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
             throw new InvalidOperationException(

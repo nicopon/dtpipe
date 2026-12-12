@@ -798,6 +798,12 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 > self-join); it may read the `--from` source only once, and one that reads it twice is refused:
 > read it once in a CTE and select from that.
 
+> **A SQL step reads a column by the type its branch announces.** A step before it that announces a
+> column as another type than the cells it sends stops the run, naming the column: a `--mask` or an
+> `--overwrite` of a number, a `--rename` or a `--compute` of a millisecond timestamp, a `--format`
+> naming another column beside one. Cast the column in the source query, or move the step after the
+> SQL step.
+
 > **An alias list is comma-separated; repeating a flag never adds to it.** Repetition has one
 > meaning in this grammar — `-i` and `--from` open a new branch — so `--from a --from b`
 > declares two branches, not one branch reading two sources. Write `--ref a,b`; `--ref a --ref b`

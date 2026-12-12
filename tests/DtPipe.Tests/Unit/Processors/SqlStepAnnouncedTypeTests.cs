@@ -6,9 +6,9 @@ using Xunit;
 namespace DtPipe.Tests.Unit.Processors;
 
 /// <summary>
-/// A SQL step reads a branch's cells by the schema the branch announces. A chain that ends in rows announces the
-/// batches its bridge builds, so a column no step touched reaches the SQL step as its own value; cells of another
-/// type than the one announced are refused naming the column, never read as other values.
+/// A SQL step reads a branch's cells by the schema the branch announces, and DuckDB tells no other layout from it:
+/// cells of another type than the one announced are refused naming the column, never read as other values. A merge
+/// reads each batch by its own arrays, so a branch whose cells differ from its announcement merges as it is.
 /// </summary>
 [Collection("console-serial")]
 public sealed class SqlStepAnnouncedTypeTests : IDisposable
@@ -21,35 +21,32 @@ public sealed class SqlStepAnnouncedTypeTests : IDisposable
     }
 
     [Theory]
-    [InlineData("TIMESTAMP_S", "2024-01-01 10:00:00", "")]
-    [InlineData("TIMESTAMP_MS", "2024-01-01 10:00:00.123", "")]
-    [InlineData("TIMESTAMP_NS", "2024-01-01 10:00:00.123", "")]
-    [InlineData("TIMESTAMP_MS", "2024-01-01 10:00:00.123", "--contract-save")]
-    public async Task A_Column_A_Row_Step_Left_Alone_Reaches_The_Sql_Step_As_Its_Value(string type, string value, string tee)
-    {
-        var target = Path.Combine(_dir, "out.csv");
-        // A contract tees the batches at the writer, which bridges the rows with no field of the reader's. A branch
-        // takes the flag of the one before it, so the SQL step's branch names its own.
-        string[] contract = tee == "" ? [] : [tee, Path.Combine(_dir, "a.contract.json")];
-        string[] ownContract = tee == "" ? [] : [tee, Path.Combine(_dir, "sql.contract.json")];
-
-        var (code, output) = await RunAsync([
-            "-i", "duck::memory:", "-q", $"select 1::integer as o, '{value}'::{type} as v", "--format", "lbl:{o}",
-            "--alias", "a", .. contract, "--from", "a", "--sql", "select v::varchar as v from a", "-o", $"csv:{target}", .. ownContract, "--no-stats"]);
-
-        Assert.True(code == 0, output);
-        Assert.Equal(["v", value], File.ReadAllLines(target));
-    }
-
-    [Fact]
-    public async Task Cells_Of_Another_Type_Than_Announced_Are_Refused_Naming_The_Column()
+    [InlineData("select 7::integer as v", "--mask", "v:#", "int32 and its cells are utf8")]
+    [InlineData("select 1::integer as o, '2024-01-01 10:00:00.123'::timestamp_ms as v", "--format", "lbl:{o}",
+        "timestamp[Millisecond, no zone] and its cells are timestamp[Microsecond, no zone]")]
+    public async Task Cells_Of_Another_Type_Than_Announced_Are_Refused_Naming_The_Column(string query, string step, string value, string types)
     {
         var (code, output) = await RunAsync([
-            "-i", "duck::memory:", "-q", "select 7::integer as v", "--mask", "v:#",
+            "-i", "duck::memory:", "-q", query, step, value,
             "--alias", "a", "--from", "a", "--sql", "select v from a", "-o", $"csv:{Path.Combine(_dir, "out.csv")}", "--no-stats"]);
 
         Assert.Equal(1, code);
-        Assert.Contains("Column 'v' is announced as int32 and its cells are utf8, which DuckDB would read as other values", output);
+        Assert.Contains($"Column 'v' is announced as {types}, which DuckDB would read as other values", output);
+    }
+
+    [Fact]
+    public async Task A_Branch_A_Row_Step_Went_Through_Merges_With_Its_Own_Values()
+    {
+        var target = Path.Combine(_dir, "merged.csv");
+        const string moment = "'2024-01-01 10:00:00.123'::timestamp_ms";
+
+        var (code, output) = await RunAsync([
+            "-i", "duck::memory:", "-q", $"select 1::integer as o, {moment} as v", "--format", "lbl:{o}", "--alias", "a",
+            "-i", "duck::memory:", "-q", $"select 2::integer as o, {moment} as v, 'x' as lbl", "--alias", "b",
+            "--from", "a,b", "--merge", "-o", $"csv:{target}", "--no-stats"]);
+
+        Assert.True(code == 0, output);
+        Assert.Equal(["1,2024-01-01 10:00:00.123000,1", "2,2024-01-01 10:00:00.123000,x"], File.ReadAllLines(target).Skip(1).Order());
     }
 
     [Fact]
