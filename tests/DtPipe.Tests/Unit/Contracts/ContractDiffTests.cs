@@ -76,6 +76,48 @@ public class ContractDiffTests
         Assert.False(change.Breaking);
     }
 
+    [Theory]
+    [InlineData("int8", "int32")]
+    [InlineData("uint32", "int64")]
+    [InlineData("int32", "int64")]
+    [InlineData("int64", "decimal128:19:0")]
+    [InlineData("float32", "float64")]
+    public void A_Number_Every_Value_Of_Which_Fits_The_New_Type_Is_Widened(string was, string now)
+    {
+        var change = Single(Of(F("n", Type(was))), Of(F("n", Type(now))));
+
+        Assert.Equal(ContractChangeKind.TypeWidened, change.Kind);
+        Assert.False(change.Breaking);
+    }
+
+    [Theory]
+    [InlineData("int64", "float32")]
+    [InlineData("int64", "float64")]
+    [InlineData("float64", "float32")]
+    [InlineData("float64", "decimal128:10:2")]
+    [InlineData("int64", "decimal128:10:2")]
+    [InlineData("int32", "uint32")]
+    public void A_Number_Some_Value_Of_Which_Does_Not_Fit_The_New_Type_Breaks(string was, string now)
+    {
+        var change = Single(Of(F("n", Type(was))), Of(F("n", Type(now))));
+
+        Assert.Equal(ContractChangeKind.TypeChanged, change.Kind);
+        Assert.True(change.Breaking);
+    }
+
+    private static IArrowType Type(string name) => name switch
+    {
+        "int8" => Int8Type.Default,
+        "int32" => Int32Type.Default,
+        "int64" => Int64Type.Default,
+        "uint32" => UInt32Type.Default,
+        "float32" => FloatType.Default,
+        "float64" => DoubleType.Default,
+        "decimal128:19:0" => new Decimal128Type(19, 0),
+        "decimal128:10:2" => new Decimal128Type(10, 2),
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, null)
+    };
+
     [Fact]
     public void A_Producer_That_Stops_Sending_Null_Is_Not_Breaking()
     {

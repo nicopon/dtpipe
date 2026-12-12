@@ -1,3 +1,4 @@
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 
@@ -201,36 +202,14 @@ public static class SchemaCompatibilityAnalyzer
     }
 
     /// <summary>
-    /// Whether a value of <paramref name="source"/> fits in <paramref name="target"/> without loss.
+    /// Whether every value of <paramref name="source"/> fits in <paramref name="target"/> unchanged.
     /// </summary>
     /// <remarks>
-    /// Public because it is the repository's ONE widening rule, and it now has two callers: this
-    /// analyzer, comparing a pipeline's output to a target table, and <c>ContractDiff</c>, comparing
-    /// two versions of a contract. A second copy would drift — the two would disagree about whether
-    /// a producer's change is breaking, and only one of them gates a pull request.
+    /// Public because <c>ContractDiff</c> reads the same rule. It lives in <see cref="ArrowWidening"/>,
+    /// beside the appender it is drawn from, and this member only delegates: a table kept here
+    /// disagreed with the appender about which changes lose data.
     /// </remarks>
-    public static bool IsNumericUpcast(Type source, Type target)
-    {
-        // Safe numeric conversions
-        var numericOrder = new Dictionary<Type, int>
-        {
-            [typeof(byte)] = 1,
-            [typeof(short)] = 2,
-            [typeof(int)] = 3,
-            [typeof(long)] = 4,
-            [typeof(float)] = 5,
-            [typeof(double)] = 6,
-            [typeof(decimal)] = 7
-        };
-
-        if (numericOrder.TryGetValue(source, out var srcOrder) &&
-            numericOrder.TryGetValue(target, out var tgtOrder))
-        {
-            return tgtOrder >= srcOrder;
-        }
-
-        return false;
-    }
+    public static bool IsNumericUpcast(Type source, Type target) => ArrowWidening.Widens(source, target);
 
     private static bool IsFuzzyMatch(string name1, string name2)
         => ColumnHelper.IsFuzzyMatch(name1, name2);

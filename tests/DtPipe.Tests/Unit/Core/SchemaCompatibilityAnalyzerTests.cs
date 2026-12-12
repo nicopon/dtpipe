@@ -236,6 +236,16 @@ public class SchemaCompatibilityAnalyzerTests
 
 
 
+    [Theory]
+    [InlineData(typeof(sbyte), typeof(int), true)]
+    [InlineData(typeof(uint), typeof(long), true)]
+    [InlineData(typeof(long), typeof(float), false)]
+    [InlineData(typeof(long), typeof(double), false)]
+    [InlineData(typeof(double), typeof(float), false)]
+    [InlineData(typeof(double), typeof(decimal), false)]
+    public void IsNumericUpcast_Follows_The_Appenders_Rule(Type source, Type target, bool expected)
+        => Assert.Equal(expected, SchemaCompatibilityAnalyzer.IsNumericUpcast(source, target));
+
     [Fact]
     public void Analyze_NumericUpcast_IsCompatible()
     {

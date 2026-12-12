@@ -1,3 +1,4 @@
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -42,10 +43,10 @@ public sealed record ContractChange(string Column, ContractChangeKind Kind, bool
 /// <c>decimal128:38:18</c> to <c>decimal128:9:2</c>.
 ///
 /// <para>
-/// Numeric widening is the exception, and it is <b>delegated</b> to
-/// <see cref="SchemaCompatibilityAnalyzer.IsNumericUpcast"/> rather than restated. Two widening
-/// tables would eventually disagree about whether a producer's change is breaking, and only one of
-/// them gates a pull request.
+/// Numeric widening is the exception, and it is <b>delegated</b> to <see cref="ArrowWidening"/>
+/// (<c>Apache.Arrow.Serialization</c>, beside the appender it is drawn from), the one rule the
+/// target-table analysis reads too, rather than restated. Two widening tables would eventually
+/// disagree about whether a producer's change is breaking, and only one of them gates a pull request.
 /// </para>
 /// </remarks>
 public static class ContractDiff
@@ -146,10 +147,7 @@ public static class ContractDiff
             yield break;
         }
 
-        var wasClr = ArrowTypeMapper.GetClrType(before);
-        var nowClr = ArrowTypeMapper.GetClrType(after);
-
-        if (wasClr != nowClr && SchemaCompatibilityAnalyzer.IsNumericUpcast(wasClr, nowClr))
+        if (ArrowWidening.Widens(before, after))
         {
             yield return new ContractChange(column, ContractChangeKind.TypeWidened, false,
                 $"{Describe(before)} → {Describe(after)}, wider");
