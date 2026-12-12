@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Core.Pipelines;
@@ -146,7 +147,7 @@ public sealed class PipelineExecutor
             if (reader is IColumnarStreamReader cr && writer is IColumnarDataWriter cw)
             {
                 // Both columnar: direct zero-copy transfer
-                var source = cr.ReadRecordBatchesAsync(ct);
+                var source = DescribedAsync(cr.ReadRecordBatchesAsync(ct), Source, ct);
                 if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
                 {
                     var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
@@ -165,7 +166,7 @@ public sealed class PipelineExecutor
                 // Do NOT call ReadBatchesAsync — route through ReadRecordBatchesAsync + bridge.
                 var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault()
                     ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                var batchSource = crForRows.ReadRecordBatchesAsync(ct);
+                var batchSource = DescribedAsync(crForRows.ReadRecordBatchesAsync(ct), Source, ct);
                 if (materialise is not null) batchSource = materialise(batchSource);
                 var rowSource = TapRowsAsync(
                     BridgeColumnarToRowsAsync(batchSource, bridgeFac, ct), tap, ReaderStage, ct);
@@ -202,7 +203,7 @@ public sealed class PipelineExecutor
             {
                 // Start in Arrow mode when columnar segments are present or the writer needs batches.
                 // This avoids materialising object?[] rows for data that will be processed as RecordBatches.
-                currentColumnarSource = columnarReader.ReadRecordBatchesAsync(ct);
+                currentColumnarSource = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
                 if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
                 {
                     var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
@@ -439,6 +440,7 @@ public sealed class PipelineExecutor
                     currentBatch!.Dispose();
                 currentBatch = res;
                 if (currentBatch == null) break;
+                RefuseUndescribed(currentBatch, t);
                 progress.ReportTransform(stageBase + i + 1, currentBatch.Length);
                 if (tap?.WantsMore == true) tap.OnBatch(stageBase + i + 1, currentBatch);
             }
@@ -457,6 +459,7 @@ public sealed class PipelineExecutor
             {
                 if (flushedBatch == null) continue;
                 RecordBatch? current = flushedBatch;
+                RefuseUndescribed(current, transformers[i]);
 
                 if (tap?.WantsMore == true) tap.OnBatch(stageBase + i + 1, current);
 
@@ -469,6 +472,7 @@ public sealed class PipelineExecutor
                     current = res;
                     if (current != null)
                     {
+                        RefuseUndescribed(current, transformers[j]);
                         progress.ReportTransform(stageBase + j + 1, current.Length);
                         if (tap?.WantsMore == true) tap.OnBatch(stageBase + j + 1, current);
                     }
@@ -476,6 +480,38 @@ public sealed class PipelineExecutor
 
                 if (current != null) yield return current;
             }
+        }
+    }
+
+    // What hands a batch over at the reader stage, as a refusal names it.
+    private const string Source = "the source";
+
+    /// <summary>The batches of <paramref name="source"/>, each refused, and disposed, when its schema is not its arrays.</summary>
+    private static async IAsyncEnumerable<RecordBatch> DescribedAsync(
+        IAsyncEnumerable<RecordBatch> source, string producer, [EnumeratorCancellation] CancellationToken ct)
+    {
+        await foreach (var batch in source.WithCancellation(ct))
+        {
+            Refuse(batch, producer);
+            yield return batch;
+        }
+    }
+
+    // A step hands on a batch its consumer reads by its schema: one that does not describe its arrays is refused, and
+    // disposed, since it is owned here.
+    private static void RefuseUndescribed(RecordBatch batch, IDataTransformer step)
+        => Refuse(batch, $"the step {step.GetType().Name.Replace("DataTransformer", "")}");
+
+    private static void Refuse(RecordBatch batch, string producer)
+    {
+        try
+        {
+            DeclaredTypeGuard.Check(batch, producer);
+        }
+        catch
+        {
+            batch.Dispose();
+            throw;
         }
     }
 

@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using Apache.Arrow;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
 
@@ -316,6 +317,9 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
                         continue;
 
                     var colIdx = (int)colId;
+                    // A batch whose schema is not its arrays is refused before DuckDB reads a buffer; TryReference then
+                    // judges the cells against what the branch announced.
+                    DeclaredTypeGuard.Check(activeBatch.Schema.FieldsList[colIdx], activeBatch.Column(colIdx), $"the branch '{source._alias}'");
                     var retained = ArrowOwnership.RetainArray(activeBatch.Column(colIdx));
                     if (!source._columns[colIdx].TryReference(retained, output, (ulong)k, out var errorMsg))
                     {

@@ -89,6 +89,17 @@ what the chain ends in**, with no bridge, and a sink or decorator in front of on
 sample is not the run. **`IEitherShapeWriter` needs a reader that reads a cell alike on both paths**, so
 a divergence of the read paths reaches `checksum:`. `[CI: PipelineExecutorTests, WriteConformanceTests]`
 
+## A batch's schema is its arrays
+
+**A consumer reads a batch by its schema, so every batch the engine hands on describes its arrays.**
+A step that leaves a column alone hands on its field, one that writes a column gives it the field of
+what it wrote, and a channel announces its branch's first batch. `DeclaredTypeGuard` (Core,
+`Infrastructure/Readers/`) refuses a field that does not describe its array (layout, unit, a zone or
+none, decimal scale, width), naming the column and what handed it over: at the source, after each
+columnar step, and at the entry of a SQL step, where `ReadsAlike` then judges the cells against the
+branch's announcement. `--merge` relays batches the engine of each branch has judged, so it has no
+guard of its own. `[CI: DeclaredTypeGuardTests, StepConformanceTests, SqlStepAnnouncedTypeTests]`
+
 ## RecordBatch ownership
 
 **Every `RecordBatch` has exactly one owner. The owner disposes it exactly once, then never touches
