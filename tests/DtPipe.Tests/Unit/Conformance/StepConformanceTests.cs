@@ -55,13 +55,11 @@ public sealed class StepConformanceTests
         ["window"] = new(null, ["--window-count", "2", "--window-script", "rows"]),
     };
 
-    private const string StructFails = "lot 2 (S4): a struct column fails a columnar step at its initialisation";
     private const string RowsRebuild = "lot 5: a row step hands the column on rebuilt from the type its values read as, since no value is written into its own field";
 
     /// <summary>The cells known false, with the lot that corrects them: such a cell turns red the day it reads right.</summary>
     private static string? KnownFalse(string type, bool throughRows, string mode) => type switch
     {
-        "struct" or "list<struct>" or "map" => StructFails,
         "null" or "decimal32" or "decimal64" or "dictionary" or "fixedlist" when throughRows && mode == "untouched" => RowsRebuild,
         _ => null,
     };

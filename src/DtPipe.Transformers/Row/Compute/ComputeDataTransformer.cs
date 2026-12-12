@@ -183,7 +183,11 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 if (_writtenColumnIndices!.Contains(i))
                 {
                     var colInfo = _outputColumns[i];
-                    outFields[i] = ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale);
+                    // A type with no field of its own (a struct, a map) is written into the field the column came in.
+                    var input = batch.Schema.GetFieldByIndex(i);
+                    outFields[i] = ArrowTypeMapper.TryGetLogicalType(colInfo.ClrType, out _)
+                        ? ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale)
+                        : new Field(input.Name, input.DataType, nullable: true, input.HasMetadata ? input.Metadata : null);
                 }
                 else
                 {

@@ -91,11 +91,11 @@ internal static class ProducedValue
 
     /// <summary>
     /// The row path's conversion to a column it knows by its <see cref="PipeColumnInfo"/>, whose field is the one
-    /// the Arrow path builds. A column of CLR type <see cref="object"/> (a struct or a map the row carries as it
-    /// came) names no field, and its value passes as it is.
+    /// the Arrow path builds. A column of CLR type <see cref="object"/>, or of a type with no field of its own (a
+    /// struct or a map the row carries as it came), names no field, and its value passes as it is.
     /// </summary>
     public static Func<object, object> ForRow(PipeColumnInfo column)
-        => column.ClrType == typeof(object)
+        => column.ClrType == typeof(object) || !ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _)
             ? static v => v
             : For(ArrowTypeMapper.GetField(column.Name, column.ClrType, isNullable: true, column.Precision, column.Scale));
 

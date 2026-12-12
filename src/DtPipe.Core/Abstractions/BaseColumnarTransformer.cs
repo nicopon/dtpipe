@@ -12,7 +12,15 @@ namespace DtPipe.Core.Abstractions;
 public abstract class BaseColumnarTransformer : IColumnarTransformer
 {
     public virtual bool CanProcessColumnar { get; protected set; }
-    protected Schema? InputSchema { get; private set; }
+
+    private IReadOnlyList<PipeColumnInfo>? _inputColumns;
+    private Schema? _inputSchema;
+
+    /// <summary>
+    /// The schema of the columns handed to <see cref="InitializeAsync"/>, built from their CLR types when a row first
+    /// needs it: a column whose type has no Arrow form of its own (a struct) never stops a step that runs on batches.
+    /// </summary>
+    protected Schema? InputSchema => _inputSchema ??= _inputColumns is null ? null : ArrowSchemaFactory.Create(_inputColumns);
 
     public ValueTask<RecordBatch?> TransformBatchAsync(RecordBatch batch, CancellationToken ct = default)
         => TransformBatchSafeAsync(batch, ct);
@@ -70,7 +78,8 @@ public abstract class BaseColumnarTransformer : IColumnarTransformer
 
     public virtual ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        InputSchema = ArrowSchemaFactory.Create(columns);
+        _inputColumns = columns;
+        _inputSchema = null;
         return new ValueTask<IReadOnlyList<PipeColumnInfo>>(columns);
     }
 

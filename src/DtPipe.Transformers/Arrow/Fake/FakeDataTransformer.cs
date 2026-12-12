@@ -42,7 +42,9 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
     private Dictionary<string, int>? _columnNameToIndex;
     private readonly List<string> _virtualColumns = [];
     private int _realColumnCount;
-    private Schema? _outputSchema;
+    // The field of each column the generators write, by its index in the output; null for a column handed on as it came,
+    // or written into the field it came in when its type has no field of its own (a struct, a map).
+    private Field?[]? _writtenFields;
     private Schema? _lastInputSchema;
     private Schema? _cachedBatchSchema;
 
@@ -185,7 +187,13 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
             outputColumns.Add(new PipeColumnInfo(virtualColName, colType, true));
         }
 
-        _outputSchema = ArrowSchemaFactory.Create(outputColumns);
+        _writtenFields = new Field?[outputColumns.Count];
+        for (var i = 0; i < outputColumns.Count; i++)
+        {
+            var column = outputColumns[i];
+            if (hasFakeForCol[i] && ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
+                _writtenFields[i] = ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale);
+        }
         return outputColumns;
     }
 
@@ -330,9 +338,9 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
         int totalColumns = _processors!.Length;
         var outputFields = new List<Field>(totalColumns);
         for (int i = 0; i < _realColumnCount; i++)
-            outputFields.Add(_hasFakeForCol[i] ? _outputSchema!.GetFieldByIndex(i) : inputSchema.GetFieldByIndex(i));
+            outputFields.Add(_hasFakeForCol[i] ? _writtenFields![i] ?? inputSchema.GetFieldByIndex(i) : inputSchema.GetFieldByIndex(i));
         for (int i = _realColumnCount; i < totalColumns; i++)
-            outputFields.Add(_outputSchema!.GetFieldByIndex(i));
+            outputFields.Add(_writtenFields![i]!);
 
         _cachedBatchSchema = new Schema(outputFields, null);
         _lastInputSchema = inputSchema;
@@ -341,7 +349,7 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_processors is null || _outputSchema is null)
+        if (_processors is null || _writtenFields is null)
             return new ValueTask<RecordBatch?>(batch);
 
         int rowCount = batch.Length;

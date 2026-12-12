@@ -135,12 +135,14 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             newColumns.Add(new PipeColumnInfo(name, typeof(string), true));
         }
 
-        _outputSchema = ArrowSchemaFactory.Create(newColumns);
+        _writtenFields = new Field?[totalCount];
+        foreach (var idx in targetIndices)
+            _writtenFields[idx] = ArrowTypeMapper.GetField(newColumns[idx].Name, typeof(string), newColumns[idx].IsNullable);
         return newColumns;
     }
 
-    // The fields of the columns this step declares; a column the templates write takes its field from here.
-    private Schema? _outputSchema;
+    // The field of each column the templates write, by its index in the output; null for a column handed on as it came.
+    private Field?[]? _writtenFields;
     // The schema of the batches handed on for the last input schema seen, which every batch of a stream shares.
     private (Schema In, Schema Out)? _batchSchema;
 
@@ -154,7 +156,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
         var fields = new Field[_processors!.Length];
         for (int i = 0; i < fields.Length; i++)
-            fields[i] = _processors[i].Segments == null ? input.GetFieldByIndex(i) : _outputSchema!.GetFieldByIndex(i);
+            fields[i] = _processors[i].Segments == null ? input.GetFieldByIndex(i) : _writtenFields![i]!;
         var output = new Schema(fields, input.Metadata);
         _batchSchema = (input, output);
         return output;
@@ -162,7 +164,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (!CanProcessColumnar || _processors == null || _outputSchema == null)
+        if (!CanProcessColumnar || _processors == null || _writtenFields == null)
             return new ValueTask<RecordBatch?>(batch);
 
         int rowCount = batch.Length;
@@ -331,7 +333,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
     {
         var placeholder = segment.Format is null ? $"{{{segment.SourceColumnName}}}" : $"{{{segment.SourceColumnName}:{segment.Format}}}";
         return new InvalidCastException(
-            $"Column '{_outputSchema!.GetFieldByIndex(target).Name}' is produced by --format, and the placeholder {placeholder} " +
+            $"Column '{_writtenFields![target]!.Name}' is produced by --format, and the placeholder {placeholder} " +
             $"reads a value of type {value.GetType().Name}, which has no text form: its text would be the name of its type. " +
             "Write it as text first, with --compute, or convert it in the SQL query.");
     }
