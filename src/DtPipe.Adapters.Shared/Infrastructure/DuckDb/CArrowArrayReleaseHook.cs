@@ -5,7 +5,7 @@ using Apache.Arrow.C;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-namespace DtPipe.Processors.DuckDB;
+namespace DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 
 /// <summary>
 /// Keeps what owns an exported <see cref="CArrowArray"/> until its consumer releases the array: the

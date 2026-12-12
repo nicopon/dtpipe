@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DuckDB.NET.Data;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Services;
@@ -6,8 +7,8 @@ namespace DtPipe.Tests.Unit.Services;
 /// <summary>
 /// A cell no CLR value of its column holds, met where the writer's side reads a batch a source or a SQL
 /// step produced, stops the run as the value refusal: the column, its type and the way out, whatever the
-/// writer, never the Arrow library's fault alone. A cell past 28 decimals whose extra digits are zeros is
-/// read.
+/// writer that reads it, never the Arrow library's fault alone. A cell past 28 decimals whose extra digits are
+/// zeros is read, and a writer that hands the column on without reading it writes any.
 /// </summary>
 [Collection("console-serial")]
 public sealed class UnfitValueRefusalTests : IDisposable
@@ -26,17 +27,44 @@ public sealed class UnfitValueRefusalTests : IDisposable
     [Theory]
     [InlineData("csv:out.csv")]
     [InlineData("jsonl:out.jsonl")]
-    [InlineData("duck:out.duckdb", "-t", "t")]
     [InlineData("parquet:out.parquet")]
-    public async Task A_Decimal_Past_A_Decimal_Is_Refused_Naming_The_Column_By_Every_Writer(string target, params string[] writerFlags)
+    public async Task A_Decimal_Past_A_Decimal_Is_Refused_Naming_The_Column_By_Every_Writer_That_Reads_It(string target)
     {
         var (writer, file) = (target[..target.IndexOf(':')], target[(target.IndexOf(':') + 1)..]);
-        var (code, output) = await RunAsync([
+        var (code, output) = await RunAsync(
             "-i", "duck::memory:", "-q", "select 1 as id, '123456789012.123456789012345678'::decimal(38,18) as v",
-            "-o", $"{writer}:{Path.Combine(_dir, file)}", .. writerFlags, "--no-stats"]);
+            "-o", $"{writer}:{Path.Combine(_dir, file)}", "--no-stats");
 
         Assert.Equal(1, code);
         Assert.Contains(Refusal, output);
+    }
+
+    /// <summary>The duck writer reads the cell only to bring it to a column of another type.</summary>
+    [Theory]
+    [InlineData("DECIMAL(38,18)", 0, "123456789012.123456789012345678")]
+    [InlineData("DECIMAL(38,20)", 1, null)]
+    public async Task A_Decimal_Past_A_Decimal_Is_Written_By_The_Duck_Writer_To_A_Column_Of_Its_Type(string column, int expectedCode, string? written)
+    {
+        var target = Path.Combine(_dir, "out.duckdb");
+        using (var duck = new DuckDBConnection($"DataSource={target}"))
+        {
+            duck.Open();
+            using var create = duck.CreateCommand();
+            create.CommandText = $"CREATE TABLE t (v {column})";
+            create.ExecuteNonQuery();
+        }
+
+        var (code, output) = await RunAsync(
+            "-i", "duck::memory:", "-q", "select '123456789012.123456789012345678'::decimal(38,18) as v",
+            "-o", $"duck:{target}", "-t", "t", "--strategy", "Append", "--no-stats");
+
+        Assert.Equal(expectedCode, code);
+        if (expectedCode == 1) Assert.Contains(Refusal, output);
+        using var connection = new DuckDBConnection($"DataSource={target}");
+        connection.Open();
+        using var query = connection.CreateCommand();
+        query.CommandText = "SELECT max(v::VARCHAR) FROM t";
+        Assert.Equal(written, query.ExecuteScalar() as string);
     }
 
     [Fact]

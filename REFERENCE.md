@@ -610,7 +610,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `infinity` or `-infinity` under `date`, `timestamp`, `timestamptz`, in an array too; a year outside 1 to 9999 | `pg:` reader | `col::text` |
 | `NaN` or more digits than a `decimal` holds under `numeric`; a `text[]` of two dimensions | `pg:` reader | `col::text` |
 | A decimal past the width it reads under | The database readers | A cast in the source query |
-| A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:`, `duck:`, `parquet:` and `pg:`, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
+| A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:`, `parquet:` and `pg:`, and `duck:` into a column of another type, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
 | A value past the width of its Arrow type | Any reader | A cast in the source query, or a `string` column |
 | A text that does not read as the declared or inferred type: `1,5` under `decimal`, more digits than a `decimal` holds, or more decimals than its column's width | `csv:`, `jsonl:`, `xml:` | Correct the cell, or a `string` column |
 | A value of another kind than its `list` or `struct` column | `jsonl:` | A `string` column, which keeps its JSON text |
@@ -618,6 +618,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
 | A decimal other than zero in a column of more than 28 decimals | `parquet:` writer | A cast to a narrower scale or to text |
+| A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
 | A decimal with more decimals than the existing column it goes to keeps: `1.23456` into a `DECIMAL(18,3)` | The database writers, under a strategy that keeps the table | Round it in a SQL step, or widen the column |
 
 A database decimal that declares no width, an Oracle `NUMBER` or a PostgreSQL `numeric`, reads as

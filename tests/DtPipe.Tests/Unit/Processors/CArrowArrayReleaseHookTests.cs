@@ -5,15 +5,15 @@ using Apache.Arrow;
 using Apache.Arrow.C;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
+using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Processors.DuckDB;
 using DtPipe.Tests.Helpers;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Processors;
 
 /// <summary>
-/// The release hook the DuckDB table function chains onto every column it exports, played without DuckDB: a
+/// The release hook <see cref="DuckDbArrowColumn"/> chains onto every slice it exports, played without DuckDB: a
 /// batch exported by <see cref="CArrowArrayExporter"/>, released the way a consumer releases it. What this does
 /// not prove: that DuckDB calls the release once per array it took, and only once, and when it does.
 /// <c>DuckDBSqlProcessorTests</c> runs the hook under DuckDB without counting.
@@ -296,7 +296,7 @@ public unsafe class CArrowArrayReleaseHookTests
         pool.ActiveAllocations.Should().Be(0);
     }
 
-    // One column, held as ExecCallback holds it: a retained view, so the batch keeps its own reference on the
+    // One column, held as DuckDbArrowColumn holds it: a retained view, so the batch keeps its own reference on the
     // buffers beside the export's.
     private static RecordBatch ColumnBatch(TrackingMemoryPool pool, int rows)
     {

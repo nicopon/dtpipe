@@ -1,10 +1,7 @@
 using DtPipe.Adapters.Shared.Abstractions;
-using System.Collections;
 using System.Data;
-using System.Reflection;
 using System.Text;
 using Apache.Arrow;
-using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -32,10 +29,9 @@ namespace DtPipe.Adapters.DuckDB;
 public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate
 {
     /// <summary>
-    /// What the DuckDB.NET appender has no form for is refused before the target is touched, never
-    /// converted: a STRUCT and a MAP, a list of anything but a scalar, a duration. So is an unsigned
-    /// 128-bit column (UHUGEINT): the type mapper has no column type for it and <see cref="AppendValue"/>
-    /// no case, so it would land as text.
+    /// What the type mapper has no column type for is refused before the target is touched, never converted:
+    /// a STRUCT and a MAP, a list of anything but a scalar, a duration, an unsigned 128-bit integer. Each would
+    /// be created as a VARCHAR column.
     /// </summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
         => ColumnTypeRefusals.Collect(schema, f => f.DataType switch
@@ -73,16 +69,7 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     private static readonly System.Text.RegularExpressions.Regex DeclaredDecimal =
         new(@"^DECIMAL\((\d+),\s*(\d+)\)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    private IDisposable? _appender;
-    private int[]? _columnMapping;
-    private Type[]? _targetTypes;
-    private IReadOnlyList<TargetColumnInfo>? _targetColumns;
-    // The type a value must have when it reaches the appender, per target column; null for a column
-    // of a type the writer does not know, whose values reach the appender unchecked.
-    private Type?[]? _checkedTypes;
-    // Per target column, the appender of a LIST or ARRAY column; null for any other.
-    private Action<IDuckDBAppenderRow, IEnumerable>?[]? _listAppenders;
-    private Func<object?, object?>[]? _cellConverters;
+    private DuckDbArrowAppender? _appender;
 
     private readonly IStringContentResolver? _resolver;
 
@@ -126,192 +113,27 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
     public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_appender is null || _columnMapping is null) throw new InvalidOperationException("Not initialized");
-
-        try
+        using (batch)
         {
-            using var reader = new RecordBatchDataReader(batch);
-            await Task.Run(() =>
+            if (_appender is not { } appender) throw new InvalidOperationException("Not initialized");
+
+            try
             {
-                var appender = (DuckDBAppender)_appender;
-                while (reader.Read())
-                {
-                    var row = appender.CreateRow();
-                    for (int i = 0; i < _columnMapping.Length; i++)
-                    {
-                        var sourceIndex = _columnMapping[i];
-                        if (sourceIndex == -1)
-                        {
-                            row.AppendNullValue();
-                        }
-                        else
-                        {
-                            var val = reader.GetValue(sourceIndex);
-                            if (val == null || val == DBNull.Value)
-                                row.AppendNullValue();
-                            else
-                            {
-                                // AppendValue refuses a value of another type than its column, naming the
-                                // column. A value its column cannot hold arrives as an OverflowException that
-                                // does not name it: the converter's, for a number or a text out of the
-                                // column's range, or the appender's, for a decimal with more digits than its
-                                // precision.
-                                try { AppendValue(row, val, i); }
-                                catch (OverflowException ex)
-                                {
-                                    throw new InvalidOperationException($"Column '{_columns![sourceIndex].Name}' cannot hold a value of the source.", ex);
-                                }
-                            }
-                        }
-                    }
-                    row.EndRow();
-                }
-            }, ct);
+                await Task.Run(() => appender.Append(batch, ct), ct);
+            }
+            catch (Exception ex)
+            {
+                if (ex is not OperationCanceledException) _logger.LogError(ex, "DuckDB Arrow Appender Failed: {Message}", ex.Message);
+                appender.Discard();
+                throw;
+            }
         }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "DuckDB Arrow Appender Failed: {Message}", ex.Message);
-            DiscardBufferedRows();
-            throw;
-        }
-    }
-
-    // Closing the appender flushes the complete rows it still buffers. Clearing first drops them: closed
-    // after the run's rollback, the appender would flush them outside any transaction.
-    private void DiscardBufferedRows()
-    {
-        try { ((DuckDBAppender?)_appender)?.Clear(); }
-        catch (Exception ex) { _logger.LogDebug(ex, "DuckDB appender could not discard its buffer"); }
-    }
-
-    private void AppendValue(IDuckDBAppenderRow row, object val, int column)
-    {
-        if (_listAppenders![column] is { } appendList)
-        {
-            if (val is string or byte[] or IDictionary || val is not IEnumerable elements)
-                throw TypeMismatch(column);
-            appendList(row, elements);
-            return;
-        }
-
-        // For Arrow path, RecordBatchDataReader already provides typed values,
-        // but we still use ValueConverter to ensure perfect alignment with target types
-        // (e.g. if Arrow has Int64 but DB has Int32).
-        object? valueToAppend = val;
-        try
-        {
-            valueToAppend = _cellConverters![column](val);
-        }
-        // A value the converter cannot convert goes on as it is, and the check below refuses it unless the
-        // appender writes it right. An OverflowException is a value out of its column's range and leaves
-        // here: the appender does not check a number against the column and would store it folded,
-        // possibly in another row's cell.
-        catch (Exception ex) when (ex is not OverflowException) { }
-
-        // Each case names the type it hands the appender, which must be the column's. The appender stores
-        // a value of another type as its raw bytes, at the width of that type, possibly in another row's
-        // cell, or refuses it without naming the column; such a value is refused here, before the
-        // appender sees it. A value with no case is handed as its text.
-        var columnType = _checkedTypes![column];
-        switch (valueToAppend)
-        {
-            case bool b: Expect(typeof(bool)); row.AppendValue(b); break;
-            case sbyte sb: Expect(typeof(sbyte)); row.AppendValue(sb); break;
-            case short s: Expect(typeof(short)); row.AppendValue(s); break;
-            case int i: Expect(typeof(int)); row.AppendValue(i); break;
-            case long l: Expect(typeof(long)); row.AppendValue(l); break;
-            case byte b: Expect(typeof(byte)); row.AppendValue(b); break;
-            case ushort us: Expect(typeof(ushort)); row.AppendValue(us); break;
-            case uint ui: Expect(typeof(uint)); row.AppendValue(ui); break;
-            case ulong ul: Expect(typeof(ulong)); row.AppendValue(ul); break;
-            case Int128 hi: Expect(typeof(Int128)); row.AppendValue((System.Numerics.BigInteger?)hi); break;
-            case float f: Expect(typeof(float)); row.AppendValue(f); break;
-            case double d: Expect(typeof(double)); row.AppendValue(d); break;
-            case decimal dec: Expect(typeof(decimal)); row.AppendValue(dec); break;
-            case string str: Expect(typeof(string)); row.AppendValue(str); break;
-            case DateTime dt: Expect(typeof(DateTime)); row.AppendValue(dt); break;
-            case DateTimeOffset dto: Expect(typeof(DateTimeOffset)); row.AppendValue(dto); break;
-            case DateOnly date: Expect(typeof(DateOnly)); row.AppendValue((global::DuckDB.NET.Native.DuckDBDateOnly)date); break;
-            case TimeOnly time: Expect(typeof(TimeOnly)); row.AppendValue((global::DuckDB.NET.Native.DuckDBTimeOnly)time); break;
-            case Guid g: Expect(typeof(Guid)); row.AppendValue(g); break;
-            case byte[] bytes: Expect(typeof(byte[])); row.AppendValue(bytes); break;
-            default:
-                Expect(typeof(string));
-                row.AppendValue(valueToAppend?.ToString() ?? string.Empty);
-                break;
-        }
-
-        void Expect(Type handed)
-        {
-            if (columnType is not null && handed != columnType && !AppenderConverts(handed, columnType))
-                throw TypeMismatch(column);
-        }
-    }
-
-    // The values of another type than its column that the appender writes right: a timestamp into a
-    // DATE, as its date, and a text into a BLOB, as its UTF-8 bytes.
-    private static bool AppenderConverts(Type handed, Type columnType)
-        => (handed == typeof(DateTime) && columnType == typeof(DateOnly))
-           || (handed == typeof(string) && columnType == typeof(byte[]));
-
-    // The mapper reads a type it does not know as text (STRUCT, ENUM, INTERVAL, …) and a list of decimals
-    // as a decimal: such a column is not checked, and its values reach the appender as they are.
-    private static bool IsChecked(TargetColumnInfo column)
-        => !column.NativeType.EndsWith(']')
-           && ((column.InferredClrType is { } type && type != typeof(string)) || column.NativeType == "VARCHAR");
-
-    // The appender writes a LIST or an ARRAY of scalars, typed on what the target declares: handed the
-    // JSON of a list, it refuses a text, and handed another element type, it stores its raw bytes. It has
-    // no form for a STRUCT, a MAP or a UNION, or for a list of them or of lists.
-    private Action<IDuckDBAppenderRow, IEnumerable>? ListAppender(TargetColumnInfo column)
-    {
-        var isList = column.NativeType.EndsWith(']');
-        if (!isList && !IsComposite(column.NativeType)) return null;
-
-        var element = isList ? column.NativeType[..column.NativeType.LastIndexOf('[')] : column.NativeType;
-        var clr = element.EndsWith(']') || IsComposite(element) ? null : _typeMapper.MapFromProviderType(element);
-        if (clr is null || DuckDbTypeConverter.ListElementOf(typeof(List<>).MakeGenericType(clr)) is null)
-            throw new InvalidOperationException(
-                $"Column '{column.Name}' is {column.NativeType}, which the DuckDB appender cannot write: " +
-                "write to a column of another type.");
-
-        var nullable = clr.IsValueType ? typeof(Nullable<>).MakeGenericType(clr) : clr;
-        return (Action<IDuckDBAppenderRow, IEnumerable>)typeof(DuckDbDataWriter)
-            .GetMethod(nameof(BuildListAppender), BindingFlags.NonPublic | BindingFlags.Static)!
-            .MakeGenericMethod(nullable)
-            .Invoke(null, [column.Name])!;
-
-        static bool IsComposite(string nativeType)
-            => nativeType.StartsWith("STRUCT(", StringComparison.OrdinalIgnoreCase)
-               || nativeType.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase)
-               || nativeType.StartsWith("UNION(", StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static Action<IDuckDBAppenderRow, IEnumerable> BuildListAppender<T>(string column)
-    {
-        var convert = ColumnConverterFactory.Build(null, typeof(T), column);
-        return (row, elements) =>
-        {
-            var typed = new List<T>();
-            foreach (var element in elements)
-                typed.Add(element is null ? default! : (T)convert(element)!);
-            row.AppendValue<T>(typed);
-        };
-    }
-
-    private InvalidOperationException TypeMismatch(int column)
-    {
-        var target = _targetColumns![column];
-        var source = _columns![_columnMapping![column]];
-        var cast = $"CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, source.Name)} AS {target.NativeType})";
-        return new InvalidOperationException(
-            $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
-            $"which the writer does not convert: cast it in the query, {cast}.");
     }
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        // Closing the appender flushes its last rows into the run's transaction.
+        // The last rows enter the table in the run's transaction.
+        _appender?.Close();
         _appender?.Dispose();
         _appender = null;
 
@@ -398,9 +220,8 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     {
         if (_appender != null)
         {
-            DiscardBufferedRows();
-            try { _appender.Dispose(); }
-            catch (Exception ex) { _logger.LogDebug(ex, "DuckDB appender could not be closed"); }
+            _appender.Discard();
+            _appender.Dispose();
             _appender = null;
         }
 
@@ -558,53 +379,34 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
 
     private async Task PrepareAppenderAsync(CancellationToken ct)
     {
-        var targetInfo = await InspectTargetAsync(ct);
-        if (targetInfo != null && targetInfo.Columns.Count > 0)
-        {
-            _columnMapping = new int[targetInfo.Columns.Count];
-            _targetTypes = new Type[targetInfo.Columns.Count];
-            _targetColumns = targetInfo.Columns;
-            _checkedTypes = new Type?[targetInfo.Columns.Count];
-            _cellConverters = new Func<object?, object?>[targetInfo.Columns.Count];
-            _listAppenders = new Action<IDuckDBAppenderRow, IEnumerable>?[targetInfo.Columns.Count];
-            for (int i = 0; i < targetInfo.Columns.Count; i++)
-            {
-                var targetCol = targetInfo.Columns[i];
-                _targetTypes[i] = targetCol.InferredClrType ?? typeof(string);
-                _checkedTypes[i] = IsChecked(targetCol) ? _targetTypes[i] : null;
-                // F12: build the per-column converter once at init instead of calling
-                // ValueConverter.ConvertValue on every cell.
-                _cellConverters[i] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(null, _targetTypes[i], targetCol.Name));
-                var sourceIdx = -1;
-                for (int s = 0; s < _columns!.Count; s++)
-                {
-                    if (string.Equals(_columns[s].Name, targetCol.Name, StringComparison.OrdinalIgnoreCase)) { sourceIdx = s; break; }
-                }
-                _columnMapping[i] = sourceIdx;
-                if (sourceIdx >= 0) _listAppenders[i] = ListAppender(targetCol);
-            }
-        }
-        else
-        {
-            _columnMapping = Enumerable.Range(0, _columns!.Count).ToArray();
-            _targetTypes = _columns.Select(c => c.ClrType).ToArray();
-            _checkedTypes = new Type?[_columns.Count];
-            _listAppenders = new Action<IDuckDBAppenderRow, IEnumerable>?[_columns.Count];
-        }
+        var target = await InspectTargetAsync(ct);
+        if (target is not { Columns.Count: > 0 })
+            throw new InvalidOperationException($"DuckDB lists no column of {_quotedTargetTableName} to write to.");
 
-        if (_stagingTableName != null)
+        var columns = target.Columns.Select(column => (column, SourceOf(column))).ToArray();
+        // The staging table goes unqualified: the temporary catalog comes first in DuckDB's search path.
+        var (schema, table) = _stagingTableName is { } staging
+            ? (null, staging)
+            : (_unquotedSchema is "main" ? null : _unquotedSchema, _unquotedTable!);
+        _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, schema, table, columns, _logger);
+    }
+
+    // The source column of the same name, case ignored; none leaves the column to nulls.
+    private DuckDbColumnSource? SourceOf(TargetColumnInfo target)
+    {
+        for (var i = 0; i < _columns!.Count; i++)
         {
-            // Unqualified: the temporary catalog comes first in DuckDB's search path.
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(_stagingTableName);
+            var source = _columns[i];
+            if (!string.Equals(source.Name, target.Name, StringComparison.OrdinalIgnoreCase)) continue;
+
+            var cast = $"CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, source.Name)} AS {target.NativeType})";
+            return new DuckDbColumnSource(i, source.Name,
+                NotConverted: $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
+                              $"which the writer does not convert: cast it in the query, {cast}.",
+                NotKept: $"Column '{source.Name}' is {target.NativeType} and would keep only a part of a value of the source: " +
+                         $"round or cast it in the query, {cast}.");
         }
-        else if (_unquotedSchema != null && _unquotedSchema != "main")
-        {
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedSchema, _unquotedTable!);
-        }
-        else
-        {
-            _appender = ((DuckDBConnection)_connection!).CreateAppender(_unquotedTable!);
-        }
+        return null;
     }
 
     private string BuildQuotedTableName(string? schema, string table)

@@ -1,5 +1,6 @@
 using System.Globalization;
 using AwesomeAssertions;
+using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Processors.DuckDB;
 using Xunit;
 

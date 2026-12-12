@@ -1,0 +1,179 @@
+using System.Collections;
+using System.Globalization;
+using System.Text;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
+using DtPipe.Adapters.Shared.Infrastructure;
+using DtPipe.Core.Helpers;
+using DuckDB.NET.Native;
+using DuckTypes = DuckDB.NET.Native.NativeMethods.LogicalType;
+
+namespace DtPipe.Adapters.DuckDB;
+
+/// <summary>
+/// The Arrow form the cells of a DuckDB column are rebuilt in when the source sends another type, and the
+/// conversion of a value to it. <see cref="ArrowForm"/> lists what a value is converted to: a type it does not
+/// name has no form, so one DuckDB adds is refused rather than written from a guess.
+/// </summary>
+internal sealed class DuckDbCellForm
+{
+    private readonly DuckDBType _type;
+    private readonly Type _clr;
+    private readonly int _scale;
+    private readonly long? _arrayLength;
+    private readonly HashSet<string>? _members;
+    private readonly bool _isElement;
+    private readonly Func<object?, object?> _convert;
+    private readonly DuckDbCellForm? _element;
+
+    private DuckDbCellForm(DuckDBLogicalType type, Field field, bool isElement)
+    {
+        Field = field;
+        _type = DuckTypes.DuckDBGetTypeId(type);
+        _clr = ArrowTypeMap.GetClrTypeFromField(field);
+        _isElement = isElement;
+
+        if (field.DataType is ListType list)
+        {
+            using var element = ElementOf(type);
+            _element = new DuckDbCellForm(element, list.ValueField, isElement: true);
+            _arrayLength = _type == DuckDBType.Array ? DuckTypes.DuckDBArrayVectorGetSize(type) : null;
+        }
+        if (_type == DuckDBType.Decimal) _scale = DuckTypes.DuckDBDecimalScale(type);
+        if (_type == DuckDBType.Enum) _members = MembersOf(type);
+
+        var convert = ColumnConverterFactory.Build(null, _clr, field.Name);
+        _convert = isElement ? convert : CompositeCellJson.Wrap(convert);
+    }
+
+    /// <summary>
+    /// The column a rebuilt cell enters. DuckDB reads it as the column's own type, and casts what it has no Arrow
+    /// form for without loss: a text to the member of an ENUM, a list to an ARRAY of its length.
+    /// </summary>
+    public Field Field { get; }
+
+    /// <summary>The form of a column of <paramref name="type"/>, null when no value is converted to it.</summary>
+    public static DuckDbCellForm? Of(DuckDBLogicalType type, string column)
+        => ArrowForm(type) is { } form ? new DuckDbCellForm(type, ArrowTypeMap.GetField(column, form), isElement: false) : null;
+
+    /// <summary>The type of the elements of a LIST or an ARRAY, which the caller disposes.</summary>
+    public static DuckDBLogicalType ElementOf(DuckDBLogicalType list)
+        => DuckTypes.DuckDBGetTypeId(list) == DuckDBType.Array
+            ? DuckTypes.DuckDBArrayTypeChildType(list)
+            : DuckTypes.DuckDBListTypeChildType(list);
+
+    /// <summary>
+    /// <paramref name="value"/> as a cell of the column, of the very type its form reads as: nothing is left for
+    /// the column's builder to widen.
+    /// </summary>
+    /// <exception cref="OverflowException">The column does not hold the value.</exception>
+    /// <exception cref="LossException">The column holds a part of the value.</exception>
+    /// <exception cref="InvalidCastException">A value of this type is not converted to the column's.</exception>
+    public object Convert(object value)
+    {
+        if (_element is not null) return Elements(value);
+
+        object? converted;
+        try { converted = value is double or float && _type == DuckDBType.Decimal ? IntoDecimal(value) : _convert(value); }
+        catch (Exception ex) when (ex is not OverflowException) { converted = value; }
+
+        converted = (converted, _type) switch
+        {
+            (DateTime day, DuckDBType.Date) when !_isElement => DateOnly.FromDateTime(day),
+            (string text, DuckDBType.Blob) => Encoding.UTF8.GetBytes(text),
+            (Int128 number, DuckDBType.UnsignedHugeInt) => checked((UInt128)number),
+            (decimal number, DuckDBType.Decimal) when value is double or float => number,
+            (decimal number, DuckDBType.Decimal) => DecimalWidth.Keeps(number, _scale) ? DecimalWidth.ForBuilder(number, _scale) : throw new LossException(),
+            (string member, DuckDBType.Enum) when !_members!.Contains(member) => throw new OverflowException(),
+            _ => converted
+        };
+        if (converted?.GetType() != _clr) throw new InvalidCastException();
+        return Keeps(value, converted) ? converted : throw new LossException();
+    }
+
+    /// <summary>A conversion that would round or cut the value.</summary>
+    public sealed class LossException : Exception;
+
+    // A binary number into a DECIMAL: every digit of its shortest spelling when the column's scale holds them all,
+    // where .NET's own conversion rounds to 15; else that conversion, cut to the scale.
+    private decimal IntoDecimal(object number)
+    {
+        var spelling = ((IFormattable)number).ToString("R", CultureInfo.InvariantCulture);
+        if (decimal.TryParse(spelling, NumberStyles.Float, CultureInfo.InvariantCulture, out var digits)
+            && digits.Scale <= _scale && TextNumber.KeepsDigits(spelling, digits))
+            return digits;
+        var converted = (decimal)_convert(number)!;
+        return converted.Scale > _scale ? decimal.Round(converted, _scale, MidpointRounding.ToZero) : converted;
+    }
+
+    // A number keeps its value when it converts back to it. A float or a double takes the nearest value it has of
+    // a decimal, as does a float of a double: only an infinity stands for none of its numbers. One is no exact value
+    // either: what a DECIMAL or an integer column keeps of it is written, since a computed amount carries a binary
+    // remainder that refusing would make a failure.
+    private static bool Keeps(object value, object converted) => (value, converted) switch
+    {
+        (double or float, decimal or sbyte or byte or short or ushort or int or uint or long or ulong or Int128 or UInt128) => true,
+        (DateTime moment, DateOnly) => moment.TimeOfDay == TimeSpan.Zero,
+        // .NET spells it without its fraction, the month first.
+        (DateTime, string) => false,
+        (double number, float nearest) => float.IsFinite(nearest) || !double.IsFinite(number),
+        (decimal, float or double) => true,
+        (float or double or decimal, not (string or decimal)) or (not string, float or double or bool)
+            => value.Equals(ValueConverter.ConvertValue(converted, value.GetType())),
+        _ => true
+    };
+
+    private List<object?> Elements(object value)
+    {
+        if (value is string or byte[] or IDictionary || value is not IEnumerable elements) throw new InvalidCastException();
+
+        var converted = new List<object?>();
+        foreach (var element in elements) converted.Add(element is null ? null : _element!.Convert(element));
+        return _arrayLength is { } length && converted.Count != length ? throw new OverflowException() : converted;
+    }
+
+    private static ArrowTypeResult? ArrowForm(DuckDBLogicalType type) => DuckTypes.DuckDBGetTypeId(type) switch
+    {
+        DuckDBType.Boolean => ArrowTypeMap.GetLogicalType(typeof(bool)),
+        DuckDBType.TinyInt => ArrowTypeMap.GetLogicalType(typeof(sbyte)),
+        DuckDBType.SmallInt => ArrowTypeMap.GetLogicalType(typeof(short)),
+        DuckDBType.Integer => ArrowTypeMap.GetLogicalType(typeof(int)),
+        DuckDBType.BigInt => ArrowTypeMap.GetLogicalType(typeof(long)),
+        DuckDBType.HugeInt => ArrowTypeMap.GetLogicalType(typeof(Int128)),
+        DuckDBType.UnsignedTinyInt => ArrowTypeMap.GetLogicalType(typeof(byte)),
+        DuckDBType.UnsignedSmallInt => ArrowTypeMap.GetLogicalType(typeof(ushort)),
+        DuckDBType.UnsignedInteger => ArrowTypeMap.GetLogicalType(typeof(uint)),
+        DuckDBType.UnsignedBigInt => ArrowTypeMap.GetLogicalType(typeof(ulong)),
+        DuckDBType.UnsignedHugeInt => ArrowTypeMap.GetLogicalType(typeof(UInt128)),
+        DuckDBType.Float => ArrowTypeMap.GetLogicalType(typeof(float)),
+        DuckDBType.Double => ArrowTypeMap.GetLogicalType(typeof(double)),
+        DuckDBType.Decimal => new ArrowTypeResult(new Decimal128Type(DuckTypes.DuckDBDecimalWidth(type), DuckTypes.DuckDBDecimalScale(type))),
+        DuckDBType.Varchar or DuckDBType.Enum => ArrowTypeMap.GetLogicalType(typeof(string)),
+        DuckDBType.Blob => ArrowTypeMap.GetLogicalType(typeof(byte[])),
+        DuckDBType.Uuid => ArrowTypeMap.GetLogicalType(typeof(Guid)),
+        DuckDBType.Date => ArrowTypeMap.GetLogicalType(typeof(DateOnly)),
+        DuckDBType.Time => ArrowTypeMap.GetLogicalType(typeof(TimeOnly)),
+        DuckDBType.Timestamp => ArrowTypeMap.GetLogicalType(typeof(DateTime)),
+        DuckDBType.TimestampTz => ArrowTypeMap.GetLogicalType(typeof(DateTimeOffset)),
+        DuckDBType.List or DuckDBType.Array => ListForm(type),
+        _ => null
+    };
+
+    // A list of scalars, as the gate takes one from a source: not of lists, nor of bytes.
+    private static ArrowTypeResult? ListForm(DuckDBLogicalType list)
+    {
+        using var element = ElementOf(list);
+        return ArrowForm(element) is { ArrowType: not (ListType or BinaryType) } form
+            ? new ArrowTypeResult(new ListType(ArrowTypeMap.GetField("item", form)))
+            : null;
+    }
+
+    private static HashSet<string> MembersOf(DuckDBLogicalType type)
+    {
+        var members = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0L; i < DuckTypes.DuckDBEnumDictionarySize(type); i++)
+            members.Add(DuckTypes.DuckDBEnumDictionaryValue(type, i));
+        return members;
+    }
+}

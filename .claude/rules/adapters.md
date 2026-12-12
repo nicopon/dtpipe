@@ -38,12 +38,13 @@ CI says nothing about them. `[unchecked]`
 prefix]` `[unchecked: a site that bypasses the
 selector]` Detail: `src/DtPipe.Adapters/CLAUDE.md`.
 
-## One way to read DuckDB
+## One way to read DuckDB, one way to hand it Arrow
 
-`duck:` and `--sql` both read through `DuckDbArrowResultReader`. **Never reimplement the fetch loop
-in one consumer**: a copy is a second P/Invoke surface onto the same library, and it drifts. Init
-SQL follows the same rule: `DuckInitSqlRunner` (Core) is the single runner for reader, writer and
-processor. `[unchecked]` Detail: `src/DtPipe.Adapters.Shared/CLAUDE.md`.
+`duck:` and `--sql` both read through `DuckDbArrowResultReader`, and a column of Arrow enters DuckDB
+through `DuckDbArrowColumn`. **Never reimplement the fetch loop or the hand-over in one consumer**: a
+copy is a second P/Invoke surface onto the same library, and it drifts. Init SQL follows the same rule:
+`DuckInitSqlRunner` (Core) is the single runner for reader, writer and processor. `[unchecked]` Detail:
+`src/DtPipe.Adapters.Shared/CLAUDE.md`.
 
 **A NULL from `duckdb_fetch_chunk` is not always the end of the rows.** It also answers a stream that
 failed, so `DuckDbArrowResultReader` asks the result before ending: taken for the end, a query failing
