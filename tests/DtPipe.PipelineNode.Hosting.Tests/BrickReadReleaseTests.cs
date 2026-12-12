@@ -50,12 +50,29 @@ public sealed class BrickReadReleaseTests
         });
     }
 
+    [Fact]
+    public async Task A_Sample_Up_To_MaxSampleBytes_Crosses_The_Node_Channel()
+    {
+        var payload = new byte[NodeChannel.MaxSampleBytes];
+        for (var i = 0; i < payload.Length; i++) payload[i] = (byte)(i % 251);
+        var contract = "{\"hash\":\"0123456789abcdef\",\"padding\":\"" + new string('a', 8 * 1024) + "\"}";
+
+        await WithReplicaAsync(extends: true, async (nodes, _) =>
+        {
+            var sample = await nodes.ReadBrickAsync<BrickSample>("edge", NodeChannel.SampleBrick, "orders", 100, null, Bound, Ct);
+
+            Assert.Null(sample.Error);
+            Assert.Equal(payload, sample.Arrow);
+            Assert.Equal(contract, sample.Contract);
+        }, () => new BrickSample(payload, null, contract));
+    }
+
     /// <summary>
     /// A coordinator with the identity <c>edge</c>, and a replica of it that announces one source brick and registers the two reads every
     /// host answers, plus their extensions when <paramref name="extends"/>, which it then names in its announcement. Each call the replica
     /// receives is noted in the order it arrives.
     /// </summary>
-    private static async Task WithReplicaAsync(bool extends, Func<NodeRequests, IEnumerable<string>, Task> act)
+    private static async Task WithReplicaAsync(bool extends, Func<NodeRequests, IEnumerable<string>, Task> act, Func<BrickSample>? sampleResult = null)
     {
         var port = KestrelCoordinator.FreePort();
         var url = $"http://127.0.0.1:{port}";
@@ -83,7 +100,7 @@ public sealed class BrickReadReleaseTests
             replica.On<string, int, BrickSample>(NodeChannel.SampleBrick, (id, rows) =>
             {
                 asked.Enqueue($"{NodeChannel.SampleBrick} {id} {rows}");
-                return Task.FromResult(new BrickSample([1, 2, 3], null));
+                return Task.FromResult(sampleResult?.Invoke() ?? new BrickSample([1, 2, 3], null));
             });
             if (extends)
             {

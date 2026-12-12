@@ -187,8 +187,8 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             var (result, contract) = await RunBranchAsync(brick, JobKeys.Output, new Dictionary<string, string>(),
                 job => ["--job", job, "--limit", rows.ToString(), "--no-stats"], saveContract: true, childEnvironment);
             if (!result.Succeeded) return new BrickSample(null, result.Diagnostic);
-            return result.Output.Length > MaxSampleBytes
-                ? new BrickSample(null, $"{node}: the first {rows} row(s) of '{id}' take {result.Output.Length:N0} bytes, over the {MaxSampleBytes:N0} a sample may.")
+            return result.Output.Length > NodeChannel.MaxSampleBytes
+                ? new BrickSample(null, $"{node}: the first {rows} row(s) of '{id}' take {result.Output.Length:N0} bytes, over the {NodeChannel.MaxSampleBytes:N0} a sample may.")
                 : new BrickSample(result.Output, null, contract);
         }
         catch (Exception ex)
@@ -312,9 +312,6 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
         var first = lines.FindIndex(l => l.StartsWith("error:", StringComparison.Ordinal) || l.StartsWith("warning:", StringComparison.Ordinal));
         return first < 0 ? null : string.Join('\n', lines.Skip(first));
     }
-
-    // A sample crosses the node channel as one message.
-    private const int MaxSampleBytes = 256 * 1024;
 
     /// <summary>
     /// Runs dtpipe on a job holding the brick's branch alone, its <paramref name="endpoint"/> set to

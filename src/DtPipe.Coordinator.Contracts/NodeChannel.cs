@@ -21,6 +21,15 @@ public static class NodeChannel
 {
     public const string Path = "/node-channel";
 
+    /// <summary>Maximum raw Arrow IPC payload of a brick sample (one node-channel message).</summary>
+    public const int MaxSampleBytes = 256 * 1024;
+
+    /// <summary>
+    /// Maximum SignalR message size accepted on the node channel: the base64 expansion of
+    /// <see cref="MaxSampleBytes"/> plus headroom for the schema contract and JSON envelope.
+    /// </summary>
+    public const long MaxMessageBytes = ((MaxSampleBytes + 2) / 3) * 4 + 128 * 1024;
+
     // Node host -> coordinator. Who calls is the connection, never an argument. Exited is answered
     // (ExitedAck); Leave says this host is going away for good.
     public const string Announce = nameof(Announce);

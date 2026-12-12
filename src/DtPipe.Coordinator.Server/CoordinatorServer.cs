@@ -11,7 +11,6 @@ using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
 using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using TransportR.Hub;
 
@@ -75,8 +74,6 @@ public static class CoordinatorServer
         builder.Services.AddSingleton(new AdmissionOptions { RequiredProtection = server.RequiredProtection });
         builder.Services.AddCoordinatorHub(_ => { });
         builder.Services.AddNodeLink<NodeChannelHub>();
-        // A node answers a designer's check with a source brick's first row, larger than SignalR's 32 KB default.
-        builder.Services.Configure<HubOptions<NodeChannelHub>>(o => o.MaximumReceiveMessageSize = 1024 * 1024);
         builder.Services.Replace(ServiceDescriptor.Singleton<IFlowControlService, RightsFlowControl>());
         builder.Services.Replace(ServiceDescriptor.Singleton<IClientIdentityProvider, RightsIdentityProvider>());
         builder.Services.AddTrustedIdp(server);

@@ -65,7 +65,8 @@ public static class NodeLinkServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddNodeLink<THub>(this IServiceCollection services) where THub : Hub
     {
-        services.AddSignalR();
+        services.AddSignalR()
+            .AddHubOptions<THub>(o => o.MaximumReceiveMessageSize = NodeChannel.MaxMessageBytes);
         return services.AddSingleton<INodeLink, HubNodeLink<THub>>();
     }
 }

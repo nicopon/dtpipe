@@ -5,6 +5,7 @@ using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TransportR.Hub;
 using Xunit;
@@ -517,5 +518,34 @@ public sealed class NodeChannelHubTests : IDisposable
 
         Assert.True(firstCaller.Aborted);
         Assert.True(secondCaller.Aborted);
+    }
+
+    [Fact]
+    public async Task A_Disconnect_With_An_Error_Is_Logged_With_The_Node_Name()
+    {
+        var captured = new CapturedLog();
+        using var loggers = LoggerFactory.Create(b => b.AddProvider(captured));
+        var logger = loggers.CreateLogger<NodeChannelHub>();
+
+        var clean = new NodeChannelHub(_inventory, _protocol, _rights, _enrollment, _options, _bus, _orphans, logger)
+        {
+            Context = new Caller("c1", "known"),
+        };
+        await clean.Announce(Proposing("node-known"));
+        var beforeCleanDisconnect = captured.Entries.Count;
+        await clean.OnDisconnectedAsync(null);
+        Assert.Equal(beforeCleanDisconnect, captured.Entries.Count);
+
+        var faulted = new NodeChannelHub(_inventory, _protocol, _rights, _enrollment, _options, _bus, _orphans, logger)
+        {
+            Context = new Caller("c2", "known"),
+        };
+        await faulted.Announce(Proposing("node-known"));
+        await faulted.OnDisconnectedAsync(new InvalidDataException("boom"));
+
+        var entry = Assert.Single(captured.Entries.Skip(beforeCleanDisconnect));
+        Assert.Contains("node-known", entry, StringComparison.Ordinal);
+        Assert.Contains("c2", entry, StringComparison.Ordinal);
+        Assert.Contains("boom", entry, StringComparison.Ordinal);
     }
 }

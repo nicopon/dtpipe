@@ -354,6 +354,11 @@ public sealed class NodeChannelHub(
     public override Task OnDisconnectedAsync(Exception? exception)
     {
         var subject = inventory.SubjectOf(Context.ConnectionId);
+        if (exception is not null)
+        {
+            var node = inventory.NodeOf(Context.ConnectionId) ?? subject ?? Context.ConnectionId;
+            logger.LogWarning(exception, "Node channel connection {ConnectionId} of {Node} closed with an error", Context.ConnectionId, node);
+        }
         protocol.OnDisconnected(Context.ConnectionId);
         // A node whose identity is gone is no longer a node of this coordinator. A rename is not that: the host
         // announces again under the new name, and the entry takes it.

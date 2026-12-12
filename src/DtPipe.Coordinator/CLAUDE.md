@@ -44,7 +44,7 @@ bytes between nodes.
   `AccessOptions` setting that refuses client-opened transfers, `ReplicaRegistry`, `ReplicaAdmission`, `IRunOrchestrator` and `ReplicaProtocol`. It
   returns TransportR's `DataHubBuilder` over its own hub, which carries the data plane and nothing
   of dtpipe, and the caller finishes it (`AddDataHub` has registered the identity provider that validates tokens; the caller's
-  `UseDevMode` or its own provider replaces it). `AddNodeLink<THub>` names the hub
+  `UseDevMode` or its own provider replaces it). `AddNodeLink<THub>` registers SignalR, configures the hub's receive message limit to `NodeChannel.MaxMessageBytes`, and names the hub
   of the node channel, which the orchestrator writes to through `INodeLink`.
 - **The node channel's hub calls `ReplicaProtocol`, one line a method, and extends nothing.** The library finds
   a message's replica through its connection; what it cannot know (the rights, an enrolment queue) is the
