@@ -312,6 +312,12 @@ internal sealed partial class ExportRunState
                 suppressCompletionOutput: ResultsCollector != null);
     }
 
+    /// <summary>
+    /// Whether the run tees its batches to a checkpoint or a contract, for which a chain that ends in rows is bridged
+    /// to Arrow at the writer with no field of the reader's.
+    /// </summary>
+    private bool Materialises => !string.IsNullOrEmpty(Options.Checkpoint) || !string.IsNullOrEmpty(Options.ContractSave);
+
     internal async Task ExecutePipelineAsync(CancellationToken ct)
     {
         var exportableSchema = CurrentSchema ?? throw new InvalidOperationException("Exportable schema is null.");

@@ -100,9 +100,18 @@ internal sealed partial class ExportRunState
             return;
 
         Schema? sourceSchema = (Reader as IStreamTransformer)?.Schema ?? (Reader as IColumnarStreamReader)?.Schema;
-        if (!string.IsNullOrEmpty(Alias) && sourceSchema != null)
+        var columns = CurrentSchema ?? System.Array.Empty<PipeColumnInfo>();
+        if (Segments.Count > 0 && !Segments[^1].IsColumnar)
         {
-            var evolvedSchema = ExportService.EvolveSchema(sourceSchema, CurrentSchema);
+            // The first schema published is the one a branch reading this one takes, and DuckDB reads the cells
+            // by it: a chain that ends in rows announces the batches the bridge builds, whatever the reader's.
+            _svc.ChannelRegistry.UpdateArrowChannelSchema(Alias, Materialises
+                ? ArrowSchemaFactory.Create(columns)
+                : PipelineExecutor.RowBatchSchema(columns, PipelineExecutor.RowEndRichSchema(Reader, columns.Count)));
+        }
+        else if (sourceSchema != null)
+        {
+            var evolvedSchema = ExportService.EvolveSchema(sourceSchema, columns);
             _svc.ChannelRegistry.UpdateArrowChannelSchema(Alias, evolvedSchema);
         }
         // The only publication for a reader with no Arrow schema of its own; the registry keeps

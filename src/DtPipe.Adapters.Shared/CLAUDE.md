@@ -26,6 +26,11 @@ later columns are read. `[CI: DuckDBSqlProcessorTests]`
 **A vector only references a vector of its own type.** DuckDB ends the process on any other, so a chunk
 to fill takes its types from `DuckDbArrowColumn.LogicalType`. `[unchecked]`
 
+**Cells reach DuckDB only under a field DuckDB reads them by.** DuckDB reads a buffer by the field it is
+given and tells no other layout from it, so `TryReference` refuses, naming the column, cells whose type
+does not read alike (`ReadsAlike`: layout, unit, decimal scale; a zone and a precision change no buffer).
+`[CI: SqlStepAnnouncedTypeTests]`
+
 **A slice is released once, when DuckDB lets go of its vector.** `CArrowArrayReleaseHook` chains a
 release onto the exported `CArrowArray`: the exporter's release runs once, the slice is disposed once,
 and an array DuckDB did not take is released on the error path. The hook reaches Apache.Arrow's internal

@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using Apache.Arrow;
 using Apache.Arrow.C;
+using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Readers;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,6 +28,8 @@ public sealed unsafe class DuckDbArrowColumn : IDisposable
     private readonly Schema _schema;
     private readonly ILogger _logger;
     private IntPtr _convertedSchema;
+    // The last type of cells found to read as the field's, so a column of one type is judged once.
+    private IArrowType? _alike;
 
     /// <exception cref="InvalidOperationException">DuckDB has no reading of the field's type.</exception>
     public DuckDbArrowColumn(DuckDBNativeConnection connection, Field field, ILogger? logger = null)
@@ -61,6 +65,21 @@ public sealed unsafe class DuckDbArrowColumn : IDisposable
     /// which no exception may leave, hands it on as it is.</param>
     public bool TryReference(IArrowArray cells, IntPtr chunk, ulong index, out string? error)
     {
+        var field = _schema.FieldsList[0];
+        var sent = cells.Data.DataType;
+        if (!ReferenceEquals(sent, field.DataType) && !ReferenceEquals(sent, _alike))
+        {
+            if (!ReadsAlike(sent, field.DataType))
+            {
+                cells.Dispose();
+                error = $"Column '{field.Name}' is announced as {ArrowTypeSignature.Of(field.DataType)} and its cells are "
+                        + $"{ArrowTypeSignature.Of(sent)}, which DuckDB would read as other values: a step before the SQL "
+                        + "declares a type it does not produce. Cast the column in the source query, or move that step after the SQL step.";
+                return false;
+            }
+            _alike = sent;
+        }
+
         var batch = new RecordBatch(_schema, [cells], cells.Length);
         CArrowArray ffiArray = default;
         try
@@ -96,6 +115,26 @@ public sealed unsafe class DuckDbArrowColumn : IDisposable
             DuckDbArrowNative.DuckDBDestroyDataChunk(ref tempChunk);
         }
     }
+
+    /// <summary>
+    /// Whether DuckDB, reading cells of <paramref name="sent"/> by <paramref name="announced"/>, finds their own
+    /// values: the same layout, unit and decimal scale. A zone moves no instant, a decimal's precision only
+    /// bounds what the cells hold, and a text read as a binary of its width is the same bytes.
+    /// </summary>
+    public static bool ReadsAlike(IArrowType sent, IArrowType announced) => (sent, announced) switch
+    {
+        (StringType, BinaryType) or (LargeStringType, LargeBinaryType) or (StringViewType, BinaryViewType) => true,
+        (TimestampType s, TimestampType a) => s.Unit == a.Unit,
+        (Decimal128Type s, Decimal128Type a) => s.Scale == a.Scale,
+        (Decimal256Type s, Decimal256Type a) => s.Scale == a.Scale,
+        (MapType s, MapType a) => ReadsAlike(s.KeyField.DataType, a.KeyField.DataType) && ReadsAlike(s.ValueField.DataType, a.ValueField.DataType),
+        (ListType s, ListType a) => ReadsAlike(s.ValueDataType, a.ValueDataType),
+        (LargeListType s, LargeListType a) => ReadsAlike(s.ValueDataType, a.ValueDataType),
+        (FixedSizeListType s, FixedSizeListType a) => s.ListSize == a.ListSize && ReadsAlike(s.ValueDataType, a.ValueDataType),
+        (StructType s, StructType a) => s.Fields.Count == a.Fields.Count
+                                        && s.Fields.Zip(a.Fields).All(pair => ReadsAlike(pair.First.DataType, pair.Second.DataType)),
+        _ => ArrowTypeSignature.Of(sent) == ArrowTypeSignature.Of(announced),
+    };
 
     /// <summary>Frees the converted field and <see cref="LogicalType"/>, once no chunk holds a slice any more.</summary>
     public void Dispose()
