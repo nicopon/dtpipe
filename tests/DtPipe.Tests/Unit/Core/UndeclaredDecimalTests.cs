@@ -89,19 +89,46 @@ public class UndeclaredDecimalTests
     }
 
     [Fact]
-    public void A_Column_Added_After_The_Source_Keeps_Its_Declared_Or_Undeclared_Width()
+    public async Task A_Column_Built_From_Rows_Is_Announced_With_Its_Declared_Or_Undeclared_Width()
     {
-        var source = new Schema(new[] { new Field("id", Int32Type.Default, true) }, null);
-        var evolved = DtPipe.Engine.ExportService.EvolveSchema(source, new[]
-        {
+        // The rows of a row step, bridged to Arrow for the channel another branch reads: the channel announces the first batch.
+        IReadOnlyList<PipeColumnInfo> columns =
+        [
             new PipeColumnInfo("id", typeof(int), true),
             new PipeColumnInfo("none", typeof(decimal), true),
             new PipeColumnInfo("narrow", typeof(decimal), true, Precision: 10, Scale: 2),
-        });
+        ];
+        var registry = new DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry();
+        registry.RegisterArrowChannel("a", System.Threading.Channels.Channel.CreateUnbounded<RecordBatch>(), new Schema([], null));
+        var announcement = new DtPipe.Engine.ChannelAnnouncement(new DisposingWriter(), registry, "a");
+        var executor = new DtPipe.Engine.PipelineExecutor([], Microsoft.Extensions.Logging.Abstractions.NullLogger<DtPipe.Engine.PipelineExecutor>.Instance);
 
-        Assert.True(ArrowTypeMap.IsUndeclaredDecimal(evolved.FieldsList[1]));
-        Assert.False(ArrowTypeMap.IsUndeclaredDecimal(evolved.FieldsList[2]));
-        Assert.Equal((10, 2), (((Decimal128Type)evolved.FieldsList[2].DataType).Precision, ((Decimal128Type)evolved.FieldsList[2].DataType).Scale));
+        await foreach (var batch in executor.BridgeRowsToColumnarAsync(Rows(), columns, batchSize: 10, maxBatchBytes: 0, TestContext.Current.CancellationToken))
+            await announcement.WriteRecordBatchAsync(batch, TestContext.Current.CancellationToken);
+        var announced = await registry.WaitForArrowChannelSchemaAsync("a", TestContext.Current.CancellationToken);
+
+        Assert.True(ArrowTypeMap.IsUndeclaredDecimal(announced.FieldsList[1]));
+        Assert.False(ArrowTypeMap.IsUndeclaredDecimal(announced.FieldsList[2]));
+        Assert.Equal((10, 2), (((Decimal128Type)announced.FieldsList[2].DataType).Precision, ((Decimal128Type)announced.FieldsList[2].DataType).Scale));
+    }
+
+    private static async IAsyncEnumerable<IReadOnlyList<object?>> Rows()
+    {
+        await Task.Yield();
+        yield return new object?[] { 1, 1.5m, 1.25m };
+    }
+
+    private sealed class DisposingWriter : DtPipe.Core.Abstractions.IColumnarDataWriter
+    {
+        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+        {
+            batch.Dispose();
+            return ValueTask.CompletedTask;
+        }
+        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [Fact]

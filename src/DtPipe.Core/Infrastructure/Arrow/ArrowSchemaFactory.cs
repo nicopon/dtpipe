@@ -56,16 +56,6 @@ public static class ArrowSchemaFactory
         return new Schema(fields, null);
     }
 
-    /// <summary>The fields of <paramref name="schema"/> whose CLR type has no Arrow form of its own, a struct's or a map's.</summary>
-    public static Schema FieldsWithNoClrForm(Schema schema)
-        => new(schema.FieldsList.Where(f => !ArrowTypeMapper.TryGetLogicalType(ArrowTypeMapper.GetClrTypeFromField(f), out _)), null);
-
-    /// <summary>
-    /// Returns true if the schema contains rich types (Struct, List, or Map).
-    /// </summary>
-    public static bool IsRichSchema(Schema schema)
-        => schema.FieldsList.Any(f => f.DataType is StructType or ListType or MapType);
-
     public static IReadOnlyList<PipeColumnInfo> ToPipeColumns(Schema schema)
     {
         return schema.FieldsList.Select(f =>

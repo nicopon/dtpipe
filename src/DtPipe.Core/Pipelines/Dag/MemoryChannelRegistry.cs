@@ -2,7 +2,6 @@ using DtPipe.Core.Abstractions.Dag;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
 using Apache.Arrow;
-using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Core.Pipelines.Dag;
 
@@ -48,17 +47,10 @@ public class MemoryChannelRegistry : IMemoryChannelRegistry
         bool found = false;
         if (_arrowChannels.TryGetValue(branchAlias, out var arrowData))
         {
-            // Protection: if existing schema is richer than the new one, preserve it.
-            bool existingIsRicher = ArrowSchemaFactory.IsRichSchema(arrowData.Schema);
-            bool newIsRicher = ArrowSchemaFactory.IsRichSchema(schema);
-
-            if (newIsRicher || !existingIsRicher || arrowData.Schema.FieldsList.Count == 0)
+            _arrowChannels[branchAlias] = (arrowData.Channel, schema);
+            if (_arrowSchemaTcs.TryGetValue(branchAlias, out var tcs))
             {
-                _arrowChannels[branchAlias] = (arrowData.Channel, schema);
-                if (_arrowSchemaTcs.TryGetValue(branchAlias, out var tcs))
-                {
-                    tcs.TrySetResult(schema);
-                }
+                tcs.TrySetResult(schema);
             }
             found = true;
         }

@@ -114,27 +114,6 @@ public class ExportService
         }
     }
 
-    internal static Schema EvolveSchema(Schema original, IReadOnlyList<PipeColumnInfo> transformed)
-    {
-        var fields = new List<Field>(transformed.Count);
-        foreach (var col in transformed)
-        {
-            // Try to find matching field in original schema to preserve nested types
-            var originalField = original.FieldsList.FirstOrDefault(f => string.Equals(f.Name, col.Name, StringComparison.OrdinalIgnoreCase));
-            if (originalField != null)
-            {
-                fields.Add(originalField);
-            }
-            else
-            {
-                // New field (e.g. from --fake), map from CLR type and the width the column declares
-                fields.Add(DtPipe.Core.Infrastructure.Arrow.ArrowTypeMapper.GetField(
-                    col.Name, col.ClrType, col.IsNullable, col.Precision, col.Scale));
-            }
-        }
-        return new Schema(fields, null);
-    }
-
     internal static PipelineExecutionPlan BuildExecutionPlan(
         string readerName,
         IStreamReader reader,
