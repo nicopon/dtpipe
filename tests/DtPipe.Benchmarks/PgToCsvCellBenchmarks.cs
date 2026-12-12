@@ -21,7 +21,7 @@ namespace DtPipe.Benchmarks;
 ///                      (the Npgsql socket and binary-COPY parse are NOT dtpipe code
 ///                      and are deliberately out of scope here)
 ///   B. Bridge        — RecordBatch → object?[] rows, the columnar→row materialization
-///                      the executor performs because CsvDataWriter is an IRowDataWriter
+///                      the executor performs for a writer that takes rows
 ///   C. CSV write     — CsvDataWriter.FormatValue + CsvHelper + the periodic flush
 ///
 /// The schema is the bench dataset verbatim: id (Guid), name, email (string),
@@ -247,13 +247,12 @@ public class PgToCsvCellBenchmarks
     // ── C. CSV formatting and write ──────────────────────────────────────────
 
     /// <summary>
-    /// CsvDataWriter over rows that are already materialized: FormatValue per cell
-    /// (which calls Nullable.GetUnderlyingType on every cell), CsvHelper field
-    /// escaping, and the flush to file every 1000 rows. Real I/O is included —
-    /// it is part of the 470 ns and excluding it would flatter the result.
+    /// CsvDataWriter over a batch: the spelling of each cell straight from its array,
+    /// CsvHelper field escaping, and the flush to file every 1000 rows. Real I/O is
+    /// included — it is part of the 470 ns and excluding it would flatter the result.
     /// </summary>
     [Benchmark(Description = "C1 CSV — format + write 5 columns")]
-    public async Task C1_CsvWrite() => await _csvWriter.WriteBatchAsync(_rows);
+    public async Task C1_CsvWrite() => await _csvWriter.WriteRecordBatchAsync(ArrowOwnership.RetainAll(_batch));
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 

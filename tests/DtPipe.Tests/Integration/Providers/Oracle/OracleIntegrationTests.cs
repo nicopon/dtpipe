@@ -148,16 +148,11 @@ public class OracleIntegrationTests : IAsyncLifetime
                 {
                     await writer.InitializeAsync(reader.Columns!, TestContext.Current.CancellationToken);
 
-                    var batch = new List<object?[]>();
-                    await foreach (var batchChunk in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+                    await foreach (var batch in reader.ReadRecordBatchesAsync(TestContext.Current.CancellationToken))
                     {
-                        for (int i = 0; i < batchChunk.Length; i++)
-                        {
-                            batch.Add(batchChunk.Span[i]);
-                        }
+                        await writer.WriteRecordBatchAsync(batch, TestContext.Current.CancellationToken);
                     }
 
-                    await writer.WriteBatchAsync(batch, TestContext.Current.CancellationToken);
                     await writer.CompleteAsync(TestContext.Current.CancellationToken);
                 }
             }

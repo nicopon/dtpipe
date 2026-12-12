@@ -85,8 +85,12 @@ public class ObjectFormatsTests : IDisposable
         var writer = format.OpenWriter(WriterOutput.ForLocalFile(_path), _path, registry);
         await using (writer)
         {
-            await writer.InitializeAsync(new List<PipeColumnInfo> { new("id", typeof(string), true), new("name", typeof(string), true) });
-            await ((IRowDataWriter)writer).WriteBatchAsync(new List<object?[]> { new object?[] { "1", "Alice" } });
+            var columns = new List<PipeColumnInfo> { new("id", typeof(string), true), new("name", typeof(string), true) };
+            await writer.InitializeAsync(columns);
+            var written = new List<object?[]> { new object?[] { "1", "Alice" } };
+            await ((IColumnarDataWriter)writer).WriteRecordBatchAsync(
+                DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.ToRecordBatch(
+                    DtPipe.Core.Infrastructure.Arrow.ArrowSchemaFactory.Create(columns), written, written.Count));
             await writer.CompleteAsync();
         }
         (await File.ReadAllTextAsync(_path)).Replace("\r", "").TrimEnd().Should().Be("id\tname\n1\tAlice");

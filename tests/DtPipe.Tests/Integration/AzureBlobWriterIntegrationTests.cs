@@ -411,11 +411,11 @@ public class AzureBlobWriterIntegrationTests
 
         try
         {
-            var writer = (IRowDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, registry, sp);
+            var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, registry, sp);
             await using (writer)
             {
                 await writer.InitializeAsync(columns);
-                await writer.WriteBatchAsync(rows);
+                await writer.WriteRecordBatchAsync(ArrowRowConverter.ToRecordBatch(ArrowSchemaFactory.Create(columns), rows, rows.Count));
                 await writer.CompleteAsync();
             }
 

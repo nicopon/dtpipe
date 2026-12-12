@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using CsvHelper;
 using CsvHelper.Configuration;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -11,7 +12,7 @@ using Microsoft.IO;
 
 namespace DtPipe.Adapters.Csv;
 
-public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class CsvDataWriter : IColumnarDataWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
@@ -164,26 +165,56 @@ public sealed class CsvDataWriter : IRowDataWriter, IRequiresOptions<CsvWriterOp
         return ValueTask.CompletedTask;
     }
 
-    public async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    /// <summary>
+    /// Writes a batch as text, a cell by the reading of its column (<see cref="ArrowTypeMap.CompileValueReader"/>)
+    /// and the spelling of <see cref="FormatValue"/>. The columns of the commonest types spell their cell with no
+    /// value in between; a text spelled that way is the one the general reading gives.
+    /// </summary>
+    public async ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
     {
         if (_columns is null || _csvWriter is null)
             throw new InvalidOperationException("Call InitializeAsync first.");
 
-        foreach (var row in rows)
+        using (batch)
         {
-            for (var i = 0; i < row.Length; i++)
-            {
-                var formatted = FormatValue(row[i], _columns[i]);
-                _csvWriter.WriteField(formatted);
-            }
-            _csvWriter.NextRecord();
-            _rowsInBuffer++;
-        }
+            var cells = new Func<int, string?>[batch.ColumnCount];
+            for (var c = 0; c < cells.Length; c++)
+                cells[c] = Cell(batch.Column(c), batch.Schema.GetFieldByIndex(c), _columns[c]);
 
-        // Flush memory stream to file periodically
-        if (_rowsInBuffer >= FlushThreshold)
+            for (var r = 0; r < batch.Length; r++)
+            {
+                for (var c = 0; c < cells.Length; c++) _csvWriter.WriteField(cells[c](r));
+                _csvWriter.NextRecord();
+                _rowsInBuffer++;
+
+                // Flush the memory stream to the file periodically
+                if (_rowsInBuffer >= FlushThreshold) await FlushBufferToFileAsync(ct);
+            }
+        }
+    }
+
+    private Func<int, string?> Cell(Apache.Arrow.IArrowArray array, Apache.Arrow.Field field, PipeColumnInfo column)
+    {
+        var none = _options.NullValue;
+        switch (array)
         {
-            await FlushBufferToFileAsync(ct);
+            case Apache.Arrow.StringArray a:
+                return r => a.IsNull(r) ? none : a.GetString(r);
+            case Apache.Arrow.Int64Array a:
+                return r => a.GetValue(r) is { } v ? v.ToString(CultureInfo.InvariantCulture) : none;
+            case Apache.Arrow.Int32Array a:
+                return r => a.GetValue(r) is { } v ? v.ToString(CultureInfo.InvariantCulture) : none;
+            case Apache.Arrow.DoubleArray a:
+                return r => a.GetValue(r) is { } v ? FormatDouble(v) : none;
+            case Apache.Arrow.BooleanArray a:
+                return r => a.GetValue(r) is { } v ? (v ? "true" : "false") : none;
+            case Apache.Arrow.TimestampArray a when string.IsNullOrEmpty(((Apache.Arrow.Types.TimestampType)field.DataType).Timezone):
+                return r => a.GetTimestamp(r) is { } v
+                    ? TemporalNormalization.ToWallClock(v).ToString(_options.TimestampFormat, CultureInfo.InvariantCulture)
+                    : none;
+            default:
+                var read = ArrowTypeMap.CompileValueReader(array, field);
+                return r => FormatValue(read(r), column);
         }
     }
 
