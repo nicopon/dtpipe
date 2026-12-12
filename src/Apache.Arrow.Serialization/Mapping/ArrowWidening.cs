@@ -13,7 +13,7 @@ namespace Apache.Arrow.Serialization.Mapping;
 /// </summary>
 /// <remarks>
 /// Every judgment of a type change (a target table, a contract) consults this rule, never a table of its own:
-/// two orders disagreed about whether one change was breaking. <c>CompileAppenderTests</c> checks the table
+/// two orders disagreed about whether one change was breaking. <c>ArrowWideningTests</c> checks the table
 /// against the appender.
 /// </remarks>
 public static class ArrowWidening
