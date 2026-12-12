@@ -1,7 +1,9 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Csv;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Unit.Conformance;
 using AwesomeAssertions;
 using DtPipe.Tests;
 using Xunit;
@@ -80,6 +82,55 @@ x",false,31/12/1999,00:00:00.000000,1970-01-01T00:00:00,1970-01-01T00:00:00+00:0
         var text = (await File.ReadAllTextAsync(target)).ReplaceLineEndings("\n").TrimEnd('\n');
         var wanted = expected switch { nameof(Spelled) => Spelled, nameof(Formatted) => Formatted, _ => Default };
         text.Should().Be(wanted.ReplaceLineEndings("\n"));
+    }
+
+    public static TheoryData<string, string> Catalogue()
+    {
+        var cases = new TheoryData<string, string>();
+        foreach (var arrowCase in ArrowTypeCases.All)
+        {
+            cases.Add(arrowCase.Name, "default");
+            cases.Add(arrowCase.Name, "spelled");
+        }
+        return cases;
+    }
+
+    /// <summary>
+    /// The writer takes either shape, so a chain ending in a row step and one ending in a batch must leave the same
+    /// bytes: every case of the catalogue, spelled from rows and from the batch, under two sets of options.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Catalogue))]
+    public async Task A_Cell_Is_Spelled_Alike_From_Rows_And_From_A_Batch(string name, string options)
+    {
+        var arrowCase = ArrowTypeCases.All.Single(c => c.Name == name);
+        var writerOptions = options == "spelled"
+            ? new CsvWriterOptions { Separator = ";", Quote = '\'', NullValue = "NULL", DecimalSeparator = ",", TimestampFormat = "yyyy-MM-dd'T'HH:mm:ss", DateFormat = "dd/MM/yyyy" }
+            : new CsvWriterOptions();
+
+        async Task<string> Written(bool fromRows)
+        {
+            var path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".csv");
+            var column = arrowCase.Build();
+            using var batch = new RecordBatch(new Schema([arrowCase.Field], null), [column], column.Length);
+            try
+            {
+                await using var writer = new CsvDataWriter(path, writerOptions);
+                await writer.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(batch.Schema));
+                if (fromRows)
+                    await writer.WriteBatchAsync(Enumerable.Range(0, batch.Length).Select(i => ArrowRowConverter.ToRow(batch, i)).ToList());
+                else
+                    await writer.WriteRecordBatchAsync(ArrowOwnership.RetainAll(batch));
+                await writer.CompleteAsync();
+                return await File.ReadAllTextAsync(path);
+            }
+            catch (Exception fault) when (fault is not Xunit.Sdk.IAssertionException)
+            {
+                return "fault: " + fault.GetType().Name;
+            }
+        }
+
+        (await Written(fromRows: false)).Should().Be(await Written(fromRows: true));
     }
 
     [Fact]
