@@ -16,11 +16,11 @@ a row:
 
 ```
 ╭─Pipeline Execution Plan──────────────────────╮
-│  Reader  csv                  ▼ row          │
-│  Step    Compute              ▼ row-only     │
+│  Reader  csv                  ▲ columnar     │
+│  Step    Compute              ▲ columnar     │
 │  Sink    duck                 ▲ columnar sink│
 │                                              │
-│  Strategy: Columnar · 1 bridge               │
+│  Strategy: Columnar · 0 bridges              │
 ╰──────────────────────────────────────────────╯
 
 ╭─Target Schema Info──────────────────╮
