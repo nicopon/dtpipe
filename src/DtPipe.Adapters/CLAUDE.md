@@ -38,9 +38,8 @@ process at the other end. A boundary between processes is stdio (`arrow:-`) or a
 `[unchecked: DuckDB reading a file from inside a query, which takes no .NET lock]`
 ## The `arrow:` writer declares its schema from the first batch
 
-A timestamp's zone and an extension type's metadata (`arrow.uuid`) live on the batch's `Field`, which
-`PipeColumnInfo` cannot carry. The writer opens its IPC writer on the first `WriteRecordBatchAsync`
-with that batch's schema, so the stream reads back under the contract it left with; the target
+The writer opens its IPC writer on the first `WriteRecordBatchAsync` with that batch's schema, a
+timestamp's zone and an extension type's metadata (`arrow.uuid`) included, so the stream reads back under the contract it left with; the target
 (file, stdout or pipe) is opened at `InitializeAsync`. With no batch, `CompleteAsync` writes the
 schema of the columns explicitly: the end marker alone carries none, and an empty stream would
 otherwise tell the next fragment nothing.

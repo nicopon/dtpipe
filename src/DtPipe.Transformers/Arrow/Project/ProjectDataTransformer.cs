@@ -100,7 +100,7 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
                     var col = columns[srcIndex];
                     if (_renameMap != null && _renameMap.TryGetValue(col.Name, out var newName))
                     {
-                        col = col with { Name = newName };
+                        col = col.Renamed(newName);
                     }
                     newColumns.Add(col);
                     indexMap.Add(srcIndex);
@@ -125,7 +125,7 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
 
                 if (_renameMap != null && _renameMap.TryGetValue(col.Name, out var newName))
                 {
-                    col = col with { Name = newName };
+                    col = col.Renamed(newName);
                 }
 
                 newColumns.Add(col);

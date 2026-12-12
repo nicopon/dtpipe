@@ -104,7 +104,7 @@ public abstract class BaseSqlDataWriter : IRowDataWriter, ISchemaInspector, IKey
             else
             {
                 // Normalize to dialect default (e.g. lowercase for PG) to match target schema expectations
-                normalized.Add(col with { Name = Dialect.Normalize(col.Name) });
+                normalized.Add(col.Renamed(Dialect.Normalize(col.Name)));
             }
         }
         return normalized;
@@ -129,12 +129,12 @@ public abstract class BaseSqlDataWriter : IRowDataWriter, ISchemaInspector, IKey
 
             if (targetCol != null)
             {
-                synced.Add(col with
-                {
-                    Name = targetCol.Name,
-                    IsCaseSensitive = targetCol.IsCaseSensitive,
-                    ClrType = targetCol.InferredClrType ?? col.ClrType
-                });
+                // The target's type, when it names one, is what the converters write: the column is described as it.
+                var targetType = targetCol.InferredClrType;
+                var described = targetType is null || targetType == col.ClrType
+                    ? col.Renamed(targetCol.Name)
+                    : new PipeColumnInfo(targetCol.Name, targetType, col.IsNullable, OriginalName: col.OriginalName, Precision: col.Precision, Scale: col.Scale);
+                synced.Add(described with { IsCaseSensitive = targetCol.IsCaseSensitive });
             }
             else
             {

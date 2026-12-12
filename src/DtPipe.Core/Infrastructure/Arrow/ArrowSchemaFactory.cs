@@ -8,15 +8,12 @@ namespace DtPipe.Core.Infrastructure.Arrow;
 
 public static class ArrowSchemaFactory
 {
+    /// <summary>The schema of the columns: each one's field, as the batches of the stream carry it.</summary>
     public static Schema Create(IReadOnlyList<PipeColumnInfo> columns)
     {
-        var builder = new Schema.Builder();
-        foreach (var col in columns)
-        {
-            // Use the centralized mapping logic that ensures all metadata (e.g. arrow.uuid) is consistently applied
-            builder.Field(ArrowTypeMapper.GetField(col.Name, col.ClrType, col.IsNullable, col.Precision, col.Scale));
-        }
-        return builder.Build();
+        var fields = new Field[columns.Count];
+        for (var i = 0; i < fields.Length; i++) fields[i] = columns[i].Field;
+        return new Schema(fields, null);
     }
 
     /// <summary>
@@ -56,24 +53,21 @@ public static class ArrowSchemaFactory
         return new Schema(fields, null);
     }
 
+    /// <summary>The columns of <paramref name="schema"/>, each described by its field.</summary>
     public static IReadOnlyList<PipeColumnInfo> ToPipeColumns(Schema schema)
-    {
-        return schema.FieldsList.Select(f =>
-        {
-            var (precision, scale) = DeclaredWidth(f);
-            return new PipeColumnInfo(f.Name, ArrowTypeMapper.GetClrTypeFromField(f), f.IsNullable, Precision: precision, Scale: scale);
-        }).ToList();
-    }
+        => schema.FieldsList.Select(f => new PipeColumnInfo(f)).ToList();
 
     /// <summary>
-    /// The width an Arrow decimal declares, a list's being its element's, so a column that goes Schema →
-    /// PipeColumnInfo → Schema comes back at the width it left with rather than at the default. A decimal
-    /// marked undeclared reports none: the default it carries is not something the source said. A
-    /// Decimal256 past what a Decimal128 holds keeps its scale, which is what a reader of it prints: a
-    /// CLR decimal never fills the digits lost.
+    /// The width an Arrow decimal declares, a list's being its element's: what <see cref="PipeColumnInfo.Precision"/>
+    /// and <see cref="PipeColumnInfo.Scale"/> report. A decimal marked undeclared reports none: the default it carries is
+    /// not something the source said; one whose mark carries a width past 38 digits reports that width, which a target
+    /// created from the column declares. A Decimal256 past what a Decimal128 holds keeps its scale, which is what a reader
+    /// of it prints: a CLR decimal never fills the digits lost.
     /// </summary>
     public static (int? Precision, int? Scale) DeclaredWidth(Field f)
     {
+        if (ArrowTypeMap.TryReadDeclaredBeyond(f, out var declaredPrecision, out var declaredScale))
+            return (declaredPrecision, declaredScale);
         if (ArrowTypeMap.IsUndeclaredDecimal(f)) return (null, null);
 
         var widest = ArrowTypeMap.DefaultDecimalType.Precision;

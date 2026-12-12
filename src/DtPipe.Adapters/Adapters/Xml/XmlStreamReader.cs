@@ -123,17 +123,9 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
 
     private void BuildSchemaFromArrowJson(string schemaJson)
     {
-        var arrowSchema = DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson);
+        var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
         Schema = arrowSchema;
-        // Map complex types to typeof(object) to match inference path — avoids ArrowSchemaFactory failures.
-        Columns = arrowSchema.FieldsList
-            .Select(f =>
-            {
-                var clrType = XmlTypeInferrer.GetSimplifiedClrType(f);
-                var (precision, scale) = clrType == typeof(decimal) ? ArrowSchemaFactory.DeclaredWidth(f) : (null, null);
-                return new PipeColumnInfo(f.Name, clrType, f.IsNullable, Precision: precision, Scale: scale);
-            })
-            .ToList();
+        Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
         XmlTypeInferrer.AddColumnParsers(_columnParsers, Columns);
         _logger.LogInformation("XmlStreamReader: Schema loaded from JSON ({Count} fields). Path: {Path}",
             arrowSchema.FieldsList.Count, _options.Path);
@@ -157,9 +149,9 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
         var fields = new List<Field>();
         foreach (var kvp in _typeOverrides!)
         {
-            fields.Add(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.LogicalTypeOf(kvp.Value)));
+            fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.LogicalTypeOf(kvp.Value))));
         }
-        Columns = fields.Select(f => new PipeColumnInfo(f.Name, _typeOverrides[f.Name], true)).ToList();
+        Columns = fields.Select(f => new PipeColumnInfo(f)).ToList();
         Schema = new Schema(fields, null);
         _logger.LogInformation("XmlStreamReader: Built schema from explicit column types ({Count} columns, single-pass mode).", fields.Count);
     }
@@ -325,7 +317,7 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
                 var sampleValue = kvp.Value;
 
                 var (_, logical) = InferTypes(sampleValue, name);
-                fields.Add(XmlTypeInferrer.FieldFor(name, logical));
+                fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(name, logical)));
                 seenPaths.Add(name);
             }
         }
@@ -339,7 +331,7 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
                 // If it's a top-level key (no dots) and hasn't been seen yet, add it
                 if (!kvp.Key.Contains('.') && !seenPaths.Contains(kvp.Key))
                 {
-                    fields.Add(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.ResolveHintToLogicalType(kvp.Value)));
+                    fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.ResolveHintToLogicalType(kvp.Value))));
                     seenPaths.Add(kvp.Key);
                 }
             }
@@ -353,7 +345,7 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
         }
 
         // Columns property is used for UI and SQL/transformers mapping
-        Columns = fields.Select(f => new PipeColumnInfo(f.Name, XmlTypeInferrer.GetSimplifiedClrType(f), true)).ToList();
+        Columns = fields.Select(f => new PipeColumnInfo(f)).ToList();
         Schema = new Schema(fields, null);
         _logger.LogInformation("XmlStreamReader: Inferred hierarchical schema with {Count} top-level columns.", fields.Count);
     }

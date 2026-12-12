@@ -61,7 +61,9 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     private string[]? _columnNames;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private ScriptColumnProcessor[]? _processors;
-    private HashSet<int>? _writtenColumnIndices;
+    // The field of each column a script writes, by its index in the output, as its batches declare it: nullable, since a
+    // script may return null; null for a column handed on as it came.
+    private Field?[]? _writtenFields;
     // The row path's conversion of each script's result, by processor: the column the Arrow path builds for it.
     private Func<object, object>[]? _rowConverters;
     private int _inputColumnCount;
@@ -137,7 +139,8 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 // The script writes this column's values now, so whatever numeric width the source
                 // declared no longer describes them: a DECIMAL(10,2) whose script returns a
                 // third decimal digit would be refused by a builder held to the source's scale.
-                outputColumns[colIndex] = outputColumns[colIndex] with { Precision = null, Scale = null };
+                var written = outputColumns[colIndex];
+                outputColumns[colIndex] = written.Rewritten(ProducedValue.WrittenField(written, written.ClrType, written.IsNullable));
             }
 
             writtenIndices.Add(colIndex);
@@ -148,16 +151,24 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
             procIdx++;
         }
 
+        // A type hint describes what a script writes: a column no script writes keeps the cells it came with.
         foreach (var entry in _typeHints)
         {
-            if (nameToIndex.TryGetValue(entry.Key, out var idx))
-                outputColumns[idx] = outputColumns[idx] with { ClrType = entry.Value };
+            if (nameToIndex.TryGetValue(entry.Key, out var idx) && writtenIndices.Contains(idx))
+                outputColumns[idx] = outputColumns[idx].Rewritten(ProducedValue.WrittenField(outputColumns[idx], entry.Value, outputColumns[idx].IsNullable));
         }
+
+        var writtenFields = new Field?[outputColumns.Count];
+        foreach (var index in writtenIndices)
+        {
+            var field = outputColumns[index].Field;
+            writtenFields[index] = field.IsNullable ? field : new Field(field.Name, field.DataType, nullable: true, field.HasMetadata ? field.Metadata : null);
+        }
+        _writtenFields = writtenFields;
 
         _columnNames = outputColumns.Select(c => c.Name).ToArray();
         _outputColumns = outputColumns;
         _processors = processors;
-        _writtenColumnIndices = writtenIndices;
         _rowConverters = processors.Select(p => ProducedValue.ForRow(outputColumns[p.ColumnIndex])).ToArray();
 
         // Seed the calling thread's engine cache with the already-compiled functions so the first
@@ -180,14 +191,9 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         {
             for (int i = 0; i < _inputColumnCount; i++)
             {
-                if (_writtenColumnIndices!.Contains(i))
+                if (_writtenFields![i] is { } written)
                 {
-                    var colInfo = _outputColumns[i];
-                    // A type with no field of its own (a struct, a map) is written into the field the column came in.
-                    var input = batch.Schema.GetFieldByIndex(i);
-                    outFields[i] = ArrowTypeMapper.TryGetLogicalType(colInfo.ClrType, out _)
-                        ? ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale)
-                        : new Field(input.Name, input.DataType, nullable: true, input.HasMetadata ? input.Metadata : null);
+                    outFields[i] = written;
                 }
                 else
                 {
@@ -197,10 +203,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
             }
 
             for (int i = _inputColumnCount; i < outCount; i++)
-            {
-                var colInfo = _outputColumns[i];
-                outFields[i] = ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale);
-            }
+                outFields[i] = _writtenFields![i]!;
 
             ExecuteJintProcessors(batch, _processors, outFields, outArrays, ct);
 

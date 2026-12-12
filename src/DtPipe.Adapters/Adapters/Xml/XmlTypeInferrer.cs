@@ -14,14 +14,6 @@ namespace DtPipe.Adapters.Xml;
 /// </summary>
 internal static class XmlTypeInferrer
 {
-    internal static Type GetSimplifiedClrType(Field f)
-    {
-        return f.DataType switch
-        {
-            ListType or LargeListType or StructType or MapType => typeof(object),
-            _ => ArrowTypeMapper.GetClrTypeFromField(f)
-        };
-    }
     /// <summary>
     /// What a hint names, read off <see cref="ArrowTypeMap"/>: a second table here lost the zone of a
     /// <c>datetimeoffset</c> and the extension of a <c>uuid</c>, and named a zoned timestamp for a

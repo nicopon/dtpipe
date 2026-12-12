@@ -77,7 +77,7 @@ public class OverwriteDataTransformer : BaseColumnarTransformer, IRequiresOption
         for (var i = 0; i < columns.Count; i++)
         {
             outputColumns.Add(values[i] != null
-                ? columns[i] with { ClrType = typeof(string) }
+                ? columns[i].Rewritten(ArrowTypeMapper.GetField(columns[i].Name, typeof(string), columns[i].IsNullable))
                 : columns[i]);
         }
 

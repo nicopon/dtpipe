@@ -79,7 +79,8 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             var idx = updatedColumns.FindIndex(c => c.Name.Equals(col, StringComparison.OrdinalIgnoreCase));
             if (idx >= 0)
             {
-                updatedColumns[idx] = updatedColumns[idx] with { ClrType = type };
+                // The script writes the retyped column's values: no width the source declared describes them.
+                updatedColumns[idx] = updatedColumns[idx].Rewritten(ProducedValue.WrittenField(updatedColumns[idx], type, updatedColumns[idx].IsNullable));
                 if (idx < _inputColumnCount) retypedInputIndices.Add(idx);
             }
             else
@@ -202,6 +203,10 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         }
     }
 
+    // A column a script writes is declared nullable in the batches, since a script may return null.
+    private static Field NullableField(Field field)
+        => field.IsNullable ? field : new Field(field.Name, field.DataType, nullable: true, field.HasMetadata ? field.Metadata : null);
+
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
         if (_stages.Length == 0 || _columnNames == null || _outputColumns == null)
@@ -217,8 +222,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         {
             if (_retypedInputIndices!.Contains(c))
             {
-                var colInfo = _outputColumns[c];
-                outFields[c] = ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale);
+                outFields[c] = NullableField(_outputColumns[c].Field);
             }
             else
             {
@@ -226,10 +230,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             }
         }
         for (int c = _inputColumnCount; c < outColCount; c++)
-        {
-            var colInfo = _outputColumns[c];
-            outFields[c] = ArrowTypeMapper.GetField(colInfo.Name, colInfo.ClrType, isNullable: true, colInfo.Precision, colInfo.Scale);
-        }
+            outFields[c] = NullableField(_outputColumns[c].Field);
 
         // Structural columnar unnest when the column is a non-null ListArray whose element field is
         // exactly the target output field.

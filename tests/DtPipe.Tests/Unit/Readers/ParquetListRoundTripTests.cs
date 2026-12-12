@@ -76,7 +76,7 @@ public class ParquetListRoundTripTests : IDisposable
 
         // A list column used to be dropped from the schema while the read loop still found it.
         reader.Columns!.Select(c => c.Name).Should().Equal("id", "vals");
-        reader.Columns![1].ClrType.Should().Be(typeof(int?[]));
+        reader.Columns![1].ClrType.Should().Be(typeof(List<int>));
     }
 
     [Fact]

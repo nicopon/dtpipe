@@ -68,9 +68,12 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             _keyColumnIndex = idx;
         }
 
-        // The script emits every value of every row it yields, so no column keeps the numeric
-        // width its source declared — see ComputeDataTransformer for the same rule.
-        _outputColumns = sourceColumns.Select(c => c with { Precision = null, Scale = null }).ToList();
+        // The script emits every value of every row it yields, so a decimal keeps no width its source declared (see
+        // ComputeDataTransformer for the same rule); every other column keeps its field. Its batches declare every
+        // column nullable, since a script may return null.
+        _outputColumns = sourceColumns.Select(c => c.Field.DataType is Decimal128Type or Decimal256Type or Decimal32Type or Decimal64Type
+            ? c.Rewritten(ArrowTypeMapper.GetField(c.Name, c.ClrType, c.IsNullable))
+            : c).ToList();
         _rowConverters = _outputColumns.Select(ProducedValue.ForRow).ToArray();
         return _outputColumns;
     }
@@ -281,7 +284,9 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         if (_buffer.Count == 0 || _wrappedScript == null || _columnNames == null || _outputColumns == null)
             yield break;
 
-        _outputBatchSchema ??= ArrowSchemaFactory.Create(_outputColumns);
+        _outputBatchSchema ??= new Schema(_outputColumns.Select(c => c.IsNullable
+            ? c.Field
+            : new Field(c.Name, c.Field.DataType, nullable: true, c.Field.HasMetadata ? c.Field.Metadata : null)).ToList(), null);
 
         var engine = _jsEngineProvider.GetEngine();
         var state = GetOrCreateState(engine);

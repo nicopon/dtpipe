@@ -136,18 +136,9 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
 
     private void BuildSchemaFromArrowJson(string schemaJson)
     {
-        var arrowSchema = DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson);
+        var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
         Schema = arrowSchema;
-        // Map complex types (List, Struct, Map) to typeof(object) to match the inference path.
-        // This ensures ArrowSchemaFactory.Create(Columns) doesn't fail on unsupported CLR types.
-        Columns = arrowSchema.FieldsList
-            .Select(f =>
-            {
-                var clrType = GetSimplifiedClrType(f);
-                var (precision, scale) = clrType == typeof(decimal) ? ArrowSchemaFactory.DeclaredWidth(f) : (null, null);
-                return new PipeColumnInfo(f.Name, clrType, f.IsNullable, Precision: precision, Scale: scale);
-            })
-            .ToList();
+        Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
         UpdateTextColumns();
         var typed = new Dictionary<string, TypedColumn>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < Columns.Count; i++)
@@ -235,8 +226,8 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         foreach (var kvp in merged)
         {
             var (type, arrowType) = InferTypes(kvp.Key, kvp.Value);
-            columns.Add(new PipeColumnInfo(kvp.Key, type, true));
-            var inferred = InferredField(kvp.Key, arrowType);
+            var inferred = NestedTextColumns.Declared(InferredField(kvp.Key, arrowType));
+            columns.Add(new PipeColumnInfo(inferred));
             fields.Add(inferred);
             if (JsonLTypedValue.BuildReader(type) is { } read)
                 typed[kvp.Key] = new TypedColumn(kvp.Key, type, read);
@@ -267,13 +258,13 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         {
             var clrType = DtPipe.Core.Helpers.TypeHelper.RequireTypeHint("--column-types", kvp.Key, kvp.Value);
             var arrowResult = ArrowTypeMapper.GetLogicalType(clrType);
-            columns.Add(new PipeColumnInfo(kvp.Key, clrType, true));
             if (JsonLTypedValue.BuildReader(clrType) is { } read)
                 typed[kvp.Key] = new TypedColumn(kvp.Key, clrType, read);
-            if (arrowResult.Metadata != null)
-                fields.Add(new Field(kvp.Key, arrowResult.ArrowType, true, arrowResult.Metadata));
-            else
-                fields.Add(new Field(kvp.Key, arrowResult.ArrowType, true));
+            var field = arrowResult.Metadata != null
+                ? new Field(kvp.Key, arrowResult.ArrowType, true, arrowResult.Metadata)
+                : new Field(kvp.Key, arrowResult.ArrowType, true);
+            columns.Add(new PipeColumnInfo(field));
+            fields.Add(field);
         }
 
         Columns = columns;
@@ -281,20 +272,6 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         UpdateTextColumns();
         _typedColumns = typed.Count > 0 ? typed : null;
         _logger.LogInformation("JsonLStreamReader: Schema built from ColumnTypes with {Count} columns. Path: {Path}", columns.Count, _options.Path ?? "(root)");
-    }
-
-    /// <summary>
-    /// Maps an Arrow field to its simplified CLR type, using typeof(object) for complex types
-    /// (ListType, StructType, MapType) to match the inference path. This prevents ArrowSchemaFactory
-    /// from failing when building a schema from PipeColumnInfo with complex column types.
-    /// </summary>
-    private static Type GetSimplifiedClrType(Field f)
-    {
-        return f.DataType switch
-        {
-            ListType or LargeListType or StructType or MapType => typeof(object),
-            _ => ArrowTypeMapper.GetClrTypeFromField(f)
-        };
     }
 
     // ── IColumnTypeInferenceCapable ───────────────────────────────────────────

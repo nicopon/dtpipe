@@ -66,7 +66,7 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             {
                 _indexPatterns[i] = pattern;
                 // MaskArray always produces StringArray regardless of the original column type.
-                outputColumns[i] = columns[i] with { ClrType = typeof(string) };
+                outputColumns[i] = columns[i].Rewritten(ArrowTypeMapper.GetField(columns[i].Name, typeof(string), columns[i].IsNullable));
                 anyMasked = true;
             }
             else

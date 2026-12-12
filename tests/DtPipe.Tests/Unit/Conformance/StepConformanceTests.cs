@@ -19,8 +19,9 @@ namespace DtPipe.Tests.Unit.Conformance;
 
 /// <summary>
 /// Every step of the catalogue on every type of the conformance catalogue, through the engine, on Arrow alone and through
-/// rows: a batch a step hands on describes its arrays, and a column the step leaves alone comes out in the field and with
-/// the values it went in with. A column the step rewrites is judged on its schema alone, or refused naming it.
+/// rows: a batch a step hands on describes its arrays, the columns the steps hand on describe that batch, and a column the
+/// step leaves alone comes out in the field and with the values it went in with. A column the step rewrites is judged on
+/// its schema alone, or refused naming it.
 /// </summary>
 public sealed class StepConformanceTests
 {
@@ -105,9 +106,10 @@ public sealed class StepConformanceTests
         var input = InputBatch(typeCase);
         var args = throughRows ? [.. RowsBefore, .. stepArgs, .. RowsAfter] : stepArgs;
         IReadOnlyList<RecordBatch> output;
+        IReadOnlyList<PipeColumnInfo> columns;
         try
         {
-            output = await RunAsync(input, args);
+            (output, columns) = await RunAsync(input, args);
         }
         catch (Exception ex)
         {
@@ -129,6 +131,7 @@ public sealed class StepConformanceTests
                     if (declared != built)
                         failures.Add($"{cell}: column '{field.Name}' is declared {declared} over an array of {built}");
                 }
+                failures.AddRange(Described(cell, columns, batch.Schema));
             }
             if (leavesV && failures.Count == 0)
                 failures.AddRange(SameColumn(cell, input, output));
@@ -139,6 +142,20 @@ public sealed class StepConformanceTests
             input.Dispose();
             foreach (var batch in output) batch.Dispose();
         }
+    }
+
+    // The columns the steps hand on against the batch they hand on: one field each, as the batch declares it, nullability
+    // aside, since a step whose script may return null declares its batches nullable and keeps the source's in the column.
+    private static IEnumerable<string> Described(string cell, IReadOnlyList<PipeColumnInfo> columns, Schema schema)
+    {
+        if (columns.Count != schema.FieldsList.Count)
+        {
+            yield return $"{cell}: the steps describe {columns.Count} columns and hand on {schema.FieldsList.Count}";
+            yield break;
+        }
+        for (var i = 0; i < columns.Count; i++)
+            if (Describe(columns[i].Field, nullability: false) != Describe(schema.FieldsList[i], nullability: false))
+                yield return $"{cell}: column {i} is described {Describe(columns[i].Field)} and handed on as {Describe(schema.FieldsList[i])}";
     }
 
     // The column v of the output against the input's: its field as it was, and each cell read as it was.
@@ -194,7 +211,7 @@ public sealed class StepConformanceTests
         return new RecordBatch(schema, [o.Build(), v], v.Length);
     }
 
-    private static async Task<IReadOnlyList<RecordBatch>> RunAsync(RecordBatch input, string[] args)
+    private static async Task<(IReadOnlyList<RecordBatch> Batches, IReadOnlyList<PipeColumnInfo> Columns)> RunAsync(RecordBatch input, string[] args)
     {
         var pipeline = new TransformerPipelineBuilder(Catalogue).Build(args);
         var reader = new OneBatchReader(input);
@@ -203,7 +220,7 @@ public sealed class StepConformanceTests
         foreach (var transformer in pipeline)
         {
             var inColumns = columns;
-            columns = await transformer.InitializeAsync(columns);
+            columns = await PipelineExecutor.InitializeStepAsync(transformer, columns, CancellationToken.None);
             schemas[transformer] = (inColumns, columns);
         }
 
@@ -232,7 +249,7 @@ public sealed class StepConformanceTests
             foreach (var transformer in pipeline)
                 if (transformer is IAsyncDisposable disposable) await disposable.DisposeAsync();
         }
-        return writer.Batches;
+        return (writer.Batches, columns);
     }
 
     private static string Flatten(Exception ex)
@@ -242,10 +259,10 @@ public sealed class StepConformanceTests
         return string.Join(" -> ", messages);
     }
 
-    private static string Describe(Field field)
+    private static string Describe(Field field, bool nullability = true)
     {
         var metadata = field.HasMetadata ? string.Join(",", field.Metadata.OrderBy(m => m.Key).Select(m => $"{m.Key}={m.Value}")) : "";
-        return $"{field.Name}:{Spell(field.DataType)}{(field.IsNullable ? "?" : "")}{{{metadata}}}";
+        return $"{field.Name}:{Spell(field.DataType)}{(nullability && field.IsNullable ? "?" : "")}{{{metadata}}}";
     }
 
     // The type in full: every parameter that changes how its buffers read, children included.

@@ -170,8 +170,15 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
         _lastInputSchema = null;
         _cachedBatchSchema = null;
 
-        // Prepare output columns schema
+        // A column the generators write takes the field its type maps to, at the width it declares: the values are made
+        // for that type. A type with no field of its own (a struct, a map) keeps the field the column had.
         var outputColumns = new List<PipeColumnInfo>(columns);
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var column = columns[i];
+            if (hasFakeForCol[i] && ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
+                outputColumns[i] = column.Rewritten(ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale));
+        }
         foreach (var virtualColName in _virtualColumns)
         {
             var fakerPath = _mappingParser.Mappings[virtualColName];

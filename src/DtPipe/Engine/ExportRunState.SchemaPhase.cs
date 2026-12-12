@@ -74,7 +74,7 @@ internal sealed partial class ExportRunState
         foreach (var t in Pipeline)
         {
             var inputSchema = CurrentSchema;
-            CurrentSchema = await t.InitializeAsync(CurrentSchema, ct);
+            CurrentSchema = await PipelineExecutor.InitializeStepAsync(t, CurrentSchema, ct);
             TransformerSchemas[t] = (inputSchema, CurrentSchema);
         }
     }

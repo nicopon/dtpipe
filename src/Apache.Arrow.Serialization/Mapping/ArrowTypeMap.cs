@@ -115,8 +115,10 @@ public static class ArrowTypeMap
 
     /// <summary>
     /// Field metadata key marking a decimal whose width is <see cref="DefaultDecimalType"/> because
-    /// the source declared none, not because it declared (38,18). An Arrow decimal always carries a
-    /// precision and scale, so without the mark the two are indistinguishable downstream.
+    /// the source declared none, or one past what a Decimal128 holds, not because it declared (38,18).
+    /// An Arrow decimal always carries a precision and scale, so without the mark the two are
+    /// indistinguishable downstream. Its value is <see cref="UndeclaredDecimalWidth"/>, or the width the
+    /// source declared, spelt <c>precision,scale</c> (<see cref="TryReadDeclaredBeyond"/>).
     /// </summary>
     public const string DecimalWidthKey = "Apache.Arrow.Serialization:decimal-width";
 
@@ -131,12 +133,29 @@ public static class ArrowTypeMap
         DefaultDecimalType,
         new Dictionary<string, string> { [DecimalWidthKey] = UndeclaredDecimalWidth });
 
-    /// <summary>True when the field is a decimal that declared no width (see <see cref="DecimalWidthKey"/>).</summary>
+    /// <summary>
+    /// True when the field is a decimal at <see cref="DefaultDecimalType"/> standing for a width the source
+    /// did not declare (see <see cref="DecimalWidthKey"/>): none, or one past what a Decimal128 holds. Its
+    /// values read bare either way.
+    /// </summary>
     public static bool IsUndeclaredDecimal(Field field)
         => field.DataType is Decimal128Type or Decimal256Type
            && field.Metadata is not null
-           && field.Metadata.TryGetValue(DecimalWidthKey, out var mark)
-           && mark == UndeclaredDecimalWidth;
+           && field.Metadata.ContainsKey(DecimalWidthKey);
+
+    /// <summary>
+    /// The width a decimal's source declared past what a Decimal128 holds (a <c>NUMERIC(60,2)</c>), which the
+    /// field's mark carries while the field travels at <see cref="DefaultDecimalType"/>; false for any other field.
+    /// </summary>
+    public static bool TryReadDeclaredBeyond(Field field, out int precision, out int scale)
+    {
+        precision = scale = 0;
+        if (field.DataType is not (Decimal128Type or Decimal256Type) || field.Metadata is null
+            || !field.Metadata.TryGetValue(DecimalWidthKey, out var mark) || mark.Split(',') is not [var p, var s])
+            return false;
+        return int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out precision)
+               && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out scale);
+    }
 
     /// <summary>
     /// Same mapping, given what the source declared about a numeric column. Decimal is the one
@@ -144,6 +163,8 @@ public static class ArrowTypeMap
     /// either way, but precision and scale belong to the column, not to <c>System.Decimal</c>.
     /// Anything a Decimal128 cannot express — no precision, one past 38, a scale outside it — falls
     /// back to <see cref="DefaultDecimalType"/>, marked undeclared, which bounds what the column carries.
+    /// A width past 38 digits with a scale within it is kept in the mark, so a target created from the
+    /// column can still declare it.
     /// </summary>
     public static ArrowTypeResult GetLogicalType(Type type, int? precision, int? scale)
     {
@@ -153,7 +174,13 @@ public static class ArrowTypeMap
 
         // A declared width carries no undeclared mark.
         var width = DecimalWidth.Of(precision, scale);
-        return width.Declared ? new ArrowTypeResult(new Decimal128Type(width.Precision, width.Scale)) : logical;
+        if (width.Declared) return new ArrowTypeResult(new Decimal128Type(width.Precision, width.Scale));
+        return precision is int p && p > DefaultDecimalType.Precision && scale is int s && s >= 0 && s <= p
+            ? new ArrowTypeResult(DefaultDecimalType, new Dictionary<string, string>
+            {
+                [DecimalWidthKey] = string.Create(CultureInfo.InvariantCulture, $"{p},{s}")
+            })
+            : logical;
     }
 
     /// <summary>A type as a person reads it: a decimal with its width, any other by its Arrow name.</summary>

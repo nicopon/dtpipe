@@ -286,6 +286,37 @@ public sealed class PipelineExecutor
         }
     }
 
+    /// <summary>
+    /// Initialises <paramref name="step"/> on the columns handed to it and returns the columns it hands on. A step that
+    /// runs on rows hands each column on as the bridge back to Arrow builds it (<see cref="CarriedByRows"/>), so the
+    /// columns describe the batches that follow it.
+    /// </summary>
+    internal static async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeStepAsync(
+        IDataTransformer step, IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct)
+    {
+        var output = await step.InitializeAsync(columns, ct);
+        return step is IColumnarTransformer { CanProcessColumnar: true } ? output : CarriedByRows(output);
+    }
+
+    /// <summary>
+    /// The columns of a stream of rows, as a bridge to Arrow builds them: a field no value can be written into (a
+    /// dictionary, a decimal of 32 bits) is rebuilt from the type its values read as, at the width it declares. A
+    /// field with no such type (a map) is kept, and the bridge refuses it naming the column.
+    /// </summary>
+    internal static IReadOnlyList<PipeColumnInfo> CarriedByRows(IReadOnlyList<PipeColumnInfo> columns)
+    {
+        List<PipeColumnInfo>? carried = null;
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var column = columns[i];
+            if (ArrowTypeMapper.HasAppender(column.Field.DataType) || !ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
+                continue;
+            carried ??= new List<PipeColumnInfo>(columns);
+            carried[i] = column.Rewritten(ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale));
+        }
+        return carried ?? columns;
+    }
+
     internal async IAsyncEnumerable<IReadOnlyList<object?>> ProduceRowStreamAsync(
         IStreamReader reader,
         int batchSize,
