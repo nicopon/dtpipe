@@ -8,6 +8,7 @@ using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Parquet.Schema;
@@ -95,7 +96,8 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     private Schema? _judged;
     private IReadOnlyList<PipeColumnInfo>? _fileColumns;
     private IReadOnlyList<DeltaType>? _sourceTypes;
-    private bool _firstBatchChecked;
+    // The schema of the last batch judged: a batch of the same one is not judged again.
+    private Schema? _batchJudged;
     private long _rowsReceived;
 
     private DeltaKeySet? _keys;
@@ -216,10 +218,10 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (!_firstBatchChecked)
+            if (!ReferenceEquals(batch.Schema, _batchJudged))
             {
-                _firstBatchChecked = true;
                 RefuseWhatTheColumnsDidNotAnnounce(batch.Schema);
+                _batchJudged = batch.Schema;
             }
 
             RefuseNulls(batch);
@@ -294,17 +296,22 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
     }
 
     /// <summary>
-    /// The first batch is what the files receive: a column that arrives as a type the gate refuses, or as another Delta
-    /// type than the columns announced, is refused before a file exists. A column is announced as its CLR type, which a
-    /// <c>date64</c> or a fixed-size list shares with a type the gate takes.
+    /// A batch is what the files receive: a column that arrives as a type the gate refuses, or as another Delta type than
+    /// the columns announced, is refused, the first batch before a file exists. A <c>--merge</c> hands on each branch's
+    /// batches under their own fields: a decimal of another width or a timestamp of another unit, a zone on both or on
+    /// neither, goes into the column the announcement fixed, the engine having refused a value that column would not keep
+    /// (<c>TargetColumnGuard</c>). A wall clock where the column holds instants, or the reverse, is refused, as the plan
+    /// refuses it from a schema.
     /// </summary>
     private void RefuseWhatTheColumnsDidNotAnnounce(Schema schema)
     {
-        var refusals = DeltaColumns.RefuseColumns(schema).ToList();
+        var refusals = DeltaColumns.RefuseColumns(schema)
+            .Where(r => !IntoAnnounced(OrdinalOf(schema, r.Received), r.Received))
+            .ToList();
         for (var i = 0; i < schema.FieldsList.Count; i++)
         {
             var field = schema.GetFieldByIndex(i);
-            if (refusals.Any(r => ReferenceEquals(r.Received, field))) continue;
+            if (refusals.Any(r => ReferenceEquals(r.Received, field)) || IntoAnnounced(i, field)) continue;
 
             DeltaType? type = null;
             try { type = DeltaColumns.TypeOf(field); }
@@ -318,6 +325,27 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
             throw new ColumnTypeRefusedException(DeltaWriterDescriptor.Name, refusals,
                 "The delta writer received columns of other types than announced: " +
                 string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
+    }
+
+    private static int OrdinalOf(Schema schema, Apache.Arrow.Field field)
+    {
+        for (var i = 0; i < schema.FieldsList.Count; i++)
+            if (ReferenceEquals(schema.GetFieldByIndex(i), field)) return i;
+        return -1;
+    }
+
+    // A decimal of another width than the announced column, or a timestamp of another unit with a zone where it has one.
+    private bool IntoAnnounced(int ordinal, Apache.Arrow.Field field)
+    {
+        if (ordinal < 0 || ordinal >= _judged!.FieldsList.Count) return false;
+        var announced = _judged.GetFieldByIndex(ordinal);
+        if (ReferenceEquals(announced, field)) return false;
+        return (announced.DataType, field.DataType) switch
+        {
+            (Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type, Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type) => true,
+            (TimestampType a, TimestampType b) => string.IsNullOrEmpty(a.Timezone) == string.IsNullOrEmpty(b.Timezone),
+            _ => false
+        };
     }
 
     /// <summary>
@@ -536,6 +564,13 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
 
         public async ValueTask AddAsync(RecordBatch batch, CancellationToken ct)
         {
+            // A row group gathers batches of one schema: arrays of two decimal scales or two time units do not concatenate.
+            if (_pending.Count > 0 && !OneSchema(_pending[^1].Schema, batch.Schema))
+            {
+                try { await FlushRowGroupAsync(ct).ConfigureAwait(false); }
+                catch { batch.Dispose(); throw; }
+            }
+
             _pending.Add(batch);
             _pendingBytes += batch.Arrays.Sum(a => BufferBytes(a.Data));
             if (_pendingBytes >= writer._rowGroupBytes)
@@ -559,6 +594,14 @@ internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, I
                 catch { /* the writer deletes the file */ }
                 _file = null;
             }
+        }
+
+        private static bool OneSchema(Schema a, Schema b)
+        {
+            if (ReferenceEquals(a, b)) return true;
+            for (var c = 0; c < a.FieldsList.Count; c++)
+                if (ArrowTypeSignature.Of(a.GetFieldByIndex(c).DataType) != ArrowTypeSignature.Of(b.GetFieldByIndex(c).DataType)) return false;
+            return true;
         }
 
         private async ValueTask FlushRowGroupAsync(CancellationToken ct)

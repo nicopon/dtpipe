@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AwesomeAssertions;
 using Apache.Arrow;
+using Apache.Arrow.Types;
 using DeltaLake;
 using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
@@ -603,6 +604,61 @@ public sealed class DeltaDataWriterTests : IDisposable
         (min.GetProperty("seen").GetString(), max.GetProperty("seen").GetString()).Should().Be(("2024-01-02T03:04:05.006Z", "2024-01-03T03:04:05.007Z"));
         min.TryGetProperty("nan", out _).Should().BeFalse("a NaN orders nothing");
         stats.RootElement.GetProperty("nullCount").EnumerateObject().Should().OnlyContain(p => p.Value.GetInt32() == 1);
+    }
+
+    /// <summary>
+    /// A branch of <c>--merge</c> hands its batches on under their own fields: a decimal of another scale or a timestamp of
+    /// another unit goes into the column the first batch fixed, in a row group of its own, its bounds counted in that
+    /// column's unit. The engine has refused, before the writer, a value the column would not keep.
+    /// </summary>
+    [Fact]
+    public async Task A_Batch_Of_Another_Decimal_Scale_Or_Time_Unit_Goes_Into_The_Announced_Column()
+    {
+        var table = Table();
+        PipeColumnInfo[] columns = [new("id", typeof(int), true), new("d", typeof(decimal), true, Precision: 10, Scale: 3), new("seen", typeof(DateTimeOffset), true)];
+        var at = new DateTimeOffset(2024, 1, 2, 3, 4, 5, 6, 789, TimeSpan.Zero);
+
+        await using (var writer = Writer(table))
+        {
+            await writer.InitializeAsync(columns, Ct);
+            await writer.WriteRecordBatchAsync(Batch(columns, [1, 1.125m, at]), Ct);
+            await writer.WriteRecordBatchAsync(Other(2, new Decimal128Type(10, 2), 1.25m, TimeUnit.Nanosecond, "Europe/Paris", at), Ct);
+            await writer.CompleteAsync(Ct);
+        }
+
+        (await Rows(table, "id, d::VARCHAR, seen::VARCHAR")).Should().Equal(
+            "1 | 1.125 | 2024-01-02 03:04:05.006789+00", "2 | 1.250 | 2024-01-02 03:04:05.006789+00");
+        (await RowGroups(table)).Should().Equal(2);
+        using var stats = JsonDocument.Parse((await Replay(table))!.Files.Values.Single().Stats!);
+        stats.RootElement.GetProperty("maxValues").GetProperty("seen").GetString().Should().Be("2024-01-02T03:04:05.007Z");
+    }
+
+    /// <summary>A wall clock where the column holds instants is refused naming the column, as the plan refuses it from a schema.</summary>
+    [Fact]
+    public async Task A_Batch_Of_Wall_Clocks_Into_A_Column_Of_Instants_Is_Refused_Naming_It()
+    {
+        var table = Table();
+        await using var writer = Writer(table);
+        await writer.InitializeAsync(Instant, Ct);
+        await writer.WriteRecordBatchAsync(Batch(Instant, [1, new DateTimeOffset(NineOClock, TimeSpan.Zero)]), Ct);
+
+        var write = async () => await writer.WriteRecordBatchAsync(Batch(WallClock, [2, NineOClock]), Ct);
+
+        (await write.Should().ThrowAsync<ColumnTypeRefusedException>()).Which.Refusals.Should().ContainSingle(r => r.Received.Name == "seen");
+    }
+
+    // One row of the columns id, d and seen, d and seen under the given decimal type and time unit and zone.
+    private static RecordBatch Other(int id, Decimal128Type decimals, decimal d, TimeUnit unit, string zone, DateTimeOffset seen)
+    {
+        var moment = new TimestampType(unit, zone);
+        var schema = new Schema([new Field("id", Int32Type.Default, true), new Field("d", decimals, true), new Field("seen", moment, true)], null);
+        IArrowArray[] arrays =
+        [
+            new Int32Array.Builder().Append(id).Build(),
+            new Decimal128Array.Builder(decimals).Append(d).Build(),
+            new TimestampArray.Builder(moment).Append(seen).Build(),
+        ];
+        return new RecordBatch(schema, arrays, 1);
     }
 
     [Fact]

@@ -205,20 +205,28 @@ internal sealed class DeltaFileStats
         {
             if (array is not TimestampArray timestamps || field.DataType is not TimestampType type)
                 throw new InvalidOperationException($"Column '{field.Name}' is not a timestamp column.");
-            var perUnit = type.Unit switch
-            {
-                TimeUnit.Second => 1_000_000L,
-                TimeUnit.Millisecond => 1_000L,
-                TimeUnit.Microsecond => 1L,
-                _ => throw new InvalidOperationException($"Column '{field.Name}' is a timestamp in nanoseconds, which Delta does not hold.")
-            };
+            // A batch in nanoseconds reaches a column of microseconds only with whole microseconds (TargetColumnGuard);
+            // a bound is kept outward all the same, the least toward the past and the greatest toward the future.
             for (var i = 0; i < timestamps.Length; i++)
             {
                 if (timestamps.GetValue(i) is not { } raw) continue;
-                var micros = raw * perUnit;
-                if (_min is null || micros < _min) _min = micros;
-                if (_max is null || micros > _max) _max = micros;
+                var (least, greatest) = type.Unit switch
+                {
+                    TimeUnit.Second => (raw * 1_000_000L, raw * 1_000_000L),
+                    TimeUnit.Millisecond => (raw * 1_000L, raw * 1_000L),
+                    TimeUnit.Microsecond => (raw, raw),
+                    _ => MicrosAround(raw)
+                };
+                if (_min is null || least < _min) _min = least;
+                if (_max is null || greatest > _max) _max = greatest;
             }
+        }
+
+        // The microseconds at or before a count of nanoseconds, and those at or after it.
+        private static (long Least, long Greatest) MicrosAround(long nanos)
+        {
+            var (micros, rest) = long.DivRem(nanos, 1_000L);
+            return (rest < 0 ? micros - 1 : micros, rest > 0 ? micros + 1 : micros);
         }
 
         public void Write(Utf8JsonWriter writer, string name, bool least)

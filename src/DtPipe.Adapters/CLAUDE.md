@@ -166,6 +166,10 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   hands `DeltaWritePlan.Judge` the features, the partitions, the columns, the key and the wall-clock option, and keeps
   the plan for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection`
   stays false: the compatibility report would skip a column or widen a number, which a Delta table refuses.
+- **A batch is judged against the columns announced whenever its schema changes.** A `--merge` branch's decimal of
+  another width or timestamp of another unit goes into the column the announcement fixed, in a row group of its own (two
+  scales or units do not concatenate), the engine having refused a value the column would not keep; a wall clock where
+  the column holds instants, or the reverse, is refused naming the column. `[CI: DeltaDataWriterTests]`
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
   disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
   rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
