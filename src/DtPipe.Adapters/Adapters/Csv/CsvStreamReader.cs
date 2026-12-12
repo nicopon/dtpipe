@@ -8,13 +8,26 @@ using DtPipe.Core.Helpers;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Core.Options;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace DtPipe.Adapters.Csv;
 
-public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
+/// <summary>
+/// Reads a CSV file as rows (<see cref="ReadBatchesAsync"/>) or as Arrow batches
+/// (<see cref="ReadRecordBatchesAsync"/>). A cell reads to the same value on both paths: the batches take a
+/// cell's text straight into the builder of its column (<see cref="CsvColumn"/>), and a text its column's
+/// type does not read stops the run naming the column on either.
+/// </summary>
+public class CsvStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
+    public Apache.Arrow.Schema? Schema { get; private set; }
+
+    public int BatchSize { get; set; } = PipelineOptions.DefaultBatchSize;
+
+    public long MaxBatchBytes { get; set; }
+
     private readonly ReaderInput _input;
     private readonly CsvReaderOptions _options;
     private readonly ILogger _logger;
@@ -138,6 +151,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
             var clrType = typeOverrides.TryGetValue(h, out var t) ? t : typeof(string);
             return new PipeColumnInfo(h, clrType, true);
         }).ToList();
+        Schema = ArrowSchemaFactory.Create(Columns);
     }
 
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
@@ -145,6 +159,76 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable
     public int MaxSample => _options.MaxSample;
 
     private bool _isDisposed;
+
+    public async IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        if (_csvReader is null || _headers is null || _columnParsers is null || Schema is null)
+            throw new InvalidOperationException("Call OpenAsync first.");
+
+        var rows = Math.Max(1, BatchSize);
+        var columns = NewColumns(rows);
+        var count = 0;
+        long bytes = 0;
+
+        // For no-header mode, first row is already read in OpenAsync
+        var pending = !_options.HasHeader && _csvReader.Parser.Row == 1;
+
+        while (!_isDisposed)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (pending) pending = false;
+            else if (!await _csvReader.ReadAsync()) break;
+
+            bytes += AppendRow(columns);
+            count++;
+            if (count >= rows || (MaxBatchBytes > 0 && bytes >= MaxBatchBytes))
+            {
+                yield return Build(columns, count);
+                columns = NewColumns(rows);
+                count = 0;
+                bytes = 0;
+            }
+        }
+
+        if (count > 0) yield return Build(columns, count);
+    }
+
+    private Apache.Arrow.RecordBatch Build(CsvColumn[] columns, int count)
+        => new(Schema, columns.Select(c => c.Build()).ToArray(), count);
+
+    private CsvColumn[] NewColumns(int rows)
+    {
+        var columns = new CsvColumn[Columns!.Count];
+        for (var i = 0; i < columns.Length; i++)
+            columns[i] = CsvColumn.For(Schema!.GetFieldByIndex(i), Columns[i].ClrType, _columnParsers![i], rows);
+        return columns;
+    }
+
+    /// <summary>
+    /// Reads the current record into <paramref name="columns"/>: an empty cell of a typed column is null, a
+    /// text column keeps its text, and a text a typed column does not read stops the run. Returns the text's length.
+    /// </summary>
+    private long AppendRow(CsvColumn[] columns)
+    {
+        long length = 0;
+        for (var i = 0; i < columns.Length; i++)
+        {
+            var raw = _csvReader!.GetField(i);
+            if (raw is null || (raw.Length == 0 && _columnParsers![i] is not null))
+            {
+                columns[i].AppendNull();
+                continue;
+            }
+
+            length += raw.Length;
+            if (!columns[i].Append(raw))
+                TypedTextCell.Refuse($"CSV line {_csvReader.Parser.RawRow}", _headers![i], Columns![i].ClrType,
+                    _autoAppliedTypes != null ? _options.MaxSample : null);
+        }
+        return length;
+    }
 
     public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
         int batchSize,
