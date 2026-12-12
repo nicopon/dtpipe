@@ -84,7 +84,8 @@ unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused
 - A DuckDB type `DuckDbCellForm.ArrowForm` does not name is refused: never give it a text form, which
   would read whatever DuckDB's own parser takes.
 - A conversion that would round or cut a value refuses it (`DuckDbCellForm.Keeps`), whose way out is a
-  `CAST` in the query.
+  `CAST` in the query; a double or a float into a DECIMAL or an integer column is written as much as the
+  column keeps, since no binary number is an exact value.
 
 `[CI: DuckDbWriterColumnTests, DuckDbWriterValueOverflowTests, WriteConformanceTests,
 CDataOwnershipTests]`

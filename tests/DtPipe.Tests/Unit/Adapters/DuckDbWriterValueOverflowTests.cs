@@ -9,8 +9,8 @@ namespace DtPipe.Tests.Unit.Adapters;
 /// with more digits or an integer or floating-point number out of range, one the column would round or
 /// cut, and a value the writer does not bring to its column's type: exit 1, the column named, and none of
 /// the rows it still buffers written. A source wider than the target column is written while its values
-/// fit, and a value the column holds after a conversion (midnight into a date, a text into a BLOB) is
-/// written too.
+/// fit, a value the column holds after a conversion (midnight into a date, a text into a BLOB) is written
+/// too, and so is a double into a DECIMAL or an integer column, as much of it as the column keeps.
 /// </summary>
 [Collection("console-serial")]
 public sealed class DuckDbWriterValueOverflowTests : IDisposable
@@ -67,17 +67,16 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     }
 
     [Theory]
-    [InlineData("DOUBLE", "2.5", "INTEGER")]
-    [InlineData("DOUBLE", "-0.4", "UBIGINT")]
+    [InlineData("DECIMAL(10,1)", "2.5", "INTEGER")]
+    [InlineData("DECIMAL(10,1)", "-0.4", "UBIGINT")]
     [InlineData("DECIMAL(10,2)", "999.99", "SMALLINT")]
-    [InlineData("DOUBLE", "2.999", "DECIMAL(5,2)")]
     [InlineData("VARCHAR", "2.5", "DECIMAL(5,0)")]
     [InlineData("DOUBLE", "1e300", "FLOAT")]
     [InlineData("BIGINT", "9007199254740993", "DOUBLE")]
     [InlineData("INTEGER", "5", "BOOLEAN")]
     [InlineData("TIMESTAMP", "2024-01-02 22:30:00", "DATE")]
     [InlineData("TIMESTAMP", "2024-01-02 00:00:00", "VARCHAR")]
-    [InlineData("DOUBLE[]", "[1.0, 2.5]", "INTEGER[]")]
+    [InlineData("DECIMAL(10,1)[]", "[1.0, 2.5]", "INTEGER[]")]
     public async Task A_Value_The_Column_Would_Round_Or_Cut_Is_Refused_With_The_Way_Out(string sourceType, string value, string targetType)
     {
         var target = CreateTarget("n", targetType, "NULL");
@@ -95,6 +94,11 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     [InlineData("DOUBLE", "2.0", "INTEGER", "2")]
     [InlineData("DECIMAL(10,4)", "1.2300", "DECIMAL(5,2)", "1.23")]
     [InlineData("DOUBLE", "1234567890.123456", "DECIMAL(38,18)", "1234567890.123456000000000000")]
+    [InlineData("DOUBLE", "2.999", "DECIMAL(5,2)", "2.99")]
+    [InlineData("DOUBLE", "0.30000000000000004", "DECIMAL(18,2)", "0.30")]
+    [InlineData("DOUBLE", "434.99999999999994", "DECIMAL(10,2)", "435.00")]
+    [InlineData("DOUBLE", "1998.9999999999998", "INTEGER", "1999")]
+    [InlineData("DOUBLE[]", "[1.0, 2.0]", "INTEGER[]", "[1, 2]")]
     [InlineData("BIGINT", "9007199254740992", "DOUBLE", "9007199254740992.0")]
     [InlineData("DOUBLE", "0.1", "FLOAT", "0.1")]
     [InlineData("DOUBLE", "-Infinity", "FLOAT", "-inf")]

@@ -618,7 +618,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
 | A decimal other than zero in a column of more than 28 decimals | `parquet:` writer | A cast to a narrower scale or to text |
-| A value the existing column would round or cut: `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
+| A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
 | A decimal with more decimals than the existing column it goes to keeps: `1.23456` into a `DECIMAL(18,3)` | The database writers, under a strategy that keeps the table | Round it in a SQL step, or widen the column |
 
 A database decimal that declares no width, an Oracle `NUMBER` or a PostgreSQL `numeric`, reads as
