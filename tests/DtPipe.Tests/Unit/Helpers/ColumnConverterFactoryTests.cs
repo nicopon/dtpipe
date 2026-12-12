@@ -81,4 +81,224 @@ public class ColumnConverterFactoryTests
 
         Assert.Same(DBNull.Value, convert(text));
     }
+
+    [Theory]
+    [InlineData("12.345", 10, 2)]
+    [InlineData("0.001", 18, 2)]
+    [InlineData("1.23456", 18, 3)]
+    public void A_Text_With_More_Decimals_Than_The_Column_Keeps_Is_Refused_Naming_The_Column(string text, int precision, int scale)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(decimal), "n", new ColumnKeeps(precision, scale));
+
+        var ex = Assert.Throws<ValueNotKeptException>(() => convert(text));
+
+        Assert.Contains("Column 'n'", ex.Message);
+        Assert.DoesNotContain(text, ex.Message);
+    }
+
+    [Theory]
+    [InlineData("4.29", 10, 2, "4.29")]
+    [InlineData("4.290", 10, 2, "4.290")]
+    [InlineData("12", 10, 2, "12")]
+    [InlineData("-99999999.99", 10, 2, "-99999999.99")]
+    public void A_Text_The_Column_Keeps_Whole_Is_Its_Decimal(string text, int precision, int scale, string expected)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(decimal), "n", new ColumnKeeps(precision, scale));
+
+        Assert.Equal(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), Assert.IsType<decimal>(convert(text)));
+    }
+
+    [Fact]
+    public void A_Text_With_More_Whole_Digits_Than_The_Column_Keeps_Is_Out_Of_Its_Range()
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(decimal), "n", new ColumnKeeps(10, 2));
+
+        var ex = Assert.Throws<OverflowException>(() => convert("123456789.5"));
+
+        Assert.Contains("Column 'n'", ex.Message);
+    }
+
+    [Fact]
+    public void A_Text_Past_What_A_Decimal_Holds_Is_Refused_Rather_Than_Rounded()
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(decimal), "n");
+
+        Assert.Throws<ValueNotKeptException>(() => convert("0.1234567890123456789012345678901"));
+    }
+
+    [Theory]
+    [InlineData(typeof(double), "0.12345678901234567890")]
+    [InlineData(typeof(double), "9007199254740993")]
+    [InlineData(typeof(float), "1.23456789")]
+    [InlineData(typeof(float), "16777217")]
+    public void A_Text_A_Binary_Number_Does_Not_Give_Back_Is_Refused(Type target, string text)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), target, "n");
+
+        var ex = Assert.Throws<ValueNotKeptException>(() => convert(text));
+
+        Assert.Contains("Column 'n'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(typeof(double), "0.1", 0.1)]
+    [InlineData(typeof(double), "0.30000000000000004", 0.30000000000000004)]
+    [InlineData(typeof(double), "1.50", 1.5)]
+    [InlineData(typeof(float), "0.1", 0.1f)]
+    public void A_Text_A_Binary_Number_Gives_Back_Is_Written(Type target, string text, object expected)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), target, "n");
+
+        Assert.Equal(expected, convert(text));
+    }
+
+    [Theory]
+    [InlineData(typeof(sbyte), "300")]
+    [InlineData(typeof(int), "3000000000")]
+    [InlineData(typeof(ulong), "-1")]
+    public void A_Whole_Number_Past_The_Range_Of_The_Column_Is_Out_Of_It(Type target, string text)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), target, "n");
+
+        var ex = Assert.Throws<OverflowException>(() => convert(text));
+
+        Assert.Contains("Column 'n'", ex.Message);
+        Assert.DoesNotContain(text, ex.Message);
+    }
+
+    [Theory]
+    [InlineData(typeof(sbyte), "42")]
+    [InlineData(typeof(ushort), "42")]
+    [InlineData(typeof(Int128), "170141183460469231731687303715884105727")]
+    [InlineData(typeof(UInt128), "42")]
+    public void A_Whole_Number_Reads_Into_Every_Integer_Column(Type target, string text)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), target, "n");
+
+        Assert.IsType(target, convert(text));
+    }
+
+    [Theory]
+    [InlineData(typeof(int), "2.5")]
+    [InlineData(typeof(int), "2.0")]
+    [InlineData(typeof(long), "1,000")]
+    public void A_Text_That_Is_No_Whole_Number_Does_Not_Read_Into_An_Integer_Column(Type target, string text)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), target, "n");
+
+        Assert.Throws<InvalidOperationException>(() => convert(text));
+    }
+
+    [Theory]
+    [InlineData("2024-01-02 03:04:05.1234567", 6)]
+    [InlineData("2024-01-02 03:04:05.5", 0)]
+    [InlineData("2024-01-02 03:04:05.123", 2)]
+    public void A_Timestamp_Text_With_More_Of_A_Second_Than_The_Column_Keeps_Is_Refused(string text, int digits)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(DateTime), "n", new ColumnKeeps(FractionDigits: digits));
+
+        var ex = Assert.Throws<ValueNotKeptException>(() => convert(text));
+
+        Assert.Contains("Column 'n'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("2024-01-02 03:04:05.1234567", 7)]
+    [InlineData("2024-01-02 03:04:05.123456", 6)]
+    [InlineData("2024-01-02 03:04:05.120", 2)]
+    [InlineData("2024-01-02 03:04:05", 0)]
+    public void A_Timestamp_Text_The_Column_Keeps_Is_Written(string text, int digits)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(DateTime), "n", new ColumnKeeps(FractionDigits: digits));
+
+        Assert.IsType<DateTime>(convert(text));
+    }
+
+    [Fact]
+    public void An_Instant_And_A_Time_Of_Day_Are_Judged_By_The_Digits_Of_A_Second_Too()
+    {
+        var instant = ColumnConverterFactory.Build(typeof(string), typeof(DateTimeOffset), "n", new ColumnKeeps(FractionDigits: 6));
+        var time = ColumnConverterFactory.Build(typeof(string), typeof(TimeOnly), "n", new ColumnKeeps(FractionDigits: 6));
+
+        Assert.Throws<ValueNotKeptException>(() => instant("2024-01-02T03:04:05.1234567+00:00"));
+        Assert.Throws<ValueNotKeptException>(() => time("10:11:12.1234567"));
+        Assert.Equal(new TimeOnly(10, 11, 12).Add(TimeSpan.FromTicks(1234560)), time("10:11:12.123456"));
+    }
+
+    [Theory]
+    [InlineData("10:11")]
+    [InlineData("25:00:00")]
+    [InlineData("1,5")]
+    public void A_Text_That_Is_No_Time_Of_Day_Does_Not_Read_Into_A_Time_Column(string text)
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(TimeOnly), "n");
+
+        Assert.Throws<InvalidOperationException>(() => convert(text));
+    }
+
+    [Fact]
+    public void A_Date_Text_Reads_Into_A_Date_Column_And_A_Time_Of_Day_Is_Refused_Quoting_The_Moment()
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(DateOnly), "n");
+
+        Assert.Equal(new DateOnly(2024, 1, 2), convert("2024-01-02"));
+        Assert.Equal(new DateOnly(2024, 1, 2), convert("2024-01-02 00:00:00"));
+        var ex = Assert.Throws<ValueNotKeptException>(() => convert("2024-01-02 03:04:05"));
+        Assert.Contains("2024-01-02 03:04:05", ex.Message);
+        Assert.Contains("CAST(n AS DATE)", ex.Message);
+        Assert.Equal(new DateTime(2024, 1, 2, 3, 4, 5), ex.Read);
+    }
+
+    [Fact]
+    public void A_Timestamp_Or_An_Instant_Into_A_Date_Column_Is_Its_Date_At_Midnight_Only()
+    {
+        var timestamp = ColumnConverterFactory.Build(typeof(DateTime), typeof(DateOnly), "n");
+        var instant = ColumnConverterFactory.Build(typeof(DateTimeOffset), typeof(DateOnly), "n");
+
+        Assert.Equal(new DateOnly(2024, 1, 2), timestamp(new DateTime(2024, 1, 2)));
+        Assert.Equal(new DateOnly(2024, 1, 2), instant(new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.Zero)));
+        Assert.Throws<ValueNotKeptException>(() => timestamp(new DateTime(2024, 1, 2, 22, 30, 0)));
+        Assert.Throws<ValueNotKeptException>(() => instant(new DateTimeOffset(2024, 1, 2, 0, 0, 0, TimeSpan.FromHours(2))));
+    }
+
+    [Fact]
+    public void A_Text_Into_A_Binary_Column_Is_Its_Utf8_Bytes()
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(byte[]), "n");
+
+        Assert.Equal("héllo"u8.ToArray(), convert("héllo"));
+    }
+
+    [Fact]
+    public void A_Text_Into_A_Duration_Column_Does_Not_Read()
+    {
+        var convert = ColumnConverterFactory.Build(typeof(string), typeof(TimeSpan), "n");
+
+        Assert.Throws<InvalidOperationException>(() => convert("00:01:30"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(typeof(object))]
+    public void A_Source_Of_No_Type_Reads_A_Text_Through_The_Text_Rule(Type? source)
+    {
+        var convert = ColumnConverterFactory.Build(source, typeof(double), "n");
+
+        Assert.Throws<InvalidOperationException>(() => convert("1,5"));
+        Assert.Equal(1.5, convert("1.5"));
+        Assert.Equal(2.0, convert(2));
+        Assert.Same(DBNull.Value, convert(null));
+    }
+
+    [Theory]
+    [InlineData(typeof(string), typeof(int), true)]
+    [InlineData(typeof(string), typeof(DateOnly), true)]
+    [InlineData(typeof(string), typeof(string), false)]
+    [InlineData(typeof(DateTime), typeof(DateOnly), true)]
+    [InlineData(typeof(DateTimeOffset), typeof(DateOnly), true)]
+    [InlineData(typeof(DateTime), typeof(DateTime), false)]
+    [InlineData(typeof(int), typeof(long), false)]
+    [InlineData(typeof(decimal), typeof(decimal), false)]
+    public void Which_Pairs_Are_Judged_Value_By_Value(Type source, Type target, bool judged)
+        => Assert.Equal(judged, ColumnConverterFactory.JudgesValues(source, target));
 }

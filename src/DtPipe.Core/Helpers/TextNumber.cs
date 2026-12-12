@@ -67,6 +67,13 @@ public static class TextNumber
         => TryReadDouble(number, out value) && SameDigits(number, value.ToString("R", CultureInfo.InvariantCulture));
 
     /// <summary>
+    /// Whether a number reads as a float that writes the same digits back in its shortest spelling: the question
+    /// <see cref="DoubleHolds"/> asks, for a column of floats.
+    /// </summary>
+    public static bool FloatHolds(string number, out float value)
+        => TryReadFloat(number, out value) && SameDigits(number, value.ToString("R", CultureInfo.InvariantCulture));
+
+    /// <summary>
     /// The hint of a column of texts a long does not take: a double when one holds each text, a decimal when
     /// one does not and each is written as a decimal, null otherwise, and the column stays text.
     /// </summary>

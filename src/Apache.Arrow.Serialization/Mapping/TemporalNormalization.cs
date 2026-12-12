@@ -67,4 +67,13 @@ public static class TemporalNormalization
     /// </summary>
     public static bool TryParseInstant(string text, out DateTimeOffset value)
         => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out value);
+
+    /// <summary>
+    /// Text → a time column's value: a time of day as the writers spell it, hours, minutes and seconds with up to
+    /// seven digits of a second, nothing a culture spells.
+    /// </summary>
+    public static bool TryParseTimeOfDay(string text, out TimeOnly value)
+        => TimeOnly.TryParseExact(text, TimeOfDayFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+
+    private static readonly string[] TimeOfDayFormats = ["HH:mm:ss", "HH:mm:ss.FFFFFFF"];
 }

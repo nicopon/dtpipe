@@ -46,13 +46,9 @@ internal static class TypedTextCell
             ? value
             : Unreadable;
 
-    /// <summary>The value of a <c>time32</c> or <c>time64</c> cell: a time of day, as the writers spell it.</summary>
+    /// <summary>The value of a <c>time32</c> or <c>time64</c> cell, under <see cref="TemporalNormalization.TryParseTimeOfDay"/>.</summary>
     internal static object ReadTime(string text)
-        => TimeOnly.TryParseExact(text, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out var value)
-            ? value
-            : Unreadable;
-
-    private static readonly string[] TimeFormats = ["HH:mm:ss", "HH:mm:ss.FFFFFFF"];
+        => TemporalNormalization.TryParseTimeOfDay(text, out var value) ? value : Unreadable;
 
     /// <summary>
     /// Whether inference may call a text a date. <see cref="DateTime.TryParse(string, IFormatProvider, DateTimeStyles, out DateTime)"/>
