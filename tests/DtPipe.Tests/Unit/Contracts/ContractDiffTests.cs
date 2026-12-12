@@ -211,6 +211,24 @@ public class ContractDiffTests
     }
 
     /// <summary>
+    /// A timestamp's unit follows the widening rule: a finer unit holds every value of a coarser one, short of
+    /// nanoseconds, whose range ends near 1677 and 2262.
+    /// </summary>
+    [Theory]
+    [InlineData(TimeUnit.Second, TimeUnit.Microsecond, false)]
+    [InlineData(TimeUnit.Microsecond, TimeUnit.Second, true)]
+    [InlineData(TimeUnit.Microsecond, TimeUnit.Nanosecond, true)]
+    public void A_Timestamp_Unit_Change_Breaks_Unless_The_New_Unit_Holds_Every_Value(TimeUnit before, TimeUnit after, bool breaking)
+    {
+        var change = Single(
+            Of(F("at", new TimestampType(before, "UTC"))),
+            Of(F("at", new TimestampType(after, "UTC"))));
+
+        Assert.Equal(breaking ? ContractChangeKind.TypeChanged : ContractChangeKind.TypeWidened, change.Kind);
+        Assert.Equal(breaking, change.Breaking);
+    }
+
+    /// <summary>
     /// Dropping the zone turns an instant into a wall clock. Both sides are still
     /// <c>timestamp</c>, so nothing but an explicit rule catches it.
     /// </summary>

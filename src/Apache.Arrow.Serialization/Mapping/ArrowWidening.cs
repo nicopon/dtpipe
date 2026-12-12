@@ -9,7 +9,11 @@ namespace Apache.Arrow.Serialization.Mapping;
 /// another when every value of the first enters the second unchanged. A numeric column takes the integers
 /// that fit it, a floating-point column the integers a <see cref="double"/> holds exactly, and a decimal any
 /// integer its precision holds; a <see cref="double"/> toward a <see cref="float"/> or a decimal, and a
-/// 64-bit integer toward a <see cref="double"/>, enter only value by value, so they do not widen.
+/// 64-bit integer toward a <see cref="double"/>, enter only value by value, so they do not widen. A decimal
+/// widens to one that keeps as many decimals and as many integer digits, whatever the width it is stored at;
+/// a timestamp to one counting in its unit or a finer one, nanoseconds excepted, whose range ends near the
+/// years 1677 and 2262. A timestamp's zone is no part of its value: the count is the same instant with a zone
+/// or the same wall clock without one.
 /// </summary>
 /// <remarks>
 /// Every judgment of a type change (a target table, a contract) consults this rule, never a table of its own:
@@ -47,8 +51,10 @@ public static class ArrowWidening
 
     /// <summary>
     /// Whether every value of the Arrow type <paramref name="source"/> enters <paramref name="target"/>
-    /// unchanged: <see cref="Widens(Type, Type)"/> over their CLR types, and an integer into a decimal only
-    /// where the decimal's integer digits (precision less scale) hold the integer's widest value.
+    /// unchanged: <see cref="Widens(Type, Type)"/> over their CLR types, an integer into a decimal only
+    /// where the decimal's integer digits (precision less scale) hold the integer's widest value, a decimal into
+    /// a decimal of as many decimals and integer digits, and a timestamp into one of its unit or a finer one
+    /// short of nanoseconds, whatever either zone.
     /// </summary>
     public static bool Widens(IArrowType source, IArrowType target)
     {
@@ -56,15 +62,32 @@ public static class ArrowWidening
         if (digits is not null && DecimalShape(target) is var (precision, scale))
             return precision - scale >= digits;
 
+        if (DecimalShape(source) is var (fromPrecision, fromScale) && DecimalShape(target) is var (toPrecision, toScale))
+            return toScale >= fromScale && toPrecision - toScale >= fromPrecision - fromScale;
+
+        if (source is TimestampType from && target is TimestampType to)
+            return Rank(to.Unit) >= Rank(from.Unit) && (to.Unit != TimeUnit.Nanosecond || from.Unit == TimeUnit.Nanosecond);
+
         if (!IsNumeric(source) || !IsNumeric(target)) return false;
         return Widens(ArrowTypeMap.GetClrType(source), ArrowTypeMap.GetClrType(target));
     }
 
     private static (int Precision, int Scale)? DecimalShape(IArrowType type) => type switch
     {
+        Decimal32Type d => (d.Precision, d.Scale),
+        Decimal64Type d => (d.Precision, d.Scale),
         Decimal128Type d => (d.Precision, d.Scale),
         Decimal256Type d => (d.Precision, d.Scale),
         _ => null
+    };
+
+    // A finer unit ranks higher.
+    private static int Rank(TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => 0,
+        TimeUnit.Millisecond => 1,
+        TimeUnit.Microsecond => 2,
+        _ => 3
     };
 
     private static bool IsNumeric(IArrowType type) => type.TypeId is
