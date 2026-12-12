@@ -41,12 +41,18 @@ public sealed partial class PostgreSqlDataWriter
         // it is read through its field, never by its storage type. A decimal column is read through the
         // canonical reading of its column, which refuses a cell no decimal holds naming the column: the
         // array's own reading rounds it.
+        // A column the converter judges value by value (a text into a typed column, a binary number into an exact one, a
+        // timestamp into a date) is read cell by cell and goes through the row path's converter, so a cell gets the
+        // same answer with or without a step before the writer.
         var opaque = new Field?[_targetToSourceMap!.Length];
         var decimals = new Func<int, object?>?[opaque.Length];
+        var judged = new Func<int, object?>?[opaque.Length];
         for (int j = 0; j < opaque.Length; j++)
         {
             var field = batch.Schema.GetFieldByIndex(_targetToSourceMap[j]);
-            if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext) && ext == "arrow.opaque")
+            if (_judged![j])
+                judged[j] = ArrowTypeMap.CompileValueReader(batch.Column(_targetToSourceMap[j]), field);
+            else if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext) && ext == "arrow.opaque")
                 opaque[j] = field;
             else if (_columnTypes![j] == NpgsqlTypes.NpgsqlDbType.Numeric && batch.Column(_targetToSourceMap[j]) is Decimal128Array decimalColumn)
                 decimals[j] = ArrowTypeMap.CompileValueReader(decimalColumn, field);
@@ -61,6 +67,8 @@ public sealed partial class PostgreSqlDataWriter
                 var array = batch.Column(_targetToSourceMap[j]);
                 if (array.IsNull(row))
                     writer.WriteNull();  // sync, no allocation
+                else if (judged[j] is { } read)
+                    WriteConverted(writer, _converters![j](read(row)), j);
                 else if (opaque[j] is { } field)
                     writer.Write(ArrowTypeMapper.GetValueForField(array, field, row)!, _columnTypes![j]);
                 else if (decimals[j] is { } readDecimal)
@@ -78,28 +86,29 @@ public sealed partial class PostgreSqlDataWriter
             ct.ThrowIfCancellationRequested();
             writer.StartRow();
             for (int j = 0; j < _targetToSourceMap!.Length; j++)
-            {
-                int sourceIdx = _targetToSourceMap[j];
-                var val = _converters![j](row[sourceIdx]);
-
-                if (val is null || val == DBNull.Value)
-                {
-                    writer.WriteNull();
-                    continue;
-                }
-
-                if (val is DateTime dt)
-                {
-                    var dbType = _columnTypes![j];
-                    if (dbType == NpgsqlTypes.NpgsqlDbType.Timestamp && dt.Kind != DateTimeKind.Unspecified)
-                        val = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
-                    else if (dbType == NpgsqlTypes.NpgsqlDbType.TimestampTz && dt.Kind == DateTimeKind.Unspecified)
-                        val = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-                }
-
-                writer.Write(val, _columnTypes![j]);
-            }
+                WriteConverted(writer, _converters![j](row[_targetToSourceMap[j]]), j);
         }
+    }
+
+    // A value the column's converter gave, written as the column's type.
+    private void WriteConverted(NpgsqlBinaryImporter writer, object? val, int j)
+    {
+        if (val is null || val == DBNull.Value)
+        {
+            writer.WriteNull();
+            return;
+        }
+
+        if (val is DateTime dt)
+        {
+            var dbType = _columnTypes![j];
+            if (dbType == NpgsqlTypes.NpgsqlDbType.Timestamp && dt.Kind != DateTimeKind.Unspecified)
+                val = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
+            else if (dbType == NpgsqlTypes.NpgsqlDbType.TimestampTz && dt.Kind == DateTimeKind.Unspecified)
+                val = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
+        }
+
+        writer.Write(val, _columnTypes![j]);
     }
 
     private string BuildCopySql(string tableName)

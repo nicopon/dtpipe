@@ -46,7 +46,7 @@ public sealed partial class MySqlDataWriter
             // char(36) → Guid, int unsigned → uint).
             cmd.CommandText = @"
                 SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH,
-                       NUMERIC_PRECISION, NUMERIC_SCALE
+                       NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = IFNULL(NULLIF(@schema, ''), DATABASE()) AND TABLE_NAME = @table
                 ORDER BY ORDINAL_POSITION";
@@ -60,7 +60,8 @@ public sealed partial class MySqlDataWriter
                 var columnType = reader.GetString(1);
                 var nullable = reader.GetString(2) == "YES";
                 var maxLength = ReadLengthOrNull(reader, 3);
-                var precision = ReadLengthOrNull(reader, 4);
+                // A temporal column reports the digits of a second it keeps as its precision, as SQL Server's does.
+                var precision = ReadLengthOrNull(reader, 4) ?? ReadLengthOrNull(reader, 6);
                 var scale = ReadLengthOrNull(reader, 5);
 
                 columns.Add(new TargetColumnInfo(

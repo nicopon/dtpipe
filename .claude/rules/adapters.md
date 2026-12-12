@@ -128,6 +128,17 @@ for the writers' converter: `NumberStyles.Number` alone reads `1,5` as 15. Infer
 `double` and a `decimal` there too, one rule for every text reader, judged off the text: a decimal has
 already rounded a number past its own digits.
 
+**A value reaches a column of another type by one conversion, on every path of a writer.**
+`ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
+target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
+inspector). It is exact where a part can be lost: a text reads by the readers' forms and only as what the
+column keeps, a timestamp into a date at midnight; the rest is refused naming the column, never left to a
+driver or a server that rounds in code 0. A writer's columnar path hands the cells of each column
+`JudgesValues` names to the same delegate as its row path, so a step before the writer changes no answer.
+SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
+`[CI: ColumnConverterFactoryTests, DuckDbWriterValueOverflowTests]`
+`[local: validate_type_conformance.sh — ServerConformanceTests, both paths on the four servers]`
+
 **Never set `Npgsql.DisableDateTimeInfinityConversions`**: it is an `AppContext` value of the process,
 and these adapters are libraries. `PostgresTemporal` reads a temporal value off its binary form, which
 is what tells `-infinity` from a real `0001-01-01`.
@@ -138,7 +149,7 @@ is what tells `-infinity` from a real `0001-01-01`.
 
 Full patterns: `EXTENDING.md`.
 - Row writers build a `ColumnConverterFactory` converter once per column at init, never per-cell
-  `ValueConverter.ConvertValue()`.
+  `ValueConverter.ConvertValue()`, and a columnar path hands it the cells of a column it judges.
 - Columnar writers implement `IColumnarDataWriter` and read with `GetValueForField`.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`.
 

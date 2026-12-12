@@ -10,9 +10,9 @@ namespace DtPipe.Tests.Integration;
 
 /// <summary>
 /// The PostgreSQL writer appending to a <c>timestamp</c> or <c>timestamptz</c> column writes a
-/// temporal source and refuses a source of another type: the column named, the way to convert it
-/// given (a cast when the source is text, a neutral hint otherwise), and none of the rows of the batch
-/// written.
+/// temporal source, and a text that reads as one, on its columnar path as on its row path; it refuses
+/// a source of another type: the column named, a neutral hint to convert it, and none of the rows of
+/// the batch written.
 /// </summary>
 [Trait("Category", "Integration")]
 [Collection("Docker Integration Tests")]
@@ -22,10 +22,8 @@ public class PostgreSqlWriterTimestampColumnTests(GlobalDatabaseFixture fixture)
 
     public static TheoryData<string, Type, object, string, string> Refused => new()
     {
-        { "timestamp", typeof(string), "2024-01-02 10:00:00", "utf8", "CAST(n AS TIMESTAMP)" },
         { "timestamp", typeof(TimeOnly), new TimeOnly(10, 0, 0), "time64", "" },
         { "timestamp", typeof(int), 5, "int32", "" },
-        { "timestamptz", typeof(string), "2024-01-02", "utf8", "CAST(n AS TIMESTAMPTZ)" },
     };
 
     [Theory]
@@ -64,6 +62,24 @@ public class PostgreSqlWriterTimestampColumnTests(GlobalDatabaseFixture fixture)
 
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("n", typeof(DateTime), true) };
         using var batch = TestBatchBuilder.FromRows(columns, [1, new DateTime(2024, 1, 2, 13, 45, 0)], [2, null]);
+
+        await using var writer = NewWriter(connectionString);
+        await writer.InitializeAsync(columns);
+        await writer.WriteRecordBatchAsync(batch);
+
+        Assert.Equal([$"1 | {expected}", "2 | "], await ReadBackAsync(connectionString, select));
+    }
+
+    [Theory]
+    [InlineData("timestamp", "2024-01-02 10:00:00", "to_char(n, 'YYYY-MM-DD HH24:MI:SS')", "2024-01-02 10:00:00")]
+    [InlineData("timestamptz", "2024-01-02", "to_char(n AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')", "2024-01-02 00:00:00")]
+    public async Task A_Text_Source_That_Reads_As_A_Timestamp_Is_Written_From_A_Batch(string columnType, string value, string select, string expected)
+    {
+        if (!DockerHelper.IsAvailable() || fixture.PostgresConnectionString is not { } connectionString) return;
+        await CreateTargetAsync(connectionString, columnType);
+
+        var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("n", typeof(string), true) };
+        using var batch = TestBatchBuilder.FromRows(columns, [1, value], [2, null]);
 
         await using var writer = NewWriter(connectionString);
         await writer.InitializeAsync(columns);

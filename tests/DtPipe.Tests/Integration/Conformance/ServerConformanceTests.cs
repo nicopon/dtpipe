@@ -150,6 +150,53 @@ public sealed class ServerConformanceTests : IDisposable
 
     private static readonly string[] Roads = ["row", "columnar"];
 
+    /// <summary>
+    /// What a server's column already there gives back of a text, written with no step (the row path) and behind
+    /// <c>--filter "true"</c> (the columnar path): the same on both, the value the column keeps whole or <c>named</c>,
+    /// a refusal naming the column. A text reads as the column's type and is refused where the column would round or
+    /// cut it.
+    /// </summary>
+    private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TextIntoTypedColumns =
+    [
+        ("pg", "INTEGER", "text", "42", "42"),
+        ("pg", "INTEGER", "text", "2.5", "named"),
+        ("pg", "NUMERIC(10,2)", "text", "4.29", "4.29"),
+        ("pg", "NUMERIC(10,2)", "text", "12.345", "named"),
+        ("pg", "DOUBLE PRECISION", "text", "1,5", "named"),
+        ("pg", "DOUBLE PRECISION", "text", "0.12345678901234567890", "named"),
+        ("pg", "BOOLEAN", "text", "true", "true"),
+        ("pg", "DATE", "text", "2024-01-02", "2024-01-02"),
+        ("pg", "DATE", "text", "2024-01-02 03:04:05", "named"),
+        ("pg", "TIMESTAMP", "text", "2024-01-02 03:04:05.123456", "2024-01-02T03:04:05.1234560"),
+        ("pg", "TIMESTAMP", "text", "2024-01-02 03:04:05.1234567", "named"),
+        ("pg", "UUID", "text", Uuid, Uuid),
+        ("mssql", "DECIMAL(10,2)", "text", "12.345", "named"),
+        ("mssql", "DECIMAL(10,2)", "text", "1,5", "named"),
+        ("mssql", "FLOAT", "text", "1,5", "named"),
+        ("mssql", "DATE", "text", "2024-01-02", "2024-01-02"),
+        ("mssql", "DATE", "text", "2024-01-02 03:04:05", "named"),
+        ("mssql", "DATETIME2(6)", "text", "2024-01-02 03:04:05.1234567", "named"),
+        ("mssql", "TIME(6)", "text", "10:11:12.123456", "10:11:12.123456"),
+        ("mssql", "UNIQUEIDENTIFIER", "text", Uuid, Uuid),
+        ("mysql", "DECIMAL(10,2)", "text", "12.345", "named"),
+        ("mysql", "DATE", "text", "2024-01-02 03:04:05", "named"),
+        ("mysql", "DATETIME(6)", "text", "2024-01-02 03:04:05.1234567", "named"),
+        ("mysql", "INT", "text", "42", "42"),
+        ("ora", "NUMBER(10,2)", "text", "12.345", "named"),
+        ("ora", "NUMBER(10)", "text", "2.5", "named"),
+        ("ora", "NUMBER(10,2)", "text", "4.29", "4.29"),
+        ("ora", "DATE", "text", "2024-01-02 03:04:05", "2024-01-02T03:04:05.0000000"),
+    ];
+
+    public static TheoryData<string, string, string, string, string> TextIntoTypedColumnCells()
+    {
+        var cells = new TheoryData<string, string, string, string, string>();
+        foreach (var (server, column, source, value, _) in TextIntoTypedColumns)
+            foreach (var road in Roads)
+                cells.Add(server, column, source, value, road);
+        return cells;
+    }
+
     public static TheoryData<string, bool, string> SqlServerMaxColumnCells()
     {
         var cells = new TheoryData<string, bool, string>();
@@ -276,6 +323,60 @@ public sealed class ServerConformanceTests : IDisposable
         finally
         {
             TableLock.Release();
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(TextIntoTypedColumnCells))]
+    public async Task A_Server_Column_Takes_A_Text_Or_A_Double_Alike_On_Both_Paths(string server, string column, string source, string value, string road)
+    {
+        await TableLock.WaitAsync();
+        try
+        {
+            var endpoint = Endpoint(server);
+            var cell = System.Array.FindIndex(TextIntoTypedColumns, c => c.Server == server && c.Column == column && c.Source == source && c.Value == value);
+            var expected = TextIntoTypedColumns[cell].Expected;
+            // A table of its own per cell: a driver that caches a statement's description reads a table recreated under
+            // the same name and statement with the column type of the cell before.
+            var table = $"tcc_typed_{cell}_{road}";
+            await RecreateAsync(server, ComponentSelector.Select(endpoint, server).Cleaned, table, column);
+
+            var csv = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".csv");
+            await File.WriteAllTextAsync(csv, $"v\n\"{value}\"\n");
+            string[] typed = source == "double" ? ["--column-types", "v:double"] : [];
+            string[] step = road == "columnar" ? ["--filter", "true"] : [];
+            var written = await RunAsync(["-i", $"csv:{csv}", .. typed, .. step, "-o", endpoint, "-t", table, "--no-stats"]);
+
+            var actual = written.Exit == 0
+                ? await ReadAsync(endpoint, server == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT v FROM {table}", row: false)
+                : written.Named ? "named" : $"raw: exit {written.Exit}";
+            Assert.Equal(expected, actual);
+        }
+        finally
+        {
+            TableLock.Release();
+        }
+    }
+
+    // An empty table with one column of the type, through the server's own driver: the writer finds it there.
+    private static async Task RecreateAsync(string server, string connection, string table, string column)
+    {
+        await using System.Data.Common.DbConnection sql = server switch
+        {
+            "pg" => new Npgsql.NpgsqlConnection(connection),
+            "mysql" => new MySqlConnector.MySqlConnection(connection),
+            "mssql" => new SqlConnection(connection),
+            _ => new Oracle.ManagedDataAccess.Client.OracleConnection(connection),
+        };
+        await sql.OpenAsync();
+        string[] statements = server == "ora"
+            ? [$"BEGIN EXECUTE IMMEDIATE 'DROP TABLE {table}'; EXCEPTION WHEN OTHERS THEN NULL; END;", $"CREATE TABLE {table} (v {column})"]
+            : [$"DROP TABLE IF EXISTS {table}", $"CREATE TABLE {table} (v {column})"];
+        foreach (var statement in statements)
+        {
+            await using var command = sql.CreateCommand();
+            command.CommandText = statement;
+            await command.ExecuteNonQueryAsync();
         }
     }
 

@@ -38,6 +38,35 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
             || _typeMapper.MapFromProviderType(column.NativeType) == typeof(double)).ToArray();
     }
 
+    // Whether a text bound to this column becomes a number: a column whose affinity is numeric (INTEGER, REAL or
+    // NUMERIC) stores a text that reads as a number as an INTEGER when it is one that fits, else as a REAL, which keeps
+    // 15 digits. A text that does not read as a number is kept as it is, whatever the column declares.
+    private bool[]? _textBecomesNumber;
+
+    private async ValueTask<bool[]> TextBecomesNumberAsync(CancellationToken ct)
+    {
+        var target = await InspectTargetAsync(ct);
+        return _columns!.Select(c =>
+            target?.Columns.FirstOrDefault(t => string.Equals(t.Name, c.Name, StringComparison.OrdinalIgnoreCase)) is { } column
+            && HasNumericAffinity(column.NativeType)).ToArray();
+    }
+
+    // SQLite's rules of affinity, in their order: INT, then CHAR, CLOB or TEXT, then BLOB or no type, then numeric.
+    private static bool HasNumericAffinity(string declared)
+    {
+        var type = declared.ToUpperInvariant();
+        if (type.Contains("INT")) return true;
+        if (type.Contains("CHAR") || type.Contains("CLOB") || type.Contains("TEXT")) return false;
+        return !(type.Contains("BLOB") || type.Trim().Length == 0);
+    }
+
+    // A text SQLite reads as a number it would store as a REAL with fewer digits: the one the writers' converter refuses
+    // into a column of doubles, read by the same TextNumber.
+    private static bool RoundedAsNumber(string text)
+        => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _)
+           && !TextNumber.TryReadInteger<long>(text, out _)
+           && !TextNumber.DoubleHolds(text, out _);
+
     private static object? ToBindValue(object? value) => value switch
     {
         DateOnly d => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
@@ -157,6 +186,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 
             cmd.CommandText = sql.ToString();
             _decimalBecomesDouble ??= await DecimalBecomesDoubleAsync(ct);
+            _textBecomesNumber ??= await TextBecomesNumberAsync(ct);
 
             for (int i = 0; i < _columns.Count; i++)
             {
@@ -180,6 +210,11 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
                             $"Record {_recordsWritten}", _columns[i].Name, "decimal",
                             "holds a number a SQLite REAL column would round",
                             "Keep it as text: declare the column 'string', or cast it in the source query.");
+                    if (row[i] is string text && _textBecomesNumber[i] && RoundedAsNumber(text))
+                        throw new ColumnValueRefusedException(
+                            $"Record {_recordsWritten}", _columns[i].Name, "string",
+                            "holds a number this column's numeric affinity would store as a REAL, which rounds it",
+                            "Keep it as text: write it to a TEXT column, or round it in the source query.");
                     cmd.Parameters[i].Value = ToBindValue(CompositeCellJson.RenderIfComposite(row[i])) ?? DBNull.Value;
                 }
                 await cmd.ExecuteNonQueryAsync(ct);

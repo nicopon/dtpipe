@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Globalization;
-using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
@@ -13,8 +12,10 @@ namespace DtPipe.Adapters.DuckDB;
 
 /// <summary>
 /// The Arrow form the cells of a DuckDB column are rebuilt in when the source sends another type, and the
-/// conversion of a value to it. <see cref="ArrowForm"/> lists what a value is converted to: a type it does not
-/// name has no form, so one DuckDB adds is refused rather than written from a guess.
+/// conversion of a value to it: the writers' conversion (<see cref="ColumnConverterFactory"/>), judged against
+/// what the column keeps, then what DuckDB's own types add (an ENUM's members, an unsigned HUGEINT, a decimal at
+/// its builder's scale). <see cref="ArrowForm"/> lists what a value is converted to: a type it does not name has
+/// no form, so one DuckDB adds is refused rather than written from a guess.
 /// </summary>
 internal sealed class DuckDbCellForm
 {
@@ -24,8 +25,12 @@ internal sealed class DuckDbCellForm
     private readonly long? _arrayLength;
     private readonly HashSet<string>? _members;
     private readonly bool _isElement;
-    private readonly Func<object?, object?> _convert;
+    private readonly ColumnKeeps _keeps;
     private readonly DuckDbCellForm? _element;
+
+    // The conversion of a value of each type met, resolved at the first such value and kept: a list's elements, and
+    // a column whose caller does not say what its source sends.
+    private readonly Dictionary<Type, Func<object, object>> _byType = new();
 
     private DuckDbCellForm(DuckDBLogicalType type, Field field, bool isElement)
     {
@@ -43,8 +48,13 @@ internal sealed class DuckDbCellForm
         if (_type == DuckDBType.Decimal) _scale = DuckTypes.DuckDBDecimalScale(type);
         if (_type == DuckDBType.Enum) _members = MembersOf(type);
 
-        var convert = ColumnConverterFactory.Build(null, _clr, field.Name);
-        _convert = isElement ? convert : CompositeCellJson.Wrap(convert);
+        // A DECIMAL keeps its width and scale, a TIMESTAMP, a TIMESTAMPTZ and a TIME count in microseconds.
+        _keeps = _type switch
+        {
+            DuckDBType.Decimal => new ColumnKeeps(DuckTypes.DuckDBDecimalWidth(type), _scale),
+            DuckDBType.Timestamp or DuckDBType.TimestampTz or DuckDBType.Time => new ColumnKeeps(FractionDigits: 6),
+            _ => default
+        };
     }
 
     /// <summary>
@@ -65,31 +75,46 @@ internal sealed class DuckDbCellForm
 
     /// <summary>
     /// <paramref name="value"/> as a cell of the column, of the very type its form reads as: nothing is left for
-    /// the column's builder to widen.
+    /// the column's builder to widen. The conversion of the value's type is resolved at its first value.
     /// </summary>
     /// <exception cref="OverflowException">The column does not hold the value.</exception>
     /// <exception cref="LossException">The column holds a part of the value.</exception>
     /// <exception cref="InvalidCastException">A value of this type is not converted to the column's.</exception>
     public object Convert(object value)
     {
-        if (_element is not null) return Elements(value);
+        var type = value.GetType();
+        if (!_byType.TryGetValue(type, out var convert)) _byType[type] = convert = From(type);
+        return convert(value);
+    }
 
-        object? converted;
-        try { converted = value is double or float && _type == DuckDBType.Decimal ? IntoDecimal(value) : _convert(value); }
-        catch (Exception ex) when (ex is not OverflowException) { converted = value; }
+    /// <summary>
+    /// The conversion of a cell sent as <paramref name="source"/>, which a caller that knows what its source sends
+    /// resolves once; it throws as <see cref="Convert"/> does.
+    /// </summary>
+    public Func<object, object> From(Type source)
+    {
+        if (_element is not null) return Elements;
 
-        converted = (converted, _type) switch
+        var exact = ColumnConverterFactory.Build(source, _clr, Field.Name, _keeps);
+        var convert = _isElement ? exact : CompositeCellJson.Wrap(exact);
+        return value =>
         {
-            (DateTime day, DuckDBType.Date) when !_isElement => DateOnly.FromDateTime(day),
-            (string text, DuckDBType.Blob) => Encoding.UTF8.GetBytes(text),
-            (Int128 number, DuckDBType.UnsignedHugeInt) => checked((UInt128)number),
-            (decimal number, DuckDBType.Decimal) when value is double or float => number,
-            (decimal number, DuckDBType.Decimal) => DecimalWidth.Keeps(number, _scale) ? DecimalWidth.ForBuilder(number, _scale) : throw new LossException(),
-            (string member, DuckDBType.Enum) when !_members!.Contains(member) => throw new OverflowException(),
-            _ => converted
+            object? converted;
+            try { converted = value is double or float && _type == DuckDBType.Decimal ? IntoDecimal(value) : convert(value); }
+            catch (ValueNotKeptException) { throw new LossException(); }
+            catch (Exception ex) when (ex is not OverflowException) { converted = value; }
+
+            converted = (converted, _type) switch
+            {
+                (Int128 number, DuckDBType.UnsignedHugeInt) => checked((UInt128)number),
+                (decimal number, DuckDBType.Decimal) when value is double or float => number,
+                (decimal number, DuckDBType.Decimal) => DecimalWidth.Keeps(number, _scale) ? DecimalWidth.ForBuilder(number, _scale) : throw new LossException(),
+                (string member, DuckDBType.Enum) when !_members!.Contains(member) => throw new OverflowException(),
+                _ => converted
+            };
+            if (converted?.GetType() != _clr) throw new InvalidCastException();
+            return Keeps(value, converted) ? converted : throw new LossException();
         };
-        if (converted?.GetType() != _clr) throw new InvalidCastException();
-        return Keeps(value, converted) ? converted : throw new LossException();
     }
 
     /// <summary>A conversion that would round or cut the value.</summary>
@@ -103,18 +128,19 @@ internal sealed class DuckDbCellForm
         if (decimal.TryParse(spelling, NumberStyles.Float, CultureInfo.InvariantCulture, out var digits)
             && digits.Scale <= _scale && TextNumber.KeepsDigits(spelling, digits))
             return digits;
-        var converted = (decimal)_convert(number)!;
+        var converted = number is float f ? (decimal)f : (decimal)(double)number;
         return converted.Scale > _scale ? decimal.Round(converted, _scale, MidpointRounding.ToZero) : converted;
     }
 
     // A number keeps its value when it converts back to it. A float or a double takes the nearest value it has of
     // a decimal, as does a float of a double: only an infinity stands for none of its numbers. One is no exact value
     // either: what a DECIMAL or an integer column keeps of it is written, since a computed amount carries a binary
-    // remainder that refusing would make a failure.
+    // remainder that refusing would make a failure. What a text and a timestamp into a date keep, the writers'
+    // conversion has judged.
     private static bool Keeps(object value, object converted) => (value, converted) switch
     {
         (double or float, decimal or sbyte or byte or short or ushort or int or uint or long or ulong or Int128 or UInt128) => true,
-        (DateTime moment, DateOnly) => moment.TimeOfDay == TimeSpan.Zero,
+        (DateTime or DateTimeOffset, DateOnly) => true,
         // .NET spells it without its fraction, the month first.
         (DateTime, string) => false,
         (double number, float nearest) => float.IsFinite(nearest) || !double.IsFinite(number),
@@ -124,7 +150,7 @@ internal sealed class DuckDbCellForm
         _ => true
     };
 
-    private List<object?> Elements(object value)
+    private object Elements(object value)
     {
         if (value is string or byte[] or IDictionary || value is not IEnumerable elements) throw new InvalidCastException();
 

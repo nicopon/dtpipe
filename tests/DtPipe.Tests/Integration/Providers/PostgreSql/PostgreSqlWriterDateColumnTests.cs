@@ -9,9 +9,9 @@ using Xunit;
 namespace DtPipe.Tests.Integration;
 
 /// <summary>
-/// The PostgreSQL writer appending to a <c>date</c> column writes a date source and refuses a source
-/// of another type, a timestamp included: the column named, the cast to ask for given, and none of
-/// the rows of the batch written.
+/// The PostgreSQL writer appending to a <c>date</c> column writes a date source, and a timestamp at
+/// midnight as its date; it refuses a timestamp with a time of day: the column named, the moment and
+/// the cast to ask for given, and none of the rows of the batch written.
 /// </summary>
 [Trait("Category", "Integration")]
 [Collection("Docker Integration Tests")]
@@ -20,7 +20,7 @@ public class PostgreSqlWriterDateColumnTests(GlobalDatabaseFixture fixture)
     private const string Table = "writer_date_column_test";
 
     [Fact]
-    public async Task A_Timestamp_Source_Is_Refused_Naming_The_Column_And_The_Cast()
+    public async Task A_Timestamp_Source_With_A_Time_Of_Day_Is_Refused_Naming_The_Column_And_The_Cast()
     {
         if (!DockerHelper.IsAvailable() || fixture.PostgresConnectionString is not { } connectionString) return;
         await CreateTargetAsync(connectionString);
@@ -32,11 +32,27 @@ public class PostgreSqlWriterDateColumnTests(GlobalDatabaseFixture fixture)
 
         await using var writer = NewWriter(connectionString);
         await writer.InitializeAsync(columns);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await writer.WriteRecordBatchAsync(batch));
+        var ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(async () => await writer.WriteRecordBatchAsync(batch));
 
-        Assert.Contains("Column 'n' is date and the source sends timestamp", ex.Message);
+        Assert.Contains("Column 'n' is date and the source sends 2024-01-02 13:45:00", ex.Message);
         Assert.Contains("CAST(n AS DATE)", ex.Message);
         Assert.Empty(await ReadBackAsync(connectionString));
+    }
+
+    [Fact]
+    public async Task A_Timestamp_Source_At_Midnight_Is_Written_As_Its_Date()
+    {
+        if (!DockerHelper.IsAvailable() || fixture.PostgresConnectionString is not { } connectionString) return;
+        await CreateTargetAsync(connectionString);
+
+        var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("n", typeof(DateTime), true) };
+        using var batch = TestBatchBuilder.FromRows(columns, [1, new DateTime(2024, 1, 2)], [2, null]);
+
+        await using var writer = NewWriter(connectionString);
+        await writer.InitializeAsync(columns);
+        await writer.WriteRecordBatchAsync(batch);
+
+        Assert.Equal(["1 | 2024-01-02", "2 | "], await ReadBackAsync(connectionString));
     }
 
     [Fact]

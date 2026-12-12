@@ -2,6 +2,7 @@ using System.Data;
 using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -39,6 +40,8 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
     private Type[]? _targetTypes;
     private int[]? _sourceIndices;
     private Func<object?, object?>[]? _converters;
+    // The columns whose cells a batch hands to the converters too.
+    private bool[]? _judged;
     private DataTable? _bufferTable;
 
     /// <summary>Null until probed; see <see cref="ResolveBulkPathAsync"/>.</summary>
@@ -172,13 +175,13 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
                 {
                     await WriteViaStagingAsync(async (destination, token) =>
                     {
-                        using var reader = new RecordBatchDataReader(payload.Batch);
+                        using var reader = BatchReader(payload.Batch);
                         await BulkCopyAsync(destination, reader, token);
                     }, ct);
                 }
                 else
                 {
-                    using var reader = new RecordBatchDataReader(payload.Batch);
+                    using var reader = BatchReader(payload.Batch);
                     await BulkCopyAsync(_quotedTargetTableName, reader, ct);
                 }
                 return;
@@ -186,6 +189,21 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
 
             await WriteBatchAsync(MaterializeRows(payload.Batch), ct);
         }
+    }
+
+    // The cells of a batch under the written columns, in their order: a judged column's through its converter, which
+    // the row path's buffer calls too, any other's as read.
+    private ObjectListDataReader BatchReader(RecordBatch batch)
+    {
+        var types = new Type[_targetNames!.Length];
+        var converters = new Func<object?, object?>[types.Length];
+        for (var i = 0; i < types.Length; i++)
+        {
+            types[i] = _judged![i] ? _bufferTable!.Columns[i].DataType
+                : ArrowTypeMap.GetClrTypeFromField(batch.Schema.GetFieldByIndex(_sourceIndices![i]));
+            converters[i] = _judged[i] ? _converters![i] : static v => v ?? DBNull.Value;
+        }
+        return new ObjectListDataReader(batch, _targetNames, types, _sourceIndices!, converters);
     }
 
     /// <summary>
@@ -387,6 +405,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
         var names = new List<string>();
         var types = new List<Type>();
         var nativeTypes = new List<string?>();
+        var keeps = new List<ColumnKeeps>();
         var sourceIndices = new List<int>();
 
         if (targetColumns is { Count: > 0 })
@@ -398,6 +417,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
                 names.Add(targetCol.Name);
                 types.Add(targetCol.InferredClrType ?? _columns![srcIdx].ClrType);
                 nativeTypes.Add(targetCol.NativeType);
+                keeps.Add(ColumnKeeps.Of(types[^1], targetCol.Precision, targetCol.Scale));
                 sourceIndices.Add(srcIdx);
             }
         }
@@ -411,6 +431,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
                 names.Add(_columns[i].Name);
                 types.Add(_columns[i].ClrType);
                 nativeTypes.Add(null);
+                keeps.Add(default);
                 sourceIndices.Add(i);
             }
         }
@@ -421,44 +442,38 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
 
         _bufferTable = new DataTable();
         _converters = new Func<object?, object?>[names.Count];
+        _judged = new bool[names.Count];
         for (var i = 0; i < names.Count; i++)
         {
             var source = _columns![_sourceIndices[i]];
-            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name);
+            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name, keeps[i]);
             _bufferTable.Columns.Add(names[i], bufferType);
             _converters[i] = convert;
+            _judged[i] = ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[i]);
         }
     }
 
     /// <summary>
     /// The buffer column type and the cell converter of one written column: the column's inferred
-    /// type, which is <see cref="DateOnly"/> for a DATE column. A DATE column whose source sends any
-    /// other type (a timestamp, text) holds <see cref="DateTime"/>, which MySqlConnector binds as a
-    /// date and which the converter reads text into; no conversion to <see cref="DateOnly"/> is made
-    /// here.
-    /// <para>
-    /// A DATE column that holds <see cref="DateTime"/> refuses a value whose time of day is not
-    /// midnight: an INSERT drops that time without an error, so the row would be written wrong with
-    /// exit 0. Midnight is the date itself and is written. The refusal is on every row the buffer
-    /// carries; a columnar batch sent through LOAD DATA bypasses the buffer, and the server's warning
-    /// refuses it there.
-    /// </para>
+    /// type, which is <see cref="DateOnly"/> for a DATE column, and the writers' conversion into it
+    /// (<see cref="ColumnConverterFactory"/>), judged against what the column keeps. A DATE column
+    /// whose source sends any other type (a timestamp, text) holds <see cref="DateTime"/>, which
+    /// MySqlConnector binds as a date: the converter reads the value as a date, refusing a time of day
+    /// that is not midnight, which an INSERT would drop without an error, and the buffer holds that
+    /// date at midnight. A batch's judged column goes through the same converter.
     /// </summary>
     internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string sourceColumn)
+        string? targetNativeType, Type targetType, Type sourceType, string sourceColumn, ColumnKeeps keeps = default)
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
-        var isDate = IsDateColumn(targetNativeType);
-        if (isDate && (Nullable.GetUnderlyingType(sourceType) ?? sourceType) != typeof(DateOnly))
-            bufferType = typeof(DateTime);
+        if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps)));
 
-        var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn));
-        if (!isDate || bufferType != typeof(DateTime)) return (bufferType, convert);
-
-        return (bufferType, v =>
+        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn));
+        return (typeof(DateTime), v =>
         {
-            var value = convert(v);
-            return value is DateTime { TimeOfDay.Ticks: not 0 } dt ? TimeOfDayIntoDate(sourceColumn, dt) : value;
+            try { return intoDate(v) is DateOnly day ? day.ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
+            catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(sourceColumn, moment); }
         }
         );
     }

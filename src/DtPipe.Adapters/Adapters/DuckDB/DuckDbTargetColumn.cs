@@ -48,6 +48,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
     private IArrowType? _sent;
     private Road _road;
     private DuckDbArrowColumn? _handed;
+    private Func<object, object>? _convert;
 
     /// <summary>
     /// The column <paramref name="target"/>, filled by <paramref name="source"/>, or by nulls when there is none.
@@ -88,7 +89,11 @@ internal sealed class DuckDbTargetColumn : IDisposable
         _road = InMicroseconds(field) is { } counted && Opens(counted) ? Road.InMicroseconds
             : DuckDbHeldCells.Covers(field.DataType) && Opens(field) ? Road.AsTheyAre
             : Road.Rebuilt;
-        if (_road == Road.Rebuilt) _handed = new DuckDbArrowColumn(_connection, _form?.Field ?? Nulls, _logger);
+        if (_road == Road.Rebuilt)
+        {
+            _handed = new DuckDbArrowColumn(_connection, _form?.Field ?? Nulls, _logger);
+            _convert = _form?.From(ArrowTypeMap.GetClrTypeFromField(field));
+        }
 
         _field = field;
         if (_source is not null) _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.Name, _road);
@@ -179,7 +184,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
 
     private void Append(ArrowAppender rebuilt, object value)
     {
-        try { rebuilt.Append(_form!.Convert(value)); }
+        try { rebuilt.Append(_convert!(value)); }
         catch (OverflowException ex) { throw NotHeld(ex); }
         catch (DuckDbCellForm.LossException) { throw new InvalidOperationException(_source!.NotKept); }
         catch (InvalidCastException) { throw NotConverted(); }

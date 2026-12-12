@@ -41,6 +41,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
     private string[]? _targetColumnNames;
     private int[]? _sourceIndices;       // pre-computed target-col → source-col index mapping
     private Func<object?, object?>[]? _converters; // per-column delegates
+    private bool[]? _judged;             // the columns whose cells a batch hands to the converters too
 
     protected override ITypeMapper GetTypeMapper() => _typeMapper;
 
@@ -118,6 +119,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
         _targetTypes = new Type[colCount];
         _targetColumnNames = new string[colCount];
         var nativeTypes = new string?[colCount];
+        var keeps = new ColumnKeeps[colCount];
 
         if (useTargetCols)
         {
@@ -128,6 +130,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
                 _targetColumnNames[i] = targetCol.Name;
                 _targetTypes[i] = targetCol.InferredClrType ?? typeof(string);
                 nativeTypes[i] = targetCol.NativeType;
+                keeps[i] = ColumnKeeps.Of(_targetTypes[i], targetCol.Precision, targetCol.Scale);
             }
         }
         else
@@ -145,6 +148,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
         _sourceIndices = new int[colCount];
         _bufferTypes = new Type[colCount];
         _converters = new Func<object?, object?>[colCount];
+        _judged = new bool[colCount];
         for (int i = 0; i < colCount; i++)
         {
             var colName = _targetColumnNames[i];
@@ -160,7 +164,8 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
                 }
             }
             _sourceIndices[i] = srcIdx;
-            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName);
+            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i]);
+            _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i]);
         }
 
         // Without CheckConstraints a bulk load skips the target's CHECK and FOREIGN KEY constraints,
@@ -187,33 +192,26 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
     }
 
     /// <summary>
-    /// The buffer column type and the cell converter of one written column on the row path: the
-    /// column's inferred type, which is <see cref="DateOnly"/> for a date column. A date column whose
+    /// The buffer column type and the cell converter of one written column: the column's inferred
+    /// type, which is <see cref="DateOnly"/> for a date column, and the writers' conversion into it
+    /// (<see cref="ColumnConverterFactory"/>), judged against what the column keeps. A date column whose
     /// source sends any other type (a timestamp, text) holds <see cref="DateTime"/>, which SqlBulkCopy
-    /// sends as a date and which the converter reads text into; no conversion to
-    /// <see cref="DateOnly"/> is made here.
-    /// <para>
-    /// A date column that holds <see cref="DateTime"/> refuses a value whose time of day is not
-    /// midnight: SqlBulkCopy drops that time without an error, so the row would be written wrong with
-    /// exit 0. Midnight is the date itself and is written. A columnar batch goes to SqlBulkCopy through
-    /// <see cref="RecordBatchDataReader"/> and does not pass through this buffer.
-    /// </para>
+    /// sends as a date: the converter reads the value as a date, refusing a time of day that is not
+    /// midnight, which SqlBulkCopy would drop without an error, and the buffer holds that date at
+    /// midnight.
     /// </summary>
     internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string column)
+        string? targetNativeType, Type targetType, Type sourceType, string column, ColumnKeeps keeps = default)
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
-        var isDate = IsDateColumn(targetNativeType);
-        if (isDate && (Nullable.GetUnderlyingType(sourceType) ?? sourceType) != typeof(DateOnly))
-            bufferType = typeof(DateTime);
+        if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps)));
 
-        var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column));
-        if (!isDate || bufferType != typeof(DateTime)) return (bufferType, convert);
-
-        return (bufferType, v =>
+        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column));
+        return (typeof(DateTime), v =>
         {
-            var value = convert(v);
-            return value is DateTime { TimeOfDay.Ticks: not 0 } dt ? TimeOfDayIntoDate(column, dt) : value;
+            try { return intoDate(v) is DateOnly day ? day.ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
+            catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(column, moment); }
         }
         );
     }
@@ -306,10 +304,12 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
     }
 
     /// <summary>
-    /// Columnar write path: SqlBulkCopy reads the batch through <see cref="RecordBatchDataReader"/>,
-    /// which hands each cell over as its Arrow reading (an <c>arrow.uuid</c> column as a
-    /// <see cref="Guid"/>). No row converter applies: the bulk copy converts a value to the type of
-    /// the column it goes to.
+    /// Columnar write path: SqlBulkCopy reads each cell of the batch as its Arrow reading (an
+    /// <c>arrow.uuid</c> column as a <see cref="Guid"/>). A column whose type the writers' converter
+    /// judges value by value (a text into a typed column, a binary number into an exact one, a
+    /// timestamp into a date) goes through the row path's converter, so it gets the same answer with
+    /// or without a step before the writer; the bulk copy converts any other cell to the type of the
+    /// column it goes to.
     /// </summary>
     public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
@@ -324,12 +324,28 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
             // over as a Dictionary the driver has no mapping for. Render those to JSON first.
             using var payload = CompositeCellJson.RenderComposites(batch);
 
-            using var reader = new RecordBatchDataReader(payload.Batch);
+            using var reader = BatchReader(payload.Batch);
             if (_options.Strategy is SqlServerWriteStrategy.Upsert or SqlServerWriteStrategy.Ignore)
                 await ExecuteMergeFromReaderAsync(reader, ct);
             else
                 await _bulkCopy!.WriteToServerAsync(reader, ct);
         }
+    }
+
+    // The cells of a batch under the written columns: a judged column's through its converter, any other's as read.
+    private ObjectListDataReader BatchReader(RecordBatch batch)
+    {
+        var types = new Type[_targetColumnNames!.Length];
+        var converters = new Func<object?, object?>[types.Length];
+        for (var i = 0; i < types.Length; i++)
+        {
+            var source = _sourceIndices![i];
+            types[i] = _judged![i] ? _bufferTypes![i]
+                : source >= 0 ? Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetClrTypeFromField(batch.Schema.GetFieldByIndex(source))
+                : _bufferTypes![i];
+            converters[i] = _judged[i] ? _converters![i] : static v => v ?? DBNull.Value;
+        }
+        return new ObjectListDataReader(batch, _targetColumnNames, types, _sourceIndices!, converters);
     }
 
     private async Task ExecuteMergeFromReaderAsync(IDataReader reader, CancellationToken ct)

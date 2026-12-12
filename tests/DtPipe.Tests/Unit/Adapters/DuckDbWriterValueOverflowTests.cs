@@ -77,6 +77,10 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     [InlineData("TIMESTAMP", "2024-01-02 22:30:00", "DATE")]
     [InlineData("TIMESTAMP", "2024-01-02 00:00:00", "VARCHAR")]
     [InlineData("DECIMAL(10,1)[]", "[1.0, 2.5]", "INTEGER[]")]
+    [InlineData("VARCHAR", "12.345", "DECIMAL(10,2)")]
+    [InlineData("VARCHAR", "0.12345678901234567890", "DOUBLE")]
+    [InlineData("VARCHAR", "2024-01-02 03:04:05.1234567", "TIMESTAMP")]
+    [InlineData("VARCHAR", "2024-01-02 03:04:05", "DATE")]
     public async Task A_Value_The_Column_Would_Round_Or_Cut_Is_Refused_With_The_Way_Out(string sourceType, string value, string targetType)
     {
         var target = CreateTarget("n", targetType, "NULL");
@@ -105,6 +109,11 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     [InlineData("DECIMAL(10,2)", "4.29", "DOUBLE", "4.29")]
     [InlineData("INTEGER", "1", "BOOLEAN", "true")]
     [InlineData("BOOLEAN", "true", "INTEGER", "1")]
+    [InlineData("VARCHAR", "4.290", "DECIMAL(10,2)", "4.29")]
+    [InlineData("VARCHAR", "0.30000000000000004", "DOUBLE", "0.30000000000000004")]
+    [InlineData("VARCHAR", "2024-01-02", "DATE", "2024-01-02")]
+    [InlineData("VARCHAR", "10:11:12.123456", "TIME", "10:11:12.123456")]
+    [InlineData("VARCHAR", "170141183460469231731687303715884105727", "HUGEINT", "170141183460469231731687303715884105727")]
     public async Task A_Value_The_Column_Keeps_Is_Written(string sourceType, string value, string targetType, string expected)
     {
         var target = CreateTarget("n", targetType, "NULL");
@@ -144,6 +153,8 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     [InlineData("DATE", "TIMESTAMP", "TIMESTAMP '2024-01-01 00:00:00'", "2024-01-01 00:00:00", "'2024-01-02'", "'2024-01-03'", "'2024-01-04'")]
     [InlineData("INTEGER", "HUGEINT", "10", "10", "5", "6", "7")]
     [InlineData("TIMESTAMP", "TIME", "TIME '01:00:00'", "01:00:00", "'2024-01-02 13:45:00'", "'2024-01-03 13:45:00'", "'2024-01-04 13:45:00'")]
+    [InlineData("VARCHAR", "DOUBLE", "1.5", "1.5", "'1,5'", "'2,5'", "'3,5'")]
+    [InlineData("VARCHAR", "DECIMAL(10,2)", "1.5", "1.50", "'1,5'", "'2,5'", "'3,5'")]
     public async Task A_Value_Of_Another_Type_Than_Its_Column_Is_Refused_Naming_The_Column(
         string sourceType, string targetType, string first, string firstRead, string a, string b, string c)
     {

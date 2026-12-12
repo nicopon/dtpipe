@@ -37,6 +37,16 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     // Maps column names to target DB types (e.g. "ID" -> OracleDbType.Raw)
     private Dictionary<string, OracleDbType>? _targetColumnTypes;
 
+    // What each target column keeps of a value, by name, and the type each source column sends, read before the
+    // columns take the target's types: the converters judge a value of the one against the other.
+    private Dictionary<string, ColumnKeeps>? _targetKeeps;
+    private Type[]? _sourceTypes;
+
+    // The target columns that hold an instant (WITH TIME ZONE, WITH LOCAL TIME ZONE), by name, which the type map reads
+    // as DateTime. The converter writes an instant there, with its offset, whatever the source sends: a DateTime bound
+    // to such a column takes the session's zone, the host's.
+    private HashSet<string>? _instantColumns;
+
     private List<string> _keyColumns = new();
     private List<int> _keyIndices = new();
 
@@ -81,6 +91,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
+        _sourceTypes = _columns!.Select(c => c.ClrType).ToArray();
         TargetSchemaInfo? result = null;
         switch (_options.Strategy)
         {
@@ -160,13 +171,17 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             {
                 SyncColumnsFromIntrospection(schemaInfo);
                 _targetColumnTypes = new Dictionary<string, OracleDbType>(StringComparer.OrdinalIgnoreCase);
+                _targetKeeps = new Dictionary<string, ColumnKeeps>(StringComparer.OrdinalIgnoreCase);
+                _instantColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var col in schemaInfo.Columns)
                 {
+                    if (col.NativeType.Contains("TIME ZONE", StringComparison.OrdinalIgnoreCase)) _instantColumns.Add(col.Name);
                     var dbType = OracleTypeConverter.MapNativeTypeToOracleDbType(col.NativeType);
                     if (dbType.HasValue)
                     {
                         _targetColumnTypes[col.Name] = dbType.Value;
                     }
+                    _targetKeeps[col.Name] = KeepsOf(col);
                 }
             }
         }
@@ -175,6 +190,16 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             if (_logger.IsEnabled(LogLevel.Warning))
                 _logger.LogWarning(ex, "Failed to inspect target schema types. Parameter binding will rely on Source types.");
         }
+    }
+
+    // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
+    private static ColumnKeeps KeepsOf(TargetColumnInfo column)
+    {
+        var type = column.InferredClrType ?? typeof(string);
+        if (type != typeof(DateTime) && type != typeof(DateTimeOffset)) return ColumnKeeps.Of(type, column.Precision, column.Scale);
+        return column.NativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase)
+            ? new ColumnKeeps(FractionDigits: 0)
+            : ColumnKeeps.Of(type, column.Scale, null);
     }
 
     protected override string GetTruncateTableSql(string tableName)
@@ -239,8 +264,8 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                 _logger.LogDebug("Starting BulkCopy for batch of {Count} rows into {Table}", rows.Count, _quotedTargetTableName);
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
-            // Use IDataReader wrapper for performance
-            using var dataReader = new ObjectArrayDataReader(_columns, rows);
+            // The bulk copy reads the cells the converters give, as the array binding binds them.
+            using var dataReader = new ObjectArrayDataReader(_columns, Converted(rows));
             try
             {
                 await Task.Run(() => _bulkCopy.WriteToServer(dataReader), ct);
@@ -260,6 +285,19 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("BulkCopy finished in {ElapsedMs}ms", watch.ElapsedMilliseconds);
         }
+    }
+
+    private List<object?[]> Converted(IReadOnlyList<object?[]> rows)
+    {
+        var converted = new List<object?[]>(rows.Count);
+        foreach (var row in rows)
+        {
+            var cells = new object?[row.Length];
+            for (var i = 0; i < cells.Length; i++)
+                cells[i] = row[i] is null || row[i] == DBNull.Value ? null : _converters![i](row[i]) is { } c && c != DBNull.Value ? c : null;
+            converted.Add(cells);
+        }
+        return converted;
     }
 
     private async Task BindAndExecuteAsync(OracleCommand cmd, OracleParameter[] paramsArray, IReadOnlyList<object?[]> rows, CancellationToken ct)
@@ -353,7 +391,10 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         _converters = new Func<object?, object?>[_columns!.Count];
         for (int i = 0; i < _columns.Count; i++)
         {
-            var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(_columns[i].ClrType, _columns[i].ClrType, _columns[i].Name));
+            var keeps = _targetKeeps is not null && _targetKeeps.TryGetValue(_columns[i].Name, out var kept) ? kept : default;
+            var source = _sourceTypes?[i] ?? _columns[i].ClrType;
+            var target = _instantColumns?.Contains(_columns[i].Name) == true ? typeof(DateTimeOffset) : _columns[i].ClrType;
+            var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(source, target, _columns[i].Name, keeps));
             _converters[i] = v => convert(v) is { } c ? OracleTypeConverter.ToBindValue(c) : null;
         }
 
