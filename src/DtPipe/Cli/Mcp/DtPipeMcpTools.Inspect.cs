@@ -68,20 +68,14 @@ public partial class DtPipeMcpTools
             {
                 var tables = new List<Dictionary<string, object?>>();
                 var cols = reader.Columns;
-                await foreach (var batch in reader.ReadBatchesAsync(100, ct))
+                await foreach (var row in ReadRowsAsync(reader, ct))
                 {
-                    var span = batch.Span;
-                    for (int i = 0; i < span.Length; i++)
+                    var dict = new Dictionary<string, object?>();
+                    for (int c = 0; c < cols.Count && c < row.Length; c++)
                     {
-                        var row = span[i];
-                        if (row == null) continue;
-                        var dict = new Dictionary<string, object?>();
-                        for (int c = 0; c < cols.Count && c < row.Length; c++)
-                        {
-                            dict[cols[c].Name] = row[c];
-                        }
-                        tables.Add(dict);
+                        dict[cols[c].Name] = row[c];
                     }
+                    tables.Add(dict);
                 }
 
                 return JsonSerializer.Serialize(new
@@ -130,35 +124,28 @@ public partial class DtPipeMcpTools
             if (result.Factory.RequiresQuery && string.IsNullOrWhiteSpace(query))
                 return JsonSerializer.Serialize(new { error = $"A query is required for provider '{result.Factory.ComponentName}'." });
 
+            int effectiveLimit = Math.Min(limit ?? 5, 10);
+
             await using var reader = result.Factory.Create(registry);
+            // A reader that sizes its batches reads no more than the preview shows.
+            if (reader is IBatchSizeConfigurable sized && effectiveLimit > 0) sized.BatchSize = effectiveLimit;
             await reader.OpenAsync(ct);
 
             if (reader.Columns == null || reader.Columns.Count == 0)
                 return JsonSerializer.Serialize(new { warning = "No columns returned." });
 
-            int effectiveLimit = Math.Min(limit ?? 5, 10);
             var rowsList = new List<Dictionary<string, object?>>();
             var columns = reader.Columns;
 
-            await foreach (var batch in reader.ReadBatchesAsync(effectiveLimit, ct))
+            await foreach (var row in ReadRowsAsync(reader, ct))
             {
-                var span = batch.Span;
-                for (int i = 0; i < span.Length; i++)
+                var rowDict = new Dictionary<string, object?>();
+                for (int c = 0; c < columns.Count && c < row.Length; c++)
                 {
-                    var row = span[i];
-                    if (row == null) continue;
-
-                    var rowDict = new Dictionary<string, object?>();
-                    for (int c = 0; c < columns.Count && c < row.Length; c++)
-                    {
-                        var colName = columns[c].Name;
-                        rowDict[colName] = row[c];
-                    }
-                    rowsList.Add(rowDict);
-
-                    if (rowsList.Count >= effectiveLimit)
-                        break;
+                    var colName = columns[c].Name;
+                    rowDict[colName] = row[c];
                 }
+                rowsList.Add(rowDict);
 
                 if (rowsList.Count >= effectiveLimit)
                     break;
@@ -176,6 +163,25 @@ public partial class DtPipeMcpTools
         }
     }
 
+
+    /// <summary>
+    /// The rows of the reader's batches, each cell read as a writer of rows reads it. A batch is disposed once its
+    /// rows are read, and a caller that stops early leaves the rest unread.
+    /// </summary>
+    private static async IAsyncEnumerable<object?[]> ReadRowsAsync(
+        IStreamReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var columnar = reader as IColumnarStreamReader
+            ?? throw new InvalidOperationException($"The reader {reader.GetType().Name} does not read batches.");
+        await foreach (var batch in columnar.ReadRecordBatchesAsync(ct))
+        {
+            using (batch)
+            {
+                for (int i = 0; i < batch.Length; i++)
+                    yield return DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.ToRow(batch, i);
+            }
+        }
+    }
 
     private static string? TryBuildTableDiscoveryQuery(IStreamReaderFactory factory)
     {

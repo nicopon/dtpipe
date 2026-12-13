@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.Common;
 /// <summary>
 /// The one extension to format table of the object-storage adapters that read and write through
 /// dtpipe's own readers and writers. Each entry names the options types of its reader and writer,
-/// whether the reader produces columnar batches, and how to open each over a stream.
+/// and how to open each over a stream.
 ///
 /// Deliberately a lookup and not a sniffer: an unknown extension is an error listing what is
 /// supported, never a guess from content or from the adapter.
@@ -21,9 +21,6 @@ internal sealed class ObjectFormat
     public required Type ReaderOptionsType { get; init; }
 
     public required Type WriterOptionsType { get; init; }
-
-    /// <summary>Whether the reader produces columnar batches, which decides the glob concatenation.</summary>
-    public required bool IsColumnar { get; init; }
 
     public required Func<ReaderInput, string, OptionsRegistry, IServiceProvider, IStreamReader> OpenReader { get; init; }
 
@@ -36,7 +33,6 @@ internal static class ObjectFormats
     {
         ReaderOptionsType = typeof(ParquetReaderOptions),
         WriterOptionsType = typeof(ParquetWriterOptions),
-        IsColumnar = true,
         OpenReader = (input, _, _, services) =>
             new ParquetStreamReader(input, services.GetService<ILogger<ParquetStreamReader>>()),
         OpenWriter = (output, _, _) => new ParquetDataWriter(output),
@@ -46,7 +42,6 @@ internal static class ObjectFormats
     {
         ReaderOptionsType = typeof(CsvReaderOptions),
         WriterOptionsType = typeof(CsvWriterOptions),
-        IsColumnar = false,
         OpenReader = (input, location, registry, services) =>
             new CsvStreamReader(
                 input,
@@ -60,7 +55,6 @@ internal static class ObjectFormats
     {
         ReaderOptionsType = typeof(JsonLReaderOptions),
         WriterOptionsType = typeof(JsonLWriterOptions),
-        IsColumnar = true,
         OpenReader = (input, _, registry, services) =>
             new JsonLStreamReader(
                 input,

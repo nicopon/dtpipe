@@ -52,16 +52,6 @@ public class ObjectFormatsTests : IDisposable
     }
 
     [Theory]
-    [InlineData(".parquet", true)]
-    [InlineData(".json", true)]
-    [InlineData(".jsonl", true)]
-    [InlineData(".ndjson", true)]
-    [InlineData(".csv", false)]
-    [InlineData(".tsv", false)]
-    public void ColumnarFlag_FollowsTheReaderKind(string extension, bool columnar)
-        => ObjectFormats.Get(extension, "az://c/k").IsColumnar.Should().Be(columnar);
-
-    [Theory]
     [InlineData(".avro")]
     [InlineData(".zip")]
     [InlineData("")]

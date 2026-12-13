@@ -35,7 +35,7 @@ public class S3ReaderDescriptorTests
     [InlineData("s3://bucket/data.parquet", typeof(ParquetStreamReader))]
     [InlineData("s3a://bucket/data.csv", typeof(CsvStreamReader))]
     [InlineData("s3://bucket/data.ndjson", typeof(JsonLStreamReader))]
-    [InlineData("s3://bucket/dt=*/part-*.parquet", typeof(ConcatenatedColumnarStreamReader))]
+    [InlineData("s3://bucket/dt=*/part-*.parquet", typeof(ConcatenatedStreamReader))]
     [InlineData("s3://bucket/dt=*/part-?.csv", typeof(ConcatenatedStreamReader))]
     public void The_Extension_And_The_Wildcards_Choose_The_Reader(string uri, Type readerType)
         => Assert.IsType(readerType, new S3ReaderDescriptor().Create(uri, Options, new OptionsRegistry(), Services()));

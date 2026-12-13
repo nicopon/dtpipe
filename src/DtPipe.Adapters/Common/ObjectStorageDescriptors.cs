@@ -52,8 +52,6 @@ internal static class ObjectStorageDescriptors
 
         if (!hasGlob) return OpenSingle(key);
 
-        return format.IsColumnar
-            ? new ConcatenatedColumnarStreamReader(list, OpenSingle)
-            : new ConcatenatedStreamReader(list, OpenSingle);
+        return new ConcatenatedStreamReader(list, OpenSingle);
     }
 }

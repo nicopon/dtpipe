@@ -5,19 +5,20 @@ using DtPipe.Core.Models;
 namespace DtPipe.Core.Infrastructure.Readers;
 
 /// <summary>
-/// Reads a list of locations as one stream, opening each in turn.
+/// Reads a list of locations as one stream of batches, opening each in turn.
 /// </summary>
 /// <remarks>
 /// Built for a local glob and for an object-storage glob, so every adapter gains the behaviour
-/// without knowing about it. The locations are either known up front or resolved by an async
-/// source when the reader opens, which is when object storage can list them.
+/// without knowing about it; the reader of each location reads batches. The locations are either
+/// known up front or resolved by an async source when the reader opens, which is when object
+/// storage can list them.
 ///
 /// One reader is open at a time. The schema is the first location's, and a later location that
 /// does not match it fails the run naming the location. Reading on with a mismatched schema would
 /// drop or misalign columns silently, which a glob makes easy to do by accident — one stale file
 /// among fourteen.
 /// </remarks>
-public class ConcatenatedStreamReader : IStreamReader
+public class ConcatenatedStreamReader : IColumnarStreamReader
 {
     private readonly Func<CancellationToken, Task<IReadOnlyList<string>>> _resolveLocations;
     private readonly Func<string, IStreamReader> _open;
@@ -42,7 +43,13 @@ public class ConcatenatedStreamReader : IStreamReader
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
 
-    protected IStreamReader Current => _current ?? throw new InvalidOperationException("Call OpenAsync first.");
+    /// <summary>The first location's Arrow schema, which every later location must match.</summary>
+    public Schema? Schema { get; private set; }
+
+    private IColumnarStreamReader Current => _current as IColumnarStreamReader
+        ?? throw new InvalidOperationException(_current is null
+            ? "Call OpenAsync first."
+            : $"The reader of '{_locations[_index]}' does not read batches.");
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
@@ -52,11 +59,20 @@ public class ConcatenatedStreamReader : IStreamReader
 
         await AdvanceAsync(ct).ConfigureAwait(false);
         Columns = Current.Columns;
-        OnFirstOpened(Current);
+        Schema = Current.Schema;
     }
 
-    /// <summary>Hook for a subclass that needs the first reader's extra surface, such as its Arrow schema.</summary>
-    protected virtual void OnFirstOpened(IStreamReader first) { }
+    public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+        while (true)
+        {
+            await foreach (var batch in Current.ReadRecordBatchesAsync(ct).ConfigureAwait(false))
+                yield return batch;
+
+            if (!await MoveToNextAsync(ct).ConfigureAwait(false)) yield break;
+        }
+    }
 
     public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
         int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
@@ -74,7 +90,7 @@ public class ConcatenatedStreamReader : IStreamReader
     /// Opens the next location, or returns false at the end of the list. The reader just drained is
     /// disposed before the next is opened, so a glob over many locations holds one handle at a time.
     /// </summary>
-    protected async Task<bool> MoveToNextAsync(CancellationToken ct)
+    private async Task<bool> MoveToNextAsync(CancellationToken ct)
     {
         if (_index + 1 >= _locations.Count) return false;
 
@@ -132,11 +148,20 @@ public class ConcatenatedStreamReader : IStreamReader
         var actualClr = actual[index].ClrType;
         if (expectedClr != actualClr) return (expectedClr.Name, actualClr.Name);
 
-        return ArrowColumnTypes(Current, index) ?? (expectedClr.Name, actualClr.Name);
+        return ArrowColumnTypes(index) ?? (expectedClr.Name, actualClr.Name);
     }
 
-    /// <summary>The Arrow types of a column on both sides, for a columnar reader whose fields differ; null otherwise.</summary>
-    protected virtual (string Expected, string Actual)? ArrowColumnTypes(IStreamReader current, int index) => null;
+    /// <summary>The Arrow types of a column on both sides, when their fields differ; null otherwise.</summary>
+    private (string Expected, string Actual)? ArrowColumnTypes(int index)
+    {
+        var actualSchema = Current.Schema;
+        if (Schema is null || actualSchema is null) return null;
+        if (index >= Schema.FieldsList.Count || index >= actualSchema.FieldsList.Count) return null;
+
+        var expected = ArrowTypeSignature.Of(Schema.FieldsList[index]);
+        var actual = ArrowTypeSignature.Of(actualSchema.FieldsList[index]);
+        return expected == actual ? null : (expected, actual);
+    }
 
     private static string Describe(IReadOnlyList<PipeColumnInfo> columns)
         => string.Join(", ", columns.Select(c => c.Name));
@@ -146,52 +171,5 @@ public class ConcatenatedStreamReader : IStreamReader
         if (_current is not null) await _current.DisposeAsync().ConfigureAwait(false);
         _current = null;
         GC.SuppressFinalize(this);
-    }
-}
-
-/// <summary>
-/// The columnar form, selected when the adapter's own reader is columnar — substituting the row
-/// form would pull a Parquet glob out of Arrow and back for nothing.
-/// </summary>
-public sealed class ConcatenatedColumnarStreamReader : ConcatenatedStreamReader, IColumnarStreamReader
-{
-    public ConcatenatedColumnarStreamReader(IReadOnlyList<string> locations, Func<string, IStreamReader> open)
-        : base(locations, open)
-    {
-    }
-
-    public ConcatenatedColumnarStreamReader(
-        Func<CancellationToken, Task<IReadOnlyList<string>>> resolveLocations,
-        Func<string, IStreamReader> open)
-        : base(resolveLocations, open)
-    {
-    }
-
-    public Schema? Schema { get; private set; }
-
-    protected override void OnFirstOpened(IStreamReader first)
-        => Schema = ((IColumnarStreamReader)first).Schema;
-
-    protected override (string Expected, string Actual)? ArrowColumnTypes(IStreamReader current, int index)
-    {
-        var actualSchema = (current as IColumnarStreamReader)?.Schema;
-        if (Schema is null || actualSchema is null) return null;
-        if (index >= Schema.FieldsList.Count || index >= actualSchema.FieldsList.Count) return null;
-
-        var expected = ArrowTypeSignature.Of(Schema.FieldsList[index]);
-        var actual = ArrowTypeSignature.Of(actualSchema.FieldsList[index]);
-        return expected == actual ? null : (expected, actual);
-    }
-
-    public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        while (true)
-        {
-            await foreach (var batch in ((IColumnarStreamReader)Current).ReadRecordBatchesAsync(ct).ConfigureAwait(false))
-                yield return batch;
-
-            if (!await MoveToNextAsync(ct).ConfigureAwait(false)) yield break;
-        }
     }
 }

@@ -163,15 +163,7 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
         // files: the '*' of a password is not a wildcard.
         if (_descriptor.RequiresQuery || !LocalFileGlob.IsPattern(input)) return Build(input);
 
-        var matches = LocalFileGlob.Expand(input);
-
-        // The capability has to be settled before the first file is read: the engine picks the row
-        // or the columnar path off the reader's type, so a row-shaped wrapper around a columnar
-        // adapter would add a round trip through Arrow and back. Constructing a reader opens
-        // nothing, so asking the first one what it is costs nothing either.
-        return Build(matches[0]) is IColumnarStreamReader
-            ? new ConcatenatedColumnarStreamReader(matches, Build)
-            : new ConcatenatedStreamReader(matches, Build);
+        return new ConcatenatedStreamReader(LocalFileGlob.Expand(input), Build);
     }
 
     public IEnumerable<Type> GetSupportedOptionTypes()

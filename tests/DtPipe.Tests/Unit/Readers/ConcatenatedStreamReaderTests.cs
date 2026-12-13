@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.JsonL;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using Xunit;
@@ -36,9 +37,20 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
     private static IStreamReader OpenCsv(string path) => new CsvStreamReader(path, new CsvReaderOptions());
 
-    // CsvStreamReader is row-only; the columnar wrapper needs an adapter that is actually columnar,
-    // which is the distinction CliStreamReaderFactory makes when it picks between the two.
     private static IStreamReader OpenJsonL(string path) => new JsonLStreamReader(path, new JsonLReaderOptions());
+
+    /// <summary>The cells of column <paramref name="column"/> of every batch, as text.</summary>
+    private static async Task<List<string?>> ReadColumnAsync(ConcatenatedStreamReader reader, int column)
+    {
+        var values = new List<string?>();
+        await foreach (var batch in reader.ReadRecordBatchesAsync())
+        {
+            using (batch)
+                for (var i = 0; i < batch.Length; i++)
+                    values.Add(ArrowRowConverter.ToRow(batch, i)[column]?.ToString());
+        }
+        return values;
+    }
 
     [Fact]
     public async Task Rows_of_every_file_arrive_in_order()
@@ -55,12 +67,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
         reader.Columns!.Select(c => c.Name).Should().Equal("id", "v");
 
-        var values = new List<string?>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
-            foreach (var row in batch.ToArray())
-                values.Add(row[1]?.ToString());
-
-        values.Should().Equal("a", "b", "c");
+        (await ReadColumnAsync(reader, 1)).Should().Equal("a", "b", "c");
     }
 
     [Fact]
@@ -71,9 +78,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
         await using var reader = new ConcatenatedStreamReader(paths, OpenCsv);
         await reader.OpenAsync();
 
-        var count = 0;
-        await foreach (var batch in reader.ReadBatchesAsync(100)) count += batch.Length;
-        count.Should().Be(1);
+        (await ReadColumnAsync(reader, 0)).Should().HaveCount(1);
     }
 
     [Fact]
@@ -90,7 +95,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
         var act = async () =>
         {
-            await foreach (var _ in reader.ReadBatchesAsync(100)) { }
+            await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
         };
 
         (await act.Should().ThrowAsync<InvalidOperationException>())
@@ -98,7 +103,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
     }
 
     [Fact]
-    public async Task The_columnar_form_carries_the_arrow_schema_and_every_batch()
+    public async Task The_first_files_arrow_schema_and_every_batch_arrive()
     {
         var paths = new[]
         {
@@ -106,10 +111,10 @@ public class ConcatenatedStreamReaderTests : IDisposable
             Write("b.jsonl", "{\"id\":2,\"v\":\"b\"}\n"),
         };
 
-        await using var reader = new ConcatenatedColumnarStreamReader(paths, OpenJsonL);
+        await using var reader = new ConcatenatedStreamReader(paths, OpenJsonL);
         await reader.OpenAsync();
 
-        reader.Schema.Should().NotBeNull("the engine reads row-vs-columnar mode off this type");
+        reader.Schema.Should().NotBeNull("the engine reads the batches under this schema");
         reader.Schema!.FieldsList.Select(f => f.Name).Should().Equal("id", "v");
 
         var rows = 0;
@@ -144,12 +149,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
         await reader.OpenAsync();
         resolved.Should().Be(1);
 
-        var values = new List<string?>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
-            foreach (var row in batch.ToArray())
-                values.Add(row[1]?.ToString());
-
-        values.Should().Equal("a", "b");
+        (await ReadColumnAsync(reader, 1)).Should().Equal("a", "b");
     }
 
     [Fact]
@@ -174,7 +174,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
         var act = async () =>
         {
-            await foreach (var _ in reader.ReadBatchesAsync(100)) { }
+            await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
         };
 
         var message = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
@@ -211,7 +211,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
     private static async Task ReadAllAsync(IReadOnlyDictionary<string, Schema> schemas)
     {
-        await using var reader = new ConcatenatedColumnarStreamReader(
+        await using var reader = new ConcatenatedStreamReader(
             schemas.Keys.ToList(), name => new FakeColumnarReader(schemas[name]));
         await reader.OpenAsync();
         await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
