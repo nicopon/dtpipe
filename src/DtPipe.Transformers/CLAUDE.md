@@ -18,6 +18,9 @@ sub-namespace.
   and each window gets a new array over the views. Never give a script an object that outlives its
   call without closing it the same way: a script that kept a row would read the row the view moved to,
   in a batch its owner may have disposed. `[CI: JsRealmFreezeTests, JsKeptRowTests]`
+- **A JavaScript engine runs in UTC** (`JsEngineProvider`): a zone-less timestamp crosses a script as the
+  same wall clock on every host, and a script's `Date` methods read it in UTC. The host's zone would
+  shift the value on the way back. `[local: EndToEndOutputTests under TZ=Europe/Paris]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.

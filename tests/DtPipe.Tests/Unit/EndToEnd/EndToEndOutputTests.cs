@@ -877,47 +877,47 @@ public sealed class EndToEndOutputTests : IDisposable
             3,Zoé,-3.25,2024-03-04 05:06:07.000000,true,6
             """",
         ["step/expand/jsonl"] = """"
-            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T02:04:05.0000000","flag":true}
-            {"id":11,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T02:04:05.0000000","flag":true}
-            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false}
-            {"id":12,"name":"Bob","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false}
-            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true}
-            {"id":13,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true}
+            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T03:04:05.0000000","flag":true}
+            {"id":11,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T03:04:05.0000000","flag":true}
+            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false}
+            {"id":12,"name":"Bob","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false}
+            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true}
+            {"id":13,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true}
             """",
         ["step/expand/parquet"] = """"
             id:INTEGER|name:VARCHAR|amount:DECIMAL(10,2)|ts:TIMESTAMP|flag:BOOLEAN
-            1|Ann, "A"|12.50|2024-01-02 02:04:05|true
-            11|Ann, "A"|12.50|2024-01-02 02:04:05|true
-            2|Bob|∅|2024-02-03 03:05:06.789|false
-            12|Bob|∅|2024-02-03 03:05:06.789|false
-            3|Zoé|-3.25|2024-03-04 04:06:07|true
-            13|Zoé|-3.25|2024-03-04 04:06:07|true
+            1|Ann, "A"|12.50|2024-01-02 03:04:05|true
+            11|Ann, "A"|12.50|2024-01-02 03:04:05|true
+            2|Bob|∅|2024-02-03 04:05:06.789|false
+            12|Bob|∅|2024-02-03 04:05:06.789|false
+            3|Zoé|-3.25|2024-03-04 05:06:07|true
+            13|Zoé|-3.25|2024-03-04 05:06:07|true
             """",
         ["step/expand/csv"] = """"
             id,name,amount,ts,flag
-            1,"Ann, ""A""",12.50,2024-01-02 02:04:05.000000,true
-            11,"Ann, ""A""",12.50,2024-01-02 02:04:05.000000,true
-            2,Bob,,2024-02-03 03:05:06.789000,false
-            12,Bob,,2024-02-03 03:05:06.789000,false
-            3,Zoé,-3.25,2024-03-04 04:06:07.000000,true
-            13,Zoé,-3.25,2024-03-04 04:06:07.000000,true
+            1,"Ann, ""A""",12.50,2024-01-02 03:04:05.000000,true
+            11,"Ann, ""A""",12.50,2024-01-02 03:04:05.000000,true
+            2,Bob,,2024-02-03 04:05:06.789000,false
+            12,Bob,,2024-02-03 04:05:06.789000,false
+            3,Zoé,-3.25,2024-03-04 05:06:07.000000,true
+            13,Zoé,-3.25,2024-03-04 05:06:07.000000,true
             """",
         ["step/window/jsonl"] = """"
-            {"id":1,"name":"Ann, \u0022A\u0022!2","amount":12.5,"ts":"2024-01-02T02:04:05.0000000","flag":true}
-            {"id":2,"name":"Bob!2","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false}
-            {"id":3,"name":"Zo\u00E9!1","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true}
+            {"id":1,"name":"Ann, \u0022A\u0022!2","amount":12.5,"ts":"2024-01-02T03:04:05.0000000","flag":true}
+            {"id":2,"name":"Bob!2","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false}
+            {"id":3,"name":"Zo\u00E9!1","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true}
             """",
         ["step/window/parquet"] = """"
             id:INTEGER|name:VARCHAR|amount:DECIMAL(38,18)|ts:TIMESTAMP|flag:BOOLEAN
-            1|Ann, "A"!2|12.500000000000000000|2024-01-02 02:04:05|true
-            2|Bob!2|∅|2024-02-03 03:05:06.789|false
-            3|Zoé!1|-3.250000000000000000|2024-03-04 04:06:07|true
+            1|Ann, "A"!2|12.500000000000000000|2024-01-02 03:04:05|true
+            2|Bob!2|∅|2024-02-03 04:05:06.789|false
+            3|Zoé!1|-3.250000000000000000|2024-03-04 05:06:07|true
             """",
         ["step/window/csv"] = """"
             id,name,amount,ts,flag
-            1,"Ann, ""A""!2",12.5,2024-01-02 02:04:05.000000,true
-            2,Bob!2,,2024-02-03 03:05:06.789000,false
-            3,Zoé!1,-3.25,2024-03-04 04:06:07.000000,true
+            1,"Ann, ""A""!2",12.5,2024-01-02 03:04:05.000000,true
+            2,Bob!2,,2024-02-03 04:05:06.789000,false
+            3,Zoé!1,-3.25,2024-03-04 05:06:07.000000,true
             """",
         ["step/format-cross-then-filter/jsonl"] = """"
             {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true,"label":"Zo\u00E9#3"}
@@ -948,47 +948,47 @@ public sealed class EndToEndOutputTests : IDisposable
             3,Zoé,-3.25,2024-03-04 05:06:07.000000,true,Zoé#3,Zoé#3!
             """",
         ["step/format-cross-then-expand/jsonl"] = """"
-            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T02:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1"}
-            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T02:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1\u002B"}
-            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false,"label":"Bob#2"}
-            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false,"label":"Bob#2\u002B"}
-            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true,"label":"Zo\u00E9#3"}
-            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true,"label":"Zo\u00E9#3\u002B"}
+            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T03:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1"}
+            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T03:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1\u002B"}
+            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false,"label":"Bob#2"}
+            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false,"label":"Bob#2\u002B"}
+            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true,"label":"Zo\u00E9#3"}
+            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true,"label":"Zo\u00E9#3\u002B"}
             """",
         ["step/format-cross-then-expand/parquet"] = """"
             id:INTEGER|name:VARCHAR|amount:DECIMAL(10,2)|ts:TIMESTAMP|flag:BOOLEAN|label:VARCHAR
-            1|Ann, "A"|12.50|2024-01-02 02:04:05|true|Ann, "A"#1
-            1|Ann, "A"|12.50|2024-01-02 02:04:05|true|Ann, "A"#1+
-            2|Bob|∅|2024-02-03 03:05:06.789|false|Bob#2
-            2|Bob|∅|2024-02-03 03:05:06.789|false|Bob#2+
-            3|Zoé|-3.25|2024-03-04 04:06:07|true|Zoé#3
-            3|Zoé|-3.25|2024-03-04 04:06:07|true|Zoé#3+
+            1|Ann, "A"|12.50|2024-01-02 03:04:05|true|Ann, "A"#1
+            1|Ann, "A"|12.50|2024-01-02 03:04:05|true|Ann, "A"#1+
+            2|Bob|∅|2024-02-03 04:05:06.789|false|Bob#2
+            2|Bob|∅|2024-02-03 04:05:06.789|false|Bob#2+
+            3|Zoé|-3.25|2024-03-04 05:06:07|true|Zoé#3
+            3|Zoé|-3.25|2024-03-04 05:06:07|true|Zoé#3+
             """",
         ["step/format-cross-then-expand/csv"] = """"
             id,name,amount,ts,flag,label
-            1,"Ann, ""A""",12.50,2024-01-02 02:04:05.000000,true,"Ann, ""A""#1"
-            1,"Ann, ""A""",12.50,2024-01-02 02:04:05.000000,true,"Ann, ""A""#1+"
-            2,Bob,,2024-02-03 03:05:06.789000,false,Bob#2
-            2,Bob,,2024-02-03 03:05:06.789000,false,Bob#2+
-            3,Zoé,-3.25,2024-03-04 04:06:07.000000,true,Zoé#3
-            3,Zoé,-3.25,2024-03-04 04:06:07.000000,true,Zoé#3+
+            1,"Ann, ""A""",12.50,2024-01-02 03:04:05.000000,true,"Ann, ""A""#1"
+            1,"Ann, ""A""",12.50,2024-01-02 03:04:05.000000,true,"Ann, ""A""#1+"
+            2,Bob,,2024-02-03 04:05:06.789000,false,Bob#2
+            2,Bob,,2024-02-03 04:05:06.789000,false,Bob#2+
+            3,Zoé,-3.25,2024-03-04 05:06:07.000000,true,Zoé#3
+            3,Zoé,-3.25,2024-03-04 05:06:07.000000,true,Zoé#3+
             """",
         ["step/format-cross-then-window/jsonl"] = """"
-            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.5,"ts":"2024-01-02T02:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1/2"}
-            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T03:05:06.7890000","flag":false,"label":"Bob#2/2"}
-            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T04:06:07.0000000","flag":true,"label":"Zo\u00E9#3/1"}
+            {"id":1,"name":"Ann, \u0022A\u0022","amount":12.5,"ts":"2024-01-02T03:04:05.0000000","flag":true,"label":"Ann, \u0022A\u0022#1/2"}
+            {"id":2,"name":"Bob","amount":null,"ts":"2024-02-03T04:05:06.7890000","flag":false,"label":"Bob#2/2"}
+            {"id":3,"name":"Zo\u00E9","amount":-3.25,"ts":"2024-03-04T05:06:07.0000000","flag":true,"label":"Zo\u00E9#3/1"}
             """",
         ["step/format-cross-then-window/parquet"] = """"
             id:INTEGER|name:VARCHAR|amount:DECIMAL(38,18)|ts:TIMESTAMP|flag:BOOLEAN|label:VARCHAR
-            1|Ann, "A"|12.500000000000000000|2024-01-02 02:04:05|true|Ann, "A"#1/2
-            2|Bob|∅|2024-02-03 03:05:06.789|false|Bob#2/2
-            3|Zoé|-3.250000000000000000|2024-03-04 04:06:07|true|Zoé#3/1
+            1|Ann, "A"|12.500000000000000000|2024-01-02 03:04:05|true|Ann, "A"#1/2
+            2|Bob|∅|2024-02-03 04:05:06.789|false|Bob#2/2
+            3|Zoé|-3.250000000000000000|2024-03-04 05:06:07|true|Zoé#3/1
             """",
         ["step/format-cross-then-window/csv"] = """"
             id,name,amount,ts,flag,label
-            1,"Ann, ""A""",12.5,2024-01-02 02:04:05.000000,true,"Ann, ""A""#1/2"
-            2,Bob,,2024-02-03 03:05:06.789000,false,Bob#2/2
-            3,Zoé,-3.25,2024-03-04 04:06:07.000000,true,Zoé#3/1
+            1,"Ann, ""A""",12.5,2024-01-02 03:04:05.000000,true,"Ann, ""A""#1/2"
+            2,Bob,,2024-02-03 04:05:06.789000,false,Bob#2/2
+            3,Zoé,-3.25,2024-03-04 05:06:07.000000,true,Zoé#3/1
             """",
         ["step/compute-then-format-cross/jsonl"] = """"
             {"id":1,"name":"Ann, \u0022A\u0022","amount":12.50,"ts":"2024-01-02T03:04:05.0000000","flag":true,"total":"2","label":"2@Ann, \u0022A\u0022"}

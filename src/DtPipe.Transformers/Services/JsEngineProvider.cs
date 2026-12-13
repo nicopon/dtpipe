@@ -20,12 +20,16 @@ public class JsEngineProvider : IJsEngineProvider
 
     private Engine CreateEngine()
     {
-        // Shared configuration for all JS execution in DtPipe
-        var engine = new Engine(cfg => cfg
-            .Strict(true)
-            .LimitMemory(256_000_000) // 256MB memory limit for streaming JS pipelines
-            .TimeoutInterval(TimeSpan.FromSeconds(5))
-        );
+        // Shared configuration for all JS execution in DtPipe. The engine runs in UTC: a zone-less
+        // timestamp enters a script as a Date and leaves it as the same wall clock, whatever the host's
+        // zone (under a local zone the value came back shifted by the host's offset).
+        var engine = new Engine(cfg =>
+        {
+            cfg.Strict(true)
+                .LimitMemory(256_000_000) // 256MB memory limit for streaming JS pipelines
+                .TimeoutInterval(TimeSpan.FromSeconds(5));
+            cfg.TimeZone = TimeZoneInfo.Utc;
+        });
 
         // An engine serves every script of its thread for as long as the provider lives, so its realm is
         // frozen before the first script: none can leave state there for the next call.
