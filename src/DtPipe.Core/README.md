@@ -45,10 +45,9 @@ DtPipe.Core/
 | `IRowDataWriter` | Writes `object?[]` rows to a destination |
 | `IColumnarDataWriter` | Writes Arrow `RecordBatch` directly (no row conversion) |
 | `IDataWriterFactory` | Creates `IDataWriter` instances |
-| `IDataTransformer` | Transforms the rows of the pipeline, one at a time |
+| `IDataTransformer` | A step of the pipeline: the columns it takes and hands on |
 | `IDataTransformerFactory` | Creates `IDataTransformer` instances |
-| `IColumnarTransformer` | Columnar (Arrow-level) variant of `IDataTransformer` |
-| `IMultiRowTransformer` | Transformer that may produce multiple rows per input row |
+| `IColumnarTransformer` | Runs a step on Arrow `RecordBatch` streams, as every step does |
 | `IColumnTypeInferenceCapable` | Reader that supports `--auto-column-types` inference |
 | `IProviderDescriptor<T>` | Describes a provider: name, options type, factory method |
 | `ISchemaInspector` | Introspects target schema |

@@ -1426,8 +1426,8 @@ dtpipe --from-checkpoint <key> --compute "total=price*qty" -o csv:out.csv
   limit, the sampling parameters, the definition of a branch it reads, and the content of a file a
   step reads with `@file`. The alias, the checkpoint name and the writer's options are not part of
   it. A sample never shares a key with the full run.
-- A checkpoint is Arrow: a row-mode pipeline is bridged to Arrow when it is stored, which can
-  normalise a type the row path carried loosely.
+- A checkpoint holds the Arrow batches the writer receives, ahead of the rows a writer of rows
+  takes from them.
 - A checkpoint is a snapshot: nothing detects that its source changed.
 
 ### The schema a pipeline produces is a contract

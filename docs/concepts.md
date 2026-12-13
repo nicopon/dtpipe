@@ -64,18 +64,12 @@ branch flag such as `--alias` once in its branch, so a list is comma-separated:
 Reader options go before the branch's alias, writer options after `-o`. The full rules are in
 [REFERENCE.md](../REFERENCE.md#dag-syntax).
 
-## Row mode and Arrow mode
+## Arrow batches
 
-Every run prints how the rows travelled:
-
-| Marker | Meaning |
-|:---|:---|
-| `● row` | Row by row: database drivers and JavaScript steps work this way |
-| `◈ Arrow` | In columnar batches: Parquet, DuckDB and `--sql` work this way |
-
-dtpipe converts between the two when a pipeline mixes them, and `--dry-run` names each conversion.
-This is why `--sql` is usually faster than `--compute`: see
-[SQL and JavaScript](guides/sql-and-javascript.md).
+Every run prints `◈ Arrow` in its Mode column: the rows travel in columnar batches, from the reader
+through every step. A writer that writes row by row, such as `jsonl:`, takes them from the last
+batch. A JavaScript step runs its script once per row, which is why `--sql` is usually faster than
+`--compute`: see [SQL and JavaScript](guides/sql-and-javascript.md).
 
 Rows travel in batches of 32 768 (`--batch-size`), so memory stays flat whatever the volume. Work
 that must see every row at once, such as a sort or a deduplication, belongs in `--sql`.

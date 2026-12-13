@@ -66,10 +66,10 @@ by hand instead: [Your first distributed pipeline](guides/distributed-first-pipe
 The loop that drives a reader through the transformers into a writer ships inside the `dtpipe`
 tool, not in a library. Embedding the pieces means writing that loop, and two details matter:
 
-- A transformer that turns one row into several implements `IMultiRowTransformer`. A loop that
-  only calls `Transform` drops the extra rows.
-- A stateful transformer holds rows until `Flush()`, and those rows still go through the steps
-  after it.
+- A transformer runs on Arrow batches (`IColumnarTransformer.TransformBatchAsync`), and may hand
+  on more rows than it was given, or none (`null`).
+- A stateful transformer holds rows until `FlushBatchAsync()`, and those rows still go through the
+  steps after it.
 
 A working loop, with both details handled, is in
 [dtpipe-sandbox](https://github.com/nicopon/dtpipe-sandbox) under `src/DtPipe.Sample`. It also shows

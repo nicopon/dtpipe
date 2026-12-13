@@ -11,8 +11,8 @@ DtPipe.
 | Project | Role |
 |---|---|
 | `DtPipe.Core` | Interfaces, models, pipeline engine — **no external deps** |
-| `DtPipe.Adapters` | All row-based and columnar provider implementations |
-| `DtPipe.Transformers` | Row and columnar data transformers |
+| `DtPipe.Adapters` | Readers and writers of every provider |
+| `DtPipe.Transformers` | Transformers |
 | `DtPipe.Processors` | C# side of SQL stream processors (DuckDB) |
 | `DtPipe` | CLI entry point, DI wiring |
 
@@ -70,10 +70,13 @@ public class MyProviderWriterOptions : IProviderOptions, IKeyAwareOptions
 > Each writer declares its own `--table` and `--strategy`: the help lists every option under the
 > heading of the provider that takes it.
 
-### Step 2 — IStreamReader / IDataWriter (in DtPipe.Adapters)
+### Step 2 — IColumnarStreamReader / IDataWriter (in DtPipe.Adapters)
+
+A reader hands the engine Apache Arrow batches, and only batches: it implements
+`IColumnarStreamReader`.
 
 ```csharp
-public class MyProviderStreamReader : IStreamReader
+public class MyProviderStreamReader : IColumnarStreamReader, IBatchSizeConfigurable
 {
     private readonly string _connectionString;
     private readonly string _query;
@@ -85,16 +88,24 @@ public class MyProviderStreamReader : IStreamReader
     }
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
+    public Schema? Schema { get; private set; }
+
+    // Set by the engine from --batch-size and --max-batch-bytes before OpenAsync.
+    public int BatchSize { get; set; } = PipelineOptions.DefaultBatchSize;
+    public long MaxBatchBytes { get; set; }
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        // Open connection, execute query, read schema → populate Columns
+        // Open connection, execute query, read schema → populate Columns,
+        // then Schema = ArrowSchemaFactory.Create(Columns).
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
-        // Yield batches of rows as object?[][] wrapped in ReadOnlyMemory
+        // Yield batches of at most BatchSize rows under Schema. Build each column through
+        // ArrowTypeMapper.CreateAppender(field), the one writing of a cell. The consumer owns
+        // and disposes every batch it receives.
     }
 
     public ValueTask DisposeAsync() { ... }
@@ -179,32 +190,37 @@ public class MyTransformerOptions : ITransformerOptions
 If `Name` is omitted, the flag name is derived automatically from the property name and the prefix
 (e.g. property `Mode` with prefix `my` → `--my-mode`).
 
-### Step 2 — IDataTransformer
+### Step 2 — IColumnarTransformer
+
+A transformer runs on Apache Arrow batches, and only on batches: derive from
+`BaseColumnarTransformer`, which implements `IColumnarTransformer`.
 
 ```csharp
-public class MyTransformer : IDataTransformer
+public class MyTransformer : BaseColumnarTransformer
 {
     private readonly MyTransformerOptions _options;
 
     public MyTransformer(MyTransformerOptions options) => _options = options;
 
-    public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
         IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        // Optionally add, remove, or rename columns in the schema.
+        // Optionally add, remove, or rename columns: hand on the PipeColumnInfo of a column you
+        // leave alone, and a new one (Rewritten) for a column you write.
         return ValueTask.FromResult(columns);
     }
 
-    public object?[]? Transform(IReadOnlyList<object?> row)
+    protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(
+        RecordBatch batch, CancellationToken ct = default)
     {
-        // Transform and return the row, or return null to drop it.
-        // Avoid allocations in the hot path — the row is usually already an array.
-        return row as object?[] ?? row.ToArray();
+        // Return the batch itself, a new batch, or null to drop every row. A new batch that
+        // reuses a column of the input wraps it in ArrowOwnership.RetainArray(...): the engine
+        // disposes the input once this returns.
+        return new ValueTask<RecordBatch?>(batch);
     }
 
-    // Stateful transformers also implement Flush(): called at end-of-stream, it returns the buffered
-    // rows. The default returns none.
-    // public IEnumerable<object?[]> Flush() { ... }
+    // A stateful transformer also overrides FlushBatchAsync: called at the end of the stream, it
+    // hands on the batches it still holds. The default hands on none.
 }
 ```
 
@@ -297,7 +313,7 @@ transformers:
 - Follow the Descriptor/Factory pattern. Use existing adapters (PostgreSQL, DuckDB) as reference.
 - Implement `IQueryAwareOptions` for SQL readers, `IKeyAwareOptions` for SQL writers.
 - Use `[ComponentOption]` for all CLI-visible options — no manual `System.CommandLine` wiring.
-- Respect the batching model (`ReadBatchesAsync`) to keep memory usage constant.
+- Read in Arrow batches bounded by the batch size the engine sets, to keep memory usage constant.
 - Add tests and a minimal usage example.
 
 ---
@@ -306,10 +322,10 @@ transformers:
 
 DtPipe uses the **Arrow C Data Interface** for zero-copy data exchange between pipeline stages.
 
-### IColumnarStreamReader
-Adapters that can emit Arrow `RecordBatch` directly should implement `IColumnarStreamReader`.
-This enables the columnar fast-path: when source and destination both support it, data passes
-through without row conversion.
+### Batches from the reader to the writer
+Every reader implements `IColumnarStreamReader` and every transformer `IColumnarTransformer`: the
+rows travel in Arrow batches from the reader to the writer. A writer that takes rows receives
+them through a bridge at its own boundary.
 
 ### Driving the pieces from your own code
 

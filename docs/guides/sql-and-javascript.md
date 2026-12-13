@@ -138,8 +138,8 @@ dtpipe -i products.jsonl \
    need no script. See [Anonymization](anonymization.md).
 3. **`--compute`**, for the rest.
 
-A JavaScript step switches the pipeline to row mode, and back. `--dry-run` shows these switches as
-bridges in its plan: see [Preview and checkpoints](preview-and-checkpoints.md).
+A JavaScript step runs its script once per row of each batch it is handed. `--dry-run` shows what
+each step does to the first rows: see [Preview and checkpoints](preview-and-checkpoints.md).
 
 ---
 
