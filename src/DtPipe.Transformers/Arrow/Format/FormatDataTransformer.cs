@@ -4,6 +4,7 @@ using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Transformers.Services;
 
@@ -18,7 +19,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
     private Dictionary<string, int>? _columnNameToIndex;
     private int _realColumnCount;
 
-    public override bool CanProcessColumnar { get; protected set; }
+    public override bool CanProcessColumnar => true;
 
     // Unified pattern for {COLUMN} or {COLUMN:format}
     [GeneratedRegex(@"\{([^{}:]+)(?::([^{}]+))?\}", RegexOptions.Compiled)]
@@ -37,8 +38,6 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         }
     }
 
-    private int _virtualColumnCount;
-
     public bool HasFormat => _mappings.Count > 0;
 
     public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
@@ -53,9 +52,8 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         // Identify virtual columns (mappings key NOT in input)
         var virtualColumns = _mappings.Keys.Where(k => !inputNames.Contains(k)).ToList();
 
-        _virtualColumnCount = virtualColumns.Count;
         _realColumnCount = columns.Count;
-        var totalCount = columns.Count + _virtualColumnCount;
+        var totalCount = columns.Count + virtualColumns.Count;
 
         // Map names to indices (Inputs + Virtuals)
         _columnNameToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -95,23 +93,14 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         // Topological Sort
         _generationOrder = TopologicalSort(targetIndices, _processors);
 
-        // Determine Smart Hybrid capability:
-        // Can process columnar if all processors only reference themselves or no one.
-        bool allSelfReferenced = true;
-        foreach (var idx in targetIndices)
-        {
-            var proc = _processors[idx];
-            foreach (var refIdx in proc.ReferencedIndices)
-            {
-                if (refIdx != idx)
-                {
-                    allSelfReferenced = false;
-                    break;
-                }
-            }
-            if (!allSelfReferenced) break;
-        }
-        CanProcessColumnar = allSelfReferenced;
+        // The input columns some template reads, each read off the batch at the start of a row: a template that writes one
+        // overwrites its cell, and the generation order runs it before every other template that reads it.
+        _readColumns = targetIndices
+            .SelectMany(idx => _processors[idx].ReferencedIndices)
+            .Where(refIdx => refIdx < columns.Count)
+            .Distinct()
+            .Order()
+            .ToArray();
 
         // Build Output Schema
         var newColumns = new List<PipeColumnInfo>(totalCount);
@@ -143,6 +132,8 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
     // The field of each column the templates write, by its index in the output; null for a column handed on as it came.
     private Field?[]? _writtenFields;
+    // The input columns some template reads, by index.
+    private int[] _readColumns = [];
     // The schema of the batches handed on for the last input schema seen, which every batch of a stream shares.
     private (Schema In, Schema Out)? _batchSchema;
 
@@ -162,48 +153,43 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         return output;
     }
 
+    /// <summary>
+    /// Writes each template's column for every row of <paramref name="batch"/>, in the generation order: a placeholder
+    /// reads the cell the batch holds or, for a column another template writes, the text written earlier in the row.
+    /// Every other column is handed on as it came.
+    /// </summary>
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (!CanProcessColumnar || _processors == null || _writtenFields == null)
+        if (_processors == null || _writtenFields == null || _generationOrder == null)
             return new ValueTask<RecordBatch?>(batch);
 
         int rowCount = batch.Length;
         int totalColumns = _processors.Length;
-        var resultArrays = new IArrowArray[totalColumns];
 
+        var readers = new Func<int, object?>[_readColumns.Length];
+        for (int r = 0; r < _readColumns.Length; r++)
+            readers[r] = ArrowTypeMap.CompileValueReader(batch.Column(_readColumns[r]), batch.Schema.GetFieldByIndex(_readColumns[r]));
+
+        var builders = new StringArray.Builder?[totalColumns];
+        foreach (var idx in _generationOrder)
+            builders[idx] = new StringArray.Builder();
+
+        // The cells of the current row a template may read, by column index: read off the batch, or written by a template.
+        var cells = new object?[totalColumns];
         var sb = new System.Text.StringBuilder(128);
 
-        for (int colIdx = 0; colIdx < totalColumns; colIdx++)
+        for (int row = 0; row < rowCount; row++)
         {
-            var proc = _processors[colIdx];
-            // If no processor for this column (and it's not virtual), just copy it
-            if (proc.Segments == null)
-            {
-                if (colIdx < _realColumnCount)
-                {
-                    // Aliased column reused in the output batch — retain so the segment runner
-                    // can dispose the input without freeing buffers this output still points at.
-                    resultArrays[colIdx] = ArrowOwnership.RetainArray(batch.Column(colIdx));
-                }
-                continue;
-            }
+            for (int c = _realColumnCount; c < totalColumns; c++) cells[c] = null;
+            for (int r = 0; r < _readColumns.Length; r++) cells[_readColumns[r]] = readers[r](row);
 
-            // We know it's self-referencing or constant
-            var builder = new StringArray.Builder();
-            for (int i = 0; i < rowCount; i++)
+            foreach (var idx in _generationOrder)
             {
-                // Handle skipNull
-                bool shouldSkip = false;
-                if (_skipNull && proc.ReferencedIndices.Length > 0)
+                var proc = _processors[idx];
+                if (_skipNull && proc.ReferencedIndices.Length > 0 && AllNull(cells, proc.ReferencedIndices))
                 {
-                    // Since it's self-referencing, check the exact row in the batch
-                    var val = ArrowTypeMapper.GetValueForField(batch.Column(proc.ReferencedIndices[0]), batch.Schema.GetFieldByIndex(proc.ReferencedIndices[0]), i);
-                    if (val == null) shouldSkip = true;
-                }
-
-                if (shouldSkip)
-                {
-                    builder.AppendNull();
+                    cells[idx] = null;
+                    builders[idx]!.AppendNull();
                     continue;
                 }
 
@@ -213,116 +199,54 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
                     if (segment.IsLiteral)
                     {
                         sb.Append(segment.Value);
+                        continue;
+                    }
+
+                    var val = cells[segment.ColumnIndex];
+                    if (val == null) continue;
+                    if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(idx, segment, val);
+                    if (segment.CompositeFormat != null)
+                    {
+                        try
+                        {
+                            sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, segment.CompositeFormat, val);
+                        }
+                        catch (FormatException)
+                        {
+                            sb.Append(val);
+                        }
                     }
                     else
                     {
-                        // It's a self-reference (refIdx == colIdx)
-                        var val = ArrowTypeMapper.GetValueForField(batch.Column(segment.ColumnIndex), batch.Schema.GetFieldByIndex(segment.ColumnIndex), i);
-                        if (val != null)
-                        {
-                            if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(colIdx, segment, val);
-                            if (segment.Format != null)
-                            {
-                                try { sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, $"{{0:{segment.Format}}}", val); }
-                                catch { sb.Append(val); }
-                            }
-                            else sb.Append(val);
-                        }
+                        sb.Append(val);
                     }
                 }
-                builder.Append(sb.ToString());
+
+                var text = sb.ToString();
+                cells[idx] = text;
+                builders[idx]!.Append(text);
             }
-            resultArrays[colIdx] = builder.Build();
+        }
+
+        var resultArrays = new IArrowArray[totalColumns];
+        for (int colIdx = 0; colIdx < totalColumns; colIdx++)
+        {
+            // A column handed on as it came is reused in the output batch: retained, so the segment runner can dispose
+            // the input without freeing buffers this output still points at.
+            resultArrays[colIdx] = builders[colIdx] is { } builder
+                ? builder.Build()
+                : ArrowOwnership.RetainArray(batch.Column(colIdx));
         }
 
         return new ValueTask<RecordBatch?>(new RecordBatch(BatchSchema(batch.Schema), resultArrays, rowCount));
     }
 
-    public override object?[]? Transform(IReadOnlyList<object?> row)
+    // A template whose every placeholder reads a null writes a null under --format-skip-null.
+    private static bool AllNull(object?[] cells, int[] indices)
     {
-        var result = row as object?[] ?? row.ToArray();
-        if (_generationOrder == null)
-        {
-            return result;
-        }
-
-        var workingRow = result;
-
-        // Handle resizing for virtual columns
-        if (_virtualColumnCount > 0)
-        {
-            workingRow = new object?[row.Count + _virtualColumnCount];
-            for (int i = 0; i < row.Count; i++) workingRow[i] = row[i];
-        }
-
-        var sb = new System.Text.StringBuilder(128); // Small allocation
-
-        foreach (var idx in _generationOrder)
-        {
-            // Skip check based on source columns if SkipNull is enabled
-            var proc = _processors![idx];
-            bool shouldSkip = false;
-
-            if (_skipNull && proc.ReferencedIndices.Length > 0)
-            {
-                shouldSkip = true;
-                foreach (var refIdx in proc.ReferencedIndices)
-                {
-                    // If ANY referenced column is NOT null, we do NOT skip
-                    if (workingRow[refIdx] is not null)
-                    {
-                        shouldSkip = false;
-                        break;
-                    }
-                }
-            }
-
-            if (shouldSkip)
-            {
-                workingRow[idx] = null;
-                continue;
-            }
-            sb.Clear();
-
-            foreach (var segment in proc.Segments)
-            {
-                if (segment.IsLiteral)
-                {
-                    sb.Append(segment.Value);
-                }
-                else
-                {
-                    // Column Reference
-                    // Ensure we don't access out of bounds if bad config
-                    if (segment.ColumnIndex < workingRow.Length)
-                    {
-                        var val = workingRow[segment.ColumnIndex];
-                        if (val != null)
-                        {
-                            if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(idx, segment, val);
-                            if (segment.Format != null)
-                            {
-                                try
-                                {
-                                    sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, $"{{0:{segment.Format}}}", val);
-                                }
-                                catch (FormatException)
-                                {
-                                    sb.Append(val);
-                                }
-                            }
-                            else
-                            {
-                                sb.Append(val);
-                            }
-                        }
-                    }
-                }
-            }
-            workingRow[idx] = sb.ToString();
-        }
-
-        return workingRow;
+        foreach (var index in indices)
+            if (cells[index] is not null) return false;
+        return true;
     }
 
     /// <summary>
@@ -459,6 +383,8 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         public readonly string? Value; // Literal text OR Format specifier
         public readonly int ColumnIndex;
         public readonly string? SourceColumnName; // For dependency resolution
+        // The composite format of a placeholder's format specifier, "{0:spec}", built once.
+        public readonly string? CompositeFormat;
         public string? Format => !IsLiteral ? Value : null;
 
         private TemplateSegment(bool isLiteral, string? value, int columnIndex, string? sourceColumnName)
@@ -467,6 +393,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             Value = value;
             ColumnIndex = columnIndex;
             SourceColumnName = sourceColumnName;
+            CompositeFormat = !isLiteral && value != null ? $"{{0:{value}}}" : null;
         }
 
         public static TemplateSegment CreateLiteral(string text) => new(true, text, -1, null);

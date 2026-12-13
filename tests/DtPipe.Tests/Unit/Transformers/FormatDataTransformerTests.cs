@@ -2,6 +2,7 @@ using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Arrow.Format;
 using Apache.Arrow;
 using Apache.Arrow.Types;
@@ -28,7 +29,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert
         result[0]![2].Should().Be("John Doe");
@@ -62,7 +63,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert
         result[0]![1].Should().Be("Base Copied");
@@ -82,7 +83,7 @@ public class FormatDataTransformerTests
         var rows = new List<object?[]> { new object?[] { "SourceData", "Old" } };
 
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         result[0]![1].Should().Be("SourceData");
     }
@@ -102,7 +103,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert: Should be formatted to 2 decimal places
         result[0]![1].Should().Be("123.46");
@@ -123,7 +124,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert
         result[0]![1].Should().Be("15/01/2024");
@@ -144,7 +145,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert: Should be "000042"
         result[0]![1].Should().Be("000042");
@@ -166,7 +167,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert
         result[0]![2].Should().Be("99.50€ - Product");
@@ -198,7 +199,7 @@ public class FormatDataTransformerTests
 
         // Act
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var result = rows.Select(r => transformer.Transform(r)).ToList();
+        var result = rows.Select(r => StepRows.TransformOne(transformer, columns, r)).ToList();
 
         // Assert
         // Case 1: All sources are null -> Result set to NULL
@@ -246,17 +247,18 @@ public class FormatDataTransformerTests
 
     [Theory]
     [MemberData(nameof(ValuesWithNoTextForm))]
-    public async Task Transform_ShouldRefuseAValueWithNoTextForm_OnTheRowPath(string kind, string placeholder)
+    public async Task Transform_ShouldRefuseAValueWithNoTextForm_ReadByAnotherColumn(string kind, string placeholder)
     {
-        var (declared, value, _) = ValueWithNoTextForm(kind);
+        var (declared, value, array) = ValueWithNoTextForm(kind);
         var transformer = new FormatDataTransformer(new FormatOptions { Format = new[] { $"Z:x{placeholder}" } });
         var columns = new List<PipeColumnInfo> { new("C", declared, true), new("Z", typeof(string), true) };
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        transformer.CanProcessColumnar.Should().BeFalse();
+        var z = new StringArray.Builder().Append("Old").Build();
+        var batch = new RecordBatch(new Schema([new Field("C", array.Data.DataType, true), new Field("Z", StringType.Default, true)], null), [array, z], 1);
 
-        var act = () => transformer.Transform(new object?[] { value, "Old" });
+        var act = async () => await transformer.TransformBatchAsync(batch);
 
-        act.Should().Throw<InvalidCastException>().Which.Message
+        (await act.Should().ThrowAsync<InvalidCastException>()).Which.Message
             .Should().Contain("'Z'").And.Contain(placeholder).And.Contain(value.GetType().Name)
             .And.Contain("--compute").And.Contain("SQL");
     }
@@ -285,6 +287,6 @@ public class FormatDataTransformerTests
         var columns = new List<PipeColumnInfo> { new("C", typeof(byte[]), true), new("Z", typeof(string), true) };
         await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
 
-        transformer.Transform(new object?[] { null, "Old" })![1].Should().Be("x");
+        StepRows.TransformOne(transformer, columns, new object?[] { null, "Old" })![1].Should().Be("x");
     }
 }

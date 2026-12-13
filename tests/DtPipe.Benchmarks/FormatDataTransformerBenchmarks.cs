@@ -1,14 +1,19 @@
+using Apache.Arrow;
 using BenchmarkDotNet.Attributes;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Transformers.Arrow.Format;
 
 namespace DtPipe.Benchmarks;
 
+/// <summary>Templates that read other columns, over a batch of <see cref="RowCount"/> rows.</summary>
 [MemoryDiagnoser]
 public class FormatDataTransformerBenchmarks
 {
+    private const int RowCount = 1024;
+
     private FormatDataTransformer _transformer = null!;
-    private object?[] _row = null!;
+    private RecordBatch _batch = null!;
 
     [GlobalSetup]
     public async Task Setup()
@@ -25,12 +30,18 @@ public class FormatDataTransformerBenchmarks
         };
 
         await _transformer.InitializeAsync(columns);
-        _row = new object?[] { "John", "Doe", 123.456m, null, null };
+        var rows = Enumerable.Range(0, RowCount).Select(i => (IReadOnlyList<object?>)new object?[] { "John", "Doe", 123.456m + i, null, null });
+        _batch = ArrowRowConverter.ToRecordBatch(ArrowSchemaFactory.Create(columns), rows, RowCount);
     }
 
+    [GlobalCleanup]
+    public void Cleanup() => _batch.Dispose();
+
     [Benchmark]
-    public object?[]? Transform()
+    public async Task<int> TransformBatch()
     {
-        return _transformer.Transform(_row);
+        // The step hands on a new batch, which retains the columns it reuses: the input stays the benchmark's.
+        using var output = await _transformer.TransformBatchAsync(_batch);
+        return output!.Length;
     }
 }

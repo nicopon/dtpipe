@@ -3,6 +3,7 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Tests.Unit.Conformance;
 using DtPipe.Transformers.Row.Compute;
 using DtPipe.Transformers.Services;
@@ -13,7 +14,7 @@ namespace DtPipe.Tests.Unit.Transformers;
 /// <summary>
 /// A batch under 1024 rows (what <c>--dry-run 10</c> reads) and a batch over it (what a real run reads, in
 /// parallel) give the same cells, or the same error, for every Arrow type: sample mode must show what the run
-/// writes. What a result becomes is held by value too, on the row path as well. The large batch is run twice, on a provider that gives each thread an engine and on one that does
+/// writes. What a result becomes is held by value too, on a batch of one row as well. The large batch is run twice, on a provider that gives each thread an engine and on one that does
 /// not, so every row of the parallel path is held against the sequential one.
 /// </summary>
 public class ComputePathParityTests : IDisposable
@@ -104,7 +105,7 @@ public class ComputePathParityTests : IDisposable
 
     /// <summary>
     /// What a script's result becomes under a declared type: the cell itself, on a sample's batch, on a run's
-    /// batch and on the row path. Paths that agree may agree on a refusal, so the value is held too.
+    /// batch and on a batch of one row. Paths that agree may agree on a refusal, so the value is held too.
     /// </summary>
     public static TheoryData<string, string, string> ResultCells() => new()
     {
@@ -168,14 +169,14 @@ public class ComputePathParityTests : IDisposable
         }
     }
 
-    /// <summary>The cell the row path writes for row 0, or the error that stopped it.</summary>
+    /// <summary>The cell a batch of the one row 0 gives, or the error that stopped it.</summary>
     private async Task<string[]> RunRow(string script, PipeColumnInfo column)
     {
         var transformer = new ComputeDataTransformer(new ComputeOptions { Compute = [script] }, _js);
         await transformer.InitializeAsync([column]);
         try
         {
-            var row = transformer.Transform(new object?[] { 0 })!;
+            var row = StepRows.TransformOne(transformer, [column], new object?[] { 0 })!;
             return [$"row: {Describe(row[1])}"];
         }
         catch (Exception e)

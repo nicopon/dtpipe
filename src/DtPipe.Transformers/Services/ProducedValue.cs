@@ -90,16 +90,6 @@ internal static class ProducedValue
     }
 
     /// <summary>
-    /// The row path's conversion to a column it knows by its <see cref="PipeColumnInfo"/>, whose field is the one
-    /// the Arrow path builds. A column of CLR type <see cref="object"/>, or of a type with no field of its own (a
-    /// struct or a map the row carries as it came), names no field, and its value passes as it is.
-    /// </summary>
-    public static Func<object, object> ForRow(PipeColumnInfo column)
-        => column.ClrType == typeof(object) || !ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _)
-            ? static v => v
-            : For(ArrowTypeMapper.GetField(column.Name, column.ClrType, isNullable: true, column.Precision, column.Scale));
-
-    /// <summary>
     /// The field of a column a step writes from values of <paramref name="clrType"/>: that type's own field, which
     /// declares no width, since the values are the step's. A type with no field of its own (a struct, a map) keeps
     /// the field the column had.
@@ -108,14 +98,6 @@ internal static class ProducedValue
         => ArrowTypeMapper.TryGetLogicalType(clrType, out _)
             ? ArrowTypeMapper.GetField(column.Name, clrType, isNullable)
             : new Field(column.Name, column.Field.DataType, isNullable, column.Field.HasMetadata ? column.Field.Metadata : null);
-
-    /// <summary>Converts each non-null cell of <paramref name="row"/> in place, by its column's conversion.</summary>
-    public static void ConvertRow(object?[] row, Func<object, object>[] converters)
-    {
-        for (var c = 0; c < converters.Length && c < row.Length; c++)
-            if (row[c] is { } value and not DBNull)
-                row[c] = converters[c](value);
-    }
 
     private static string Text(Field field, object value) => value switch
     {

@@ -1,4 +1,5 @@
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Services;
 using DtPipe.Transformers.Row.Expand;
 using Moq;
@@ -33,7 +34,7 @@ public class ExpandDataTransformerTests
     }
 
     [Fact]
-    public async Task TransformMany_ShouldExpandSingleRowIntoMultiple()
+    public async Task Transform_ShouldExpandSingleRowIntoMultiple()
     {
         // Arrange
         // Script returns array of 2 objects
@@ -47,7 +48,7 @@ public class ExpandDataTransformerTests
         var inputRow = new object?[] { 1, "Original" };
 
         // Act
-        var results = transformer.TransformMany(inputRow).ToList();
+        var results = StepRows.Transform(transformer, columns, inputRow);
 
         // Assert
         Assert.Equal(2, results.Count);
@@ -60,7 +61,7 @@ public class ExpandDataTransformerTests
     }
 
     [Fact]
-    public async Task TransformMany_ShouldUseInputRowValues()
+    public async Task Transform_ShouldUseInputRowValues()
     {
         // Arrange
         var script = "return [ { Id: row.Id, Name: row.Name + '_1' }, { Id: row.Id, Name: row.Name + '_2' } ];";
@@ -73,7 +74,7 @@ public class ExpandDataTransformerTests
         var inputRow = new object?[] { 10, "Base" };
 
         // Act
-        var results = transformer.TransformMany(inputRow).ToList();
+        var results = StepRows.Transform(transformer, columns, inputRow);
 
         // Assert
         Assert.Equal(2, results.Count);
@@ -90,11 +91,11 @@ public class ExpandDataTransformerTests
     /// a reader of the file actually sees.
     /// </summary>
     [Fact]
-    public async Task TransformMany_AnArrayOfPlainValues_IsRefused()
+    public async Task Transform_AnArrayOfPlainValues_IsRefused()
     {
         var transformer = await Ready("return ['a', 'b'];");
 
-        var ex = Assert.Throws<InvalidOperationException>(() => transformer.TransformMany(new object?[] { 1, "x" }).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "x" }));
 
         Assert.Contains("array of row objects", ex.Message);
         Assert.Contains("an element of the array is a string", ex.Message);
@@ -102,11 +103,11 @@ public class ExpandDataTransformerTests
     }
 
     [Fact]
-    public async Task TransformMany_AResultThatIsNotAnArray_IsRefused()
+    public async Task Transform_AResultThatIsNotAnArray_IsRefused()
     {
         var transformer = await Ready("return 42;");
 
-        var ex = Assert.Throws<InvalidOperationException>(() => transformer.TransformMany(new object?[] { 1, "x" }).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "x" }));
 
         Assert.Contains("returned a number", ex.Message);
     }
@@ -116,11 +117,11 @@ public class ExpandDataTransformerTests
     /// who had no way to connect either to anything they had written.
     /// </summary>
     [Fact]
-    public async Task TransformMany_AFailingExpression_Names_What_The_User_Wrote()
+    public async Task Transform_AFailingExpression_Names_What_The_User_Wrote()
     {
         var transformer = await Ready("tags");
 
-        var ex = Assert.Throws<InvalidOperationException>(() => transformer.TransformMany(new object?[] { 1, "x" }).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "x" }));
 
         Assert.Contains("'tags'", ex.Message);
         Assert.DoesNotContain("__expand_", ex.Message);
@@ -143,14 +144,14 @@ public class ExpandDataTransformerTests
             ExpandTypes = new(StringComparer.OrdinalIgnoreCase) { ["Tag"] = "string" }
         };
         var transformer = new ExpandDataTransformer(options, _realJsProvider);
-        var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false), new("Tags", typeof(object), true) };
+        var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false), new("Tags", typeof(List<string>), true) };
 
         var schema = await transformer.InitializeAsync(columns);
 
         Assert.Equal(new[] { "Id", "Tags", "Tag" }, schema.Select(c => c.Name));
         Assert.Equal(typeof(string), schema[2].ClrType);
 
-        var results = transformer.TransformMany(new object?[] { 7, new[] { "a", "b" } }).ToList();
+        var results = StepRows.Transform(transformer, columns, new object?[] { 7, new List<string> { "a", "b" } });
 
         Assert.Equal(2, results.Count);
         Assert.Equal("a", results[0][2]);
@@ -167,9 +168,10 @@ public class ExpandDataTransformerTests
             ExpandTypes = new(StringComparer.OrdinalIgnoreCase) { ["Tag"] = "string", ["Seen"] = "string" }
         };
         var transformer = new ExpandDataTransformer(options, _realJsProvider);
-        await transformer.InitializeAsync(new List<PipeColumnInfo> { new("Id", typeof(int), false), new("Tags", typeof(object), true) });
+        var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false), new("Tags", typeof(List<string>), true) };
+        await transformer.InitializeAsync(columns);
 
-        var results = transformer.TransformMany(new object?[] { 7, new[] { "a", "b" } }).ToList();
+        var results = StepRows.Transform(transformer, columns, new object?[] { 7, new List<string> { "a", "b" } });
 
         Assert.Equal(new object?[] { "a!", "b!" }, results.Select(r => r[^1]).ToArray());
     }
@@ -262,12 +264,13 @@ public class ExpandDataTransformerTests
         Assert.True(ExpandDataTransformer.MovesAsIs(nonNullInt, nonNullInt));
     }
 
+    private static readonly List<PipeColumnInfo> ReadyColumns = [new("Id", typeof(int), false), new("Name", typeof(string), true)];
+
     private async Task<ExpandDataTransformer> Ready(string script)
     {
         var transformer = new ExpandDataTransformer(
             new ExpandOptions { Expand = new[] { script } }, _realJsProvider);
-        await transformer.InitializeAsync(
-            new List<PipeColumnInfo> { new("Id", typeof(int), false), new("Name", typeof(string), true) });
+        await transformer.InitializeAsync(ReadyColumns);
         return transformer;
     }
 }

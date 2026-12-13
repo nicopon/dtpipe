@@ -1,4 +1,5 @@
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Services;
 using DtPipe.Transformers.Row.Window;
 using AwesomeAssertions;
@@ -51,20 +52,20 @@ public class WindowDataTransformerTests : IDisposable
         // Act & Assert
 
         // Row 1: Buffered
-        var res1 = transformer.TransformMany(new object?[] { 1 }).ToList();
+        var res1 = StepRows.Transform(transformer, columns, new object?[] { 1 });
         res1.Should().BeEmpty();
 
         // Row 2: Trigger Window (Size 2)
-        var res2 = transformer.TransformMany(new object?[] { 2 }).ToList();
+        var res2 = StepRows.Transform(transformer, columns, new object?[] { 2 });
         res2.Should().HaveCount(1);
         res2.First()[0].Should().Be(2d); // Jint number
 
         // Row 3: Buffered
-        var res3 = transformer.TransformMany(new object?[] { 3 }).ToList();
+        var res3 = StepRows.Transform(transformer, columns, new object?[] { 3 });
         res3.Should().BeEmpty();
 
         // Flush remaining (Row 3)
-        var resFlush = transformer.Flush().ToList();
+        var resFlush = StepRows.Flush(transformer);
         resFlush.Should().HaveCount(1);
         resFlush.First()[0].Should().Be(1d);
     }
@@ -89,21 +90,21 @@ public class WindowDataTransformerTests : IDisposable
         // Act & Assert
 
         // Row 1: A, 10 -> Buffered (Key A)
-        var r1 = transformer.TransformMany(new object?[2] { "A", 10 }).ToList();
+        var r1 = StepRows.Transform(transformer, columns, new object?[2] { "A", 10 });
         r1.Should().BeEmpty();
 
         // Row 2: A, 20 -> Buffered (Key A matches)
-        var r2 = transformer.TransformMany(new object?[2] { "A", 20 }).ToList();
+        var r2 = StepRows.Transform(transformer, columns, new object?[2] { "A", 20 });
         r2.Should().BeEmpty();
 
         // Row 3: B, 5 -> Key Change! Flush A (Sum 30). Buffer B.
-        var r3 = transformer.TransformMany(new object?[2] { "B", 5 }).ToList();
+        var r3 = StepRows.Transform(transformer, columns, new object?[2] { "B", 5 });
         r3.Should().HaveCount(1);
         r3.First()[0].Should().Be("A");
         r3.First()[1].Should().Be(30d);
 
         // Flush (Flush B, Sum 5)
-        var rFlush = transformer.Flush().ToList();
+        var rFlush = StepRows.Flush(transformer);
         rFlush.Should().HaveCount(1);
         rFlush.First()[0].Should().Be("B");
         rFlush.First()[1].Should().Be(5d);
@@ -126,12 +127,12 @@ public class WindowDataTransformerTests : IDisposable
         // Feed 5 rows
         for (int i = 0; i < 5; i++)
         {
-            var res = transformer.TransformMany(new object?[] { i }).ToList();
+            var res = StepRows.Transform(transformer, columns, new object?[] { i });
             res.Should().BeEmpty(); // Should buffer everything
         }
 
         // Flush
-        var resFlush = transformer.Flush().ToList();
+        var resFlush = StepRows.Flush(transformer);
         resFlush.Should().HaveCount(1);
         resFlush.First()[0].Should().Be(5d);
     }
@@ -161,8 +162,8 @@ public class WindowDataTransformerTests : IDisposable
 
         var rowOut = new List<(string Cat, double Sum)>();
         for (int i = 0; i < cats.Length; i++)
-            rowOut.AddRange(rowTransformer.TransformMany(new object?[] { cats[i], vals[i] }).Select(r => ((string)r[0]!, Convert.ToDouble(r[1]))));
-        rowOut.AddRange(rowTransformer.Flush().Select(r => ((string)r[0]!, Convert.ToDouble(r[1]))));
+            rowOut.AddRange(StepRows.Transform(rowTransformer, columns, new object?[] { cats[i], vals[i] }).Select(r => ((string)r[0]!, Convert.ToDouble(r[1]))));
+        rowOut.AddRange(StepRows.Flush(rowTransformer).Select(r => ((string)r[0]!, Convert.ToDouble(r[1]))));
 
         var catArray = new Apache.Arrow.StringArray.Builder().AppendRange(cats).Build();
         var valArray = new Apache.Arrow.Int32Array.Builder().AppendRange(vals).Build();

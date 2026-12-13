@@ -11,8 +11,8 @@ using Xunit;
 namespace DtPipe.Tests.Unit.Transformers;
 
 /// <summary>
-/// The filter evaluates JavaScript predicates in both columnar Arrow mode and row mode.
-/// The two execution paths must always agree on which rows are kept or rejected.
+/// The filter evaluates JavaScript predicates over a batch, a row at a time: a row keeps the answer it gets alone
+/// in a batch and among others.
 /// </summary>
 public class FilterDataTransformerTests : IDisposable
 {
@@ -55,7 +55,7 @@ public class FilterDataTransformerTests : IDisposable
     private static List<PipeColumnInfo> IntColumn(string name) => new() { new(name, typeof(int), true) };
     private static List<PipeColumnInfo> TextColumn(string name) => new() { new(name, typeof(string), true) };
 
-    // ── The two paths must agree ───────────────────────────────────────────────
+    // ── One row per batch and several agree ────────────────────────────────────
 
     /// <summary>
     /// A text column holds "96575", and 96575 > 500. The fast path used to compare the two as
@@ -71,7 +71,7 @@ public class FilterDataTransformerTests : IDisposable
         var transformer = Build(expression);
         await transformer.InitializeAsync(TextColumn("Score"));
 
-        var result = transformer.Transform(new object?[] { value });
+        var result = StepRows.TransformOne(transformer, TextColumn("Score"), new object?[] { value });
 
         (result is not null).Should().Be(kept);
     }
@@ -113,13 +113,13 @@ public class FilterDataTransformerTests : IDisposable
 
         var rowMode = Build("row.Value >= 500");
         await rowMode.InitializeAsync(IntColumn("Value"));
-        var fromRows = values.Where(v => rowMode.Transform(new object?[] { v }) is not null).ToArray();
+        var fromRows = values.Where(v => StepRows.TransformOne(rowMode, IntColumn("Value"), new object?[] { v }) is not null).ToArray();
 
         fromColumnar.Should().Equal(fromRows);
         fromColumnar.Should().Equal(500, 501, 99_999);
     }
 
-    // ── Columnar Jint coverage & agreement with row mode ───────────────────────
+    // ── Columnar Jint coverage, one row per batch and several ────────────────────
 
     [Theory]
     [InlineData("row.Name == 'Ada'")]
@@ -165,8 +165,8 @@ public class FilterDataTransformerTests : IDisposable
         outBatch.Should().NotBeNull();
         outBatch!.Length.Should().Be(1);
         ((StringArray)outBatch.Column(0)).GetString(0).Should().Be("96575");
-        (textFilter.Transform(["96575"]) is not null).Should().BeTrue();
-        (textFilter.Transform(["12"]) is not null).Should().BeFalse();
+        (StepRows.TransformOne(textFilter, TextColumn("Score"), new object?[] { "96575" }) is not null).Should().BeTrue();
+        (StepRows.TransformOne(textFilter, TextColumn("Score"), new object?[] { "12" }) is not null).Should().BeFalse();
 
         var nullPropFilter = Build("row.Name.length > 3");
         await nullPropFilter.InitializeAsync(TextColumn("Name"));
@@ -193,7 +193,7 @@ public class FilterDataTransformerTests : IDisposable
         var filter = Build(expression);
         await filter.InitializeAsync(TextColumn("Name"));
 
-        filter.Transform([null]).Should().BeNull();
+        StepRows.TransformOne(filter, TextColumn("Name"), new object?[] { null }).Should().BeNull();
     }
 
     [Theory]
@@ -215,7 +215,7 @@ public class FilterDataTransformerTests : IDisposable
 
         var rowMode = Build(expression);
         await rowMode.InitializeAsync(IntColumn("Value"));
-        var rowVals = values.Where(v => rowMode.Transform(new object?[] { v }) is not null).ToArray();
+        var rowVals = values.Where(v => StepRows.TransformOne(rowMode, IntColumn("Value"), new object?[] { v }) is not null).ToArray();
 
         colVals.Should().Equal(rowVals);
     }
@@ -233,7 +233,7 @@ public class FilterDataTransformerTests : IDisposable
         var transformer = Build("row.NoSuchColumn > 1");
         await transformer.InitializeAsync(IntColumn("Value"));
 
-        var act = () => transformer.Transform(new object?[] { 1 });
+        var act = () => StepRows.TransformOne(transformer, IntColumn("Value"), new object?[] { 1 });
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*NoSuchColumn*");
     }
@@ -265,8 +265,8 @@ public class FilterDataTransformerTests : IDisposable
     {
         var onRows = Build(expression);
         await onRows.InitializeAsync(TextColumn("Name"));
-        onRows.Transform(new object?[] { null }).Should().BeNull();
-        onRows.Transform(new object?[] { "Grace" }).Should().NotBeNull();
+        StepRows.TransformOne(onRows, TextColumn("Name"), new object?[] { null }).Should().BeNull();
+        StepRows.TransformOne(onRows, TextColumn("Name"), new object?[] { "Grace" }).Should().NotBeNull();
 
         var onBatches = Build(expression);
         await onBatches.InitializeAsync(TextColumn("Name"));
@@ -286,7 +286,7 @@ public class FilterDataTransformerTests : IDisposable
 
         var onRows = Build(Expression);
         await onRows.InitializeAsync(TextColumn("Name"));
-        var viaRows = texts.Select(t => onRows.Transform(new object?[] { t })).Where(r => r is not null).Select(r => (string?)r![0]).ToArray();
+        var viaRows = texts.Select(t => StepRows.TransformOne(onRows, TextColumn("Name"), new object?[] { t })).Where(r => r is not null).Select(r => (string?)r![0]).ToArray();
 
         var onBatches = Build(Expression);
         await onBatches.InitializeAsync(TextColumn("Name"));
@@ -305,7 +305,7 @@ public class FilterDataTransformerTests : IDisposable
     {
         var onRows = Build(expression);
         await onRows.InitializeAsync(IntColumn("Value"));
-        onRows.Transform(new object?[] { 1 }).Should().BeNull();
+        StepRows.TransformOne(onRows, IntColumn("Value"), new object?[] { 1 }).Should().BeNull();
 
         var onBatches = Build(expression);
         await onBatches.InitializeAsync(IntColumn("Value"));
@@ -327,7 +327,7 @@ public class FilterDataTransformerTests : IDisposable
     {
         var onRows = Build(expression);
         await onRows.InitializeAsync(IntColumn("Value"));
-        var rows = () => onRows.Transform(new object?[] { 1 });
+        var rows = () => StepRows.TransformOne(onRows, IntColumn("Value"), new object?[] { 1 });
         var rowFailure = rows.Should().Throw<InvalidOperationException>().Which;
         rowFailure.Message.Should().Contain($"Error evaluating filter '{expression}'").And.Contain(reason);
 
@@ -347,7 +347,7 @@ public class FilterDataTransformerTests : IDisposable
 
         var onRows = new FilterDataTransformer(new FilterOptions { Filters = new[] { expression } }, limited);
         await onRows.InitializeAsync(IntColumn("Value"));
-        var rows = () => onRows.Transform(new object?[] { 1 });
+        var rows = () => StepRows.TransformOne(onRows, IntColumn("Value"), new object?[] { 1 });
         var rowFailure = rows.Should().Throw<InvalidOperationException>().Which;
         rowFailure.Message.Should().Contain($"Error evaluating filter '{expression}'");
         rowFailure.InnerException.Should().BeOfType(limit);
@@ -373,7 +373,7 @@ public class FilterDataTransformerTests : IDisposable
 
         var onRows = BuildStages(stages);
         await onRows.InitializeAsync(IntColumn("A"));
-        new[] { 1, 2, 4 }.Where(a => onRows.Transform(new object?[] { a }) is not null).Should().Equal(2, 4);
+        new[] { 1, 2, 4 }.Where(a => StepRows.TransformOne(onRows, IntColumn("A"), new object?[] { a }) is not null).Should().Equal(2, 4);
 
         var onBatches = BuildStages(stages);
         await onBatches.InitializeAsync(IntColumn("A"));
@@ -391,7 +391,7 @@ public class FilterDataTransformerTests : IDisposable
 
         var onRows = BuildStages(stages);
         await onRows.InitializeAsync(IntColumn("A"));
-        new[] { 1, 2, 4 }.Where(a => onRows.Transform(new object?[] { a }) is not null).Should().Equal(2, 4);
+        new[] { 1, 2, 4 }.Where(a => StepRows.TransformOne(onRows, IntColumn("A"), new object?[] { a }) is not null).Should().Equal(2, 4);
 
         var onBatches = BuildStages(stages);
         await onBatches.InitializeAsync(IntColumn("A"));
@@ -399,26 +399,28 @@ public class FilterDataTransformerTests : IDisposable
         KeptValues(result).Should().Equal(2, 4);
     }
 
-    // ── Row mode, JavaScript conditions ────────────────────────────────────────
+    // ── JavaScript conditions ──────────────────────────────────────────────────
 
     [Fact]
     public async Task Transform_ShouldKeepRow_WhenConditionIsTrue()
     {
         var transformer = Build("return row.Age > 18;");
-        await transformer.InitializeAsync(new List<PipeColumnInfo> { new("Name", typeof(string), true), new("Age", typeof(int), false) });
+        var columns = new List<PipeColumnInfo> { new("Name", typeof(string), true), new("Age", typeof(int), false) };
+        await transformer.InitializeAsync(columns);
 
         var row = new object?[] { "John", 25 };
 
-        transformer.Transform(row).Should().BeEquivalentTo(row);
+        StepRows.TransformOne(transformer, columns, row).Should().BeEquivalentTo(row);
     }
 
     [Fact]
     public async Task Transform_ShouldDropRow_WhenConditionIsFalse()
     {
         var transformer = Build("return row.Age > 18;");
-        await transformer.InitializeAsync(new List<PipeColumnInfo> { new("Name", typeof(string), true), new("Age", typeof(int), false) });
+        var columns = new List<PipeColumnInfo> { new("Name", typeof(string), true), new("Age", typeof(int), false) };
+        await transformer.InitializeAsync(columns);
 
-        transformer.Transform(new object?[] { "Kid", 10 }).Should().BeNull();
+        StepRows.TransformOne(transformer, columns, new object?[] { "Kid", 10 }).Should().BeNull();
     }
 
     [Fact]
@@ -426,11 +428,12 @@ public class FilterDataTransformerTests : IDisposable
     {
         var options = new FilterOptions { Filters = new[] { "row.A > 0", "row.B < 100" } };
         var transformer = new FilterDataTransformer(options, _jsEngineProvider);
-        await transformer.InitializeAsync(new List<PipeColumnInfo> { new("A", typeof(int), false), new("B", typeof(int), false) });
+        var columns = new List<PipeColumnInfo> { new("A", typeof(int), false), new("B", typeof(int), false) };
+        await transformer.InitializeAsync(columns);
 
-        transformer.Transform(new object?[] { 10, 50 }).Should().NotBeNull();
-        transformer.Transform(new object?[] { -1, 50 }).Should().BeNull();
-        transformer.Transform(new object?[] { 10, 200 }).Should().BeNull();
+        StepRows.TransformOne(transformer, columns, new object?[] { 10, 50 }).Should().NotBeNull();
+        StepRows.TransformOne(transformer, columns, new object?[] { -1, 50 }).Should().BeNull();
+        StepRows.TransformOne(transformer, columns, new object?[] { 10, 200 }).Should().BeNull();
     }
 
     [Fact]
@@ -441,11 +444,11 @@ public class FilterDataTransformerTests : IDisposable
         var spinning = new FilterDataTransformer(options, limitedJs);
         await spinning.InitializeAsync(TextColumn("Name"));
 
-        var act = () => spinning.Transform([null]);
+        var act = () => StepRows.TransformOne(spinning, TextColumn("Name"), new object?[] { null });
         act.Should().Throw<InvalidOperationException>();
 
         var next = new FilterDataTransformer(new FilterOptions { Filters = ["row.Name == 'Grace'"] }, limitedJs);
         await next.InitializeAsync(TextColumn("Name"));
-        next.Transform(["Grace"]).Should().NotBeNull();
+        StepRows.TransformOne(next, TextColumn("Name"), new object?[] { "Grace" }).Should().NotBeNull();
     }
 }

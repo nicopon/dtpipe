@@ -11,7 +11,7 @@ using Jint.Native;
 
 namespace DtPipe.Transformers.Row.Window;
 
-public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransformer, IRequiresOptions<DtPipe.Transformers.Row.Window.WindowOptions>
+public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Row.Window.WindowOptions>
 {
     private readonly WindowOptions _options;
     private readonly IJsEngineProvider _jsEngineProvider;
@@ -23,8 +23,6 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private string[]? _columnNames;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private Schema? _outputBatchSchema;
-    // The row path's conversion of each column of an output row, as the Arrow path converts it.
-    private Func<object, object>[]? _rowConverters;
     private string? _wrappedScript;
     private int _keyColumnIndex = -1;
 
@@ -74,45 +72,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         _outputColumns = sourceColumns.Select(c => c.Field.DataType is Decimal128Type or Decimal256Type or Decimal32Type or Decimal64Type
             ? c.Rewritten(ArrowTypeMapper.GetField(c.Name, c.ClrType, c.IsNullable))
             : c).ToList();
-        _rowConverters = _outputColumns.Select(ProducedValue.ForRow).ToArray();
         return _outputColumns;
-    }
-
-    public override object?[]? Transform(IReadOnlyList<object?> row)
-    {
-        // Window aggregation cannot emit per-row results in 1:1 mode; callers route through TransformMany or TransformBatchAsync.
-        return null;
-    }
-
-    public IEnumerable<object?[]> TransformMany(IReadOnlyList<object?> row)
-    {
-        bool flush = false;
-
-        if (_keyColumnIndex >= 0)
-        {
-            var currentKey = row[_keyColumnIndex];
-            if (_buffer.Count > 0 && !Equals(currentKey, _lastKey))
-                flush = true;
-            _lastKey = currentKey;
-        }
-
-        if (flush)
-        {
-            foreach (var r in ProcessBufferRows()) yield return r;
-        }
-
-        // Materialize because ArrowRowView is ephemeral across rows.
-        _buffer.Add(row as object?[] ?? row.ToArray());
-
-        if (_options.Count.HasValue && _buffer.Count >= _options.Count.Value)
-        {
-            foreach (var r in ProcessBufferRows()) yield return r;
-        }
-    }
-
-    public override IEnumerable<object?[]> Flush()
-    {
-        foreach (var r in ProcessBufferRows()) yield return r;
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
@@ -342,40 +302,6 @@ public class WindowDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             }
         }
         _outputBatchSchema = new Schema(fields, inputSchema.Metadata);
-    }
-
-    private IEnumerable<object?[]> ProcessBufferRows()
-    {
-        if (_buffer.Count == 0 || _wrappedScript == null || _columnNames == null)
-            yield break;
-
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-
-        var rowPool = state.EnsureRowPool(_buffer.Count);
-        for (int i = 0; i < _buffer.Count; i++)
-            rowPool[i].SetRow(_buffer[i]);
-
-        var result = EvaluateWindow(engine, state.Function, state.RowWindow(_buffer.Count));
-        _buffer.Clear();
-
-        if (result.IsArray())
-        {
-            var array = result.AsArray();
-            var colJsKeys = state.ColJsKeys;
-
-            foreach (var item in array)
-            {
-                if (item.IsObject())
-                {
-                    var obj = item.AsObject();
-                    var newRow = new object?[colJsKeys.Length];
-                    for (int c = 0; c < colJsKeys.Length; c++)
-                        newRow[c] = JsValueConversion.JsValueToColumn(obj.Get(colJsKeys[c]), _rowConverters![c]);
-                    yield return newRow;
-                }
-            }
-        }
     }
 
     private int ExecuteWindowRowsIntoBuilders(

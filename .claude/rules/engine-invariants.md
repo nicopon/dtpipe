@@ -67,10 +67,9 @@ of a cell from a CLR value, resolved once per column, the mirror of `CompileValu
 value of the type `GetClrTypeFromField` names or one that widens to it without loss, and refuses any
 other with `ArrowValueException` naming the column, never writing null, rounding or parsing a text.
 Core's bridges, a reader that builds a column from values and the dynamic serializer write through it.
-A step that makes values (`--compute`, `--expand`, `--window-script`, `--fake`) converts them first,
-on its Arrow and its row path alike, by `ProducedValue` (`DtPipe.Transformers`), never in Core. Never
-write a second appender: copies of the rule in Core, the serializer and the scripts wrote what the
-others refused. `[CI: CompileAppenderTests, ComputePathParityTests, FakeTypedColumnTests]`
+A step that makes values (`--compute`, `--expand`, `--window-script`, `--fake`) converts them first
+by `ProducedValue` (`DtPipe.Transformers`), never in Core. Never write a second appender: copies of
+the rule in Core, the serializer and the scripts wrote what the others refused. `[CI: CompileAppenderTests, ComputePathParityTests, FakeTypedColumnTests]`
 
 Representation rules live under their own names in `Apache.Arrow.Serialization/Mapping/`:
 `Rfc4122Guid` (byte order) and `TemporalNormalization` (zone-less `DateTime`). **Change both

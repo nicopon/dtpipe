@@ -15,7 +15,8 @@ using Jint.Runtime;
 namespace DtPipe.Transformers.Row.Compute;
 
 /// <summary>
-/// Transforms data rows and Arrow batches using Jint.
+/// Writes the columns of <c>--compute</c>: each script runs over a view of every row of a batch, and its results build
+/// the column it writes.
 /// </summary>
 public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Row.Compute.ComputeOptions>
 {
@@ -64,8 +65,6 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     // The field of each column a script writes, by its index in the output, as its batches declare it: nullable, since a
     // script may return null; null for a column handed on as it came.
     private Field?[]? _writtenFields;
-    // The row path's conversion of each script's result, by processor: the column the Arrow path builds for it.
-    private Func<object, object>[]? _rowConverters;
     private int _inputColumnCount;
 
     public override bool CanProcessColumnar => true;
@@ -169,7 +168,6 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         _columnNames = outputColumns.Select(c => c.Name).ToArray();
         _outputColumns = outputColumns;
         _processors = processors;
-        _rowConverters = processors.Select(p => ProducedValue.ForRow(outputColumns[p.ColumnIndex])).ToArray();
 
         // Seed the calling thread's engine cache with the already-compiled functions so the first
         // row pays no second Evaluate pass.
@@ -277,8 +275,8 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
 
     /// <summary>
     /// Runs every script over the rows of <paramref name="start"/> to <paramref name="end"/> and converts each
-    /// result into the builder of its output column: the one place the Arrow path turns a script's value into
-    /// a cell, whatever the size of the batch.
+    /// result into the builder of its output column: the one place the step turns a script's value into a cell,
+    /// whatever the size of the batch.
     /// </summary>
     private IArrowArray[] ConvertRange(
         RecordBatch batch,
@@ -350,60 +348,6 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         }
     }
 
-    public override object?[]? Transform(IReadOnlyList<object?> row)
-    {
-        if (_processors == null || _processors.Length == 0 || _columnNames == null)
-            return row as object?[] ?? row.ToArray();
-
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-
-        var outputLength = _columnNames.Length;
-        object?[] rowArray;
-
-        if (outputLength > row.Count)
-        {
-            rowArray = new object?[outputLength];
-            for (int i = 0; i < row.Count; i++) rowArray[i] = row[i];
-        }
-        else
-        {
-            rowArray = row as object?[] ?? row.ToArray();
-        }
-
-        // Every script reads the row as it came in, as the Arrow path does: the view reads rowArray, so the
-        // results are written only once every script has run.
-        state.RowView.SetRow(rowArray);
-        var results = state.RowResults;
-
-        foreach (var processor in _processors)
-        {
-            // A skipped cell is null, so writing null back below leaves it as it came.
-            if (_skipNull && processor.ColumnIndex < _inputColumnCount && rowArray[processor.ColumnIndex] is null)
-            {
-                results[processor.Index] = null;
-                continue;
-            }
-
-            try
-            {
-                var result = engine.CallAndSettle(state.Functions[processor.Index], JsValue.Undefined, state.SingleArg);
-                ValidateComputeResult(result, _columnNames[processor.ColumnIndex]);
-                results[processor.Index] = JsValueConversion.JsValueToColumn(result, _rowConverters![processor.Index]);
-            }
-            catch (Exception ex)
-            {
-                throw new InvalidOperationException(
-                    $"Error evaluating compute script for column '{_columnNames[processor.ColumnIndex]}': {ex.Message}", ex);
-            }
-        }
-
-        foreach (var processor in _processors)
-            rowArray[processor.ColumnIndex] = results[processor.Index];
-
-        return rowArray;
-    }
-
     private static void ValidateComputeResult(JsValue result, string columnName)
     {
         // null is a value a script may mean; undefined is the absence of one. Writing it as NULL
@@ -435,19 +379,15 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     private CompiledComputeState CreateState(Engine engine, JsValue[] functions)
     {
         var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var rowView = new JsRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
         var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
-        return new CompiledComputeState(functions, rowView, arrowRowView);
+        return new CompiledComputeState(functions, arrowRowView);
     }
 
-    private sealed class CompiledComputeState(JsValue[] functions, JsRowObjectInstance rowView, ArrowRowObjectInstance arrowRowView)
+    private sealed class CompiledComputeState(JsValue[] functions, ArrowRowObjectInstance arrowRowView)
     {
         public JsValue[] Functions { get; } = functions;
-        public JsRowObjectInstance RowView { get; } = rowView;
         public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] SingleArg { get; } = [rowView];
         public JsValue[] ArrowArg { get; } = [arrowRowView];
-        public object?[] RowResults { get; } = new object?[functions.Length];
     }
 
     private sealed record ScriptColumnProcessor(

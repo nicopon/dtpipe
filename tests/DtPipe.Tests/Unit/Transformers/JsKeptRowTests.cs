@@ -18,9 +18,9 @@ namespace DtPipe.Tests.Unit.Transformers;
 /// <summary>
 /// A script keeps nothing from one call to the next. Its engine's realm is frozen when the engine is
 /// made (<see cref="JsRealmFreeze"/>), so a script that stores its row in a global fails loudly, naming
-/// the write refused, on each transformer and each path, rather than reading on a later call a row the
-/// transformer has moved on from. A window's array is the script's for one call. Errors read the same
-/// on both paths.
+/// the write refused, on each transformer and whatever the batches the rows come in, rather than reading
+/// on a later call a row the transformer has moved on from. A window's array is the script's for one call.
+/// Errors read the same one row per batch and several.
 /// </summary>
 public class JsKeptRowTests : IDisposable
 {
@@ -70,7 +70,7 @@ public class JsKeptRowTests : IDisposable
         (await RunAsync(batches, [[1, 2, 4, 8]], column: 0)).Should().Equal(1d, 2d, 3d, 4d, 8d, 12d);
     }
 
-    // ── Errors read the same on both paths ───────────────────────────────────
+    // ── Errors read the same whatever the batches ───────────────────────────
 
     public static TheoryData<string, string, string> Failures => new()
     {
@@ -128,18 +128,13 @@ public class JsKeptRowTests : IDisposable
         return transformer;
     }
 
-    /// <summary>Runs <paramref name="values"/> through the row path, its flush included, and returns column 0 of every row it emits.</summary>
+    /// <summary>Runs <paramref name="values"/> one row per batch, its flush included, and returns column 0 of every row it emits.</summary>
     private static List<object?> RunRows(BaseColumnarTransformer transformer, double[] values)
     {
         var output = new List<object?>();
         foreach (var a in values)
-        {
-            if (transformer is IMultiRowTransformer multi)
-                output.AddRange(multi.TransformMany([a]).Select(r => r[0]));
-            else if (transformer.Transform([a]) is { } row)
-                output.Add(row[0]);
-        }
-        output.AddRange(transformer.Flush().Select(r => r[0]));
+            output.AddRange(StepRows.Transform(transformer, Columns, new object?[] { a }).Select(r => r[0]));
+        output.AddRange(StepRows.Flush(transformer).Select(r => r[0]));
         return output;
     }
 

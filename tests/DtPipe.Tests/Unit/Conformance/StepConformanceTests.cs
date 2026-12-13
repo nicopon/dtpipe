@@ -18,10 +18,10 @@ using Xunit;
 namespace DtPipe.Tests.Unit.Conformance;
 
 /// <summary>
-/// Every step of the catalogue on every type of the conformance catalogue, through the engine, on Arrow alone and through
-/// rows: a batch a step hands on describes its arrays, the columns the steps hand on describe that batch, and a column the
-/// step leaves alone comes out in the field and with the values it went in with. A column the step rewrites is judged on
-/// its schema alone, or refused naming it.
+/// Every step of the catalogue on every type of the conformance catalogue, through the engine, alone and between two
+/// templates that read another column: a batch a step hands on describes its arrays, the columns the steps hand on
+/// describe that batch, and a column the step leaves alone comes out in the field and with the values it went in with. A
+/// column the step rewrites is judged on its schema alone, or refused naming it.
 /// </summary>
 public sealed class StepConformanceTests
 {
@@ -56,18 +56,10 @@ public sealed class StepConformanceTests
         ["window"] = new(null, ["--window-count", "2", "--window-script", "rows"]),
     };
 
-    private const string RowsRebuild = "lot 5: a row step hands the column on rebuilt from the type its values read as, since no value is written into its own field";
-
-    /// <summary>The cells known false, with the lot that corrects them: such a cell turns red the day it reads right.</summary>
-    private static string? KnownFalse(string type, bool throughRows, string mode) => type switch
-    {
-        "null" or "decimal32" or "decimal64" or "dictionary" or "fixedlist" when throughRows && mode == "untouched" => RowsRebuild,
-        _ => null,
-    };
-
-    // A template that reads another column runs on rows: one before the step and one after send the stream through rows.
-    private static readonly string[] RowsBefore = ["--format", "lbl:{o}"];
-    private static readonly string[] RowsAfter = ["--format", "lbl2:{lbl}"];
+    // A template that reads another column, one before the step and one after: the step runs between two steps that write
+    // a column of every row from the cells of others.
+    private static readonly string[] TemplateBefore = ["--format", "lbl:{o}"];
+    private static readonly string[] TemplateAfter = ["--format", "lbl2:{lbl}"];
 
     public static TheoryData<string> CatalogueSteps()
     {
@@ -85,15 +77,13 @@ public sealed class StepConformanceTests
         var failures = new List<string>();
         foreach (var typeCase in ArrowTypeCases.All)
         {
-            foreach (var throughRows in new[] { false, true })
+            foreach (var betweenTemplates in new[] { false, true })
             {
-                var cell = $"{step} {(throughRows ? "rows" : "arrow")} {typeCase.Name}";
+                var cell = $"{step} {(betweenTemplates ? "between templates" : "alone")} {typeCase.Name}";
                 foreach (var (mode, args) in new[] { ("untouched", spec.LeavesV), ("rewritten", spec.RewritesV) })
                 {
                     if (args is null) continue;
-                    var found = await JudgeAsync($"{cell} {mode}", typeCase, args, throughRows, leavesV: mode == "untouched");
-                    if (KnownFalse(typeCase.Name, throughRows, mode) is not { } known) failures.AddRange(found);
-                    else if (found.Count == 0) failures.Add($"{cell} {mode} reads right: take it out of the known false cells ({known})");
+                    failures.AddRange(await JudgeAsync($"{cell} {mode}", typeCase, args, betweenTemplates, leavesV: mode == "untouched"));
                 }
             }
         }
@@ -101,10 +91,10 @@ public sealed class StepConformanceTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
-    private static async Task<IReadOnlyList<string>> JudgeAsync(string cell, ArrowTypeCase typeCase, string[] stepArgs, bool throughRows, bool leavesV)
+    private static async Task<IReadOnlyList<string>> JudgeAsync(string cell, ArrowTypeCase typeCase, string[] stepArgs, bool betweenTemplates, bool leavesV)
     {
         var input = InputBatch(typeCase);
-        var args = throughRows ? [.. RowsBefore, .. stepArgs, .. RowsAfter] : stepArgs;
+        var args = betweenTemplates ? [.. TemplateBefore, .. stepArgs, .. TemplateAfter] : stepArgs;
         IReadOnlyList<RecordBatch> output;
         IReadOnlyList<PipeColumnInfo> columns;
         try
@@ -200,6 +190,33 @@ public sealed class StepConformanceTests
             writer.WriteEnd();
         }
         return stream.ToArray();
+    }
+
+    /// <summary>
+    /// A timestamp of nanoseconds that no step touches keeps every digit, those under 100 ns included, which a
+    /// <see cref="DateTime"/> does not hold: the steps hand its array on, never its values.
+    /// </summary>
+    [Fact]
+    public async Task A_Timestamp_Of_Nanoseconds_Keeps_Its_Digits_Under_100_ns_Through_A_Step()
+    {
+        long[] instants = [1_704_164_645_123_456_789, 1_704_164_645_000_000_001];
+        var type = new TimestampType(TimeUnit.Nanosecond, (string?)null);
+        var values = new ArrowBuffer.Builder<long>().AppendRange(instants).Build();
+        var v = new TimestampArray(new ArrayData(type, instants.Length, 0, 0, [ArrowBuffer.Empty, values]));
+        var o = new Int32Array.Builder().Append(1).Append(2).Build();
+        using var input = new RecordBatch(
+            new Schema([new Field("o", Int32Type.Default, true), new Field("v", type, true)], null), [o, v], instants.Length);
+
+        var (output, _) = await RunAsync(input, [.. TemplateBefore, .. TemplateAfter]);
+        try
+        {
+            var written = output.SelectMany(b => ((TimestampArray)b.Column(b.Schema.GetFieldIndex("v"))).Values.ToArray()).ToArray();
+            Assert.Equal(instants, written);
+        }
+        finally
+        {
+            foreach (var batch in output) batch.Dispose();
+        }
     }
 
     private static RecordBatch InputBatch(ArrowTypeCase typeCase)

@@ -12,8 +12,8 @@ using DtPipe.Transformers.Services;
 namespace DtPipe.Benchmarks;
 
 /// <summary>
-/// Measures the production JS-backed transformers across Row mode and Columnar Arrow mode
-/// (including intra-batch parallel Jint for Compute and structural ListArray unnest for Expand).
+/// Measures the production JS-backed transformers over Arrow batches (including intra-batch
+/// parallel Jint for Compute and structural ListArray unnest for Expand).
 ///
 /// Run:
 ///   dotnet run -c Release --project tests/DtPipe.Benchmarks -- --filter "*JsTransformersBenchmarks*"
@@ -30,17 +30,12 @@ public class JsTransformersBenchmarks
     private IReadOnlyList<PipeColumnInfo> _wideCols = null!;
     private IReadOnlyList<PipeColumnInfo> _expandWideCols = null!;
 
-    private object?[][] _narrowRows = null!;
-    private object?[][] _wideRows = null!;
-    private object?[][] _expandWideRows = null!;
-
     private RecordBatch _narrowBatch = null!;
     private RecordBatch _wideBatch = null!;
     private RecordBatch _expandWideBatch = null!;
 
     private JsEngineProvider _jsProvider = null!;
 
-    private ComputeDataTransformer _computeNarrowArith = null!;
     private ComputeDataTransformer _computeWideArith = null!;
     private ComputeDataTransformer _computeWideString = null!;
     private ComputeDataTransformer _computeWideComplex = null!;
@@ -63,15 +58,6 @@ public class JsTransformersBenchmarks
         // A top-level lexical binding, not a property of the global object, which the engine freezes when
         // it is made (JsRealmFreeze): a top-level var would be refused.
         _jsProvider.GetEngine().Evaluate("let __benchSeq = 0;");
-
-        _computeNarrowArith = new ComputeDataTransformer(
-            new ComputeOptions
-            {
-                Compute = ["total:row.amount * 1.2"],
-                ComputeTypes = new(StringComparer.OrdinalIgnoreCase) { ["total"] = "double" }
-            },
-            _jsProvider);
-        await _computeNarrowArith.InitializeAsync(_narrowCols);
 
         _computeWideArith = new ComputeDataTransformer(
             new ComputeOptions
@@ -152,42 +138,6 @@ public class JsTransformersBenchmarks
     // ── Compute ──────────────────────────────────────────────────────────────
 
     [Benchmark]
-    public int Compute_Row_Narrow_Arith()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            if (_computeNarrowArith.Transform(_narrowRows[i]) != null) count++;
-        return count;
-    }
-
-    [Benchmark]
-    public int Compute_Row_Wide_Arith()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            if (_computeWideArith.Transform(_wideRows[i]) != null) count++;
-        return count;
-    }
-
-    [Benchmark]
-    public int Compute_Row_Wide_String()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            if (_computeWideString.Transform(_wideRows[i]) != null) count++;
-        return count;
-    }
-
-    [Benchmark]
-    public int Compute_Row_Wide_Complex()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            if (_computeWideComplex.Transform(_wideRows[i]) != null) count++;
-        return count;
-    }
-
-    [Benchmark]
     public async Task<int> Compute_Columnar_Wide_Arith_JintParallel()
     {
         using var outBatch = await _computeWideArith.TransformBatchAsync(_wideBatch);
@@ -218,15 +168,6 @@ public class JsTransformersBenchmarks
     // ── Filter ───────────────────────────────────────────────────────────────
 
     [Benchmark]
-    public int Filter_Row_Wide_Compound()
-    {
-        int kept = 0;
-        for (int i = 0; i < RowCount; i++)
-            if (_filterCompound.Transform(_wideRows[i]) != null) kept++;
-        return kept;
-    }
-
-    [Benchmark]
     public async Task<int> Filter_Columnar_Wide_Compound()
     {
         using var outBatch = await _filterCompound.TransformBatchAsync(_wideBatch);
@@ -241,15 +182,6 @@ public class JsTransformersBenchmarks
     }
 
     // ── Expand ───────────────────────────────────────────────────────────────
-
-    [Benchmark]
-    public int Expand_Row_Wide()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            foreach (var _ in _expandUnnest.TransformMany(_expandWideRows[i])) count++;
-        return count;
-    }
 
     [Benchmark]
     public async Task<int> Expand_Columnar_Wide_NativeUnnest()
@@ -268,16 +200,6 @@ public class JsTransformersBenchmarks
     // ── Window ───────────────────────────────────────────────────────────────
 
     [Benchmark]
-    public int Window_Row_Wide_Agg()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            foreach (var _ in _windowAgg.TransformMany(_wideRows[i])) count++;
-        foreach (var _ in _windowAgg.Flush()) count++;
-        return count;
-    }
-
-    [Benchmark]
     public async Task<int> Window_Columnar_Wide_Agg()
     {
         using var outBatch = await _windowAgg.TransformBatchAsync(_wideBatch);
@@ -287,16 +209,6 @@ public class JsTransformersBenchmarks
             count += fb.Length;
             fb.Dispose();
         }
-        return count;
-    }
-
-    [Benchmark]
-    public int Window_Row_Wide_MapSpread()
-    {
-        int count = 0;
-        for (int i = 0; i < RowCount; i++)
-            foreach (var _ in _windowMapSpread.TransformMany(_wideRows[i])) count++;
-        foreach (var _ in _windowMapSpread.Flush()) count++;
         return count;
     }
 
@@ -349,9 +261,6 @@ public class JsTransformersBenchmarks
         for (int c = 0; c < 8; c++) extraStrings[c] = new string[RowCount];
 
         var rng = new Random(42);
-        _narrowRows = new object?[RowCount][];
-        _wideRows = new object?[RowCount][];
-        _expandWideRows = new object?[RowCount][];
 
         for (int i = 0; i < RowCount; i++)
         {
@@ -361,25 +270,9 @@ public class JsTransformersBenchmarks
             amounts[i] = 100.0 + ((i * 13) % 10000);
             countries[i] = Countries[i % Countries.Length];
 
-            _narrowRows[i] = [ids[i], names[i], emails[i], amounts[i], countries[i]];
-
-            var wideRow = new object?[30];
-            wideRow[0] = ids[i];
-            wideRow[1] = names[i];
-            wideRow[2] = emails[i];
-            wideRow[3] = amounts[i];
-            wideRow[4] = countries[i];
-
-            int pos = 5;
-            for (int c = 0; c < 9; c++) { int v = rng.Next(1, 10000); extraInts[c][i] = v; wideRow[pos++] = v; }
-            for (int c = 0; c < 8; c++) { double v = Math.Round(rng.NextDouble() * 1000.0, 2); extraDoubles[c][i] = v; wideRow[pos++] = v; }
-            for (int c = 0; c < 8; c++) { string v = $"val_{c}_{i & 63}"; extraStrings[c][i] = v; wideRow[pos++] = v; }
-            _wideRows[i] = wideRow;
-
-            var expRow = new object?[31];
-            System.Array.Copy(wideRow, expRow, 30);
-            expRow[30] = new List<object?> { "t1", "t2", "t3" };
-            _expandWideRows[i] = expRow;
+            for (int c = 0; c < 9; c++) extraInts[c][i] = rng.Next(1, 10000);
+            for (int c = 0; c < 8; c++) extraDoubles[c][i] = Math.Round(rng.NextDouble() * 1000.0, 2);
+            for (int c = 0; c < 8; c++) extraStrings[c][i] = $"val_{c}_{i & 63}";
         }
 
         _narrowBatch = new RecordBatch(

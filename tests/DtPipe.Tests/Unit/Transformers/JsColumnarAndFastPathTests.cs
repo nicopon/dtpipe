@@ -84,8 +84,8 @@ public class JsColumnarAndFastPathTests : IDisposable
         ArrowTypeMapper.GetValueForField(outBatch.Column(2), outBatch.Schema.GetFieldByIndex(2), 0).Should().Be(uuid1);
         ArrowTypeMapper.GetValueForField(outBatch.Column(2), outBatch.Schema.GetFieldByIndex(2), 1).Should().Be(uuid2);
 
-        var r0 = rowTransformer.Transform([3, 100.0, uuid1, 10.00m])!;
-        var r1 = rowTransformer.Transform([null, null, uuid2, 20.00m])!;
+        var r0 = StepRows.TransformOne(rowTransformer, cols, new object?[] { 3, 100.0, uuid1, 10.00m })!;
+        var r1 = StepRows.TransformOne(rowTransformer, cols, new object?[] { null, null, uuid2, 20.00m })!;
 
         for (int rowIdx = 0; rowIdx < 2; rowIdx++)
         {
@@ -209,8 +209,8 @@ public class JsColumnarAndFastPathTests : IDisposable
     }
 
     /// <summary>
-    /// A script reads the row as it came in, whatever another script wrote to it: the row path and the
-    /// Arrow path (sequential under 1024 rows, parallel above) give the same columns.
+    /// A script reads the row as it came in, whatever another script wrote to it: one row per batch and a
+    /// batch of them (sequential under 1024 rows, parallel above) give the same columns.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -236,7 +236,7 @@ public class JsColumnarAndFastPathTests : IDisposable
         for (int i = 0; i < n; i++)
         {
             double input = i + 1;
-            var row = rowTransformer.Transform([input])!;
+            var row = StepRows.TransformOne(rowTransformer, cols, new object?[] { input })!;
             row[0].Should().Be(input * 10);
             row[1].Should().Be(input + 1);
             a.GetValue(i).Should().Be(input * 10);

@@ -1,4 +1,5 @@
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Services;
 using DtPipe.Transformers.Row.Compute;
 using AwesomeAssertions;
@@ -37,7 +38,7 @@ public class ComputeResolutionTests : IDisposable
 
         // Act
         var row = new object?[] { 21 };
-        var result = transformer.Transform(row);
+        var result = StepRows.TransformOne(transformer, columns, row);
 
         // Assert
         result![0].Should().Be(42.0); // Jint numbers are doubles
@@ -59,11 +60,11 @@ public class ComputeResolutionTests : IDisposable
 
         // Act & Assert
         // Initialize compiles the script and executes it immediately if it's registration script?
-        // No, ComputeDataTransformer executes row transformation on Transform.
+        // No, ComputeDataTransformer runs the script on each row of a batch.
         // Initialize compiles the script
         await transformer.InitializeAsync(columns);
 
-        Action act = () => transformer.Transform(new object?[] { "test" });
+        Action act = () => StepRows.TransformOne(transformer, columns, new object?[] { "test" });
 
         // Changed: ComputeDataTransformer now wraps execution errors in InvalidOperationException
         act.Should().Throw<InvalidOperationException>()

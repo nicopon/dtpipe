@@ -8,9 +8,9 @@ sub-namespace.
   chain; without the retain the output points at freed buffers. Returning the *same* reference is
   pass-through and needs nothing. `git grep RetainArray` shows the idiom; full ownership rules in
   `src/DtPipe.Core/CLAUDE.md`. `[unchecked]`
-- A transformer that aggregates or expands emits through `TransformMany` + `Flush`, not `Transform`
-  (`WindowDataTransformer.Transform` returns `null`). Sample mode observes the real run, so this is
-  what `--dry-run` reports.
+- A transformer that aggregates returns `null` from `TransformBatchAsync` for a batch it holds no
+  finished row of, and hands on what it still holds from `FlushBatchAsync`. Sample mode observes the
+  real run, so this is what `--dry-run` reports.
 - **A JavaScript script keeps nothing from one call to the next.** `JsEngineProvider` freezes each
   engine's realm when it makes it (`JsRealmFreeze`): a write to a global, a built-in or a prototype
   throws, naming the write. The four JavaScript transformers hand every script the view they move from
@@ -19,9 +19,9 @@ sub-namespace.
   call without closing it the same way: a script that kept a row would read the row the view moved to,
   in a batch its owner may have disposed. `[CI: JsRealmFreezeTests, JsKeptRowTests]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
-  `--compute`, `--expand`, `--window-script` and `--fake`, on the Arrow path (`ProducedColumn`) and
-  the row path alike. A text reads by the type hints' own readings (`TextNumber`,
-  `TemporalNormalization`), never a copy of them. `[CI: ComputePathParityTests, FakeTypedColumnTests]`
+  `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
+  the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.
+  `[CI: ComputePathParityTests, FakeTypedColumnTests]`
 - **A step hands on the field of a column it leaves alone.** A columnar step puts the input batch's
   field in its output schema, never one rebuilt from the column's CLR type, which knows no unit, zone
   or extension, and every step returns from `InitializeAsync` the `PipeColumnInfo` it received for

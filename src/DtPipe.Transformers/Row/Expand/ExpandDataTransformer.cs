@@ -14,7 +14,7 @@ using JsTypes = Jint.Runtime.Types;
 
 namespace DtPipe.Transformers.Row.Expand;
 
-public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransformer, IRequiresOptions<DtPipe.Transformers.Row.Expand.ExpandOptions>
+public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Row.Expand.ExpandOptions>
 {
     private readonly ExpandOptions _options;
     private readonly IJsEngineProvider _jsEngineProvider;
@@ -24,8 +24,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private string[]? _columnNames;
     private HashSet<string>? _knownColumnSet;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
-    // The row path's conversion of each column of an output row, as the Arrow path converts it.
-    private Func<object, object>[]? _rowConverters;
     private HashSet<int>? _retypedInputIndices;
     private int _inputColumnCount;
     private ExpandStage[] _stages = [];
@@ -89,12 +87,11 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
             }
         }
 
-        // Appended, never inserted: TransformMany indexes _columnNames by the incoming row's
-        // position, so a declared column has to sit past the last source column.
+        // Appended, never inserted: the view of a row exposes the first _inputColumnCount names over the
+        // input batch's columns, so a declared column has to sit past the last source column.
         _columnNames = updatedColumns.Select(c => c.Name).ToArray();
         _knownColumnSet = new HashSet<string>(_columnNames, StringComparer.OrdinalIgnoreCase);
         _outputColumns = updatedColumns;
-        _rowConverters = updatedColumns.Select(ProducedValue.ForRow).ToArray();
         _retypedInputIndices = retypedInputIndices;
         _stages = stages;
 
@@ -110,97 +107,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
         _engineCache.AddOrUpdate(engine, CreateState(engine, initialFunctions));
 
         return updatedColumns;
-    }
-
-    public override object?[]? Transform(IReadOnlyList<object?> row)
-    {
-        var results = TransformMany(row);
-        return results.FirstOrDefault();
-    }
-
-    public IEnumerable<object?[]> TransformMany(IReadOnlyList<object?> row)
-    {
-        if (_stages.Length == 0 || _columnNames == null)
-        {
-            yield return row as object?[] ?? row.ToArray();
-            yield break;
-        }
-
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-        state.RowView.SetRow(row);
-
-        IEnumerable<object?[]> currentRows = [row as object?[] ?? row.ToArray()];
-
-        for (int e = 0; e < _stages.Length; e++)
-        {
-            var stage = _stages[e];
-            var nextRows = new List<object?[]>();
-
-            foreach (var r in currentRows)
-            {
-                JsValue[] callArgs;
-                // The first stage reads the input row, which has the input columns only; a later stage reads a
-                // row of every column, those the earlier stages declared included.
-                if (e == 0)
-                {
-                    callArgs = state.SingleArg;
-                }
-                else
-                {
-                    state.IntermediateRowView.SetRow(r);
-                    callArgs = state.IntermediateArg;
-                }
-
-                JsValue result;
-                try
-                {
-                    result = engine.CallAndSettle(state.Functions[e], JsValue.Undefined, callArgs);
-                }
-                catch (Exception ex)
-                {
-                    throw new InvalidOperationException(
-                        $"--expand could not evaluate {Quote(stage.SourceExpression)}: {ex.Message}. "
-                      + "It takes a JavaScript expression over 'row' — a bare column name is not one, "
-                      + "write 'row.<column>'.", ex);
-                }
-
-                if (!TryGetElements(engine, result, out var elements))
-                {
-                    throw new InvalidOperationException(
-                        $"--expand expects {Quote(stage.SourceExpression)} to return an array of row objects, "
-                      + $"but it returned {Describe(result)}.");
-                }
-
-                foreach (var item in elements)
-                {
-                    if (!item.IsObject())
-                    {
-                        throw new InvalidOperationException(
-                            $"--expand expects {Quote(stage.SourceExpression)} to return an array of row objects, "
-                          + $"but an element of the array is {Describe(item)}. Map each element onto a row — "
-                          + "'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
-                          + "--expand-types \"tag:string\".");
-                    }
-
-                    var obj = item.AsObject();
-                    ReportKeysWithNoColumn(obj, stage.SourceExpression);
-
-                    var newRow = new object?[_columnNames.Length];
-                    for (int c = 0; c < state.ColumnJsKeys.Length; c++)
-                        newRow[c] = JsValueConversion.JsValueToClr(obj.Get(state.ColumnJsKeys[c]));
-
-                    nextRows.Add(newRow);
-                }
-            }
-            currentRows = nextRows;
-        }
-
-        foreach (var r in currentRows)
-        {
-            ProducedValue.ConvertRow(r, _rowConverters!);
-            yield return r;
-        }
     }
 
     // A column a script writes is declared nullable in the batches, since a script may return null.
@@ -575,25 +481,21 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IMultiRowTransform
     private CompiledExpandState CreateState(Engine engine, JsValue[] functions)
     {
         var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var rowView = new JsRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
         var intermediateView = new JsRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
         var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
         var keys = _columnNames!.Select(JsString.Create).ToArray();
-        return new CompiledExpandState(functions, rowView, intermediateView, arrowRowView, keys);
+        return new CompiledExpandState(functions, intermediateView, arrowRowView, keys);
     }
 
     private sealed class CompiledExpandState(
         JsValue[] functions,
-        JsRowObjectInstance rowView,
         JsRowObjectInstance intermediateRowView,
         ArrowRowObjectInstance arrowRowView,
         JsString[] columnJsKeys)
     {
         public JsValue[] Functions { get; } = functions;
-        public JsRowObjectInstance RowView { get; } = rowView;
         public JsRowObjectInstance IntermediateRowView { get; } = intermediateRowView;
         public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] SingleArg { get; } = [rowView];
         public JsValue[] IntermediateArg { get; } = [intermediateRowView];
         public JsValue[] ArrowArg { get; } = [arrowRowView];
         public JsString[] ColumnJsKeys { get; } = columnJsKeys;

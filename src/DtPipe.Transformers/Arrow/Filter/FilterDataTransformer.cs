@@ -20,7 +20,7 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
     private string[]? _columnNames;
     private FilterStage[] _stages = [];
 
-    public override bool CanProcessColumnar { get; protected set; }
+    public override bool CanProcessColumnar => true;
 
     public FilterDataTransformer(FilterOptions options, IJsEngineProvider jsEngineProvider)
     {
@@ -33,8 +33,6 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
         CancellationToken cancellationToken = default)
     {
         await base.InitializeAsync(sourceColumns, cancellationToken);
-
-        CanProcessColumnar = true;
 
         if (_options.Filters == null || _options.Filters.Length == 0)
         {
@@ -64,7 +62,7 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (!CanProcessColumnar || _stages.Length == 0 || batch.Length == 0)
+        if (_stages.Length == 0 || batch.Length == 0)
             return new ValueTask<RecordBatch?>(batch);
 
         int len = batch.Length;
@@ -74,8 +72,8 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
         var engine = _jsEngineProvider.GetEngine();
         var state = GetOrCreateState(engine);
 
-        // A row's stages run together, as on the row path: the cursor moves once per row, so a stage
-        // reads what the one before wrote to 'row', and a row a stage drops reaches no later stage.
+        // A row's stages run together: the cursor moves once per row, so a stage reads what the one before
+        // wrote to 'row', and a row a stage drops reaches no later stage.
         state.ArrowRowView.BindBatch(batch);
         for (int i = 0; i < len; i++)
         {
@@ -96,24 +94,6 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
         if (selectedCount == len) return new ValueTask<RecordBatch?>(batch);
 
         return new ValueTask<RecordBatch?>(ArrowColumnOperations.CompactBatch(batch, selectionMask, selectedCount));
-    }
-
-    public override object?[]? Transform(IReadOnlyList<object?> row)
-    {
-        if (_stages.Length == 0 || _columnNames == null)
-            return row as object?[] ?? row.ToArray();
-
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-        state.RowView.SetRow(row);
-
-        for (int i = 0; i < _stages.Length; i++)
-        {
-            if (!Matches(engine, state, i, state.SingleArg))
-                return null;
-        }
-
-        return row as object?[] ?? row.ToArray();
     }
 
     /// <summary>
@@ -187,17 +167,14 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
     private CompiledFilterState CreateState(Engine engine, JsValue[] functions)
     {
         var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var rowView = new JsRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
         var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
-        return new CompiledFilterState(functions, rowView, arrowRowView);
+        return new CompiledFilterState(functions, arrowRowView);
     }
 
-    private sealed class CompiledFilterState(JsValue[] functions, JsRowObjectInstance rowView, ArrowRowObjectInstance arrowRowView)
+    private sealed class CompiledFilterState(JsValue[] functions, ArrowRowObjectInstance arrowRowView)
     {
         public JsValue[] Functions { get; } = functions;
-        public JsRowObjectInstance RowView { get; } = rowView;
         public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] SingleArg { get; } = [rowView];
         public JsValue[] ArrowArg { get; } = [arrowRowView];
     }
 

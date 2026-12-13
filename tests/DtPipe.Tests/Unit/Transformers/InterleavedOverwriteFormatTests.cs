@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Arrow.Format;
 using DtPipe.Transformers.Arrow.Overwrite;
 using AwesomeAssertions;
@@ -10,23 +11,14 @@ using Xunit;
 namespace DtPipe.Tests.Unit.Transformers;
 
 /// <summary>
-/// Regression tests for the interleaved overwrite+format FormatException bug.
-///
-/// Root cause: ExportService propagated the reader's original Arrow schema (e.g. Int64 for a
-/// generated numeric column) as overrideSchema for ALL pipeline segments. When Overwrite mutated
-/// column A from Int64 → string, the next segment's row→columnar bridge still received
-/// the stale Int64 overrideSchema → created an Int64Array.Builder → FormatException on "Val1".
-///
-/// The engine's row→columnar bridge builds its schema from the columns' own fields
-/// (ArrowSchemaFactory.Create), which the step that rewrote a column gave it.
+/// Overwrite and format steps interleaved over one column: each step reads the column as the step before it
+/// rewrote it, never as the source typed it, and a batch built from the columns the steps hand on
+/// (<see cref="ArrowSchemaFactory.Create"/>) holds the text an overwrite wrote.
 /// </summary>
 public class InterleavedOverwriteFormatTests
 {
     /// <summary>
-    /// Full pipeline scenario: Overwrite A→Val1, Format B←{A}, Overwrite A→Val2, Format C←{A}.
-    /// Simulates a stale reader schema (Int64 for all columns) being passed as overrideSchema
-    /// to segments 2 and 3 — the exact condition that caused the FormatException.
-    /// Expected: A=Val2, B=Val1, C=Val2.
+    /// Overwrite A→Val1, Format B←{A}, Overwrite A→Val2, Format C←{A}: A=Val2, B=Val1, C=Val2.
     /// </summary>
     [Fact]
     public async Task Pipeline_ShouldProduceCorrectValues_WhenOverwriteAndFormatAreInterleaved()
@@ -56,20 +48,16 @@ public class InterleavedOverwriteFormatTests
             TestBatchBuilder.GetVal(result1!, 2, 0),
         };
 
-        // Stage 2: Format B = "{A}" (cross-column → row mode)
-        // This bridges columnar→rows. The next segment then bridges rows→columnar.
-        // The stale overrideSchema passed to that bridge has Int64 for column A.
+        // Stage 2: Format B = "{A}", a template that reads another column
         var format1 = new FormatDataTransformer(new FormatOptions { Format = ["B:{A}"] });
         var cols2 = (await format1.InitializeAsync(cols1)).ToList();
-        var transformedRow1 = format1.Transform(row1)!;
+        var transformedRow1 = StepRows.TransformOne(format1, cols1, row1)!;
         transformedRow1[1].Should().Be("Val1", "Format1 sets B = value of A = Val1");
 
-        // Stage 3: Overwrite A = "Val2" — arriving via row→columnar bridge
-        // The stale schema has Int64 for A; PipeColumnInfo says string. Bridge must use PipeColumnInfo.
+        // Stage 3: Overwrite A = "Val2", over a batch built from the columns the steps handed on
         var overwrite2 = new OverwriteDataTransformer(new OverwriteOptions { Overwrite = ["A:Val2"] });
         var cols3 = (await overwrite2.InitializeAsync(cols2)).ToList();
 
-        // The row→columnar bridge, as the engine builds it: from the columns the steps handed on
         var bridgedBatch = ArrowRowConverter.ToRecordBatch(
             ArrowSchemaFactory.Create(cols3), [transformedRow1], 1);
 
@@ -90,7 +78,7 @@ public class InterleavedOverwriteFormatTests
         };
         var format2 = new FormatDataTransformer(new FormatOptions { Format = ["C:{A}"] });
         await format2.InitializeAsync(cols3);
-        var transformedRow3 = format2.Transform(row3)!;
+        var transformedRow3 = StepRows.TransformOne(format2, cols3, row3)!;
 
         transformedRow3[0].Should().Be("Val2", "A = Val2");
         transformedRow3[1].Should().Be("Val1", "B = Val1");

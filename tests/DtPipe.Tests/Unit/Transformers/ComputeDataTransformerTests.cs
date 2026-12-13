@@ -1,4 +1,5 @@
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Services;
 using DtPipe.Transformers.Row.Compute;
 using AwesomeAssertions;
@@ -62,7 +63,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { 1, "Alice" };
 
         // Act
-        transformer.Transform(row);
+        row = StepRows.TransformOne(transformer, columns, row)!;
 
         // Assert
         row[1].Should().Be("ALICE");
@@ -89,7 +90,7 @@ public class ComputeDataTransformerTests : IDisposable
         for (int i = 0; i < 100; i++)
         {
             var row = new object?[] { i };
-            transformer.Transform(row);
+            row = StepRows.TransformOne(transformer, columns, row)!;
             ((int)row[0]!).Should().Be(i * 2);
         }
     }
@@ -112,7 +113,7 @@ public class ComputeDataTransformerTests : IDisposable
         // Should throw Jint.Runtime.JavaScriptException or similar, or return undefined/error
         // Because System is not defined in Jint strict mode by default unless CLR allowed.
 
-        var act = () => transformer.Transform(row);
+        var act = () => StepRows.TransformOne(transformer, columns, row);
 
         // Changed: ComputeDataTransformer now wraps execution errors in InvalidOperationException
         act.Should().Throw<InvalidOperationException>()
@@ -141,9 +142,9 @@ public class ComputeDataTransformerTests : IDisposable
 
         var values = ((Apache.Arrow.StringArray)result!.Column(0));
         values.GetString(0).Should().Be("a!");
-        values.IsNull(1).Should().BeTrue("the row path skips a null entry, so the batch path does");
+        values.IsNull(1).Should().BeTrue("a null entry of the dictionary is a null cell, which the script skips");
         values.GetString(2).Should().Be("a!");
-        onRows.Transform(new object?[] { null })![0].Should().BeNull();
+        StepRows.TransformOne(onRows, columns, new object?[] { null })![0].Should().BeNull();
     }
 
     [Fact]
@@ -196,7 +197,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { null };
 
         // Act
-        transformer.Transform(row);
+        row = StepRows.TransformOne(transformer, columns, row)!;
 
         // Assert
         row[0].Should().BeNull(); // Should remain null
@@ -205,7 +206,7 @@ public class ComputeDataTransformerTests : IDisposable
         // Let's verify with non-null matches
 
         var row2 = new object?[] { "test" };
-        transformer.Transform(row2);
+        row2 = StepRows.TransformOne(transformer, columns, row2)!;
         row2[0].Should().Be("test_processed");
     }
 
@@ -229,7 +230,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { "Alice", "Smith", "" };
 
         // Act
-        transformer.Transform(row);
+        row = StepRows.TransformOne(transformer, columns, row)!;
 
         // Assert
         row[2].Should().Be("Alice Smith");
@@ -275,7 +276,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { 42 };
 
         // Act
-        var result = transformer.Transform(row);
+        var result = StepRows.TransformOne(transformer, columns, row);
 
         // Assert — row must be extended and new column must be computed
         result.Should().NotBeNull();
@@ -303,7 +304,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { 10, "hello" };
 
         // Act
-        var result = transformer.Transform(row);
+        var result = StepRows.TransformOne(transformer, columns, row);
 
         // Assert
         result.Should().NotBeNull();
@@ -354,7 +355,7 @@ public class ComputeDataTransformerTests : IDisposable
         var row = new object?[] { "ABC-123", "" };
 
         // Act
-        transformer.Transform(row);
+        row = StepRows.TransformOne(transformer, columns, row)!;
 
         // Assert
         row[1].Should().Be("ABC-123");
@@ -384,8 +385,9 @@ public class ComputeDataTransformerTests : IDisposable
     private async Task<object?> RunOnce(string script)
     {
         var transformer = new ComputeDataTransformer(new ComputeOptions { Compute = new[] { script } }, _jsEngineProvider);
-        await transformer.InitializeAsync(new[] { new PipeColumnInfo("Id", typeof(int), false) });
-        return transformer.Transform(new object?[] { 3 })![^1];
+        var columns = new[] { new PipeColumnInfo("Id", typeof(int), false) };
+        await transformer.InitializeAsync(columns);
+        return StepRows.TransformOne(transformer, columns, new object?[] { 3 })![^1];
     }
 
     [Theory]

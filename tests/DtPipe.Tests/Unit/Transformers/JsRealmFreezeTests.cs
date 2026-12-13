@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Arrow.Filter;
 using DtPipe.Transformers.Row.Compute;
 using DtPipe.Transformers.Row.Expand;
@@ -229,7 +230,7 @@ public class JsRealmFreezeTests : IDisposable
     public async Task A_Reaction_That_Never_Ends_Fails_Its_Own_Run_And_Not_The_Next()
     {
         var spinning = await ComputeAsync("Promise.resolve().then(() => { while (true) { } }); return String(row.A);");
-        var act = () => spinning.Transform(new object?[] { 1d });
+        var act = () => StepRows.Transform(spinning, Columns, new object?[] { 1d });
         act.Should().Throw<InvalidOperationException>();
 
         var next = await ComputeAsync("return String(row.A + 1);");
@@ -381,28 +382,28 @@ public class JsRealmFreezeTests : IDisposable
     [Fact]
     public async Task A_Result_Keeping_The_Row_Is_Read_Before_The_Cursor_Moves()
     {
-        // Compute: the result is converted to its text column at the call, on both paths: an object is refused.
+        // Compute: the result is converted to its text column at the call, one row per batch or several: an object is refused.
         const string computeScript = "return { get v() { return row.A; } };";
         var computeRows = await ComputeAsync(computeScript);
-        FluentActions.Invoking(() => computeRows.Transform([Values[0]])).Should().Throw<InvalidOperationException>().WithMessage("*JSON.stringify*");
+        FluentActions.Invoking(() => StepRows.Transform(computeRows, Columns, new object?[] { Values[0] })).Should().Throw<InvalidOperationException>().WithMessage("*JSON.stringify*");
         var computeBatches = await ComputeAsync(computeScript);
         await FluentActions.Awaiting(() => RunBatchesAsync(computeBatches, column: 1)).Should().ThrowAsync<InvalidOperationException>().WithMessage("*JSON.stringify*");
 
         // Filter: only a boolean result is a match, read at the call.
         var filter = await FilterAsync("return { valueOf() { return row.A > 1; } };");
-        Values.Where(a => filter.Transform([a]) is not null).Should().BeEmpty();
+        Values.Where(a => StepRows.TransformOne(filter, Columns, new object?[] { a }) is not null).Should().BeEmpty();
         (await RunBatchesAsync(filter, column: 0)).Should().BeEmpty();
 
         // Expand and window: the transformer reads each element's columns before the next call.
         const string expandScript = "return [{ get A() { return row.A; } }];";
         var expandRows = await ExpandAsync(expandScript);
-        Values.SelectMany(a => expandRows.TransformMany([a])).Select(r => r[0]).Should().Equal(1d, 2d, 4d);
+        Values.SelectMany(a => StepRows.Transform(expandRows, Columns, new object?[] { a })).Select(r => r[0]).Should().Equal(1d, 2d, 4d);
         var expandBatches = await ExpandAsync(expandScript);
         (await RunBatchesAsync(expandBatches, column: 0)).Should().Equal(1d, 2d, 4d);
 
         const string windowScript = "return rows.map(r => ({ get A() { return r.A; } }));";
         var windowRows = await WindowAsync(windowScript);
-        Values.SelectMany(a => windowRows.TransformMany([a])).Select(r => r[0]).Should().Equal(1d, 2d, 4d);
+        Values.SelectMany(a => StepRows.Transform(windowRows, Columns, new object?[] { a })).Select(r => r[0]).Should().Equal(1d, 2d, 4d);
         var windowBatches = await WindowAsync(windowScript);
         (await RunBatchesAsync(windowBatches, column: 0)).Should().Equal(1d, 2d, 4d);
     }
@@ -474,7 +475,7 @@ public class JsRealmFreezeTests : IDisposable
         return transformer;
     }
 
-    /// <summary>The compute column of each row on the row path, or <c>throws: </c> and the script's message.</summary>
+    /// <summary>The compute column of each row, one row per batch, or <c>throws: </c> and the script's message.</summary>
     private static List<string?> PlayRows(ComputeDataTransformer compute)
     {
         var results = new List<string?>();
@@ -482,7 +483,7 @@ public class JsRealmFreezeTests : IDisposable
         {
             try
             {
-                results.Add(compute.Transform([a])![1]?.ToString());
+                results.Add(StepRows.TransformOne(compute, Columns, new object?[] { a })![1]?.ToString());
             }
             catch (InvalidOperationException ex)
             {
@@ -492,18 +493,13 @@ public class JsRealmFreezeTests : IDisposable
         return results;
     }
 
-    /// <summary>Runs <paramref name="values"/> through the row path, its flush included, and returns column 0 of every row it emits.</summary>
+    /// <summary>Runs <paramref name="values"/> one row per batch, its flush included, and returns column 0 of every row it emits.</summary>
     private static List<object?> RunRows(BaseColumnarTransformer transformer, double[] values)
     {
         var output = new List<object?>();
         foreach (var a in values)
-        {
-            if (transformer is IMultiRowTransformer multi)
-                output.AddRange(multi.TransformMany([a]).Select(r => r[0]));
-            else if (transformer.Transform([a]) is { } row)
-                output.Add(row[0]);
-        }
-        output.AddRange(transformer.Flush().Select(r => r[0]));
+            output.AddRange(StepRows.Transform(transformer, Columns, new object?[] { a }).Select(r => r[0]));
+        output.AddRange(StepRows.Flush(transformer).Select(r => r[0]));
         return output;
     }
 

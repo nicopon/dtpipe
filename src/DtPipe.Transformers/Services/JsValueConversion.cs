@@ -48,7 +48,7 @@ internal static class JsValueConversion
 
     /// <summary>
     /// Appends a script's result to its column: null for null or undefined, else the value under
-    /// <see cref="ProducedValue"/>'s table, which the row path applies too, so both paths write one cell.
+    /// <see cref="ProducedValue"/>'s table.
     /// </summary>
     public static void AppendJsValueToBuilder(ProducedColumn column, JsValue val)
     {
@@ -60,8 +60,4 @@ internal static class JsValueConversion
 
         column.Append(JsValueToClr(val));
     }
-
-    /// <summary>A script's result as the row path hands it on: converted to its column by <paramref name="convert"/>.</summary>
-    public static object? JsValueToColumn(JsValue val, Func<object, object> convert)
-        => JsValueToClr(val) is { } value ? convert(value) : null;
 }
