@@ -19,11 +19,10 @@ namespace DtPipe.Adapters.DuckDB;
 /// Reads a DuckDB query through the Arrow C Data interface.
 /// </summary>
 /// <remarks>
-/// DuckDB is columnar, so a row reader would make the data cross into rows and back into columns
-/// to reach Arrow — a detour that boxes every cell and loses any type the driver's schema table
-/// cannot name, so a STRUCT or a MAP would arrive as text. The interface takes the columns as
-/// they already are, and it is the same one the SQL processor reads through, so the two paths
-/// cannot report different values for the same column.
+/// DuckDB is columnar: reading its rows through the ADO driver would box every cell and lose any
+/// type the driver's schema table cannot name, so a STRUCT or a MAP would arrive as text. The
+/// interface takes the columns as they already are, and it is the same one the SQL processor reads
+/// through, so the two cannot report different values for the same column.
 /// </remarks>
 public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequiresOptions<DuckDbReaderOptions>, IBatchSizeConfigurable
 {
@@ -111,39 +110,6 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
         {
             _semaphore.Release();
         }
-    }
-
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        batchSize = Math.Max(1, batchSize);
-        // A chunk is as large as DuckDB makes it; the contract bounds a batch by batchSize, one array each.
-        await foreach (var batch in ReadRecordBatchesAsync(ct))
-        {
-            using (batch)
-            {
-                for (var start = 0; start < batch.Length; start += batchSize)
-                    yield return ConvertBatchToRows(batch, start, Math.Min(batchSize, batch.Length - start));
-            }
-        }
-    }
-
-    private static ReadOnlyMemory<object?[]> ConvertBatchToRows(RecordBatch batch, int start, int count)
-    {
-        var rows = new object?[count][];
-        for (var r = 0; r < count; r++)
-        {
-            rows[r] = new object?[batch.ColumnCount];
-            for (var c = 0; c < batch.ColumnCount; c++)
-            {
-                var column = batch.Column(c);
-                rows[r][c] = column is null
-                    ? null
-                    : ArrowTypeMapper.GetValueForField(column, batch.Schema.GetFieldByIndex(c), start + r);
-            }
-        }
-        return rows;
     }
 
     public async ValueTask DisposeAsync()

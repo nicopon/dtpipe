@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Contracts;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Contracts;
 
@@ -47,7 +48,7 @@ public class ContractReaderTests
         await reader.OpenAsync();
 
         Assert.Empty(await reader.ReadRecordBatchesAsync().ToListAsync());
-        Assert.Empty(await reader.ReadBatchesAsync(1024).ToListAsync());
+        Assert.Empty(await reader.ReadAsRowsAsync(1024).ToListAsync());
     }
 
     /// <summary>

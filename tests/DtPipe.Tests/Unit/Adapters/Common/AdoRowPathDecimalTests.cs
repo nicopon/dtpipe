@@ -6,13 +6,14 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.Common;
 
 /// <summary>
-/// The row path of an ADO reader (<see cref="AdoColumnarReader.ReadBatchesAsync"/>), which no pipeline of
-/// the command line reaches and the MCP inspection reads, reads a declared decimal as its columnar path
-/// does: at the column's scale, bare when it declares none, and refuses by column name what a batch refuses.
+/// An ADO reader (<see cref="AdoColumnarReader"/>) reads a declared decimal at the column's scale, bare when
+/// it declares none, whether its cells are read off the batch or as the rows a writer of rows is handed, and
+/// refuses by column name a value past the declared width.
 /// </summary>
 public class AdoRowPathDecimalTests
 {
@@ -23,7 +24,7 @@ public class AdoRowPathDecimalTests
     ];
 
     [Fact]
-    public async Task A_Declared_Decimal_Reads_At_Its_Scale_And_An_Undeclared_One_Bare_On_Both_Paths()
+    public async Task A_Declared_Decimal_Reads_At_Its_Scale_And_An_Undeclared_One_Bare()
     {
         object[][] rows = [[1.5m, 1.50m], [12345678.99m, 0.000m]];
 
@@ -37,7 +38,7 @@ public class AdoRowPathDecimalTests
     [Theory]
     [InlineData(1.234)]
     [InlineData(123456789.5)]
-    public async Task A_Value_Past_The_Declared_Width_Is_Refused_By_Its_Column_On_The_Row_Path(double value)
+    public async Task A_Value_Past_The_Declared_Width_Is_Refused_By_Its_Column(double value)
     {
         var refusal = await Assert.ThrowsAsync<ColumnValueRefusedException>(() => ReadRowsAsync([[(decimal)value, 1m]]));
 
@@ -52,7 +53,7 @@ public class AdoRowPathDecimalTests
         await using var reader = new ProbeReader(rows);
         await reader.OpenAsync();
         var read = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10))
+        await foreach (var batch in reader.ReadAsRowsAsync(10))
             read.AddRange(batch.ToArray());
         return read;
     }

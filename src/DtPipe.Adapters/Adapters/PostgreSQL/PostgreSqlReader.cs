@@ -18,7 +18,6 @@ namespace DtPipe.Adapters.PostgreSQL;
 /// <summary>
 /// Columnar stream reader for PostgreSQL. Produces Apache Arrow RecordBatches directly
 /// from PostgreSQL binary COPY TO STDOUT stream (no boxing, direct binary copying).
-/// Implements both IStreamReader (row-mode fallback) and IColumnarStreamReader (Arrow mode).
 /// </summary>
 public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSizeConfigurable
 {
@@ -288,38 +287,6 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         var quoted = QuoteIfNeeded(name);
         return new ColumnValueRefusedException(
             $"Record {record}", name, _sourceTypes[column], problem, $"Select it as: {quoted}::text AS {quoted}");
-    }
-
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        batchSize = Math.Max(1, batchSize);
-        // The record batch is as large as the reader's BatchSize; the contract bounds a batch by batchSize, one array each.
-        await foreach (var recordBatch in ReadRecordBatchesAsync(ct))
-        {
-            using (recordBatch)
-            {
-                var colCount = recordBatch.Schema.FieldsList.Count;
-                for (var start = 0; start < recordBatch.Length; start += batchSize)
-                {
-                    var rowCount = Math.Min(batchSize, recordBatch.Length - start);
-                    var rows = new object?[rowCount][];
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        var row = new object?[colCount];
-                        for (int j = 0; j < colCount; j++)
-                        {
-                            var array = recordBatch.Column(j);
-                            row[j] = ArrowTypeMapper.GetValueForField(array, recordBatch.Schema.FieldsList[j], start + i);
-                        }
-                        rows[i] = row;
-                    }
-
-                    yield return new ReadOnlyMemory<object?[]>(rows);
-                }
-            }
-        }
     }
 
     public async ValueTask DisposeAsync()

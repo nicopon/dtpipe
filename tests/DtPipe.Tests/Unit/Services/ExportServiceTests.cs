@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Moq;
 using Xunit;
 using DtPipe.Engine;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Services;
 
@@ -46,7 +47,7 @@ public class ExportServiceTests
         var metricsService = new MetricsService(_mockObserver.Object, new Mock<ILogger<MetricsService>>().Object);
         var schemaValidator = new SchemaValidationService(_mockObserver.Object, new Mock<ILogger<SchemaValidationService>>().Object);
         var pipelineExecutor = new PipelineExecutor(
-            new List<IColumnarToRowBridgeFactory>(),
+            [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
             new Mock<ILogger<PipelineExecutor>>().Object);
 
         _service = new ExportService(
@@ -76,11 +77,12 @@ public class ExportServiceTests
         var pipeline = new List<IDataTransformer>(); // Empty pipeline
 
         // Mock Reader
-        var mockReader = new Mock<IStreamReader>();
+        var mockReader = new Mock<IColumnarStreamReader>();
+        var columns = new List<PipeColumnInfo> { new("col1", typeof(int), true) };
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        mockReader.Setup(r => r.Columns).Returns(new List<PipeColumnInfo> { new("col1", typeof(int), true) });
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(ToAsyncEnumerable(new[] { new object?[] { 1 } }));
+        mockReader.Setup(r => r.Columns).Returns(columns);
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(() => StatedRowsReader.Batches(columns, new object?[] { 1 }));
         mockReader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         _mockReaderFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
@@ -114,11 +116,12 @@ public class ExportServiceTests
     {
         var pipeline = new List<IDataTransformer>();
 
-        var mockReader = new Mock<IStreamReader>();
+        var mockReader = new Mock<IColumnarStreamReader>();
+        var columns = new List<PipeColumnInfo> { new("col1", typeof(int), true) };
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        mockReader.Setup(r => r.Columns).Returns(new List<PipeColumnInfo> { new("col1", typeof(int), true) });
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(ToAsyncEnumerable(new[] { new object?[] { 1 } }));
+        mockReader.Setup(r => r.Columns).Returns(columns);
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(() => StatedRowsReader.Batches(columns, new object?[] { 1 }));
         mockReader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var autoApplied = new Dictionary<string, string> { ["col1"] = "int32" };
@@ -143,12 +146,6 @@ public class ExportServiceTests
             CancellationToken.None, pipeline, _mockReaderFactory.Object, _mockWriterFactory.Object, new OptionsRegistry());
 
         _mockObserver.Verify(o => o.ShowColumnTypeInferenceSuggestion(autoApplied, 7, true), Times.Once);
-    }
-
-    private static async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ToAsyncEnumerable(IEnumerable<object?[]> data)
-    {
-        yield return new ReadOnlyMemory<object?[]>(System.Linq.Enumerable.ToArray(data));
-        await Task.CompletedTask;
     }
 
     /// <summary>A writer that refuses every unsigned column, and records whether its target was touched.</summary>
@@ -179,14 +176,15 @@ public class ExportServiceTests
     [InlineData(1)]
     public async Task A_Writer_Refusing_Columns_Fails_The_Run_And_The_Sample_Alike_Before_Its_Target_Is_Touched(int dryRunCount)
     {
-        var mockReader = new Mock<IStreamReader>();
-        mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
-        mockReader.Setup(r => r.Columns).Returns(new List<PipeColumnInfo>
+        var mockReader = new Mock<IColumnarStreamReader>();
+        var columns = new List<PipeColumnInfo>
         {
             new("id", typeof(int), true), new("a", typeof(ushort), true), new("b", typeof(uint), true)
-        });
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(ToAsyncEnumerable(new[] { new object?[] { 1, (ushort)2, 3u } }));
+        };
+        mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockReader.Setup(r => r.Columns).Returns(columns);
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(() => StatedRowsReader.Batches(columns, new object?[] { 1, (ushort)2, 3u }));
         mockReader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _mockReaderFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
         _mockReaderFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(mockReader.Object);
@@ -219,10 +217,10 @@ public class ExportServiceTests
     [Fact]
     public async Task A_Reader_Whose_Dispose_Throws_Neither_Replaces_The_Fault_Nor_Skips_The_Writer_Dispose()
     {
-        var mockReader = new Mock<IStreamReader>();
+        var mockReader = new Mock<IColumnarStreamReader>();
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         mockReader.Setup(r => r.Columns).Returns(new List<PipeColumnInfo> { new("col1", typeof(int), true) });
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(FailingRead());
         mockReader.Setup(r => r.DisposeAsync())
                   .Returns(() => ValueTask.FromException(new InvalidOperationException("the reader's dispose failed")));
@@ -243,7 +241,7 @@ public class ExportServiceTests
         Assert.Equal("the read failed", fault?.GetBaseException().Message);
         mockWriter.Verify(w => w.DisposeAsync(), Times.Once);
 
-        static async IAsyncEnumerable<ReadOnlyMemory<object?[]>> FailingRead()
+        static async IAsyncEnumerable<Apache.Arrow.RecordBatch> FailingRead()
         {
             await Task.Yield();
             throw new InvalidOperationException("the read failed");
@@ -349,7 +347,7 @@ public class PipelinePhaseOrderTests
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
             new PipelineExecutor(
-                Enumerable.Empty<IColumnarToRowBridgeFactory>(),
+                [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }
 
@@ -368,25 +366,14 @@ internal sealed class PhaseStubReaderFactory : IStreamReaderFactory
     public bool CanHandle(string cs) => false;
     public bool RequiresQuery => false;
     public IEnumerable<Type> GetSupportedOptionTypes() => new[] { OptionsType };
-    public IStreamReader Create(OptionsRegistry registry) => new TwoRowReader();
+    public IStreamReader Create(OptionsRegistry registry)
+        => new StatedRowsReader(new List<PipeColumnInfo> { new("Id", typeof(int), false) }, new object?[] { 1 }, new object?[] { 2 });
 }
 
 internal sealed class PhaseStubOptions : IOptionSet
 {
     public static string Prefix => "gen";
     public static string DisplayName => "Gen";
-}
-
-internal sealed class TwoRowReader : IStreamReader
-{
-    public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-    public Task OpenAsync(CancellationToken ct) => Task.CompletedTask;
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        yield return new ReadOnlyMemory<object?[]>(new[] { new object?[] { 1 }, new object?[] { 2 } });
-        await Task.Yield();
-    }
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
 internal sealed class PhaseStubWriterFactory(string outputPath) : IDataWriterFactory

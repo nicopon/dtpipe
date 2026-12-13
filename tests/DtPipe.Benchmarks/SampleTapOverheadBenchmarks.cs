@@ -146,18 +146,6 @@ public class SampleTapOverheadBenchmarks
             await Task.CompletedTask;
         }
 
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            for (var i = 0; i < _count; i += batchSize)
-            {
-                var n = Math.Min(batchSize, _count - i);
-                var rows = new object?[n][];
-                for (var j = 0; j < n; j++) rows[j] = [i + j];
-                yield return rows.AsMemory();
-            }
-            await Task.CompletedTask;
-        }
-
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

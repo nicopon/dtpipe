@@ -74,18 +74,6 @@ public class ConcatenatedStreamReader : IColumnarStreamReader
         }
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        while (true)
-        {
-            await foreach (var batch in Current.ReadBatchesAsync(batchSize, ct).ConfigureAwait(false))
-                yield return batch;
-
-            if (!await MoveToNextAsync(ct).ConfigureAwait(false)) yield break;
-        }
-    }
-
     /// <summary>
     /// Opens the next location, or returns false at the end of the list. The reader just drained is
     /// disposed before the next is opened, so a glob over many locations holds one handle at a time.

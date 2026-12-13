@@ -20,17 +20,17 @@ using Xunit;
 
 namespace DtPipe.Tests.Unit.Conformance;
 
-/// <summary>How a reader reads one cell, on each of its paths.</summary>
+/// <summary>How a reader reads one cell.</summary>
 internal static class ReadOutcome
 {
     /// <summary>
-    /// The value of column <c>v</c> in the first row on the columnar path, null when the reader has none.
-    /// A failure reads <c>named</c> when it names the column and <c>raw</c> otherwise.
+    /// The value of column <c>v</c> in the first row of the reader's batches. A failure reads <c>named</c> when it
+    /// names the column and <c>raw</c> otherwise.
     /// </summary>
-    public static async Task<string?> ColumnarAsync(Func<IStreamReader> open)
+    public static async Task<string> ColumnarAsync(Func<IStreamReader> open)
     {
         await using var reader = open();
-        if (reader is not IColumnarStreamReader columnar) return null;
+        var columnar = (IColumnarStreamReader)reader;
         try
         {
             await reader.OpenAsync();
@@ -44,27 +44,6 @@ internal static class ReadOutcome
                     for (var row = 0; row < batch.Length; row++)
                         values.Add(ArrowTypeMapper.GetValueForField(batch.Column(index), field, row));
                 }
-            }
-            return Spell(values);
-        }
-        catch (Exception e) when (e is not Xunit.Sdk.IAssertionException)
-        {
-            return Failure(e);
-        }
-    }
-
-    /// <summary>The same cell on the row path.</summary>
-    public static async Task<string> RowsAsync(Func<IStreamReader> open)
-    {
-        await using var reader = open();
-        try
-        {
-            await reader.OpenAsync();
-            var index = reader.Columns!.Select((c, i) => (c.Name, i)).First(c => c.Name == "v").i;
-            var values = new List<object?>();
-            await foreach (var batch in reader.ReadBatchesAsync(16))
-            {
-                foreach (var row in batch.ToArray()) values.Add(row[index]);
             }
             return Spell(values);
         }
@@ -90,48 +69,8 @@ internal static class ReadOutcome
 }
 
 /// <summary>
-/// The contract of <c>IStreamReader.ReadBatchesAsync</c>, which the row fast-path leans on: the array of a
-/// yielded batch belongs to the consumer and is never written again, and a batch holds at most
-/// <c>batchSize</c> rows. Played over a reader that yields <see cref="Rows"/> rows.
-/// </summary>
-internal static class BatchContract
-{
-    public const int Rows = 2500;
-    public const int BatchSize = 100;
-
-    public static async Task AssertAsync(IStreamReader reader)
-    {
-        await reader.OpenAsync();
-
-        var seen = new List<(object?[][] Array, string[] Snapshot)>();
-        var total = 0;
-        await foreach (var batch in reader.ReadBatchesAsync(BatchSize))
-        {
-            Assert.True(batch.Length <= BatchSize, $"A batch of {batch.Length} rows exceeds the batch size {BatchSize}.");
-            Assert.True(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(batch, out var segment) && segment.Array is not null,
-                "A batch must be backed by an array.");
-            var array = segment.Array!;
-            foreach (var (other, _) in seen)
-                Assert.False(ReferenceEquals(other, array), "Two batches share one array.");
-
-            var rows = batch.ToArray();
-            total += rows.Length;
-            seen.Add((array, rows.Select(Spell).ToArray()));
-        }
-
-        Assert.Equal(Rows, total);
-        Assert.True(seen.Count > 1, "The cell must span several batches.");
-        // A reader that rewrote an earlier batch's array while reading later ones shows here.
-        foreach (var (array, snapshot) in seen)
-            Assert.Equal(snapshot, array.Take(snapshot.Length).Select(Spell));
-    }
-
-    private static string Spell(object?[] row) => string.Join("|", row.Select(ConformanceValue.Of));
-}
-
-/// <summary>
-/// The read face of the conformance table: reader x mode x type. Both paths of a reader read a cell into
-/// the same value, or refuse it naming the column. A cell marked with a lot is known false and is
+/// The read face of the conformance table: reader x mode x type. A reader reads a cell into the value the
+/// table names, or refuses it naming the column. A cell marked with a lot is known false and is
 /// corrected by that lot: it must still be false, so a correction cannot land without entering the gate.
 /// </summary>
 public sealed class ReadConformanceTests : IDisposable
@@ -154,7 +93,7 @@ public sealed class ReadConformanceTests : IDisposable
     /// <param name="Mode">How the type reaches a text reader: declared, inferred, schema, sampled (inferred from the first row alone) or mixed (inferred from both rows).</param>
     /// <param name="Type">The type's name for the reader: the hint or schema field of a text reader, the first row of a sampled or mixed cell.</param>
     /// <param name="Source">The first row: an SQL expression, a SQLite literal, a text, a JSON value. The second row of a sampled or mixed cell, whose first is <paramref name="Type"/>.</param>
-    /// <param name="Expected">What both paths read from the first row, the other rows being null unless it says so.</param>
+    /// <param name="Expected">What the reader reads from the first row, the other rows being null unless it says so.</param>
     private sealed record Row(string Reader, string Mode, string Type, string Source, Cell Expected);
 
     private static readonly Row[] Table =
@@ -676,24 +615,20 @@ public sealed class ReadConformanceTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Cells))]
-    public async Task A_Reader_Reads_A_Cell_Alike_On_Both_Paths(string reader, string mode, string type, string source)
+    public async Task A_Reader_Reads_A_Cell_As_The_Table_Says(string reader, string mode, string type, string source)
     {
         var row = Table.Single(r => r.Reader == reader && r.Mode == mode && r.Type == type && r.Source == source);
-        var open = Open(row);
 
-        var columnar = await ReadOutcome.ColumnarAsync(open);
-        var rows = await ReadOutcome.RowsAsync(open);
+        var read = await ReadOutcome.ColumnarAsync(Open(row));
 
         var expected = row.Expected.Expected;
         if (row.Expected.KnownFalse is { } lot)
         {
-            Assert.False(rows == expected && (columnar is null || columnar == expected),
-                $"This cell now reads '{rows}': the correction of {lot} is in, drop its mark.");
+            Assert.False(read == expected, $"This cell now reads '{read}': the correction of {lot} is in, drop its mark.");
             return;
         }
 
-        Assert.Equal(expected, rows);
-        if (columnar is not null) Assert.Equal(expected, columnar);
+        Assert.Equal(expected, read);
     }
 
     [Fact]
@@ -702,7 +637,7 @@ public sealed class ReadConformanceTests : IDisposable
         Table.Where(r => r.Reader == "arrow").Select(r => r.Type).Order(StringComparer.Ordinal));
 
     /// <summary>
-    /// A scalar beside an object in the sample is the struct's <c>_value</c>, on both paths, where any other
+    /// A scalar beside an object in the sample is the struct's <c>_value</c>, where any other
     /// scalar in a struct is refused. An absent field reads as null, as the column's Arrow form gives it back.
     /// </summary>
     [Fact]
@@ -713,7 +648,6 @@ public sealed class ReadConformanceTests : IDisposable
         IStreamReader Open() => new JsonLStreamReader(path, new JsonLReaderOptions { AutoColumnTypes = true });
 
         Assert.Equal("{_value=null,a=Int64:1} then {_value=Int64:5,a=null}", await ReadOutcome.ColumnarAsync(Open));
-        Assert.Equal("{_value=null,a=Int64:1} then {_value=Int64:5,a=null}", await ReadOutcome.RowsAsync(Open));
     }
 
     /// <summary>
@@ -732,9 +666,9 @@ public sealed class ReadConformanceTests : IDisposable
         Assert.Equal(expected, await ReadOutcome.ColumnarAsync(Open));
     }
 
-    /// <summary>A struct holds every field of its type on both paths, an absent one as null.</summary>
+    /// <summary>A struct holds every field of its type, an absent one as null.</summary>
     [Fact]
-    public async Task An_Absent_Field_Of_A_Struct_Reads_As_Null_On_Both_Paths()
+    public async Task An_Absent_Field_Of_A_Struct_Reads_As_Null()
     {
         var xml = Path.Combine(_dir, "sparse.xml");
         File.WriteAllText(xml, "<rows><r><id>1</id><v><a>1</a></v></r><r><id>2</id><v><b>2</b></v></r></rows>");
@@ -744,13 +678,11 @@ public sealed class ReadConformanceTests : IDisposable
         File.WriteAllText(jsonl, "{\"id\":1,\"v\":{\"a\":1}}\n{\"id\":2,\"v\":{\"b\":2}}\n");
         IStreamReader OpenJsonl() => new JsonLStreamReader(jsonl, new JsonLReaderOptions { AutoColumnTypes = true });
 
-        Assert.Equal("{a=Int32:1,b=null} then {a=null,b=Int32:2}", await ReadOutcome.RowsAsync(OpenXml));
-        Assert.Equal(await ReadOutcome.ColumnarAsync(OpenXml), await ReadOutcome.RowsAsync(OpenXml));
-        Assert.Equal("{a=Int64:1,b=null} then {a=null,b=Int64:2}", await ReadOutcome.RowsAsync(OpenJsonl));
-        Assert.Equal(await ReadOutcome.ColumnarAsync(OpenJsonl), await ReadOutcome.RowsAsync(OpenJsonl));
+        Assert.Equal("{a=Int32:1,b=null} then {a=null,b=Int32:2}", await ReadOutcome.ColumnarAsync(OpenXml));
+        Assert.Equal("{a=Int64:1,b=null} then {a=null,b=Int64:2}", await ReadOutcome.ColumnarAsync(OpenJsonl));
     }
 
-    /// <summary>A query failing once its first rows are out is a failure on both paths, never the end of its rows.</summary>
+    /// <summary>A query failing once its first rows are out is a failure, never the end of its rows.</summary>
     [Fact]
     public async Task A_Query_Failing_Mid_Stream_Is_Not_The_End_Of_Its_Rows()
     {
@@ -758,94 +690,6 @@ public sealed class ReadConformanceTests : IDisposable
         IStreamReader Open() => new DuckDataSourceReader("Data Source=:memory:", query, new DuckDbReaderOptions());
 
         Assert.Equal("raw: InvalidOperationException", await ReadOutcome.ColumnarAsync(Open));
-        Assert.Equal("raw: InvalidOperationException", await ReadOutcome.RowsAsync(Open));
-    }
-
-    private const int ContractRows = BatchContract.Rows;
-
-    public static TheoryData<string> BatchContractReaders() =>
-        ["csv", "jsonl", "xml", "sqlite", "duck", "parquet", "arrow", "generate", "memory-channel", "delta"];
-
-    private Func<IStreamReader> OpenManyRows(string reader)
-    {
-        var path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + "." + reader);
-        var query = $"SELECT i AS id, 'row ' || i AS v FROM range({ContractRows}) t(i)";
-        switch (reader)
-        {
-            case "csv":
-                File.WriteAllLines(path, ["id,v", .. Enumerable.Range(0, ContractRows).Select(i => $"{i},row {i}")]);
-                return () => new CsvStreamReader(path, new CsvReaderOptions());
-            case "jsonl":
-                File.WriteAllLines(path, Enumerable.Range(0, ContractRows).Select(i => $"{{\"id\":{i},\"v\":\"row {i}\"}}"));
-                return () => new JsonLStreamReader(path, new JsonLReaderOptions { AutoColumnTypes = true });
-            case "xml":
-                File.WriteAllText(path, "<rows>" + string.Concat(Enumerable.Range(0, ContractRows).Select(i => $"<r><id>{i}</id><v>row {i}</v></r>")) + "</rows>");
-                return () => new XmlStreamReader(path, new XmlReaderOptions { Path = "/rows/r" });
-            case "sqlite":
-                using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
-                using (var command = connection.CreateCommand())
-                {
-                    connection.Open();
-                    command.CommandText = $"CREATE TABLE t(id INTEGER, v TEXT); WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < {ContractRows - 1}) INSERT INTO t SELECT i, 'row ' || i FROM n;";
-                    command.ExecuteNonQuery();
-                }
-                return () => new SqliteReader($"Data Source={path}", "SELECT id, v FROM t ORDER BY id");
-            case "duck":
-                return () => new DuckDataSourceReader("Data Source=:memory:", query, new DuckDbReaderOptions());
-            case "parquet":
-                using (var connection = new DuckDBConnection("DataSource=:memory:"))
-                using (var command = connection.CreateCommand())
-                {
-                    connection.Open();
-                    command.CommandText = $"COPY ({query}) TO '{path}' (FORMAT parquet)";
-                    command.ExecuteNonQuery();
-                }
-                return () => new ParquetStreamReader(path);
-            case "arrow":
-                var ids = new Int64Array.Builder();
-                for (var i = 0; i < ContractRows; i++) ids.Append(i);
-                using (var batch = new RecordBatch(new Schema([new Field("id", Int64Type.Default, false)], null), [ids.Build()], ContractRows))
-                using (var stream = File.Create(path))
-                using (var writer = new ArrowFileWriter(stream, batch.Schema))
-                {
-                    writer.WriteRecordBatch(batch);
-                    writer.WriteEnd();
-                }
-                return () => new ArrowAdapterStreamReader(path, new ArrowReaderOptions());
-            case "memory-channel":
-                var channel = System.Threading.Channels.Channel.CreateUnbounded<RecordBatch>();
-                var channelSchema = new Schema([new Field("id", Int64Type.Default, false)], null);
-                for (var half = 0; half < 2; half++)
-                {
-                    var halfIds = new Int64Array.Builder();
-                    for (var i = 0; i < ContractRows / 2; i++) halfIds.Append(half * (ContractRows / 2) + i);
-                    channel.Writer.TryWrite(new RecordBatch(channelSchema, [halfIds.Build()], ContractRows / 2));
-                }
-                channel.Writer.Complete();
-                var registry = new DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry();
-                registry.RegisterArrowChannel("src", channel, channelSchema);
-                registry.UpdateArrowChannelSchema("src", channelSchema);
-                return () => new DtPipe.Adapters.MemoryChannel.ArrowMemoryChannelStreamReader(channel.Reader, registry, "src");
-            case "generate":
-                return () => new GenerateReader($"count={ContractRows}", "", new GenerateReaderOptions());
-            case "delta":
-                var table = DeltaTable(query, path);
-                return () => new DeltaStreamReader(new LocalDeltaStore(table), null);
-            default:
-                throw new ArgumentOutOfRangeException(nameof(reader), reader, null);
-        }
-    }
-
-    /// <summary>
-    /// The contract of <c>ReadBatchesAsync</c>, which the row fast-path leans on: the array of a yielded batch
-    /// belongs to the consumer and is never written again, and a batch holds at most <c>batchSize</c> rows.
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(BatchContractReaders))]
-    public async Task A_Row_Reader_Yields_Distinct_Arrays_Of_At_Most_BatchSize_Rows(string readerName)
-    {
-        await using var reader = OpenManyRows(readerName)();
-        await BatchContract.AssertAsync(reader);
     }
 
     private Func<IStreamReader> Open(Row row)

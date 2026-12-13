@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using AwesomeAssertions;
 using System.IO;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Integration;
 
@@ -151,7 +152,7 @@ public class DecimalPersistenceTests : IAsyncDisposable
             await parquetReader.OpenAsync();
 
             var readRows = new List<object?[]>();
-            await foreach (var batchChunk in parquetReader.ReadBatchesAsync(100))
+            await foreach (var batchChunk in parquetReader.ReadAsRowsAsync(100))
             {
                 for (int i = 0; i < batchChunk.Length; i++)
                 {

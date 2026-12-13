@@ -78,10 +78,9 @@ public sealed class SampleTapRecorder : ISampleTap
     /// (.claude/rules/engine-invariants.md › "RecordBatch ownership"), so nothing here disposes it or keeps it.
     ///
     /// Values come out through <see cref="ArrowTypeMapper.GetValueForField"/> — the
-    /// metadata-aware reader — and never through the storage-only GetValue. Reading a
-    /// FixedSizeBinary(16) carrying arrow.uuid as a byte[] is exactly the type loss the old
-    /// row-mode fallback caused, and reintroducing it here would put the divergence back
-    /// inside the unified path.
+    /// metadata-aware reader — and never through the storage-only GetValue, which would read a
+    /// FixedSizeBinary(16) carrying arrow.uuid as a byte[] and show the sample a type the run does
+    /// not write.
     /// </summary>
     public void OnBatch(int stageIndex, RecordBatch batch)
     {

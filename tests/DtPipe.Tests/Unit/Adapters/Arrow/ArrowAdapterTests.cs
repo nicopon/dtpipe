@@ -5,6 +5,7 @@ using DtPipe.Core.Models;
 using DtPipe.Adapters.Arrow;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.Arrow;
 
@@ -101,7 +102,7 @@ public class ArrowAdapterTests : IAsyncLifetime
         await reader.OpenAsync();
         var readColumns = reader.Columns;
         var readRows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             readRows.AddRange(batch.ToArray());
         }

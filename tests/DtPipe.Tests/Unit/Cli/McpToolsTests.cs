@@ -461,5 +461,4 @@ public class DummyStreamReader : IStreamReader
     };
     public System.Threading.Tasks.ValueTask DisposeAsync() => default;
     public Task OpenAsync(CancellationToken ct) => Task.CompletedTask;
-    public IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, CancellationToken ct) => throw new NotImplementedException();
 }

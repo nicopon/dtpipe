@@ -212,8 +212,8 @@ public class ArrowOwnershipTests
         ((Int32Array)toColumnar.Column(0)).GetValue(3).Should().Be(3);
         toColumnar.Dispose();
 
-        // Consumer B — row bridge: materialises every row, then disposes (ArrowMemoryChannelStreamReader path).
-        var rows = ArrowRowConverter.FlattenBatch(toRows, 1024).SelectMany(m => m.ToArray()).ToList();
+        // Consumer B — rows: materialises every row, then disposes.
+        var rows = Enumerable.Range(0, toRows.Length).Select(i => ArrowRowConverter.ToRow(toRows, i)).ToList();
         rows.Should().HaveCount(16);
         ((int)rows[3]![0]!).Should().Be(3);
         toRows.Dispose();

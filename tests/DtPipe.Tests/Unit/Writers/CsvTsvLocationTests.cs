@@ -4,6 +4,7 @@ using DtPipe.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Writers;
 
@@ -57,7 +58,7 @@ public class CsvTsvLocationTests : IDisposable
         await reader.OpenAsync();
         reader.Columns!.Select(c => c.Name).Should().Equal("id", "name");
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
             for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
         rows.Should().ContainSingle().Which.Should().Equal("1", "Alice");
         await reader.DisposeAsync();

@@ -270,7 +270,7 @@ public class JsonLNestedShapeTests : IDisposable
         await using var reader = new JsonLStreamReader(source, new JsonLReaderOptions { ColumnTypes = "id:int64,payload:string" });
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var memory in reader.ReadBatchesAsync(10))
+        await foreach (var memory in reader.ReadAsRowsAsync(10))
         {
             for (int i = 0; i < memory.Length; i++) rows.Add(memory.Span[i]);
         }

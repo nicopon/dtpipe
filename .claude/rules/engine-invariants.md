@@ -85,8 +85,9 @@ against the local zone. `[CI: validate_core_boundary.sh]` `[local: validate_temp
 `PipelineExecutor` routes by the writer's contracts. A writer with a columnar contract pulls the
 pipeline to Arrow, row contract or not: that is a database's bulk path. **Only `IEitherShapeWriter` gets
 what the chain ends in**, with no bridge, and a sink or decorator in front of one mirrors it, or the
-sample is not the run. **`IEitherShapeWriter` needs a reader that reads a cell alike on both paths**, so
-a divergence of the read paths reaches `checksum:`. `[CI: PipelineExecutorTests, WriteConformanceTests]`
+sample is not the run. Every reader hands the engine batches (`IColumnarStreamReader`): a row exists only
+past a step that runs on rows, or at the bridge in front of a writer of rows.
+`[CI: PipelineExecutorTests, WriteConformanceTests]`
 
 ## A batch's schema is its arrays
 

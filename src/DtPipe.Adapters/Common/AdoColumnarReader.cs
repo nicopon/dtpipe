@@ -19,8 +19,8 @@ using DtPipe.Core.Models;
 namespace DtPipe.Adapters.Common;
 
 /// <summary>
-/// Base class for ADO.NET-based columnar stream readers.
-/// Provides common implementation for row-to-Arrow fallback and query validation.
+/// Base class of the ADO.NET readers: the batches of a query, read through <c>Apache.Arrow.Ado</c>,
+/// and the query's validation.
 /// </summary>
 public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchSizeConfigurable
 {
@@ -28,7 +28,6 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
     protected DbCommand? Command;
     protected DbDataReader? Reader;
     protected AdoToArrowConfig? Config;
-    private DecimalWidth[]? _decimalWidths;
 
     public int BatchSize { get; set; } = PipelineOptions.DefaultBatchSize;
     public long MaxBatchBytes { get; set; }
@@ -57,20 +56,10 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
     /// <summary>
     /// A driver reports a time of day as a <see cref="TimeSpan"/>, which carries no clock meaning of its own.
     /// A reader announces the column as <see cref="TimeOnly"/> (Time64, microseconds) when the driver's declared
-    /// type name is <c>time</c>, and reads it through <see cref="ReadTimeOfDay"/>.
+    /// type name is <c>time</c>.
     /// </summary>
     protected static bool IsTimeOfDay(Type? driverType, string? dataTypeName)
         => driverType == typeof(TimeSpan) && string.Equals(dataTypeName, "time", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>A time-of-day cell as the <see cref="TimeOnly"/> its column announces; a value outside one day is refused by column name.</summary>
-    protected TimeOnly ReadTimeOfDay(int ordinal)
-        => new(Time64Consumer.ToMicroseconds(Reader!.GetFieldValue<TimeSpan>(ordinal), Reader.GetName(ordinal)) * TimeSpan.TicksPerMicrosecond);
-
-    /// <summary>
-    /// Value of the current row's cell in row mode. A reader whose driver hands back a different
-    /// CLR type than the one <see cref="Columns"/> declares overrides this to convert.
-    /// </summary>
-    protected virtual object? GetCellValue(int ordinal) => Reader!.GetValue(ordinal);
 
     public virtual async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
@@ -99,73 +88,6 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
             yield return batches.Current;
         }
     }
-
-    public virtual async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        if (Reader is null) throw new InvalidOperationException("Call OpenAsync first.");
-
-        var columnCount = Reader.FieldCount;
-        var batch = new object?[batchSize][];
-        var index = 0;
-        long record = 0;
-
-        while (await Reader.ReadAsync(ct))
-        {
-            batch[index++] = ReadRow(columnCount, ++record);
-
-            if (index >= batchSize)
-            {
-                yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-                batch = new object?[batchSize][];
-                index = 0;
-            }
-        }
-
-        if (index > 0)
-            yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-    }
-
-    /// <summary>The current row; a value the driver cannot hand over is refused by its column.</summary>
-    private object?[] ReadRow(int columnCount, long record)
-    {
-        var row = new object?[columnCount];
-        var i = 0;
-        try
-        {
-            for (; i < columnCount; i++)
-                row[i] = Reader!.IsDBNull(i) ? null : AsArrowReadsIt(GetCellValue(i), i);
-        }
-        catch (Exception fault) when (ArrowValueException.IsValueFault(fault))
-        {
-            // Schema is null for a reader that builds none on open; the name and the driver's type remain.
-            var field = Schema?.GetFieldByIndex(i)
-                ?? new Field(Reader!.GetName(i), StringType.Default, true);
-            throw AdoValueRefusal.Of(field, Reader!.GetDataTypeName(i), record, inner: null);
-        }
-        return row;
-    }
-
-    /// <summary>
-    /// A cell as the columnar path reads it, which keeps no scale per value and no offset per value: a
-    /// decimal at its column's width, or refused where a batch would refuse it, an instant in UTC.
-    /// </summary>
-    private object? AsArrowReadsIt(object? cell, int ordinal) => cell switch
-    {
-        decimal value => (_decimalWidths ??= BuildDecimalWidths())[ordinal].TryRead(value, out var read)
-            ? read
-            : throw new OverflowException(),
-        DateTimeOffset instant => instant.ToUniversalTime(),
-        _ => cell
-    };
-
-    private DecimalWidth[] BuildDecimalWidths()
-        => Enumerable.Range(0, Reader!.FieldCount)
-            .Select(i => Columns is { } columns && i < columns.Count
-                ? DecimalWidth.Of(columns[i].Precision, columns[i].Scale)
-                : DecimalWidth.Undeclared)
-            .ToArray();
 
     protected virtual Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => null;
 

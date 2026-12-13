@@ -8,8 +8,9 @@ using System.Linq;
 namespace DtPipe.Core.Infrastructure.Arrow;
 
 /// <summary>
-/// Centralized utility for synchronous conversion between C# rows and Apache Arrow RecordBatches.
-/// This ensures 100% behavioral conformity between streaming bridges and row-mode fallbacks.
+/// Synchronous conversion between C# rows and Apache Arrow RecordBatches, through the one appender of a
+/// column (<see cref="ArrowTypeMapper.CreateAppender"/>) and the one reading of a cell
+/// (<see cref="ArrowTypeMapper.GetValueForField"/>).
 /// </summary>
 public static class ArrowRowConverter
 {
@@ -71,44 +72,5 @@ public static class ArrowRowConverter
             row[i] = ArrowTypeMapper.GetValueForField(batch.Column(i), batch.Schema.GetFieldByIndex(i), index);
         }
         return row;
-    }
-
-    private static object?[] ToRow(Func<int, object?>[] readers, int index)
-    {
-        var row = new object?[readers.Length];
-        for (int i = 0; i < row.Length; i++)
-        {
-            row[i] = readers[i](index);
-        }
-        return row;
-    }
-
-    /// <summary>
-    /// Flattens a RecordBatch into chunks of ReadOnlyMemory row arrays of a requested size.
-    /// </summary>
-    public static System.Collections.Generic.IEnumerable<System.ReadOnlyMemory<object?[]>> FlattenBatch(RecordBatch batch, int requestedBatchSize)
-    {
-        var rowCount = batch.Length;
-        // Compiled once for the batch: every row reads through the same readers.
-        var readers = ArrowTypeMapper.CompileValueReaders(batch);
-        var flatBatch = new object?[requestedBatchSize][];
-        var currentIndex = 0;
-
-        for (int rowIdx = 0; rowIdx < rowCount; rowIdx++)
-        {
-            flatBatch[currentIndex++] = ToRow(readers, rowIdx);
-
-            if (currentIndex >= requestedBatchSize)
-            {
-                yield return new System.ReadOnlyMemory<object?[]>(flatBatch, 0, currentIndex);
-                flatBatch = new object?[requestedBatchSize][];
-                currentIndex = 0;
-            }
-        }
-
-        if (currentIndex > 0)
-        {
-            yield return new System.ReadOnlyMemory<object?[]>(flatBatch, 0, currentIndex);
-        }
     }
 }

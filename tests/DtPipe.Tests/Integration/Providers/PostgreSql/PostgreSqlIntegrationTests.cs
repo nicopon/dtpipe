@@ -57,7 +57,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         await reader.OpenAsync();
 
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10))
+        await foreach (var batch in reader.ReadAsRowsAsync(10))
         {
             for (int i = 0; i < batch.Length; i++)
             {
@@ -110,7 +110,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
             await reader.OpenAsync();
 
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(10))
+            await foreach (var batch in reader.ReadAsRowsAsync(10))
                 for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
 
             var row = Assert.Single(rows);
@@ -149,7 +149,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
             await reader.OpenAsync();
 
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(10))
+            await foreach (var batch in reader.ReadAsRowsAsync(10))
                 for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
 
             var row = Assert.Single(rows);
@@ -194,7 +194,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
                 fields.Select(ColumnValueRefusedException.TypeOf));
 
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(10))
+            await foreach (var batch in reader.ReadAsRowsAsync(10))
                 for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
 
             var row = Assert.Single(rows);
@@ -325,7 +325,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         await using var reader = new PostgreSqlReader(connectionString ?? _connectionString!, query, timeout: 30);
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10))
+        await foreach (var batch in reader.ReadAsRowsAsync(10))
             for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
         return rows;
     }

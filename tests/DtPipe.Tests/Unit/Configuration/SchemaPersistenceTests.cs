@@ -53,12 +53,6 @@ public sealed class SchemaPersistenceTests : IDisposable
             yield break;
         }
 
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await Task.Yield();
-            yield break;
-        }
-
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -114,7 +108,7 @@ public sealed class SchemaPersistenceTests : IDisposable
             new HookExecutor(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor([], Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
+            new PipelineExecutor([new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()], Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }
 
     [Fact]
@@ -173,7 +167,8 @@ public sealed class SchemaPersistenceTests : IDisposable
         Assert.Contains(missingName, ex.Message);
     }
 
-    private sealed class RowStubReader : IStreamReader
+    /// <summary>A reader that announces its columns and no Arrow schema.</summary>
+    private sealed class RowStubReader : IColumnarStreamReader
     {
         public IReadOnlyList<PipeColumnInfo>? Columns =>
         [
@@ -181,9 +176,12 @@ public sealed class SchemaPersistenceTests : IDisposable
             new("count", typeof(int), false)
         ];
 
+        public Apache.Arrow.Schema? Schema => null;
+
         public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
 
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        public async IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {
             await Task.Yield();
             yield break;

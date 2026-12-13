@@ -49,11 +49,6 @@ public class LinearPipelineServiceTests
     {
         public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
         public Task OpenAsync(CancellationToken ct) => Task.Delay(Timeout.Infinite, ct);
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await Task.Yield();
-            yield break;
-        }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -62,11 +57,6 @@ public class LinearPipelineServiceTests
         public IReadOnlyList<PipeColumnInfo>? Columns => null;
         public Task OpenAsync(CancellationToken ct)
             => throw new InvalidOperationException("root cause X", new ArgumentException("mid layer Y"));
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await Task.Yield();
-            yield break;
-        }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
@@ -101,11 +91,6 @@ public class LinearPipelineServiceTests
     {
         public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
         public Task OpenAsync(CancellationToken ct) => throw new InvalidOperationException("marker: stop after reader creation");
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await Task.Yield();
-            yield break;
-        }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

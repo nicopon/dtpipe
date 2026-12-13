@@ -15,10 +15,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace DtPipe.Adapters.Csv;
 
 /// <summary>
-/// Reads a CSV file as rows (<see cref="ReadBatchesAsync"/>) or as Arrow batches
-/// (<see cref="ReadRecordBatchesAsync"/>). A cell reads to the same value on both paths: the batches take a
-/// cell's text straight into the builder of its column (<see cref="CsvColumn"/>), and a text its column's
-/// type does not read stops the run naming the column on either.
+/// Reads a CSV file as Arrow batches: a cell's text goes straight into the builder of its column
+/// (<see cref="CsvColumn"/>), and a text its column's type does not read stops the run naming the column.
 /// </summary>
 public class CsvStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
@@ -230,46 +228,6 @@ public class CsvStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
         return length;
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        if (_csvReader is null || _headers is null || _columnParsers is null)
-            throw new InvalidOperationException("Call OpenAsync first.");
-
-        var batch = new object?[batchSize][];
-        var index = 0;
-
-        // For no-header mode, first row is already read in OpenAsync
-        if (!_options.HasHeader && _csvReader.Parser.Row == 1)
-        {
-            var row = ParseRow(_headers.Length, _columnParsers);
-            batch[index++] = row;
-        }
-
-        while (!_isDisposed)
-        {
-            ct.ThrowIfCancellationRequested();
-
-            if (!await _csvReader.ReadAsync()) break;
-
-            var row = ParseRow(_headers.Length, _columnParsers);
-            batch[index++] = row;
-
-            if (index >= batchSize)
-            {
-                yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-                batch = new object?[batchSize][];
-                index = 0;
-            }
-        }
-
-        if (index > 0)
-        {
-            yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-        }
-    }
-
     /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, string>> InferColumnTypesAsync(int sampleRows, CancellationToken ct = default)
     {
@@ -353,27 +311,6 @@ public class CsvStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
-
-    private object?[] ParseRow(int columnCount, Func<string, object?>?[] parsers)
-    {
-        var row = new object?[columnCount];
-        for (int i = 0; i < columnCount; i++)
-        {
-            var raw = _csvReader!.GetField(i);
-            if (raw == null || parsers[i] is not { } parser)
-            {
-                row[i] = raw;
-                continue;
-            }
-
-            var value = TypedTextCell.Parse(parser, raw);
-            if (ReferenceEquals(value, TypedTextCell.Unreadable))
-                TypedTextCell.Refuse($"CSV line {_csvReader.Parser.RawRow}", _headers![i], Columns![i].ClrType,
-                    _autoAppliedTypes != null ? _options.MaxSample : null);
-            row[i] = value;
-        }
-        return row;
-    }
 
     /// <summary>Parses "Col1:type1,Col2:type2" into a name → CLR type dictionary.</summary>
     private static Dictionary<string, Type> ParseColumnTypesOption(string spec)

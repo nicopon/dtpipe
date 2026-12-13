@@ -16,7 +16,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.Xml;
 
-public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnTypeInferenceCapable
+public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable
 {
     private readonly string _filePath;
     private readonly XmlReaderOptions _options;
@@ -427,47 +427,6 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
         }
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        var batchData = new object?[batchSize][];
-        var index = 0;
-
-        // Drain STDIN buffer (records consumed during schema inference)
-        if (_stdinBuffer != null)
-        {
-            foreach (var buffered in _stdinBuffer)
-            {
-                batchData[index++] = MapDictToRow(buffered);
-                if (index >= batchSize)
-                {
-                    yield return new ReadOnlyMemory<object?[]>(batchData, 0, index);
-                    batchData = new object?[batchSize][];
-                    index = 0;
-                }
-            }
-            _stdinBuffer = null;
-        }
-
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
-        {
-            batchData[index++] = MapDictToRow(record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record });
-
-            if (index >= batchSize)
-            {
-                yield return new ReadOnlyMemory<object?[]>(batchData, 0, index);
-                batchData = new object?[batchSize][];
-                index = 0;
-            }
-        }
-
-        if (index > 0)
-        {
-            yield return new ReadOnlyMemory<object?[]>(batchData, 0, index);
-        }
-    }
-
     public async Task<IReadOnlyDictionary<string, string>> InferColumnTypesAsync(int sampleRows, CancellationToken ct = default)
     {
         if (sampleRows <= 0) return new Dictionary<string, string>();
@@ -531,65 +490,6 @@ public class XmlStreamReader : IStreamReader, IColumnarStreamReader, IColumnType
                 samples[key].Add(kvp.Value.ToString() ?? "");
             }
         }
-    }
-
-
-    private object?[] MapDictToRow(Dictionary<string, object?> dict)
-    {
-        var row = new object?[Columns!.Count];
-
-        for (int i = 0; i < Columns.Count; i++)
-        {
-            var colName = Columns[i].Name;
-            var value = GetValueFromFlattenedDict(dict, colName);
-            row[i] = Schema is { } schema && schema.FieldsList.Count == row.Length && HoldsAStruct(schema.FieldsList[i].DataType)
-                ? WithEveryField(value, schema.FieldsList[i].DataType)
-                : value;
-        }
-
-        return row;
-    }
-
-    private static bool HoldsAStruct(IArrowType type) => type is StructType || (type is ListType list && HoldsAStruct(list.ValueDataType));
-
-    /// <summary>
-    /// A struct as its Arrow form gives it back: every field of its type in its order, an absent one as
-    /// null. A row read without it would differ from the batch by a field, on a source whose records do
-    /// not all hold the same elements.
-    /// </summary>
-    private static object? WithEveryField(object? value, IArrowType type)
-    {
-        switch (value, type)
-        {
-            case (Dictionary<string, object?> record, StructType structType):
-                var complete = new Dictionary<string, object?>(record.Comparer);
-                foreach (var field in structType.Fields)
-                    complete[field.Name] = record.TryGetValue(field.Name, out var inner) ? WithEveryField(inner, field.DataType) : null;
-                foreach (var (key, inner) in record)
-                    complete.TryAdd(key, inner);
-                return complete;
-            case (List<object?> items, ListType list):
-                return items.Select(item => WithEveryField(item, list.ValueDataType)).ToList();
-            default:
-                return value;
-        }
-    }
-
-    private object? GetValueFromFlattenedDict(Dictionary<string, object?> dict, string dotPath)
-    {
-        if (dotPath.IndexOf('.') == -1) return dict.GetValueOrDefault(dotPath);
-
-        var parts = dotPath.Split('.');
-        object? current = dict;
-        for (int i = 0; i < parts.Length; i++)
-        {
-            if (current is Dictionary<string, object?> d)
-            {
-                if (!d.TryGetValue(parts[i], out current)) return null;
-            }
-            else return null;
-        }
-        return current;
     }
 
     private object? ParseElement(XmlReader reader, string currentKeyPath = "")

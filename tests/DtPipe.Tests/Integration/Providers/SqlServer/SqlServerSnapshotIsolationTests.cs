@@ -3,6 +3,7 @@ using DtPipe.Core.Options;
 using AwesomeAssertions;
 using Microsoft.Data.SqlClient;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Integration;
 
@@ -80,7 +81,7 @@ public class SqlServerSnapshotIsolationTests : IAsyncLifetime
         await reader.OpenAsync();
 
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
             rows.AddRange(batch.ToArray());
 
         rows.Select(r => Convert.ToInt32(r[0])).Should().BeEquivalentTo(new[] { 1, 2 });

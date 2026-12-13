@@ -163,26 +163,6 @@ public class ArrowAdapterStreamReader : IColumnarStreamReader
     private static List<PipeColumnInfo> MapSchema(Schema schema)
         => ArrowSchemaFactory.ToPipeColumns(schema).ToList();
 
-
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        // Row-mode consumer: FlattenBatch fully materialises each row into object?[], so the batch
-        // can be disposed here once its rows have been yielded.
-        await foreach (var batch in ReadAllAsync(ct))
-        {
-            using (batch)
-            {
-                foreach (var memory in ArrowRowConverter.FlattenBatch(batch, batchSize))
-                {
-                    yield return memory;
-                }
-            }
-        }
-    }
-
-
     public async ValueTask DisposeAsync()
     {
         if (_inputStream != null)

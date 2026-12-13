@@ -9,21 +9,6 @@ namespace DtPipe.Processors.Sql;
 /// </summary>
 internal static class SqlProcessorHelpers
 {
-    internal static ReadOnlyMemory<object?[]> ConvertBatchToRows(RecordBatch batch)
-    {
-        var rows = new object?[batch.Length][];
-        for (int r = 0; r < batch.Length; r++)
-        {
-            rows[r] = new object?[batch.ColumnCount];
-            for (int c = 0; c < batch.ColumnCount; c++)
-            {
-                var col = batch.Column(c);
-                rows[r][c] = col == null ? null : ArrowTypeMapper.GetValueForField(col, batch.Schema.GetFieldByIndex(c), r);
-            }
-        }
-        return rows;
-    }
-
     internal static void ValidateAliases(string? mainChannelAlias, string[] refChannelAliases)
     {
         var aliases = new List<string>();

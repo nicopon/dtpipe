@@ -319,9 +319,6 @@ public sealed class StepConformanceTests
             yield return ArrowOwnership.RetainAll(batch);
         }
 
-        public IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, CancellationToken ct = default)
-            => throw new NotSupportedException("The engine reads this source in Arrow.");
-
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

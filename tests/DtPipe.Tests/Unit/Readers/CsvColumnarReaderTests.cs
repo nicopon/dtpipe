@@ -3,6 +3,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Tests.Unit.Conformance;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -53,7 +54,7 @@ public sealed class CsvColumnarReaderTests : IDisposable
     {
         await reader.OpenAsync();
         var cells = new List<string>();
-        await foreach (var batch in reader.ReadBatchesAsync(batchSize))
+        await foreach (var batch in reader.ReadAsRowsAsync(batchSize))
             foreach (var row in batch.ToArray()) cells.Add(string.Join("|", row.Select(ConformanceValue.Of)));
         return cells;
     }
@@ -144,7 +145,7 @@ public sealed class CsvColumnarReaderTests : IDisposable
 
         await using var rows = Open();
         await rows.OpenAsync();
-        var onRows = async () => { await foreach (var _ in rows.ReadBatchesAsync(100)) { } };
+        var onRows = async () => { await foreach (var _ in rows.ReadAsRowsAsync(100)) { } };
         (await onRows.Should().ThrowAsync<ColumnValueRefusedException>()).Which.Message.Should().Be(refusal.Which.Message);
     }
 

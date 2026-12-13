@@ -38,9 +38,9 @@ DtPipe.Core/
 
 | Interface | Purpose |
 |---|---|
-| `IStreamReader` | Reads rows as async batches from a source |
+| `IStreamReader` | A source: its columns and its opening; its rows are read as `IColumnarStreamReader` |
 | `IStreamReaderFactory` | Creates `IStreamReader` instances |
-| `IColumnarStreamReader` | Reads Apache Arrow `RecordBatch` streams (zero-copy columnar path) |
+| `IColumnarStreamReader` | Reads Apache Arrow `RecordBatch` streams, as every reader does |
 | `IDataWriter` | Base contract for all writers |
 | `IRowDataWriter` | Writes `object?[]` rows to a destination |
 | `IColumnarDataWriter` | Writes Arrow `RecordBatch` directly (no row conversion) |
@@ -76,12 +76,13 @@ public record MyReaderOptions : IProviderOptions, IQueryAwareOptions
     public string? Query { get; set; }
 }
 
-// 2. Implement IStreamReader
-public class MyStreamReader : IStreamReader
+// 2. Implement IColumnarStreamReader: a reader hands the engine Arrow batches
+public class MyStreamReader : IColumnarStreamReader
 {
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
+    public Schema? Schema { get; private set; }
     public Task OpenAsync(CancellationToken ct) { ... }
-    public IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, CancellationToken ct) { ... }
+    public IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(CancellationToken ct) { ... }
     public ValueTask DisposeAsync() { ... }
 }
 

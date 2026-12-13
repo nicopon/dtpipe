@@ -2,6 +2,7 @@ using Apache.Arrow;
 using AwesomeAssertions;
 using DtPipe.Adapters.JsonL;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.JsonL;
 
@@ -31,7 +32,7 @@ public class JsonLColumnTypesTests : IDisposable
         await using var reader = new JsonLStreamReader(source, options);
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10)) rows.AddRange(batch.ToArray());
+        await foreach (var batch in reader.ReadAsRowsAsync(10)) rows.AddRange(batch.ToArray());
         return rows;
     }
 

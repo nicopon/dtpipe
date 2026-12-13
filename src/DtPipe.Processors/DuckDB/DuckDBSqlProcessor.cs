@@ -264,18 +264,6 @@ public sealed class DuckDBSqlProcessor : IColumnarStreamReader, ISqlBearing, IDi
         yield break;
     }
 
-    // ── Row-mode fallback ─────────────────────────────────────────────────────────────
-
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var recordBatch in ReadRecordBatchesAsync(ct))
-        {
-            using (recordBatch)
-                yield return ConvertBatchToRows(recordBatch);
-        }
-    }
-
     // ── Disposal ──────────────────────────────────────────────────────────────────────
 
     // DuckDB goes before the registered table sources. Closing the connection after the reader
@@ -310,9 +298,6 @@ public sealed class DuckDBSqlProcessor : IColumnarStreamReader, ISqlBearing, IDi
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────
-
-    private static ReadOnlyMemory<object?[]> ConvertBatchToRows(RecordBatch batch)
-        => SqlProcessorHelpers.ConvertBatchToRows(batch);
 
     private void ValidateAliases()
         => SqlProcessorHelpers.ValidateAliases(_mainChannelAlias, _refChannelAliases);

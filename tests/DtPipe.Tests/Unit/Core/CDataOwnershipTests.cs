@@ -136,7 +136,7 @@ public class CDataOwnershipTests
         toColumnar.Dispose();
         probe.Released.Should().Be(0, "one consumer is left");
 
-        var rows = ArrowRowConverter.FlattenBatch(toRows, 1024).SelectMany(m => m.ToArray()).ToList();
+        var rows = Enumerable.Range(0, toRows.Length).Select(i => ArrowRowConverter.ToRow(toRows, i)).ToList();
         rows.Should().HaveCount(16);
         ((int)rows[3]![0]!).Should().Be(3);
         toRows.Dispose();

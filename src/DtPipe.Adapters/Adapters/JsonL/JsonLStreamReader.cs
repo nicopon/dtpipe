@@ -18,7 +18,7 @@ using DtPipe.Core.Infrastructure.Discovery;
 
 namespace DtPipe.Adapters.JsonL;
 
-public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTypeInferenceCapable
+public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable
 {
     private readonly ReaderInput _input;
     private readonly JsonLReaderOptions _options;
@@ -507,37 +507,6 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
         }
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        if (_streamReader is null || Columns is null)
-            throw new InvalidOperationException("Call OpenAsync first.");
-
-        var batch = new object?[batchSize][];
-        var index = 0;
-        long number = 0;
-
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
-        {
-            var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = record };
-            RefuseKeyOutsideSchema(dict, ++number);
-            batch[index++] = MapDictToRow(dict);
-
-            if (index >= batchSize)
-            {
-                yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-                batch = new object?[batchSize][];
-                index = 0;
-            }
-        }
-
-        if (index > 0)
-        {
-            yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-        }
-    }
-
     /// <summary>
     /// A key the schema has no column for would be dropped without a word: stop at the record that carries it.
     /// </summary>
@@ -550,36 +519,6 @@ public class JsonLStreamReader : IStreamReader, IColumnarStreamReader, IColumnTy
             ? $"JSONL record {number}: key '{path}' is not in the declared schema. Add it to the schema file given to '--schema-load'."
             : $"JSONL record {number}: key '{path}' is not in the schema inferred from the first {_options.MaxSample} record(s). " +
               "Raise '--max-sample' so the sample reaches it.");
-    }
-
-    private object?[] MapDictToRow(Dictionary<string, object?> dict)
-    {
-        var row = new object?[Columns!.Count];
-
-        for (int i = 0; i < Columns.Count; i++)
-        {
-            var colName = Columns[i].Name;
-            row[i] = GetValueFromFlattenedDict(dict, colName);
-        }
-
-        return row;
-    }
-
-    private object? GetValueFromFlattenedDict(Dictionary<string, object?> dict, string dotPath)
-    {
-        if (dotPath.IndexOf('.') == -1) return dict.GetValueOrDefault(dotPath);
-
-        var parts = dotPath.Split('.');
-        object? current = dict;
-        for (int i = 0; i < parts.Length; i++)
-        {
-            if (current is Dictionary<string, object?> d)
-            {
-                if (!d.TryGetValue(parts[i], out current)) return null;
-            }
-            else return null;
-        }
-        return current;
     }
 
     // typedColumns is null outside the read itself: a sample taken to suggest types reads values as

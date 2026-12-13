@@ -237,11 +237,10 @@ whole through a file it renames; a write that fails is a warning and the branch 
 at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, SessionHousekeepingTests, OptInNoticeTests]`
 `[unchecked: two processes on Windows]`
 
-**A row-mode pipeline gets a bridge, not a refusal.** When materialising and the last segment is not
-columnar, `ExecuteSegmentedPipelineAsync` appends an *empty* columnar segment — the device used for a
-row reader feeding a columnar writer — so the chain reaches Arrow at the writer boundary, tees, and
-bridges back. Add that segment **only** when `materialise is not null`, so an ordinary run is
-unchanged.
+**A row-mode pipeline gets a bridge, not a refusal.** When materialising and the last segment runs on
+rows, `ExecuteSegmentedPipelineAsync` appends an *empty* columnar segment, so the chain reaches Arrow at
+the writer boundary, tees, and bridges back. Add that segment **only** when `materialise is not null`,
+so an ordinary run is unchanged.
 
 `[CI: CheckpointCipherTests, CheckpointKeyTests, CheckpointRoundTripTests; CheckpointKeyIdentityTests
 for the caller of `Compute`, BranchFingerprintTests]`

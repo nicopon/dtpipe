@@ -8,9 +8,9 @@ namespace DtPipe.Adapters.Csv;
 
 /// <summary>
 /// One column of a batch being read: a cell's text goes straight into the Arrow builder of its column,
-/// with no row array and no boxed value between. A column reads a text to the value the row path reads
+/// with no row array and no boxed value between. A column reads a text to the value its parser reads
 /// (<see cref="CsvStreamReader"/> parsers, <see cref="TextNumber"/>, <see cref="TypedTextCell"/>), so a cell
-/// has one reading whichever path takes it: a column with no fast form here reads through its parser and
+/// has one reading whatever builder takes it: a column with no fast form here reads through its parser and
 /// the one appender (<see cref="ArrowTypeMap.CompileAppender"/>), never through a rule of its own.
 /// </summary>
 internal abstract class CsvColumn

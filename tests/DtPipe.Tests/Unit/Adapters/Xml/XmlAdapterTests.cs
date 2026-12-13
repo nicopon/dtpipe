@@ -3,6 +3,7 @@ using DtPipe.Adapters.Xml;
 using DtPipe.Core.Models;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.Xml;
 
@@ -46,7 +47,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -91,7 +92,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -123,7 +124,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -158,7 +159,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -193,7 +194,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -235,7 +236,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -270,7 +271,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }
@@ -314,7 +315,7 @@ public class XmlAdapterTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray()) rows.Add(row);
         }

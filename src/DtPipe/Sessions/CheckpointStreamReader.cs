@@ -38,18 +38,5 @@ public sealed class CheckpointStreamReader : IColumnarStreamReader
     public IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default)
         => _store.ReadAsync(_checkpointKey, ct);
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var batch in ReadRecordBatchesAsync(ct))
-        {
-            using (batch)
-            {
-                foreach (var memory in ArrowRowConverter.FlattenBatch(batch, batchSize))
-                    yield return memory;
-            }
-        }
-    }
-
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

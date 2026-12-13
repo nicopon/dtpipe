@@ -4,6 +4,7 @@ using Apache.Arrow.Types;
 using AwesomeAssertions;
 using DtPipe.Adapters.Arrow;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -132,7 +133,7 @@ public class ArrowStreamTruncationTests
 
             var read = async () =>
             {
-                await foreach (var _ in reader.ReadBatchesAsync(1024)) { }
+                await foreach (var _ in reader.ReadAsRowsAsync(1024)) { }
             };
 
             await read.Should().ThrowAsync<EndOfStreamException>();

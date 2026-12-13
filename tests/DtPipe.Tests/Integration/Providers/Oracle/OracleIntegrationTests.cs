@@ -66,7 +66,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         await reader.OpenAsync(TestContext.Current.CancellationToken);
 
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+        await foreach (var batch in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
         {
             for (int i = 0; i < batch.Length; i++)
             {
@@ -103,7 +103,7 @@ public class OracleIntegrationTests : IAsyncLifetime
             await writer.InitializeAsync(reader.Columns!, TestContext.Current.CancellationToken);
 
             var batch = new List<object?[]>();
-            await foreach (var batchChunk in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+            await foreach (var batchChunk in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
             {
                 for (int i = 0; i < batchChunk.Length; i++)
                 {
@@ -211,7 +211,7 @@ public class OracleIntegrationTests : IAsyncLifetime
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
 
             // Read all rows and write in batches
-            await foreach (var batch in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+            await foreach (var batch in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
             {
                 await writer.WriteBatchAsync(batch.ToArray(), TestContext.Current.CancellationToken);
             }
@@ -648,7 +648,7 @@ public class OracleIntegrationTests : IAsyncLifetime
             await using var reader = new OracleReader(_connectionString!, query, new OracleReaderOptions { FetchSize = 65536 });
             await reader.OpenAsync(TestContext.Current.CancellationToken);
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+            await foreach (var batch in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
                 for (var i = 0; i < batch.Length; i++)
                     rows.Add(batch.Span[i]);
             return rows;

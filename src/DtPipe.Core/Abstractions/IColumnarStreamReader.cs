@@ -3,7 +3,7 @@ using Apache.Arrow;
 namespace DtPipe.Core.Abstractions;
 
 /// <summary>
-/// Extension for readers that can yield data in Arrow columnar format.
+/// A reader of Arrow batches: the one way the engine reads a source.
 /// </summary>
 public interface IColumnarStreamReader : IStreamReader
 {

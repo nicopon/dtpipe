@@ -123,22 +123,24 @@ public class SampleModeEquivalenceTests
     // Doubles
     // ─────────────────────────────────────────────────────────────────────────
 
-    private sealed class SequenceReader : IStreamReader
+    private sealed class SequenceReader : IColumnarStreamReader
     {
+        private const int BatchRows = 5;
+        private static readonly Apache.Arrow.Schema IdSchema = new([new Apache.Arrow.Field("Id", Apache.Arrow.Types.Int32Type.Default, false)], null);
         private readonly int _count;
         public SequenceReader(int count) => _count = count;
         public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
+        public Apache.Arrow.Schema? Schema => IdSchema;
         public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
 
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-            int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
+        public async IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync([EnumeratorCancellation] CancellationToken ct = default)
         {
-            for (var i = 0; i < _count; i += batchSize)
+            for (var i = 0; i < _count; i += BatchRows)
             {
-                var n = Math.Min(batchSize, _count - i);
-                var rows = new object?[n][];
-                for (var j = 0; j < n; j++) rows[j] = new object?[] { i + j };
-                yield return rows.AsMemory();
+                var n = Math.Min(BatchRows, _count - i);
+                var ids = new Apache.Arrow.Int32Array.Builder();
+                for (var j = 0; j < n; j++) ids.Append(i + j);
+                yield return new Apache.Arrow.RecordBatch(IdSchema, [ids.Build()], n);
                 await Task.Yield();
             }
         }

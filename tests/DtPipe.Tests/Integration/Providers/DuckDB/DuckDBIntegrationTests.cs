@@ -58,7 +58,7 @@ public class DuckDBIntegrationTests : IAsyncLifetime
 
         // 4. Verify Data retrieval
         var batches = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10, TestContext.Current.CancellationToken))
+        await foreach (var batch in reader.ReadAsRowsAsync(10, TestContext.Current.CancellationToken))
         {
             for (int i = 0; i < batch.Length; i++)
                 batches.Add(batch.Span[i]);

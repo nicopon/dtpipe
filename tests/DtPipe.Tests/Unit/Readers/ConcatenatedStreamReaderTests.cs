@@ -192,13 +192,6 @@ public class ConcatenatedStreamReaderTests : IDisposable
 
         public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
 
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-            int batchSize, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await Task.CompletedTask;
-            yield break;
-        }
-
         public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
             [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
         {

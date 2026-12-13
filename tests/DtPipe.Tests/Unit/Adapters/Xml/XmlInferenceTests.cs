@@ -7,6 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.Xml;
 
@@ -53,7 +54,7 @@ public class XmlInferenceTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var batches = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10))
+        await foreach (var batch in reader.ReadAsRowsAsync(10))
         {
             batches.AddRange(batch.ToArray());
         }
@@ -109,7 +110,7 @@ public class XmlInferenceTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var batches = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10))
+        await foreach (var batch in reader.ReadAsRowsAsync(10))
         {
             batches.AddRange(batch.ToArray());
         }
@@ -274,7 +275,7 @@ public class XmlInferenceTests : IAsyncLifetime
         {
             await reader.OpenAsync();
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(10)) rows.AddRange(batch.ToArray());
+            await foreach (var batch in reader.ReadAsRowsAsync(10)) rows.AddRange(batch.ToArray());
             rows.Select(r => r[0]).Should().Equal(7, null);
         }
 
@@ -282,7 +283,7 @@ public class XmlInferenceTests : IAsyncLifetime
         await using (var reader = new XmlStreamReader(_testXmlPath, options))
         {
             await reader.OpenAsync();
-            var read = async () => { await foreach (var _ in reader.ReadBatchesAsync(10)) { } };
+            var read = async () => { await foreach (var _ in reader.ReadAsRowsAsync(10)) { } };
             var refusal = (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
             refusal.Should().Contain("XML line 9").And.Contain("'n'").And.Contain("declared int32").And.NotContain("abc");
         }

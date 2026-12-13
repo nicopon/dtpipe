@@ -15,14 +15,11 @@ namespace DtPipe.Adapters.SqlServer;
 /// <summary>
 /// Columnar stream reader for SQL Server. Produces Apache Arrow RecordBatches directly
 /// from SqlDataReader via typed column consumers (no boxing).
-/// Implements both IStreamReader (row-mode fallback) and IColumnarStreamReader (Arrow mode).
 /// </summary>
 public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlServerReaderOptions>
 {
     private Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
     private SqlTransaction? _transaction;
-    private bool[]? _dateColumns;
-    private bool[]? _timeColumns;
 
     public SqlServerReader(string connectionString, string query, SqlServerReaderOptions options, int queryTimeout = 0)
     {
@@ -79,8 +76,6 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
             ));
         }
         Columns = columns;
-        _dateColumns = columns.Select(c => c.ClrType == typeof(DateOnly)).ToArray();
-        _timeColumns = columns.Select(c => c.ClrType == typeof(TimeOnly)).ToArray();
 
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
         Schema = ArrowSchemaFactory.Create(Columns);
@@ -113,15 +108,9 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
         _ => ((int?)col.NumericPrecision, (int?)col.NumericScale)
     };
 
-    /// <summary>Row mode reads a date or time column as the <see cref="DateOnly"/> or <see cref="TimeOnly"/> <see cref="AdoColumnarReader.Columns"/> declares.</summary>
-    protected override object? GetCellValue(int ordinal) =>
-        _dateColumns![ordinal] ? Reader!.GetFieldValue<DateOnly>(ordinal)
-        : _timeColumns![ordinal] ? ReadTimeOfDay(ordinal)
-        : base.GetCellValue(ordinal);
-
     /// <summary>
     /// SqlClient reports a date column as <see cref="DateTime"/>; the column holds a date, and is
-    /// announced as one so a date copied to a date column matches its type. The columnar path reads
+    /// announced as one so a date copied to a date column matches its type. Its batch reads
     /// it through the Date32 consumer. A time column is announced as a <see cref="TimeOnly"/> likewise.
     /// Any other driver type is announced as the driver reports it.
     /// </summary>

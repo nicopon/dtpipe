@@ -414,7 +414,7 @@ internal sealed class ArrowRowObjectInstance : RowViewObject
     internal static Func<int, JsValue> CompileJsReader(Engine engine, IArrowArray array, Field field)
     {
         // Metadata-bearing columns (arrow.uuid, arrow.bool8, arrow.opaque, undeclared decimals)
-        // must flow through ArrowTypeMap so logical decoding matches row mode.
+        // must flow through ArrowTypeMap so a script reads each cell as every other reader does.
         if (field.HasMetadata)
         {
             var metaReader = ArrowTypeMap.CompileValueReader(array, field);

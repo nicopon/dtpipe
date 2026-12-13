@@ -158,9 +158,6 @@ public sealed class DeclaredTypeGuardTests
             yield return Mislabelled();
         }
 
-        public IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, CancellationToken ct = default)
-            => throw new NotSupportedException();
-
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

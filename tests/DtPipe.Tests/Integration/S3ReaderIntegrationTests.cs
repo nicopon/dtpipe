@@ -85,7 +85,7 @@ public class S3ReaderIntegrationTests
     private static async Task<List<object?[]>> RowsAsync(IStreamReader reader)
     {
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(1000))
+        await foreach (var batch in reader.ReadAsRowsAsync(1000))
         {
             rows.AddRange(batch.ToArray());
         }

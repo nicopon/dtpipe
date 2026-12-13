@@ -15,7 +15,6 @@ namespace DtPipe.Adapters.Oracle;
 /// <summary>
 /// Columnar stream reader for Oracle. Produces Apache Arrow RecordBatches directly
 /// from OracleDataReader via typed column consumers (no boxing).
-/// Implements both IStreamReader (row-mode fallback) and IColumnarStreamReader (Arrow mode).
 /// </summary>
 public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleReaderOptions>
 {
@@ -99,12 +98,6 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
         var scale = Convert.ToInt32(row["NumericScale"]);
         return scale == UndeclaredScale || precision < 1 ? (null, null) : (precision, scale);
     }
-
-    /// <summary>Row mode reads the value ODP.NET converts to <see cref="decimal"/> where the column declares a width.</summary>
-    protected override object? GetCellValue(int ordinal) =>
-        Columns![ordinal].ClrType == typeof(decimal) && Reader!.GetFieldType(ordinal) == typeof(double)
-            ? Reader.GetDecimal(ordinal)
-            : base.GetCellValue(ordinal);
 
     public override async ValueTask DisposeAsync()
     {

@@ -22,7 +22,7 @@ namespace DtPipe.Tests.Unit.DryRun;
 public class SampleTapWiringTests
 {
     private static readonly PipelineExecutor Executor = new(
-        Enumerable.Empty<IColumnarToRowBridgeFactory>(),
+        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
         NullLogger<PipelineExecutor>.Instance);
 
     private static readonly IReadOnlyList<PipeColumnInfo> IdSchema = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
@@ -31,7 +31,7 @@ public class SampleTapWiringTests
     public async Task Row_Chain_Numbers_Reader_Zero_Then_Transformers_In_Order()
     {
         var pipeline = new List<IDataTransformer> { new Add(10), new Add(100) };
-        var run = await RunAsync(new RowReader(4), new RowSink(), pipeline, quota: 4);
+        var run = await RunAsync(new ColumnarReader(4), new RowSink(), pipeline, quota: 4);
 
         run.Stages.Select(s => s.Index).Should().Equal(0, 1, 2);
         Rows(run, 0).Should().Equal(0, 1, 2, 3);
@@ -55,7 +55,7 @@ public class SampleTapWiringTests
     [Fact]
     public async Task Reader_Only_Pipeline_Still_Captures_Stage_Zero()
     {
-        var run = await RunAsync(new RowReader(3), new RowSink(), new List<IDataTransformer>(), quota: 3);
+        var run = await RunAsync(new ColumnarReader(3), new RowSink(), new List<IDataTransformer>(), quota: 3);
 
         run.Stages.Should().ContainSingle().Which.Index.Should().Be(0);
         run.Stages[0].TotalSeen.Should().Be(3, "a pipeline with no transformers still has a source to show");
@@ -114,21 +114,6 @@ public class SampleTapWiringTests
         }
     }
 
-    private sealed class RowReader : IStreamReader
-    {
-        private readonly int _n;
-        public RowReader(int n) => _n = n;
-        public IReadOnlyList<PipeColumnInfo>? Columns => IdSchema;
-        public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            var rows = Enumerable.Range(0, _n).Select(i => new object?[] { i }).ToArray();
-            yield return rows.AsMemory();
-            await Task.CompletedTask;
-        }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
     private sealed class ColumnarReader : IColumnarStreamReader
     {
         private readonly int _n;
@@ -142,12 +127,6 @@ public class SampleTapWiringTests
             var b = new Int32Array.Builder().AppendRange(Enumerable.Range(0, _n));
             yield return new RecordBatch(_schema, new IArrowArray[] { b.Build() }, _n);
             await Task.CompletedTask;
-        }
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var batch in ReadRecordBatchesAsync(ct))
-                foreach (var m in DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.FlattenBatch(batch, batchSize))
-                    yield return m;
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }

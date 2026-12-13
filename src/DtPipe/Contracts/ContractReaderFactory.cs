@@ -90,12 +90,5 @@ public sealed class ContractStreamReader : IColumnarStreamReader
         yield break;
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await Task.CompletedTask;
-        yield break;
-    }
-
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

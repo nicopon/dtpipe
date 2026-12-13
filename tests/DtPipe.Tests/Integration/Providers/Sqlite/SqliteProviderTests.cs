@@ -5,6 +5,7 @@ using AwesomeAssertions;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Integration;
 
@@ -50,7 +51,7 @@ public class SqliteProviderTests : IAsyncLifetime
         await reader.OpenAsync();
         var columns = reader.Columns;
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray())
             {
@@ -132,7 +133,7 @@ public class SqliteProviderTests : IAsyncLifetime
         var writer = new SqliteDataWriter(_outputConnectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
         await writer.InitializeAsync(columns);
 
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             await writer.WriteBatchAsync(batch.ToArray().ToList());
         }

@@ -32,20 +32,7 @@ public class DryRunKeyValidationTests
         public bool RequiresPrimaryKey() => IsRequired;
     }
 
-    private async IAsyncEnumerable<ReadOnlyMemory<object?[]>> GetSampleDataBatches()
-    {
-        // Batch 1: Just one batch with 2 rows
-        var rows = new object?[][]
-        {
-            new object?[] { 1, "Alice" },
-            new object?[] { 2, "Bob" }
-        };
-
-        yield return new ReadOnlyMemory<object?[]>(rows);
-        await Task.CompletedTask;
-    }
-
-    private void SetupReader(Mock<IStreamReader> readerMock)
+    private void SetupReader(Mock<IColumnarStreamReader> readerMock)
     {
         // Setup Columns
         var cols = new List<PipeColumnInfo>
@@ -56,9 +43,11 @@ public class DryRunKeyValidationTests
         };
         readerMock.Setup(r => r.Columns).Returns(cols);
 
-        // Setup ReadBatchesAsync
-        readerMock.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(GetSampleDataBatches());
+        // Two rows
+        readerMock.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(() => DtPipe.Tests.Helpers.StatedRowsReader.Batches(cols,
+                      new object?[] { 1, "Alice", 10 },
+                      new object?[] { 2, "Bob", 10 }));
 
         // Setup OpenAsync
         readerMock.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>()))
@@ -69,7 +58,7 @@ public class DryRunKeyValidationTests
     public async Task Validate_ValidKey_ReturnsSuccess()
     {
         // Arrange
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -104,7 +93,7 @@ public class DryRunKeyValidationTests
     {
         // ... (previous test implementation remains same but careful with TargetPKs default which is null so no check)
         // Arrange
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -137,7 +126,7 @@ public class DryRunKeyValidationTests
     [Fact]
     public async Task Validate_CaseMismatch_ResolvesCorrectly()
     {
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -159,7 +148,7 @@ public class DryRunKeyValidationTests
     [Fact]
     public async Task Validate_NotRequired_ReturnsValid()
     {
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -180,7 +169,7 @@ public class DryRunKeyValidationTests
     [Fact]
     public async Task Validate_MissingRequiredKey_ReturnsError()
     {
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -204,7 +193,7 @@ public class DryRunKeyValidationTests
     [Fact]
     public async Task Validate_CompositeKeySuccess_MatchesTarget()
     {
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -231,7 +220,7 @@ public class DryRunKeyValidationTests
     public async Task Validate_TargetPKMismatch_MissingKey_ReturnsError()
     {
         // User provides (id), Target requires (id, tenant_id)
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -258,7 +247,7 @@ public class DryRunKeyValidationTests
     public async Task Validate_TargetPKMismatch_ExtraUserKey_ReturnsWarning()
     {
         // User provides (id, tenant_id), Target requires (id)
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator
@@ -287,7 +276,7 @@ public class DryRunKeyValidationTests
     public async Task Validate_TargetHasNoPK_ReturnsWarning()
     {
         // User provides (id), Target exists but has NO PK
-        var reader = new Mock<IStreamReader>();
+        var reader = new Mock<IColumnarStreamReader>();
         SetupReader(reader);
 
         var writer = new MockKeyValidator

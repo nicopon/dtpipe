@@ -3,6 +3,7 @@ using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Options;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -41,7 +42,7 @@ public class CsvReaderTests : IAsyncLifetime
         await reader.OpenAsync();
         var columns = reader.Columns;
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray())
             {
@@ -80,7 +81,7 @@ public class CsvReaderTests : IAsyncLifetime
             await reader.OpenAsync();
             var columns = reader.Columns;
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(100))
+            await foreach (var batch in reader.ReadAsRowsAsync(100))
             {
                 foreach (var row in batch.ToArray())
                 {
@@ -124,7 +125,7 @@ public class CsvReaderTests : IAsyncLifetime
             await reader.OpenAsync();
             var columns = reader.Columns!;
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(100))
+            await foreach (var batch in reader.ReadAsRowsAsync(100))
                 foreach (var row in batch.ToArray())
                     rows.Add(row);
             await reader.DisposeAsync();
@@ -214,7 +215,7 @@ public class CsvReaderTests : IAsyncLifetime
                 reader.Columns!.First(c => c.Name == "Score").ClrType.Should().Be(typeof(int));
 
                 // Line 4 lies beyond the sample: the inferred type refuses it rather than reading null.
-                var read = async () => { await foreach (var _ in reader.ReadBatchesAsync(100)) { } };
+                var read = async () => { await foreach (var _ in reader.ReadAsRowsAsync(100)) { } };
                 var refusal = (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
                 refusal.Should().Contain("CSV line 4").And.Contain("'Score'").And.Contain("int32")
                     .And.Contain("--max-sample").And.Contain("--column-types").And.NotContain("not_a_number");
@@ -325,7 +326,7 @@ public class CsvReaderTests : IAsyncLifetime
             await using var reader = new CsvStreamReader(csvPath, new CsvReaderOptions { ColumnTypes = $"n:{hint}" });
             await reader.OpenAsync();
 
-            var read = async () => { await foreach (var _ in reader.ReadBatchesAsync(100)) { } };
+            var read = async () => { await foreach (var _ in reader.ReadAsRowsAsync(100)) { } };
             var refusal = (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
             refusal.Should().Contain("CSV line 3").And.Contain("'n'").And.Contain($"declared {named}");
             if (cell.Trim().Length > 0) refusal.Should().NotContain(cell);
@@ -348,7 +349,7 @@ public class CsvReaderTests : IAsyncLifetime
             await using var reader = new CsvStreamReader(csvPath, new CsvReaderOptions { ColumnTypes = "n:int,b:bool,g:uuid" });
             await reader.OpenAsync();
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(100)) rows.AddRange(batch.ToArray());
+            await foreach (var batch in reader.ReadAsRowsAsync(100)) rows.AddRange(batch.ToArray());
 
             rows.Should().HaveCount(3);
             rows[0].Should().OnlyContain(v => v == null);

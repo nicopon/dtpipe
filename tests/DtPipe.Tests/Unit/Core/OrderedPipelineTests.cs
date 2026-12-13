@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Xunit;
 using DtPipe.Engine;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Core;
 
@@ -305,7 +306,7 @@ public class OrderedPipelineTests
     }
 
     [Fact]
-    public async Task StreamTransformerReaderAdapter_ReadBatchesAsync_ShouldConvertColumnarToRows()
+    public async Task StreamTransformerReaderAdapter_HandsOnTheProcessorsBatches()
     {
         // Arrange
         var mockTransformer = new Mock<IStreamTransformer>();
@@ -336,7 +337,7 @@ public class OrderedPipelineTests
 
         // Act
         var rows = new List<object?[]>();
-        await foreach (var batchChunk in reader.ReadBatchesAsync(2))
+        await foreach (var batchChunk in reader.ReadAsRowsAsync(2))
         {
             for (int i = 0; i < batchChunk.Length; i++)
             {

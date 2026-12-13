@@ -15,6 +15,7 @@ using Moq;
 using System.Runtime.CompilerServices;
 using Xunit;
 using DtPipe.Engine;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Integration.ZeroCopy;
 
@@ -124,7 +125,7 @@ public class ZeroCopyPipelineTests : IAsyncLifetime
         {
             await reader.OpenAsync();
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(100))
+            await foreach (var batch in reader.ReadAsRowsAsync(100))
             {
                 rows.AddRange(batch.ToArray());
             }

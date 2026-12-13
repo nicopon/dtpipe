@@ -180,10 +180,8 @@ public class CheckpointRoundTripTests : IDisposable
     }
 
     /// <summary>
-    /// A pipeline with no Arrow anywhere — row reader, row writer, no columnar transformer — is
-    /// the commonest shape there is (CSV to CSV), and refusing to materialise it was not
-    /// defensible. The engine appends an empty columnar segment so the chain reaches Arrow at
-    /// the writer boundary, tees there and bridges back.
+    /// A pipeline that ends in a writer of rows tees the batches the chain ends in, at the writer
+    /// boundary, then bridges them to rows.
     /// </summary>
     [Fact]
     public async Task A_Row_Mode_Pipeline_Can_Still_Be_Materialised()
@@ -237,7 +235,7 @@ public class CheckpointRoundTripTests : IDisposable
         double samplingRate = 1.0, int? samplingSeed = null, bool rowWriter = false)
     {
         var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-        IStreamReader reader = rowWriter ? new RowOnlyReader(8) : new BatchReader(8, pool, failAfter);
+        IStreamReader reader = new BatchReader(8, pool, failAfter);
         await reader.OpenAsync();
 
         var pipeline = transform ? new List<IDataTransformer> { new Offset(1000) } : [];
@@ -261,22 +259,6 @@ public class CheckpointRoundTripTests : IDisposable
             Mock.Of<IExportProgress>(), cts, cts.Token, null, materialise);
 
         return rowWriter ? rowSink.Ids : columnarWriter.Ids;
-    }
-
-    /// <summary>A source with no Arrow side at all — the CSV-to-CSV shape.</summary>
-    private sealed class RowOnlyReader : IStreamReader
-    {
-        private readonly int _n;
-        public RowOnlyReader(int n) => _n = n;
-        public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-        public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            var rows = Enumerable.Range(0, _n).Select(i => new object?[] { i }).ToArray();
-            yield return rows.AsMemory();
-            await Task.CompletedTask;
-        }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     private sealed class CollectingRowWriter : IRowDataWriter
@@ -333,14 +315,6 @@ public class CheckpointRoundTripTests : IDisposable
                 emitted++;
                 await Task.Yield();
             }
-        }
-
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var batch in ReadRecordBatchesAsync(ct))
-                using (batch)
-                    foreach (var m in DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.FlattenBatch(batch, batchSize))
-                        yield return m;
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

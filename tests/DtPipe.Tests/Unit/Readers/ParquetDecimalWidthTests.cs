@@ -8,6 +8,7 @@ using DtPipe.Core.Models;
 using Parquet;
 using Parquet.Schema;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -123,52 +124,11 @@ public class ParquetDecimalWidthTests : IAsyncLifetime
         written.Scale.Should().Be(18);
     }
 
-    /// <summary>
-    /// A cell a column's declared width has no form for is refused by the path that takes no batch as it is by
-    /// the batch's builders: naming the column, never handed over as it stands. A cell the width holds is
-    /// padded to the column's scale, a list's elements included.
-    /// </summary>
+    /// <summary>A file whose cell has more integer digits than its column declares is refused, naming the column.</summary>
     [Fact]
-    public void The_Row_Reading_Refuses_A_Decimal_Past_The_Declared_Width_Naming_The_Column()
-    {
-        var reading = ParquetStreamReader.RowReading(new DecimalDataField("Amount", 10, 2, isNullable: true), rowGroupIndex: 1)!;
-
-        Assert.Equal("12.30", ((decimal)reading(12.3m)).ToString(System.Globalization.CultureInfo.InvariantCulture));
-
-        var refusal = Assert.Throws<ColumnValueRefusedException>(() => reading(123456789012.34m));
-        Assert.Equal("Amount", refusal.Column);
-        Assert.Equal("DECIMAL(10,2)", refusal.SourceType);
-        Assert.Equal("A record of row group 2", refusal.Where);
-        Assert.DoesNotContain("123456789012", refusal.Message);
-    }
-
-    [Fact]
-    public void The_Row_Reading_Of_A_List_Refuses_An_Element_Past_The_Declared_Width_Naming_The_Column()
-    {
-        var list = new ListField("Amounts", new DecimalDataField("element", 10, 2, isNullable: true));
-        var reading = ParquetStreamReader.RowReading(list, rowGroupIndex: 0)!;
-
-        var padded = (decimal?[])reading(new decimal?[] { 12.3m, null });
-        Assert.Equal("12.30", padded[0]!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Null(padded[1]);
-
-        var refusal = Assert.Throws<ColumnValueRefusedException>(() => reading(new decimal?[] { 1m, 123456789012.34m }));
-        Assert.Equal("Amounts", refusal.Column);
-    }
-
-    /// <summary>A file whose cell has more integer digits than its column declares: both paths refuse it, naming the column.</summary>
-    [Fact]
-    public async Task A_File_Cell_Past_The_Declared_Width_Is_Refused_On_Both_Read_Paths()
+    public async Task A_File_Cell_Past_The_Declared_Width_Is_Refused()
     {
         await WriteFileAsync(new DecimalDataField("Amount", 10, 2, isNullable: true), [12.34m, 123456789012.34m]);
-
-        await using var rows = new ParquetStreamReader(_path);
-        await rows.OpenAsync();
-        var byRow = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () =>
-        {
-            await foreach (var _ in rows.ReadBatchesAsync(10)) { }
-        });
-        Assert.Equal("Amount", byRow.Column);
 
         await using var batches = new ParquetStreamReader(_path);
         await batches.OpenAsync();

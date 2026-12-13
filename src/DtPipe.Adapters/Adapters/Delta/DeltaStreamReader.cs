@@ -139,18 +139,5 @@ public sealed class DeltaStreamReader : IColumnarStreamReader
         }
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await foreach (var batch in ReadRecordBatchesAsync(ct).ConfigureAwait(false))
-        {
-            using (batch)
-            {
-                foreach (var rows in ArrowRowConverter.FlattenBatch(batch, batchSize))
-                    yield return rows;
-            }
-        }
-    }
-
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

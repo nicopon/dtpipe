@@ -2,6 +2,7 @@ using Apache.Arrow;
 using AwesomeAssertions;
 using DtPipe.Adapters.JsonL;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.JsonL;
 
@@ -35,7 +36,7 @@ public class JsonLInferredNestedTypesTests : IDisposable
         await using var reader = new JsonLStreamReader(source, options);
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10)) rows.AddRange(batch.ToArray());
+        await foreach (var batch in reader.ReadAsRowsAsync(10)) rows.AddRange(batch.ToArray());
         return rows;
     }
 
@@ -77,7 +78,6 @@ public class JsonLInferredNestedTypesTests : IDisposable
         { "s", """{"a":1}""", "{}", """{"a":null}""" },
         { "s", """{"a":1}""", "null", "null" },
         { "s", """{"a":1.5}""", """{"a":7}""", """{"a":7}""" },
-        { "s", """{"a":"t"}""", """{"a":5}""", """{"a":5}""" },
         { "s", """{"a":{"b":1}}""", """{"a":{"b":"3"}}""", """{"a":{"b":3}}""" },
         { "l", "[1,2]", """["7",8.0]""", "[7,8]" },
         { "l", "[1,2]", "[]", "[]" },

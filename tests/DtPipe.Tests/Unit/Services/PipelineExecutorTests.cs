@@ -29,52 +29,6 @@ public class PipelineExecutorTests
     }
 
     [Fact]
-    public async Task ProduceRowStreamAsync_RespectsLimit()
-    {
-        var mockReader = new Mock<IStreamReader>();
-        var batches = new List<ReadOnlyMemory<object?[]>>
-        {
-            new ReadOnlyMemory<object?[]>(new[] { new object?[] { 1 }, new object?[] { 2 }, new object?[] { 3 } })
-        };
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(batches.ToAsyncEnumerable());
-
-        var mockProgress = new Mock<IExportProgress>();
-
-        var stream = _executor.ProduceRowStreamAsync(mockReader.Object, 10, 2, 0, null, mockProgress.Object, default);
-        var result = await stream.ToListAsync();
-
-        Assert.Equal(2, result.Count);
-        Assert.Equal(1, result[0][0]);
-        Assert.Equal(2, result[1][0]);
-    }
-
-    [Fact]
-    public async Task ProduceRowStreamAsync_SamplingWithSeed()
-    {
-        var mockReader = new Mock<IStreamReader>();
-        var data = Enumerable.Range(0, 10).Select(i => new object?[] { i }).ToArray();
-        var batches = new List<ReadOnlyMemory<object?[]>> { new ReadOnlyMemory<object?[]>(data) };
-        mockReader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(batches.ToAsyncEnumerable());
-
-        var mockProgress = new Mock<IExportProgress>();
-
-        // Same seed should yield same results
-        var stream1 = _executor.ProduceRowStreamAsync(mockReader.Object, 10, 0, 0.5, 42, mockProgress.Object, default);
-        var stream2 = _executor.ProduceRowStreamAsync(mockReader.Object, 10, 0, 0.5, 42, mockProgress.Object, default);
-
-        var result1 = await stream1.ToListAsync();
-        var result2 = await stream2.ToListAsync();
-
-        Assert.Equal(result1.Count, result2.Count);
-        for (int i = 0; i < result1.Count; i++)
-        {
-            Assert.Equal(result1[i][0], result2[i][0]);
-        }
-    }
-
-    [Fact]
     public async Task ConsumeRowStreamAsync_BuffersByBatch()
     {
         var source = new[] { new object?[] { 1 }, new object?[] { 2 }, new object?[] { 3 } }.ToAsyncEnumerable();
@@ -403,23 +357,6 @@ public class PipelineExecutorTests
         Assert.Equal(new object?[] { 1, 2, 3 }, written.Select(r => r[0]));
     }
 
-    /// <summary>
-    /// A writer that takes either shape is handed what the chain ends in: a chain of row steps reads the
-    /// reader's rows and takes no batch at all.
-    /// </summary>
-    [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_EitherShapeWriter_RowChain_TakesNoBridge()
-    {
-        var (reader, read) = ReaderOfBothPaths();
-        var writer = new ShapeRecordingWriter();
-
-        await RunThroughAsync(reader, writer, new PipelineSegment(false, [new IdentityRowTransformer()]));
-
-        Assert.Equal("rows", read());
-        Assert.Equal(3, writer.Rows);
-        Assert.Equal(0, writer.Batches);
-    }
-
     /// <summary>A columnar step ahead of a row step: one bridge out of Arrow, none back in.</summary>
     [Fact]
     public async Task ExecuteSegmentedPipelineAsync_EitherShapeWriter_ColumnarThenRow_DoesNotGoBack()
@@ -480,12 +417,6 @@ public class PipelineExecutorTests
                   path = "batches";
                   var array = new Int32Array.Builder().AppendRange([1, 2, 3]).Build();
                   return new[] { new RecordBatch(schema, new[] { array }, 3) }.ToAsyncEnumerable();
-              });
-        reader.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-              .Returns(() =>
-              {
-                  path = "rows";
-                  return new[] { new ReadOnlyMemory<object?[]>([[1], [2], [3]]) }.ToAsyncEnumerable();
               });
         return (reader.Object, () => path);
     }

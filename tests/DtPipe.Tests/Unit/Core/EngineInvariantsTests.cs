@@ -32,26 +32,6 @@ public class EngineInvariantsTests
     // In-memory reader / writer stubs
     // ─────────────────────────────────────────────────────────────────────────
 
-    private sealed class GeneratedRowsReader : IStreamReader
-    {
-        private readonly int _count;
-        public GeneratedRowsReader(int count) => _count = count;
-        public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-        public Task OpenAsync(CancellationToken ct) => Task.CompletedTask;
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            for (var i = 0; i < _count; i += batchSize)
-            {
-                var n = Math.Min(batchSize, _count - i);
-                var rows = new object?[n][];
-                for (var j = 0; j < n; j++) rows[j] = new object?[] { i + j };
-                yield return rows.AsMemory();
-                await Task.Yield();
-            }
-        }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
     private sealed class GeneratedBatchesReader : IColumnarStreamReader
     {
         private readonly int _count;
@@ -66,15 +46,6 @@ public class EngineInvariantsTests
             var array = new Int32Array.Builder().AppendRange(Enumerable.Range(0, _count)).Build();
             yield return new RecordBatch(_schema, new IArrowArray[] { array }, _count);
             await Task.Yield();
-        }
-
-        public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-        {
-            await foreach (var batch in ReadRecordBatchesAsync(ct))
-            {
-                foreach (var memory in DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.FlattenBatch(batch, batchSize))
-                    yield return memory;
-            }
         }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -124,20 +95,14 @@ public class EngineInvariantsTests
     private sealed class GeneratedReaderFactory : IStreamReaderFactory
     {
         private readonly int _count;
-        private readonly bool _columnar;
-        public GeneratedReaderFactory(int count, bool columnar = false)
-        {
-            _count = count;
-            _columnar = columnar;
-        }
+        public GeneratedReaderFactory(int count) => _count = count;
         public string ComponentName => "generate";
         public string Category => "Test";
         public Type OptionsType => typeof(InvariantOptions);
         public bool CanHandle(string connectionString) => false;
         public bool RequiresQuery => false;
         public IEnumerable<Type> GetSupportedOptionTypes() => System.Array.Empty<Type>();
-        public IStreamReader Create(OptionsRegistry registry)
-            => _columnar ? new GeneratedBatchesReader(_count) : new GeneratedRowsReader(_count);
+        public IStreamReader Create(OptionsRegistry registry) => new GeneratedBatchesReader(_count);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -145,7 +110,7 @@ public class EngineInvariantsTests
     // ─────────────────────────────────────────────────────────────────────────
 
     private static readonly PipelineExecutor Executor = new(
-        Enumerable.Empty<IColumnarToRowBridgeFactory>(),
+        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
         NullLogger<PipelineExecutor>.Instance);
 
     private static async Task<int> RunLinearBranchAsync(
@@ -161,16 +126,12 @@ public class EngineInvariantsTests
         await using var writer = writerFactory.Create(registry);
         await writer.InitializeAsync(columns, ct);
 
-        var progress = Mock.Of<IExportProgress>();
-        if (writer is IRowDataWriter rowWriter)
-        {
-            var rows = Executor.ProduceRowStreamAsync(reader, batchSize: 5, limit: 0, samplingRate: 1.0, samplingSeed: null, progress, ct);
-            await Executor.ConsumeRowStreamAsync(rows, rowWriter, batchSize: 5, progress, ct);
-        }
-        else
-        {
+        if (writer is not IRowDataWriter)
             throw new InvalidOperationException("Expected a row writer in these tests.");
-        }
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        await Executor.ExecuteSegmentedPipelineAsync(
+            reader, writer, new List<DtPipe.Core.Pipelines.PipelineSegment>(), columns, new PipelineOptions { BatchSize = 5 },
+            Mock.Of<IExportProgress>(), linkedCts, ct);
         await writer.CompleteAsync(ct);
         return 0;
     }

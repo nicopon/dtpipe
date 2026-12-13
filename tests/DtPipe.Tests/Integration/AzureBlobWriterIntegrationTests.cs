@@ -291,7 +291,7 @@ public class AzureBlobWriterIntegrationTests
                 }
                 else
                 {
-                    await foreach (var batch in reader.ReadBatchesAsync(100))
+                    await foreach (var batch in reader.ReadAsRowsAsync(100))
                     {
                         for (int i = 0; i < batch.Length; i++)
                         {
@@ -428,7 +428,7 @@ public class AzureBlobWriterIntegrationTests
             {
                 await reader.OpenAsync();
                 var readRows = new List<(string Id, string Name)>();
-                await foreach (var batch in reader.ReadBatchesAsync(100))
+                await foreach (var batch in reader.ReadAsRowsAsync(100))
                 {
                     for (int i = 0; i < batch.Length; i++)
                     {

@@ -2,6 +2,7 @@ using DtPipe.Adapters.JsonL;
 using DtPipe.Core.Models;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.JsonL;
 
@@ -38,7 +39,7 @@ public class JsonLAdapterTests : IAsyncLifetime
         await reader.OpenAsync();
         var columns = reader.Columns;
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             rows.AddRange(batch.ToArray());
         }
@@ -105,7 +106,7 @@ public class JsonLAdapterTests : IAsyncLifetime
             await reader.OpenAsync();
             var columns = reader.Columns!;
             var rows = new List<object?[]>();
-            await foreach (var batch in reader.ReadBatchesAsync(10))
+            await foreach (var batch in reader.ReadAsRowsAsync(10))
             {
                 rows.AddRange(batch.ToArray());
             }

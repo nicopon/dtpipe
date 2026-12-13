@@ -35,19 +35,13 @@ public class DryRunColumnarTests
     public async Task Sample_Mode_Runs_A_Columnar_Only_Transformer_Through_The_Real_Path()
     {
         // Arrange
-        var readerMock = new Mock<IStreamReader>();
-
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), false) };
-        readerMock.Setup(r => r.Columns).Returns(columns);
-
-        var rows = new object?[][] { new object?[] { 10 } };
-        readerMock.Setup(r => r.ReadBatchesAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
-                  .Returns(ToAsyncEnumerable(rows));
+        var reader = new DtPipe.Tests.Helpers.StatedRowsReader(columns, new object?[] { 10 });
 
         var pipeline = new List<IDataTransformer> { new ColumnarOnlyTransformer() };
 
         // Act
-        var result = await DtPipe.Tests.Helpers.SampleRunHarness.AnalyzeAsync(readerMock.Object, pipeline, 1);
+        var result = await DtPipe.Tests.Helpers.SampleRunHarness.AnalyzeAsync(reader, pipeline, 1);
 
         // Assert — the transformer ran through TransformBatchAsync, not a row-mode fallback.
         Assert.Single(result.Samples);
@@ -55,11 +49,5 @@ public class DryRunColumnarTests
         Assert.Equal(2, stages.Count); // Input + Transformer
         Assert.Equal(10, stages[0].Values![0]);
         Assert.Equal(11, stages[1].Values![0]);
-    }
-
-    private async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ToAsyncEnumerable(object?[][] rows)
-    {
-        yield return new ReadOnlyMemory<object?[]>(rows);
-        await Task.CompletedTask;
     }
 }

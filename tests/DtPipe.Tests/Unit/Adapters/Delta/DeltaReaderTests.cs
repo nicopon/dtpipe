@@ -5,6 +5,7 @@ using DeltaLake;
 using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Adapters.Delta;
 
@@ -20,7 +21,7 @@ public sealed class DeltaReaderTests
         await using var reader = new DeltaStreamReader(store, version);
         await reader.OpenAsync(TestContext.Current.CancellationToken);
         var rows = new List<string>();
-        await foreach (var batch in reader.ReadBatchesAsync(7, TestContext.Current.CancellationToken))
+        await foreach (var batch in reader.ReadAsRowsAsync(7, TestContext.Current.CancellationToken))
         {
             foreach (var row in batch.ToArray()) rows.Add(string.Join("|", row.Select(Spell)));
         }

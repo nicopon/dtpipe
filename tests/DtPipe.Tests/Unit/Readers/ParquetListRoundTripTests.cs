@@ -4,6 +4,7 @@ using AwesomeAssertions;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Models;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -77,25 +78,6 @@ public class ParquetListRoundTripTests : IDisposable
         // A list column used to be dropped from the schema while the read loop still found it.
         reader.Columns!.Select(c => c.Name).Should().Equal("id", "vals");
         reader.Columns![1].ClrType.Should().Be(typeof(List<int>));
-    }
-
-    [Fact]
-    public async Task The_row_path_reads_every_shape_back()
-    {
-        await WriteAsync();
-
-        await using var reader = new ParquetStreamReader(_path);
-        await reader.OpenAsync();
-
-        var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100)) rows.AddRange(batch.ToArray());
-
-        rows.Should().HaveCount(5);
-        ((int?[])rows[0][1]!).Should().Equal(10, 20, 30);
-        rows[1][1].Should().BeNull("a NULL list is not an empty one");
-        ((int?[])rows[2][1]!).Should().BeEmpty("an empty list is not a NULL one");
-        ((int?[])rows[3][1]!).Should().Equal(7);
-        ((int?[])rows[4][1]!).Should().Equal([1, null, 3], "a NULL element keeps its slot");
     }
 
     [Fact]

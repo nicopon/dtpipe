@@ -135,97 +135,9 @@ public class ParquetStreamReader : IColumnarStreamReader
         }
     }
 
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
-    {
-        if (_reader is null || Columns is null)
-            throw new InvalidOperationException("Call OpenAsync first.");
-
-        // Mark as reading to prevent concurrent reads
-        await _semaphore.WaitAsync(ct);
-        try
-        {
-            if (_isReading)
-                throw new InvalidOperationException("Concurrent reads from the same ParquetStreamReader are not supported.");
-            _isReading = true;
-        }
-        finally
-        {
-            _semaphore.Release();
-        }
-
-        try
-        {
-            var batch = new object?[batchSize][];
-            var index = 0;
-
-            // Read all row groups
-            for (int rowGroupIndex = 0; rowGroupIndex < _reader.RowGroupCount; rowGroupIndex++)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                // Check if reader was disposed
-                await _semaphore.WaitAsync(ct);
-                try
-                {
-                    if (_reader == null) yield break;
-                }
-                finally
-                {
-                    _semaphore.Release();
-                }
-
-                using var rowGroupReader = _reader.OpenRowGroupReader(rowGroupIndex);
-                var rowCount = (int)rowGroupReader.RowCount;
-
-                var readings = _reader.Schema.Fields.Select(field => RowReading(field, rowGroupIndex)).ToArray();
-
-                // Read all columns for this row group
-                var columnDataArrays = new System.Array[Columns.Count];
-                for (int colIndex = 0; colIndex < Columns.Count; colIndex++)
-                {
-                    columnDataArrays[colIndex] =
-                        await ReadColumnAsRowValuesAsync(rowGroupReader, _reader.Schema.Fields[colIndex], rowGroupIndex, ct);
-                }
-
-                // Yield rows
-                for (int rowIndex = 0; rowIndex < rowCount; rowIndex++)
-                {
-                    ct.ThrowIfCancellationRequested();
-
-                    var row = new object?[Columns.Count];
-                    for (int colIndex = 0; colIndex < Columns.Count; colIndex++)
-                    {
-                        var cell = columnDataArrays[colIndex].GetValue(rowIndex);
-                        row[colIndex] = cell is not null && readings[colIndex] is { } reading ? reading(cell) : cell;
-                    }
-
-                    batch[index++] = row;
-
-                    if (index >= batchSize)
-                    {
-                        yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-                        batch = new object?[batchSize][];
-                        index = 0;
-                    }
-                }
-            }
-
-            if (index > 0)
-            {
-                yield return new ReadOnlyMemory<object?[]>(batch, 0, index);
-            }
-        }
-        finally
-        {
-            _isReading = false;
-        }
-    }
-
     /// <summary>
     /// One column of a row group as one CLR value per row — a list column giving an array per row,
-    /// so both read paths index by row and neither has to know how the file nests. A decimal the library
+    /// so the batch's builder indexes by row and does not have to know how the file nests. A decimal the library
     /// cannot read as a <see cref="decimal"/> (past its digits, or any but zero in a column past 28
     /// decimals) is refused naming the column: the library's fault names neither the column nor a way out.
     /// </summary>
@@ -252,54 +164,6 @@ public class ParquetStreamReader : IColumnarStreamReader
             item is DecimalDataField decimalField ? $"DECIMAL({decimalField.Precision},{decimalField.Scale})" : "DECIMAL",
             problem,
             "Read it through DuckDB and cast it there, to a double (approximate) or to text (exact), for example with --sql over read_parquet.");
-
-    /// <summary>
-    /// What a batch's builders do to a column's values, for the rows that take no batch; null for a column
-    /// they leave alone. A decimal is padded to its column's scale, and a value its width has no form for is
-    /// refused naming the column, as the batch refuses it; a timestamp stops at the microsecond its Arrow
-    /// field holds. A list's elements take the same.
-    /// </summary>
-    internal static Func<object, object>? RowReading(ParquetField field, int rowGroupIndex)
-    {
-        var data = field is ListField list ? (DataField)list.Item : (DataField)field;
-        var type = LogicalClrType(data);
-        Func<object, object>? scalar = null;
-        if (type == typeof(decimal))
-        {
-            var (precision, scale) = DeclaredDecimal(data);
-            var width = DecimalWidth.Of(precision, scale);
-            scalar = cell => width.TryRead((decimal)cell, out var read)
-                ? read
-                : throw DecimalRefused(rowGroupIndex, field, data, "holds a value that does not fit");
-        }
-        else if (type == typeof(DateTime))
-        {
-            scalar = static cell => WholeMicroseconds((DateTime)cell);
-        }
-        else if (type == typeof(DateTimeOffset))
-        {
-            scalar = static cell =>
-            {
-                var instant = (DateTimeOffset)cell;
-                return instant.AddTicks(-(instant.Ticks % TimeSpan.TicksPerMicrosecond));
-            };
-        }
-
-        if (scalar is null || field is not ListField) return scalar;
-
-        return cell =>
-        {
-            var items = (System.Array)((System.Array)cell).Clone();
-            for (var i = 0; i < items.Length; i++)
-            {
-                if (items.GetValue(i) is { } item) items.SetValue(scalar(item), i);
-            }
-            return items;
-        };
-    }
-
-    private static DateTime WholeMicroseconds(DateTime value)
-        => value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMicrosecond));
 
     private static (Type ClrType, int? Precision, int? Scale) ColumnShape(ParquetField field)
     {
@@ -553,7 +417,7 @@ public class ParquetStreamReader : IColumnarStreamReader
          => field is DecimalDataField dec ? (dec.Precision, dec.Scale) : (null, null);
 
     /// <summary>
-    /// The CLR type a column stands for, on both read paths: a TIME column is a time of day, and a
+    /// The CLR type a column stands for: a TIME column is a time of day, and a
     /// timestamp the file adjusts to UTC is an instant. An INT96 timestamp declares neither, and is a
     /// wall clock, which Parquet.Net marks as adjusted all the same.
     /// </summary>

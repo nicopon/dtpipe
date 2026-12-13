@@ -6,6 +6,7 @@ using Parquet;
 using Parquet.Data;
 using Parquet.Schema;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -72,7 +73,7 @@ public class ParquetReaderTests : IAsyncLifetime
         // Act
         await reader.OpenAsync();
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
             foreach (var row in batch.ToArray())
             {

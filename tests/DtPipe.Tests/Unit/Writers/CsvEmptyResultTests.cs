@@ -3,6 +3,7 @@ using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using AwesomeAssertions;
 using Xunit;
+using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Writers;
 
@@ -56,7 +57,7 @@ public class CsvEmptyResultTests : IDisposable
 
         reader.Columns!.Select(c => c.Name).Should().Equal("id", "something");
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(100))
+        await foreach (var batch in reader.ReadAsRowsAsync(100))
             for (int i = 0; i < batch.Length; i++) rows.Add(batch.Span[i]);
         rows.Should().BeEmpty();
     }

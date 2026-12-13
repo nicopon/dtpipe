@@ -11,13 +11,10 @@ namespace DtPipe.Adapters.MySql;
 /// <summary>
 /// Columnar stream reader for MySQL. Produces Apache Arrow RecordBatches from MySqlDataReader
 /// through typed column consumers.
-/// Implements both IStreamReader (row-mode fallback) and IColumnarStreamReader (Arrow mode).
 /// </summary>
 public sealed class MySqlReader : AdoColumnarReader
 {
     private Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
-    private bool[]? _dateColumns;
-    private bool[]? _timeColumns;
 
     public MySqlReader(string connectionString, string query, int queryTimeout = 0)
     {
@@ -55,8 +52,6 @@ public sealed class MySqlReader : AdoColumnarReader
             ));
         }
         Columns = columns;
-        _dateColumns = columns.Select(c => c.ClrType == typeof(DateOnly)).ToArray();
-        _timeColumns = columns.Select(c => c.ClrType == typeof(TimeOnly)).ToArray();
 
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
         Schema = ArrowSchemaFactory.Create(Columns);
@@ -83,15 +78,9 @@ public sealed class MySqlReader : AdoColumnarReader
 
     protected override Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => _consumerFactory;
 
-    /// <summary>Row mode reads a DATE or TIME column as the <see cref="DateOnly"/> or <see cref="TimeOnly"/> <see cref="AdoColumnarReader.Columns"/> declares.</summary>
-    protected override object? GetCellValue(int ordinal) =>
-        _dateColumns![ordinal] ? Reader!.GetFieldValue<DateOnly>(ordinal)
-        : _timeColumns![ordinal] ? ReadTimeOfDay(ordinal)
-        : base.GetCellValue(ordinal);
-
     /// <summary>
     /// MySqlConnector reports a DATE column as <see cref="DateTime"/>; the column holds a date, and
-    /// is announced as one so a DATE copied to a DATE column matches its type. The columnar path
+    /// is announced as one so a DATE copied to a DATE column matches its type. Its batch
     /// reads it through the Date32 consumer. A TIME column is announced as a <see cref="TimeOnly"/>
     /// likewise. Any other driver type is announced as the driver reports it.
     /// </summary>

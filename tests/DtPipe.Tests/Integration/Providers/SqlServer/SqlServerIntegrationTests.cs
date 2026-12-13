@@ -63,7 +63,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         await reader.OpenAsync(TestContext.Current.CancellationToken);
 
         var rows = new List<object?[]>();
-        await foreach (var batch in reader.ReadBatchesAsync(10, TestContext.Current.CancellationToken))
+        await foreach (var batch in reader.ReadAsRowsAsync(10, TestContext.Current.CancellationToken))
         {
             for (int i = 0; i < batch.Length; i++)
             {
@@ -105,7 +105,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
                 await writer.InitializeAsync(reader.Columns!, TestContext.Current.CancellationToken);
 
                 var rows = new List<object?[]>();
-                await foreach (var batchChunk in reader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+                await foreach (var batchChunk in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
                 {
                     for (int i = 0; i < batchChunk.Length; i++)
                     {
@@ -129,7 +129,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
             Assert.Equal("name", parquetReader.Columns[1].Name, ignoreCase: true);
 
             var readRows = new List<object?[]>();
-            await foreach (var batchChunk in parquetReader.ReadBatchesAsync(100, TestContext.Current.CancellationToken))
+            await foreach (var batchChunk in parquetReader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
             {
                 for (int i = 0; i < batchChunk.Length; i++)
                 {

@@ -15,7 +15,6 @@ namespace DtPipe.Adapters.Sqlite;
 /// <summary>
 /// Columnar stream reader for SQLite. Produces Apache Arrow RecordBatches directly
 /// from SqliteDataReader via typed column consumers (no boxing).
-/// Implements both IStreamReader (row-mode fallback) and IColumnarStreamReader (Arrow mode).
 /// </summary>
 public sealed class SqliteReader : AdoColumnarReader
 {
@@ -117,24 +116,6 @@ public sealed class SqliteReader : AdoColumnarReader
         try
         {
             await foreach (var batch in base.ReadRecordBatchesAsync(ct))
-            {
-                yield return batch;
-            }
-        }
-        finally
-        {
-            _semaphore.Release();
-        }
-    }
-
-    public override async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(
-        int batchSize,
-        [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        await _semaphore.WaitAsync(ct);
-        try
-        {
-            await foreach (var batch in base.ReadBatchesAsync(batchSize, ct))
             {
                 yield return batch;
             }

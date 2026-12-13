@@ -9,12 +9,9 @@ using System.Threading.Channels;
 namespace DtPipe.Adapters.MemoryChannel;
 
 /// <summary>
-/// A stream reader that reads Arrow RecordBatches from an in-memory Arrow channel
-/// and converts them to native object[] rows for downstream native consumers.
-/// Enables native fan-out branches (e.g. CSV passthru) to consume Arrow channels
-/// produced by columnar sources (parquet, Arrow files, DuckDB, generate, etc.).
+/// Reads the Arrow batches of an in-memory channel, under the schema the branch that writes it announced.
 /// </summary>
-public sealed class ArrowMemoryChannelStreamReader : IStreamReader, IColumnarStreamReader
+public sealed class ArrowMemoryChannelStreamReader : IColumnarStreamReader
 {
     private readonly ChannelReader<RecordBatch> _reader;
     private readonly IMemoryChannelRegistry _registry;
@@ -44,22 +41,6 @@ public sealed class ArrowMemoryChannelStreamReader : IStreamReader, IColumnarStr
         await foreach (var batch in _reader.ReadAllAsync(ct))
         {
             yield return batch;
-        }
-    }
-
-    public async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadBatchesAsync(int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
-    {
-        // Row-mode consumer: FlattenBatch fully materialises each row into object?[], so the
-        // batch can be disposed here once its rows have been yielded.
-        await foreach (var batch in _reader.ReadAllAsync(ct))
-        {
-            using (batch)
-            {
-                foreach (var memory in ArrowRowConverter.FlattenBatch(batch, batchSize))
-                {
-                    yield return memory;
-                }
-            }
         }
     }
 

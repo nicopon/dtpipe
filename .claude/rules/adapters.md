@@ -53,7 +53,7 @@ validate_cancellation.sh]`
 
 ## The conformance table
 
-**A reader reads a cell into the same value on both paths or refuses it naming the column; a writer
+**A reader reads a cell into the value its column's type holds or refuses it naming the column; a writer
 writes a column so that a third party reads it back, or its gate refuses it before the target exists.**
 `tests/DtPipe.Tests/Unit/Conformance/` holds both faces for the adapters in the process, and answers
 every server writer's gate; `Integration/Conformance/` holds the cells that need a server, played by
@@ -84,12 +84,11 @@ dialect: the keyword where it is exact and unbounded, else the width it travels 
 on an engine's own default: a scale narrower than the value's rounds it, in code 0.
 `[CI: WriteConformanceTests]` `[local: validate_type_conformance.sh, validate_declared_decimals.sh]`
 
-**A decimal reads at the scale its column declares, and bare when it declares none, on both paths.**
-`DecimalWidth` (`Apache.Arrow.Serialization`, `Mapping/`) holds the rule and the column's limits: Arrow
-stores one scale per column, so a path that kept each value's own scale would disagree with the one
-that went through a batch. `ArrowTypeMap.GetValue` reads the undeclared mark; a reader that hands a value
-over without a batch calls `TryRead`, which also refuses what a batch would. **A `DateTimeOffset` leaving
-a reader is in UTC**, for the same reason. `[CI: ReadConformanceTests]`
+**A decimal reads at the scale its column declares, and bare when it declares none.** `DecimalWidth`
+(`Apache.Arrow.Serialization`, `Mapping/`) holds the rule and the column's limits: Arrow stores one scale
+per column, so a value never keeps a scale of its own. `ArrowTypeMap.GetValue` reads the undeclared mark;
+a reader that reads a decimal out of a text calls `TryRead`, which refuses what the column cannot hold.
+**A `DateTimeOffset` leaving a reader is in UTC**, for the same reason. `[CI: ReadConformanceTests]`
 `[local: validate_type_conformance.sh, validate_declared_decimals.sh]`
 
 **A value its column would not keep exactly is refused, naming the column, not rounded.**
@@ -105,8 +104,7 @@ so a row writer's created columns are not judged. `[CI: WriteConformanceTests, T
 
 **A reader that walks a column reads it through `ArrowTypeMap.CompileValueReader`**, never a switch of
 its own, so it reads each cell as `GetValue` does: `RecordBatchDataReader` compiles one per column, the
-columnar→row bridge and `ArrowRowConverter.FlattenBatch` one per column of each batch
-(`ArrowTypeMapper.CompileValueReaders`). **A writer that reads a decimal cell of a batch reads it so
+columnar→row bridge one per column of each batch (`ArrowTypeMapper.CompileValueReaders`). **A writer that reads a decimal cell of a batch reads it so
 too**, never through `Decimal128Array.GetValue`, which rounds what a `decimal` cannot hold: the
 PostgreSQL COPY and the Parquet converter compile one per column.
 `[CI: CompileValueReaderTests, WriteConformanceTests]` `[local: validate_type_conformance.sh]`
