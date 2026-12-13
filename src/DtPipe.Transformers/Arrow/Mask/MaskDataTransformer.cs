@@ -18,8 +18,6 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
     private readonly bool _skipNull;
     private Dictionary<int, string>? _indexPatterns;
 
-    public override bool CanProcessColumnar => true;
-
     public MaskDataTransformer(DtPipe.Transformers.Arrow.Mask.MaskOptions options)
     {
         _columnPatterns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

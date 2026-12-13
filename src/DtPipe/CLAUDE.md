@@ -104,8 +104,7 @@ outside — tell them apart first:
   `[CI: ProgressReporterTests]`
 - **`SampleModeSink`** — a decorator per shape, selected by the real writer's **capability**, the way
   `CursorTracking{Row,Columnar}Decorator` is. The engine reads row-vs-columnar mode off
-  `writer is IColumnarDataWriter`, so a sink of the wrong kind changes segmentation and the bridge
-  count. A writer with both contracts and a bulk path is pulled to Arrow; only `IEitherShapeWriter`
+  `writer is IColumnarDataWriter`, so a sink of the wrong kind changes the bridge at the writer. A writer with both contracts and a bulk path is pulled to Arrow; only `IEitherShapeWriter`
   and its sink get what the chain ends in.
 - **`SampleRun`** — the capture, read by both the renderer and the checkpoint store.
 - **The sink replaces a writer that leaves the process, never the channel between two branches.**
@@ -237,10 +236,8 @@ whole through a file it renames; a write that fails is a warning and the branch 
 at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, SessionHousekeepingTests, OptInNoticeTests]`
 `[unchecked: two processes on Windows]`
 
-**A row-mode pipeline gets a bridge, not a refusal.** When materialising and the last segment runs on
-rows, `ExecuteSegmentedPipelineAsync` appends an *empty* columnar segment, so the chain reaches Arrow at
-the writer boundary, tees, and bridges back. Add that segment **only** when `materialise is not null`,
-so an ordinary run is unchanged.
+**A checkpoint holds what the writer receives.** `ExecuteSegmentedPipelineAsync` tees the batches the
+chain ends in, which are Arrow whatever the writer, ahead of the bridge to rows of a writer of rows.
 
 `[CI: CheckpointCipherTests, CheckpointKeyTests, CheckpointRoundTripTests; CheckpointKeyIdentityTests
 for the caller of `Compute`, BranchFingerprintTests]`

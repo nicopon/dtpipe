@@ -29,7 +29,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private ExpandStage[] _stages = [];
     private JsAstAnalyzer.ExpandUnnestPlan? _unnestPlan;
 
-    public override bool CanProcessColumnar => true;
     internal bool UsesNativeFastPath { get; private set; }
 
     public ExpandDataTransformer(ExpandOptions options, IJsEngineProvider jsEngineProvider)

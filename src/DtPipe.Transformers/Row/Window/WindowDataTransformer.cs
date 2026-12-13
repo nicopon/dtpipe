@@ -26,8 +26,6 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private string? _wrappedScript;
     private int _keyColumnIndex = -1;
 
-    public override bool CanProcessColumnar => true;
-
     public WindowDataTransformer(WindowOptions options, IJsEngineProvider jsEngineProvider)
     {
         _options = options;

@@ -52,8 +52,6 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
     [GeneratedRegex(@"\{([^{}]+)\}", RegexOptions.Compiled)]
     private static partial Regex TemplatePattern();
 
-    public override bool CanProcessColumnar => true;
-
     public FakeDataTransformer(FakeOptions options)
     {
         _options = options;

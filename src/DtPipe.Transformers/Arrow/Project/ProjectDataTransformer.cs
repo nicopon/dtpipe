@@ -20,8 +20,6 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
     private int[]? _outputToSourceIndex;
     private string[]? _outputNames;
 
-    public override bool CanProcessColumnar => true;
-
     public ProjectDataTransformer(ProjectOptions options)
     {
         if (options.Project.Any())

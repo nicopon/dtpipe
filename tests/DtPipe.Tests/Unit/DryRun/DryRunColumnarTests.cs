@@ -12,7 +12,6 @@ public class DryRunColumnarTests
 {
     private class ColumnarOnlyTransformer : BaseColumnarTransformer
     {
-        public override bool CanProcessColumnar => true;
 
         protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
@@ -27,8 +26,6 @@ public class DryRunColumnarTests
             var newSchema = new Schema(new[] { new Field("id", Int32Type.Default, false) }, null);
             return new ValueTask<RecordBatch?>(new RecordBatch(newSchema, new[] { builder.Build() }, batch.Length));
         }
-
-        // We explicitly DO NOT override Transform(row) to simulate columnar-only
     }
 
     [Fact]

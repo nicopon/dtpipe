@@ -137,10 +137,8 @@ public sealed class DeclaredTypeGuardTests
     // Declares milliseconds over the microseconds it is handed.
     private sealed class MislabellingDataTransformer : IColumnarTransformer
     {
-        public bool CanProcessColumnar => true;
         public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
             => ValueTask.FromResult(columns);
-        public object?[]? Transform(IReadOnlyList<object?> row) => [.. row];
         public ValueTask<RecordBatch?> TransformBatchAsync(RecordBatch batch, CancellationToken ct = default)
             => ValueTask.FromResult<RecordBatch?>(new RecordBatch(
                 new Schema([new Field("v", Milli, true)], null), [ArrowOwnership.RetainArray(batch.Column(0))], batch.Length));

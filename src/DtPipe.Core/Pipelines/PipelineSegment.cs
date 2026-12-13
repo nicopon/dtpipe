@@ -4,8 +4,8 @@ using DtPipe.Core.Models;
 namespace DtPipe.Core.Pipelines;
 
 /// <summary>
-/// A contiguous segment of the pipeline that is either entirely columnar or entirely row-based.
-/// Segments are produced by <see cref="PipelineSegmenter"/> and consumed by the pipeline executor.
+/// The steps of a branch the engine runs on batches, in pipeline order, with the columns they take and hand on.
+/// <see cref="IsColumnar"/> is what a display shows of the segment.
 /// </summary>
 public sealed class PipelineSegment
 {
@@ -22,28 +22,11 @@ public sealed class PipelineSegment
 }
 
 /// <summary>
-/// Segments a transformer pipeline into homogeneous columnar or row-based runs.
-/// Consecutive columnar-capable transformers are grouped into a single columnar segment,
-/// enabling Arrow zero-copy fast-path between them.
+/// Groups the steps of a branch into the segment the engine runs: one segment of every step, on batches, or
+/// none for a branch with no step.
 /// </summary>
 public static class PipelineSegmenter
 {
     public static List<PipelineSegment> GetSegments(List<IDataTransformer> pipeline)
-    {
-        var segments = new List<PipelineSegment>();
-        if (pipeline.Count == 0) return segments;
-
-        PipelineSegment? current = null;
-        foreach (var t in pipeline)
-        {
-            bool isCol = t is IColumnarTransformer ct && ct.CanProcessColumnar;
-            if (current == null || current.IsColumnar != isCol)
-            {
-                current = new PipelineSegment(isCol, new List<IDataTransformer>());
-                segments.Add(current);
-            }
-            current.Transformers.Add(t);
-        }
-        return segments;
-    }
+        => pipeline.Count == 0 ? [] : [new PipelineSegment(true, [.. pipeline])];
 }

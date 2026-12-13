@@ -42,34 +42,48 @@ public class PipelineExecutorTests
     }
 
     [Fact]
-    public void ProcessRowThroughTransformers_SequentialExecution()
+    public async Task ApplyColumnarSegmentAsync_SequentialExecution()
     {
-        var t1 = new Mock<IDataTransformer>();
-        t1.Setup(t => t.Transform(It.IsAny<object?[]>())).Returns((object?[] r) => new object?[] { (int)r[0]! + 1 });
-        var t2 = new Mock<IDataTransformer>();
-        t2.Setup(t => t.Transform(It.IsAny<object?[]>())).Returns((object?[] r) => new object?[] { (int)r[0]! * 2 });
-
-        var transformers = new List<IDataTransformer> { t1.Object, t2.Object };
+        var transformers = new List<IDataTransformer> { new Int32Step(v => v + 1), new Int32Step(v => v * 2) };
         var mockProgress = new Mock<IExportProgress>();
 
-        var result = _executor.ProcessRowThroughTransformers(new object?[] { 1 }, transformers, mockProgress.Object, default);
+        var result = await _executor.ApplyColumnarSegmentAsync(
+            new[] { Int32Batch(1) }.ToAsyncEnumerable(), transformers, mockProgress.Object, default).ToListAsync();
 
-        Assert.Single(result);
-        Assert.Equal(4, result[0][0]); // (1+1)*2 = 4
+        var batch = Assert.Single(result);
+        Assert.Equal(4, ((Int32Array)batch.Column(0)).GetValue(0)); // (1+1)*2 = 4
+        batch.Dispose();
     }
 
     [Fact]
-    public void ProcessRowThroughTransformers_FiltersWhenNull()
+    public async Task ApplyColumnarSegmentAsync_DropsWhatAStepDrops()
     {
-        var t1 = new Mock<IDataTransformer>();
-        t1.Setup(t => t.Transform(It.IsAny<object?[]>())).Returns((object?[] r) => null);
-
-        var transformers = new List<IDataTransformer> { t1.Object };
+        var transformers = new List<IDataTransformer> { new Int32Step(_ => null) };
         var mockProgress = new Mock<IExportProgress>();
 
-        var result = _executor.ProcessRowThroughTransformers(new object?[] { 1 }, transformers, mockProgress.Object, default);
+        var result = await _executor.ApplyColumnarSegmentAsync(
+            new[] { Int32Batch(1) }.ToAsyncEnumerable(), transformers, mockProgress.Object, default).ToListAsync();
 
         Assert.Empty(result);
+    }
+
+    private static RecordBatch Int32Batch(params int[] values)
+    {
+        var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
+        return new RecordBatch(schema, [new Int32Array.Builder().AppendRange(values).Build()], values.Length);
+    }
+
+    /// <summary>A step mapping each value of an int column; a null drops the value's row, and a batch left with none.</summary>
+    private sealed class Int32Step(Func<int, int?> map) : BaseColumnarTransformer
+    {
+        protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
+        {
+            var values = (Int32Array)batch.Column(0);
+            var mapped = new Int32Array.Builder();
+            for (var i = 0; i < batch.Length; i++)
+                if (map(values.GetValue(i)!.Value) is { } value) mapped.Append(value);
+            return new(mapped.Length == 0 ? null : new RecordBatch(batch.Schema, [mapped.Build()], mapped.Length));
+        }
     }
 
     [Fact]
@@ -95,57 +109,6 @@ public class PipelineExecutorTests
         Assert.Equal(2, result.Count); // 1 transformed, 1 flushed
         Assert.Equal(0, result[0].Length);
         Assert.Equal(1, result[1].Length);
-    }
-
-    [Fact]
-    public async Task BridgeRowsToColumnarAsync_FlushesOnByteCap_BeforeRowCount()
-    {
-        var columns = new List<PipeColumnInfo> { new("payload", typeof(string), true) };
-
-        // 10 rows, each ~1 KB. Row cap is 100 000; byte cap is 3 KB → expect a flush every 3 rows.
-        async IAsyncEnumerable<IReadOnlyList<object?>> Rows()
-        {
-            for (int i = 0; i < 10; i++)
-            {
-                yield return new object?[] { new string('x', 1000) };
-                await Task.Yield();
-            }
-        }
-
-        var batches = new List<int>();
-        await foreach (var b in _executor.BridgeRowsToColumnarAsync(
-            Rows(), columns, batchSize: 100_000, maxBatchBytes: 3_000, default))
-        {
-            batches.Add(b.Length);
-            b.Dispose();
-        }
-
-        Assert.Equal(new[] { 3, 3, 3, 1 }, batches);
-    }
-
-    [Fact]
-    public async Task BridgeRowsToColumnarAsync_NoByteCap_FlushesOnRowCountOnly()
-    {
-        var columns = new List<PipeColumnInfo> { new("payload", typeof(string), true) };
-
-        async IAsyncEnumerable<IReadOnlyList<object?>> Rows()
-        {
-            for (int i = 0; i < 10; i++)
-            {
-                yield return new object?[] { new string('x', 1000) };
-                await Task.Yield();
-            }
-        }
-
-        var batches = new List<int>();
-        await foreach (var b in _executor.BridgeRowsToColumnarAsync(
-            Rows(), columns, batchSize: 4, maxBatchBytes: 0, default))
-        {
-            batches.Add(b.Length);
-            b.Dispose();
-        }
-
-        Assert.Equal(new[] { 4, 4, 2 }, batches);
     }
 
     [Fact]
@@ -357,20 +320,18 @@ public class PipelineExecutorTests
         Assert.Equal(new object?[] { 1, 2, 3 }, written.Select(r => r[0]));
     }
 
-    /// <summary>A columnar step ahead of a row step: one bridge out of Arrow, none back in.</summary>
+    /// <summary>A chain of steps ends in batches, which a writer that takes either shape is handed as they are.</summary>
     [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_EitherShapeWriter_ColumnarThenRow_DoesNotGoBack()
+    public async Task ExecuteSegmentedPipelineAsync_EitherShapeWriter_StepChain_TakesBatches()
     {
         var (reader, read) = ReaderOfBothPaths();
         var writer = new ShapeRecordingWriter();
 
-        await RunThroughAsync(reader, writer,
-            new PipelineSegment(true, new List<IDataTransformer>()),
-            new PipelineSegment(false, [new IdentityRowTransformer()]));
+        await RunThroughAsync(reader, writer, new PipelineSegment(true, [new IdentityStep()]));
 
         Assert.Equal("batches", read());
-        Assert.Equal(3, writer.Rows);
-        Assert.Equal(0, writer.Batches);
+        Assert.Equal(0, writer.Rows);
+        Assert.Equal(1, writer.Batches);
     }
 
     /// <summary>With nothing to run, the batches go straight through.</summary>
@@ -388,16 +349,16 @@ public class PipelineExecutorTests
     }
 
     /// <summary>
-    /// A writer with both contracts and a bulk path for batches, which a database writer is, keeps being
-    /// pulled to Arrow: the row contract is for a reader with no batches to give.
+    /// A writer with both contracts and a bulk path for batches, which a database writer is, is handed
+    /// batches.
     /// </summary>
     [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_WriterWithBothContracts_RowChain_StillEndsInBatches()
+    public async Task ExecuteSegmentedPipelineAsync_WriterWithBothContracts_StepChain_EndsInBatches()
     {
         var (reader, read) = ReaderOfBothPaths();
         var writer = new BothContractsWriter();
 
-        await RunThroughAsync(reader, writer, new PipelineSegment(false, [new IdentityRowTransformer()]));
+        await RunThroughAsync(reader, writer, new PipelineSegment(true, [new IdentityStep()]));
 
         Assert.Equal("batches", read());
         Assert.Equal(1, writer.Batches);
@@ -435,10 +396,9 @@ public class PipelineExecutorTests
             reader, writer, segments.ToList(), columns, new PipelineOptions(), new Mock<IExportProgress>().Object, linkedCts, default);
     }
 
-    private sealed class IdentityRowTransformer : IDataTransformer
+    private sealed class IdentityStep : BaseColumnarTransformer
     {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => new(columns);
-        public object?[]? Transform(IReadOnlyList<object?> row) => row as object?[] ?? row.ToArray();
+        protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default) => new(batch);
     }
 
     private class BothContractsWriter : IRowDataWriter, IColumnarDataWriter
@@ -482,15 +442,13 @@ public class PipelineExecutorTests
                   .Returns(new ValueTask());
 
         // Keeps only even values: of the first 10 rows read, 5 survive.
-        var dropOdds = new Mock<IDataTransformer>();
-        dropOdds.Setup(t => t.Transform(It.IsAny<IReadOnlyList<object?>>()))
-                .Returns<IReadOnlyList<object?>>(r => Convert.ToInt32(r[0]) % 2 == 0 ? r.ToArray() : null);
+        var dropOdds = new Int32Step(v => v % 2 == 0 ? v : null);
 
         var executor = new PipelineExecutor(
             [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
             NullLogger<PipelineExecutor>.Instance);
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(false, new List<IDataTransformer> { dropOdds.Object }) };
+        var segments = new List<PipelineSegment> { new PipelineSegment(true, new List<IDataTransformer> { dropOdds }) };
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Value", typeof(int), true, false) };
         using var linkedCts = new CancellationTokenSource();
 

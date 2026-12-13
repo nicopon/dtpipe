@@ -66,16 +66,20 @@ public class ProgressReporterTests
         Assert.True(metrics.PeakMemoryWorkingSetMb > 0);
     }
 
-    private sealed class KeepDataTransformer(Func<int, bool> keep) : IDataTransformer
+    private sealed class KeepDataTransformer(Func<int, bool> keep) : BaseColumnarTransformer
     {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => new(columns);
-
-        public object?[]? Transform(IReadOnlyList<object?> row) => keep((int)row[0]!) ? row.ToArray() : null;
+        protected override ValueTask<Apache.Arrow.RecordBatch?> TransformBatchSafeAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            var values = (Apache.Arrow.Int32Array)batch.Column(0);
+            var kept = new Apache.Arrow.Int32Array.Builder();
+            for (var i = 0; i < batch.Length; i++)
+                if (keep(values.GetValue(i)!.Value)) kept.Append(values.GetValue(i)!.Value);
+            return new(new Apache.Arrow.RecordBatch(batch.Schema, [kept.Build()], kept.Length));
+        }
     }
 
     [Fact]
-    public void Two_Transformers_Of_One_Type_Count_Their_Own_Rows_When_Both_Drop_Some()
+    public async Task Two_Transformers_Of_One_Type_Count_Their_Own_Rows_When_Both_Drop_Some()
     {
         var executor = new PipelineExecutor(
             Enumerable.Empty<IColumnarToRowBridgeFactory>(),
@@ -90,8 +94,11 @@ public class ProgressReporterTests
             .ToArray();
         using var reporter = new ProgressReporter(new Mock<IAnsiConsole>().Object, enabled: false, transformerModes: modes);
 
-        for (var v = 0; v < 10; v++)
-            executor.ProcessRowThroughTransformers(new object?[] { v }, transformers, reporter, default);
+        var schema = new Apache.Arrow.Schema([new Apache.Arrow.Field("v", Apache.Arrow.Types.Int32Type.Default, false)], null);
+        var values = new Apache.Arrow.Int32Array.Builder().AppendRange(Enumerable.Range(0, 10)).Build();
+        var source = new[] { new Apache.Arrow.RecordBatch(schema, [values], 10) }.ToAsyncEnumerable();
+        await foreach (var batch in executor.ApplyColumnarSegmentAsync(source, transformers, reporter, default))
+            batch.Dispose();
 
         // Rows 1,2,4,5,7,8 leave the first stage; of those 2,4,8 leave the second.
         Assert.Equal(new long[] { 6, 3 }, reporter.TransformerCountsByIndex);

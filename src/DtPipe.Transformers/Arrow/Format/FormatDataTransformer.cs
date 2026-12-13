@@ -19,8 +19,6 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
     private Dictionary<string, int>? _columnNameToIndex;
     private int _realColumnCount;
 
-    public override bool CanProcessColumnar => true;
-
     // Unified pattern for {COLUMN} or {COLUMN:format}
     [GeneratedRegex(@"\{([^{}:]+)(?::([^{}]+))?\}", RegexOptions.Compiled)]
     private static partial Regex PlaceholderPattern();

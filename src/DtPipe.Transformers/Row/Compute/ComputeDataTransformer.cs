@@ -67,8 +67,6 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     private Field?[]? _writtenFields;
     private int _inputColumnCount;
 
-    public override bool CanProcessColumnar => true;
-
     public ComputeDataTransformer(ComputeOptions options, IJsEngineProvider jsEngineProvider)
     {
         _options = options;

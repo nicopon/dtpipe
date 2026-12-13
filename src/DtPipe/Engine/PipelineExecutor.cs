@@ -117,29 +117,6 @@ public sealed class PipelineExecutor
         var columnarReader = reader as IColumnarStreamReader
             ?? throw new InvalidOperationException($"Reader '{reader.GetType().Name}' does not read batches: a reader implements IColumnarStreamReader.");
 
-        // ── Materialisation needs a RecordBatch to tee ────────────────────────────────────
-        // A pipeline that ends in a row step is row-mode at the writer boundary. Rather than refuse the
-        // request, append an EMPTY columnar segment, which makes the engine bridge to Arrow at the end of
-        // the chain, tee there, and bridge back.
-        //
-        // The Arrow round-trip this introduces is not an artefact of the bridge: a checkpoint
-        // IS Arrow, so resuming from one pays the same conversion whatever we do here. Refusing
-        // would not avoid the round-trip, it would only prevent checkpointing.
-        //
-        // It costs an ordinary run nothing, structurally: without --checkpoint the segment is
-        // never added and not one branch below sees a difference.
-        if (materialise is not null && segments.Count > 0 && !segments[^1].IsColumnar)
-        {
-            segments.Add(new PipelineSegment(true, new List<IDataTransformer>())
-            {
-                InputSchema = columns,
-                OutputSchema = columns
-            });
-            _logger.LogDebug("[Materialise] appended an empty columnar segment to reach Arrow at the writer boundary");
-        }
-
-        bool takesEitherShape = writer is IEitherShapeWriter;
-
         if (segments.Count == 0)
         {
             if (writer is IColumnarDataWriter cw)
@@ -176,71 +153,44 @@ public sealed class PipelineExecutor
             return;
         }
 
-        IAsyncEnumerable<RecordBatch> currentColumnarSource = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
-        IAsyncEnumerable<IReadOnlyList<object?>> currentRowSource = null!;
+        var batches = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
         if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
         {
             var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
-            currentColumnarSource = ApplySamplingAsync(currentColumnarSource, options.SamplingRate, sampler, ct);
+            batches = ApplySamplingAsync(batches, options.SamplingRate, sampler, ct);
         }
         if (options.Limit > 0)
-            currentColumnarSource = ApplyLimitAsync(currentColumnarSource, options.Limit, ct);
-        currentColumnarSource = ReportColumnarReadAsync(currentColumnarSource, progress, ct);
-        currentColumnarSource = TapBatchesAsync(currentColumnarSource, tap, ReaderStage, ct);
-        bool isCurrentColumnar = true;
+            batches = ApplyLimitAsync(batches, options.Limit, ct);
+        batches = ReportColumnarReadAsync(batches, progress, ct);
+        batches = TapBatchesAsync(batches, tap, ReaderStage, ct);
 
         // Stage numbering for the tap: 0 is the reader, then the transformers in pipeline
         // order. Each segment consumes as many stage numbers as it holds transformers.
         int stageBase = ReaderStage;
         foreach (var segment in segments)
         {
-            if (segment.IsColumnar)
-            {
-                if (!isCurrentColumnar)
-                {
-                    currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, segment.InputSchema, options.BatchSize, options.MaxBatchBytes, ct);
-                    isCurrentColumnar = true;
-                }
-                currentColumnarSource = ApplyColumnarSegmentAsync(currentColumnarSource, segment.Transformers, progress, ct, tap, stageBase);
-            }
-            else
-            {
-                if (isCurrentColumnar)
-                {
-                    var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                    currentRowSource = BridgeColumnarToRowsAsync(currentColumnarSource, bridgeFac, ct);
-                    isCurrentColumnar = false;
-                }
-                currentRowSource = ApplyRowSegmentAsync(currentRowSource, segment.Transformers, progress, ct, tap, stageBase);
-            }
+            batches = ApplyColumnarSegmentAsync(batches, segment.Transformers, progress, ct, tap, stageBase);
             stageBase += segment.Transformers.Count;
         }
 
-        // A writer that takes either shape gets what the chain ends in, with no bridge to reach it.
-        if (writer is IColumnarDataWriter columnarWriter && (isCurrentColumnar || !takesEitherShape))
+        // The materialisation point sits at the end of the chain, so a checkpoint holds exactly what
+        // the writer receives — which is what makes resuming from it replay the same rows rather than
+        // an earlier approximation of them.
+        if (materialise is not null)
+            batches = materialise(batches);
+
+        if (writer is IColumnarDataWriter columnarWriter)
         {
-            if (!isCurrentColumnar)
-                currentColumnarSource = BridgeRowsToColumnarAsync(currentRowSource, columns, options.BatchSize, options.MaxBatchBytes, ct);
-            // The materialisation point sits at the end of the chain, so a checkpoint holds
-            // exactly what the writer would have received — which is what makes resuming
-            // from it replay the same rows rather than an earlier approximation of them.
-            if (materialise is not null)
-                currentColumnarSource = materialise(currentColumnarSource);
-            // Limit 0: the bound is the source's, applied once at whichever entry this run took.
-            // Re-applying it here would cap rows WRITTEN, which is a different question from
-            // the rows read that --limit asks about, and the two disagree behind a filter.
-            await ConsumeColumnarStreamAsync(currentColumnarSource, columnarWriter, limit: 0, progress, ct);
+            // Limit 0: the bound is the source's, applied once at its entry. Re-applying it here would
+            // cap rows WRITTEN, which is a different question from the rows read that --limit asks
+            // about, and the two disagree behind a filter.
+            await ConsumeColumnarStreamAsync(batches, columnarWriter, limit: 0, progress, ct);
         }
         else if (writer is IRowDataWriter rowWriter)
         {
-            if (isCurrentColumnar)
-            {
-                if (materialise is not null)
-                    currentColumnarSource = materialise(currentColumnarSource);
-                var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                currentRowSource = BridgeColumnarToRowsAsync(currentColumnarSource, bridgeFac, ct);
-            }
-            await ConsumeRowStreamAsync(currentRowSource, rowWriter, options.BatchSize, progress, ct);
+            // Row-mode writer: the bridge to rows stands at the writer boundary.
+            var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
+            await ConsumeRowStreamAsync(BridgeColumnarToRowsAsync(batches, bridgeFac, ct), rowWriter, options.BatchSize, progress, ct);
         }
         else
         {
@@ -249,119 +199,16 @@ public sealed class PipelineExecutor
     }
 
     /// <summary>
-    /// Initialises <paramref name="step"/> on the columns handed to it and returns the columns it hands on. A step that
-    /// runs on rows hands each column on as the bridge back to Arrow builds it (<see cref="CarriedByRows"/>), so the
-    /// columns describe the batches that follow it.
+    /// Initialises <paramref name="step"/> on the columns handed to it and returns the columns it hands on. A step runs
+    /// on batches: one that does not (<see cref="IColumnarTransformer"/>) is refused, naming it.
     /// </summary>
-    internal static async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeStepAsync(
+    internal static ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeStepAsync(
         IDataTransformer step, IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct)
     {
-        var output = await step.InitializeAsync(columns, ct);
-        return step is IColumnarTransformer { CanProcessColumnar: true } ? output : CarriedByRows(output);
-    }
-
-    /// <summary>
-    /// The columns of a stream of rows, as a bridge to Arrow builds them: a field no value can be written into (a
-    /// dictionary, a decimal of 32 bits) is rebuilt from the type its values read as, at the width it declares. A
-    /// field with no such type (a map) is kept, and the bridge refuses it naming the column.
-    /// </summary>
-    internal static IReadOnlyList<PipeColumnInfo> CarriedByRows(IReadOnlyList<PipeColumnInfo> columns)
-    {
-        List<PipeColumnInfo>? carried = null;
-        for (var i = 0; i < columns.Count; i++)
-        {
-            var column = columns[i];
-            if (ArrowTypeMapper.HasAppender(column.Field.DataType) || !ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
-                continue;
-            carried ??= new List<PipeColumnInfo>(columns);
-            carried[i] = column.Rewritten(ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale));
-        }
-        return carried ?? columns;
-    }
-
-    /// <summary>
-    /// The rows of <paramref name="columns"/> as batches, each column in its field: a column a row step handed on keeps
-    /// the one it entered the rows with, so a timestamp of milliseconds stays one, and a column a step wrote takes the
-    /// one the step declared.
-    /// </summary>
-    internal async IAsyncEnumerable<RecordBatch> BridgeRowsToColumnarAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> rows,
-        IReadOnlyList<PipeColumnInfo> columns,
-        int batchSize,
-        long maxBatchBytes,
-        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
-    {
-        Schema? schema = null;
-        var buffer = new List<IReadOnlyList<object?>>(batchSize);
-        long bufferBytes = 0;
-        long firstRecord = 1;
-        await foreach (var row in rows.WithCancellation(ct))
-        {
-            schema ??= BridgedSchema(columns);
-            buffer.Add(row);
-            if (maxBatchBytes > 0) bufferBytes += EstimateRowBytes(row);
-            if (buffer.Count >= batchSize || (maxBatchBytes > 0 && bufferBytes >= maxBatchBytes))
-            {
-                yield return RowsToBatch(schema, buffer, firstRecord);
-                firstRecord += buffer.Count;
-                buffer.Clear();
-                bufferBytes = 0;
-            }
-        }
-        // An empty stream is judged too: a column no row step can hand on is refused whatever the rows.
-        schema ??= BridgedSchema(columns);
-        if (buffer.Count > 0)
-        {
-            yield return RowsToBatch(schema, buffer, firstRecord);
-        }
-    }
-
-    private static Schema BridgedSchema(IReadOnlyList<PipeColumnInfo> columns)
-    {
-        var schema = ArrowSchemaFactory.Create(columns);
-        if (schema.FieldsList.FirstOrDefault(f => !ArrowTypeMapper.HasAppender(f.DataType)) is { } unbuilt)
+        if (step is not IColumnarTransformer)
             throw new InvalidOperationException(
-                $"Column '{unbuilt.Name}' is {unbuilt.DataType.Name}, which a row step cannot hand on to this writer: " +
-                "cast it to text at the source, or drop it before the row step.");
-        return schema;
-    }
-
-    /// <summary>
-    /// The buffered rows as a batch. A row step carries a value its column's Arrow type cannot take as far
-    /// as this: a text reader has no such limit, and a transformer can compute one.
-    /// </summary>
-    private static RecordBatch RowsToBatch(Schema schema, List<IReadOnlyList<object?>> rows, long firstRecord)
-    {
-        try
-        {
-            return ArrowRowConverter.ToRecordBatch(schema, rows, rows.Count, firstRecord);
-        }
-        catch (Apache.Arrow.Serialization.ArrowValueException fault)
-        {
-            throw ColumnValueRefusedException.Unfit(
-                fault, schema, $"Record {fault.Record}",
-                "Keep it as text: declare the column 'string', or cast it in the source query.");
-        }
-    }
-
-    /// <summary>
-    /// Rough byte estimate for one row buffered before the row→columnar bridge. Variable-width
-    /// values count their payload; everything else a flat 8. Only used when a byte cap is set.
-    /// </summary>
-    private static long EstimateRowBytes(IReadOnlyList<object?> row)
-    {
-        long total = 0;
-        for (int i = 0; i < row.Count; i++)
-        {
-            total += row[i] switch
-            {
-                null => 0,
-                string s => s.Length,
-                byte[] b => b.Length,
-                _ => 8,
-            };
-        }
-        return total;
+                $"The step {step.GetType().Name} does not run on batches: a step implements IColumnarTransformer.");
+        return step.InitializeAsync(columns, ct);
     }
 
     private async IAsyncEnumerable<IReadOnlyList<object?>> BridgeColumnarToRowsAsync(
@@ -481,77 +328,6 @@ public sealed class PipelineExecutor
             batch.Dispose();
             throw;
         }
-    }
-
-    private async IAsyncEnumerable<IReadOnlyList<object?>> ApplyRowSegmentAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> source,
-        List<IDataTransformer> transformers,
-        IExportProgress progress,
-        [EnumeratorCancellation] CancellationToken ct,
-        ISampleTap? tap = null,
-        int stageBase = 0)
-    {
-        await foreach (var row in source.WithCancellation(ct))
-        {
-            var results = ProcessRowThroughTransformers(row, transformers, progress, ct, tap, stageBase);
-            foreach (var r in results) yield return r;
-        }
-
-        // Process final flush from stateful transformers
-        for (int i = 0; i < transformers.Count; i++)
-        {
-            var t = transformers[i];
-            var flushedRows = t.Flush().ToList();
-            if (flushedRows.Count > 0)
-            {
-                var remainingTransformers = transformers.Skip(i + 1).ToList();
-                foreach (var fr in flushedRows)
-                {
-                    if (tap?.WantsMore == true) tap.OnRow(stageBase + i + 1, fr);
-                    var results = ProcessRowThroughTransformers(fr, remainingTransformers, progress, ct, tap, stageBase + i + 1);
-                    foreach (var r in results) yield return r;
-                }
-            }
-        }
-    }
-
-    internal List<IReadOnlyList<object?>> ProcessRowThroughTransformers(
-        IReadOnlyList<object?> row,
-        List<IDataTransformer> p,
-        IExportProgress progress,
-        CancellationToken ct,
-        ISampleTap? tap = null,
-        int stageBase = 0)
-    {
-        var currentRows = new List<IReadOnlyList<object?>> { row };
-        for (int i = 0; i < p.Count; i++)
-        {
-            var transformer = p[i];
-            var stage = stageBase + i + 1;
-            var nextRows = new List<IReadOnlyList<object?>>();
-            foreach (var r in currentRows)
-            {
-                if (transformer is IMultiRowTransformer multi)
-                {
-                    foreach (var res in multi.TransformMany(r))
-                    {
-                        if (res != null) { nextRows.Add(res); progress.ReportTransform(stage, 1); }
-                    }
-                }
-                else
-                {
-                    var res = transformer.Transform(r);
-                    if (res != null) { nextRows.Add(res); progress.ReportTransform(stage, 1); }
-                }
-            }
-            currentRows = nextRows;
-            if (tap?.WantsMore == true)
-            {
-                foreach (var r in currentRows) tap.OnRow(stage, r);
-            }
-            if (currentRows.Count == 0) break;
-        }
-        return currentRows;
     }
 
     private async Task ConsumeColumnarStreamAsync(

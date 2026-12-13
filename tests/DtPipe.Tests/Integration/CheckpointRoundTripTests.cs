@@ -279,7 +279,6 @@ public class CheckpointRoundTripTests : IDisposable
     {
         private readonly int _by;
         public Offset(int by) => _by = by;
-        public override bool CanProcessColumnar => true;
         protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
             var src = (Int32Array)batch.Column(0);

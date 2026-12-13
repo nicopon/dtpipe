@@ -364,7 +364,7 @@ run_test "T100" "$DTPIPE -i artifacts/test_data.csv -o null --sampling-rate 1.0"
 run_test "T101" "$DTPIPE -i artifacts/test_data.csv --compute \"Initials:row.FirstName.charAt(0) + row.LastName.charAt(0)\" --filter \"row.Score > 500\" --rename \"Email:Mail\" -o artifacts/output_t101.parquet"
 # T102: 4-transformer chain: fake → compute on faked column → filter → mask
 run_test "T102" "$DTPIPE -i artifacts/test_data.csv --fake \"Email:internet.email\" --compute \"Domain:row.Email.split('@')[1]\" --filter \"row.Domain.includes('.com')\" --mask \"Email:####@####.com\" -o artifacts/output_t102.csv"
-# T103: Columnar-to-row bridge: project/drop (columnar) → compute (row) → filter (row)
+# T103: A chain of steps: project/drop → compute → filter
 run_test "T103" "$DTPIPE -i artifacts/test_data.csv --drop \"Company\" --drop \"BirthDate\" --compute \"Label:row.Score > 500 ? 'High' : 'Low'\" --filter \"row.Score > 200\" -o artifacts/output_t103.parquet"
 # T104: 5-transformer chain: fake → overwrite → compute on both → filter → rename
 run_test "T104" "$DTPIPE -i artifacts/test_data.csv --fake \"FirstName:name.firstName\" --overwrite \"Score:500\" --compute \"Tag:row.FirstName + '-' + row.Score\" --filter \"row.Score >= 500\" --rename \"Tag:Label\" -o artifacts/output_t104.csv"

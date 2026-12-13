@@ -215,20 +215,27 @@ public class ContractEquivalenceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class PassThroughTransformer : IDataTransformer
+    private sealed class PassThroughTransformer : BaseColumnarTransformer
     {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => ValueTask.FromResult(columns);
-        public object?[]? Transform(IReadOnlyList<object?> row) => row as object?[] ?? row.ToArray();
+        protected override ValueTask<Apache.Arrow.RecordBatch?> TransformBatchSafeAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+            => new(batch);
     }
 
     /// <summary>Appends a column, so the output schema is not the reader's.</summary>
-    private sealed class AddsColumnTransformer : IDataTransformer
+    private sealed class AddsColumnTransformer : BaseColumnarTransformer
     {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+        public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
             => ValueTask.FromResult<IReadOnlyList<PipeColumnInfo>>(
                 [.. columns, new PipeColumnInfo("Derived", typeof(string), true)]);
 
-        public object?[]? Transform(IReadOnlyList<object?> row) => [.. row, $"d{row[0]}"];
+        protected override ValueTask<Apache.Arrow.RecordBatch?> TransformBatchSafeAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            var ids = (Apache.Arrow.Int32Array)batch.Column(0);
+            var derived = new Apache.Arrow.StringArray.Builder();
+            for (var i = 0; i < batch.Length; i++) derived.Append($"d{ids.GetValue(i)}");
+            var schema = new Apache.Arrow.Schema(
+                [batch.Schema.GetFieldByIndex(0), new Apache.Arrow.Field("Derived", Apache.Arrow.Types.StringType.Default, true)], null);
+            return new(new Apache.Arrow.RecordBatch(schema, [DtPipe.Core.Infrastructure.Arrow.ArrowOwnership.RetainArray(batch.Column(0)), derived.Build()], batch.Length));
+        }
     }
 }

@@ -70,9 +70,9 @@ if ! diff <(sort resumed.csv) <(sort direct.csv) >/dev/null; then
 fi
 pass "resuming replays exactly what the source produced"
 
-# ── 5. A row-mode pipeline can be materialised too ────────────────────────────
-# CSV to CSV has no Arrow anywhere. Refusing to materialise the commonest shape there is was
-# not defensible, so the engine bridges to Arrow at the writer boundary when asked to.
+# ── 5. A pipeline to a writer of rows can be materialised too ─────────────────
+# CSV to CSV: the checkpoint tees the batches the chain ends in, ahead of the bridge to the
+# writer's rows.
 "$DTPIPE" -i csv:source.csv --session rowmode --checkpoint c -o csv:row_out.csv --no-stats >/dev/null 2>&1 \
     || fail "materialising a row-mode (CSV to CSV) pipeline failed"
 ROW_DATA="$(find "$WORK/.dtpipe/sessions/rowmode" -name 'data.dtck' | head -1)"

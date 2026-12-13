@@ -11,17 +11,6 @@ namespace DtPipe.Core.Abstractions;
 /// </summary>
 public abstract class BaseColumnarTransformer : IColumnarTransformer
 {
-    public virtual bool CanProcessColumnar { get; protected set; }
-
-    private IReadOnlyList<PipeColumnInfo>? _inputColumns;
-    private Schema? _inputSchema;
-
-    /// <summary>
-    /// The schema of the columns handed to <see cref="InitializeAsync"/>, built from their CLR types when a row first
-    /// needs it: a column whose type has no Arrow form of its own (a struct) never stops a step that runs on batches.
-    /// </summary>
-    protected Schema? InputSchema => _inputSchema ??= _inputColumns is null ? null : ArrowSchemaFactory.Create(_inputColumns);
-
     public ValueTask<RecordBatch?> TransformBatchAsync(RecordBatch batch, CancellationToken ct = default)
         => TransformBatchSafeAsync(batch, ct);
 
@@ -44,44 +33,8 @@ public abstract class BaseColumnarTransformer : IColumnarTransformer
         yield break;
     }
 
-    /// <summary>
-    /// Row-mode transform. Transformers with <c>CanProcessColumnar = true</c> are always routed
-    /// through <see cref="TransformBatchAsync"/> by the pipeline executor and never need to
-    /// override this. Only override when <c>CanProcessColumnar</c> can be <c>false</c>
-    /// (e.g. Filter with complex expressions, Format with cross-column dependencies).
-    /// </summary>
-    public virtual object?[]? Transform(IReadOnlyList<object?> row)
-    {
-        if (!CanProcessColumnar)
-            throw new NotSupportedException($"{GetType().Name} does not support row mode.");
-
-        if (InputSchema == null)
-            throw new InvalidOperationException($"{GetType().Name} must be initialized before calling Transform(row).");
-
-        // Use standard converter to create a 1-row batch
-        using var batch = ArrowRowConverter.ToRecordBatch(InputSchema, new[] { row }, 1);
-
-        // Execute transformation (synchronous wait is acceptable for row-mode fallback/dry-run)
-        using var resultBatch = TransformBatchAsync(batch).GetAwaiter().GetResult();
-
-        if (resultBatch == null || resultBatch.Length == 0)
-            return null;
-
-        // Use standard converter to extract the row
-        return ArrowRowConverter.ToRow(resultBatch, 0);
-    }
-
-    public virtual IEnumerable<object?[]> Flush()
-    {
-        return Enumerable.Empty<object?[]>();
-    }
-
     public virtual ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-    {
-        _inputColumns = columns;
-        _inputSchema = null;
-        return new ValueTask<IReadOnlyList<PipeColumnInfo>>(columns);
-    }
+        => new(columns);
 
     public virtual ValueTask DisposeAsync()
     {

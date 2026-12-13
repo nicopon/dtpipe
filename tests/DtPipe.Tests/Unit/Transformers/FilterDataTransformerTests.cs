@@ -93,7 +93,6 @@ public class FilterDataTransformerTests : IDisposable
     {
         var transformer = Build(expression);
         await transformer.InitializeAsync(IntColumn("Value"));
-        transformer.CanProcessColumnar.Should().BeTrue("all filter predicates run in columnar mode");
 
         using var result = await transformer.TransformBatchAsync(IntBatch("Value", value));
 
@@ -128,7 +127,6 @@ public class FilterDataTransformerTests : IDisposable
     {
         var transformer = Build(expression);
         await transformer.InitializeAsync(TextColumn("Name"));
-        transformer.CanProcessColumnar.Should().BeTrue();
     }
 
     [Theory]
@@ -147,7 +145,6 @@ public class FilterDataTransformerTests : IDisposable
             : expression.Contains("Score") ? TextColumn("Score")
             : IntColumn("Value"));
 
-        transformer.CanProcessColumnar.Should().BeTrue("all filter predicates run in columnar mode");
     }
 
     [Fact]

@@ -19,8 +19,6 @@ public class OverwriteDataTransformer : BaseColumnarTransformer, IRequiresOption
 
     public bool HasOverwrite => _staticMappings.Count > 0;
 
-    public override bool CanProcessColumnar => true;
-
     public OverwriteDataTransformer(DtPipe.Transformers.Arrow.Overwrite.OverwriteOptions options)
     {
         _skipNull = options.SkipNull;

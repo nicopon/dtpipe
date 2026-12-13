@@ -53,7 +53,6 @@ public class JsColumnarAndFastPathTests : IDisposable
 
         var colTransformer = new ComputeDataTransformer(options, _jsProvider);
         var outCols = await colTransformer.InitializeAsync(cols);
-        colTransformer.CanProcessColumnar.Should().BeTrue();
 
         var rowTransformer = new ComputeDataTransformer(options, _jsProvider);
         await rowTransformer.InitializeAsync(cols);
@@ -346,7 +345,6 @@ public class JsColumnarAndFastPathTests : IDisposable
 
         var expand = new ExpandDataTransformer(options, _jsProvider);
         await expand.InitializeAsync(cols);
-        expand.CanProcessColumnar.Should().BeTrue();
         expand.UsesNativeFastPath.Should().BeTrue();
 
         var valB = new StringArray.Builder();

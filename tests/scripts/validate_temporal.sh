@@ -14,7 +14,7 @@
 # Three separate code paths reach Arrow timestamps, so all three are covered:
 #   - PostgreSQL binary COPY reader   (its own Arrow build path)
 #   - ADO columnar reader             (MySQL / SQL Server / Oracle / SQLite, via Arrow.Ado)
-#   - row -> columnar bridge          (any pipeline carrying a row-mode transformer)
+#   - a step that writes a column     (--compute builds its batches through its own appenders)
 
 set -euo pipefail
 
@@ -102,17 +102,17 @@ grep -q "^1,2026-08-28," "$TMP_DIR/pg_a.csv" || fail "[pg] DATE column drifted o
 pass "identical under both zones, wall clocks preserved (timestamp, timestamptz, date)"
 
 # ------------------------------------------------------------------------------
-# 2. Row -> columnar bridge: a row-mode transformer forces the pipeline off the
-#    pure columnar path, through a separate append implementation.
+# 2. A step that writes a column: the batches it hands on are built by its own
+#    appenders, the columns it leaves alone handed on as they came.
 # ------------------------------------------------------------------------------
-echo -e "\n--- Test 2: row-mode bridge (--compute forces row mode) ---"
+echo -e "\n--- Test 2: a step that writes a column (--compute) ---"
 run_both_zones "rowmode" "rowmode" -i "$PG" \
     --query "SELECT id, d, ts, tstz FROM temporal_zone_probe ORDER BY id" \
     --compute "Tag:'x'"
 
 grep -q "$EXPECTED_TS_1" "$TMP_DIR/rowmode_a.csv" || fail "[rowmode] expected wall clock '$EXPECTED_TS_1' absent:
 $(cat "$TMP_DIR/rowmode_a.csv")"
-pass "identical under both zones through the row-mode bridge"
+pass "identical under both zones through a step that writes a column"
 
 # ------------------------------------------------------------------------------
 # 3. Full database round trip: exercises the write side as well as the read side.

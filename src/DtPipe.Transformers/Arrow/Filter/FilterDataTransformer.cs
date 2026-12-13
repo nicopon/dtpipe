@@ -20,8 +20,6 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
     private string[]? _columnNames;
     private FilterStage[] _stages = [];
 
-    public override bool CanProcessColumnar => true;
-
     public FilterDataTransformer(FilterOptions options, IJsEngineProvider jsEngineProvider)
     {
         _options = options;

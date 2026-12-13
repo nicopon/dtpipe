@@ -32,17 +32,17 @@ exception that arrives after the verdict without changing the verdict.
 
 ## Transformer pipeline
 
-`IDataTransformer`: `InitializeAsync` (schema), `Transform` (per row), `Flush` (end of stream).
-`PipelineSegmenter` groups consecutive columnar-capable transformers into segments, bridged to row
-mode through Arrow zero-copy.
+`IDataTransformer`: `InitializeAsync` (schema); `IColumnarTransformer`: `TransformBatchAsync`,
+`FlushBatchAsync` (end of stream). Every step runs on batches: `PipelineSegmenter` hands the engine one
+segment of every step, and `PipelineExecutor.InitializeStepAsync` refuses a step that is not an
+`IColumnarTransformer`. A row exists only at the bridge in front of a writer of rows.
 
 ## RecordBatch ownership
 
 Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an undisposed
 `RecordBatch` is native memory the GC cannot see, reclaimed only when its finalizer runs.
 
-- A **reader** or the engine's **row→columnar bridge** (`PipelineExecutor.BridgeRowsToColumnarAsync`)
-  produces batches and hands each one to its consumer.
+- A **reader** produces batches and hands each one to its consumer.
 - `PipelineExecutor.ApplyColumnarSegmentAsync` owns every batch it pulls and disposes that input
   after the transformer chain — **unless the transformer returned the same reference**
   (`ReferenceEquals`: pass-through, the one object is still live). It never disposes what it yields;
@@ -53,8 +53,8 @@ Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an u
 - The **writer** takes ownership in `WriteRecordBatchAsync` and disposes.
 - `BridgeColumnarToRowsAsync` is a terminal consumer: `using (batch)`.
 - **An `ArrowRowView` reads its batch until the consumer pulls past that batch's last row**, when
-  `BridgeColumnarToRowsAsync` disposes it; a view kept longer reads freed buffers. A row step that
-  keeps a row beyond its call (a window, a buffer) keeps `ToArray()`, never the view. `[unchecked]`
+  `BridgeColumnarToRowsAsync` disposes it; a view kept longer reads freed buffers. A writer of rows
+  that keeps a row beyond its call keeps `ToArray()`, never the view. `[unchecked]`
 - A reader handing over **Arrow IPC** batches re-homes them through `ArrowOwnership.TakeOwnership`.
   IPC column buffers carry no shared handle — the message body is one allocation owned by the
   `RecordBatch` — so `RetainArray` bumps nothing there. Apache.Arrow keeps its sharing machinery

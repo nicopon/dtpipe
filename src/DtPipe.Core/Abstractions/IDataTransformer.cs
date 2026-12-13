@@ -3,7 +3,8 @@ using DtPipe.Core.Models;
 namespace DtPipe.Core.Abstractions;
 
 /// <summary>
-/// Interface for transforming data in the pipeline.
+/// A step of the pipeline, as its factory builds it. It runs on batches, through
+/// <see cref="IColumnarTransformer"/>, which every step implements.
 /// </summary>
 public interface IDataTransformer
 {
@@ -14,16 +15,4 @@ public interface IDataTransformer
     /// becomes input to the next.
     /// </summary>
     ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default);
-
-    /// <summary>
-    /// Transforms a single row. Returns the transformed row (usually a physical object?[]).
-    /// Returns null to drop the row from the pipeline.
-    /// </summary>
-    object?[]? Transform(IReadOnlyList<object?> row);
-
-    /// <summary>
-    /// Flushes any buffered rows at the end of the stream.
-    /// Stateful transformers (like Window/Aggregate) should implement this.
-    /// </summary>
-    IEnumerable<object?[]> Flush() => Enumerable.Empty<object?[]>();
 }

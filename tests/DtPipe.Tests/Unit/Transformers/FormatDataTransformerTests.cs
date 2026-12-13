@@ -270,7 +270,6 @@ public class FormatDataTransformerTests
         var (declared, _, array) = ValueWithNoTextForm(kind);
         var transformer = new FormatDataTransformer(new FormatOptions { Format = new[] { $"C:x{placeholder}" } });
         await transformer.InitializeAsync(new List<PipeColumnInfo> { new("C", declared, true) }, TestContext.Current.CancellationToken);
-        transformer.CanProcessColumnar.Should().BeTrue();
         var batch = new RecordBatch(new Schema([new Field("C", array.Data.DataType, true)], null), [array], 1);
 
         var act = async () => await transformer.TransformBatchAsync(batch);

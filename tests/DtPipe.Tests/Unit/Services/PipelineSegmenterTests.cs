@@ -1,6 +1,7 @@
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Pipelines;
+using DtPipe.Engine;
 using Moq;
 using Xunit;
 
@@ -19,28 +20,11 @@ public class PipelineSegmenterTests
     }
 
     [Fact]
-    public void GetSegments_OnlyRowBased_ReturnsSingleRowSegment()
-    {
-        // Arrange
-        var mockRowT = new Mock<IDataTransformer>();
-        var pipeline = new List<IDataTransformer> { mockRowT.Object };
-
-        // Act
-        var segments = PipelineSegmenter.GetSegments(pipeline);
-
-        // Assert
-        Assert.Single(segments);
-        Assert.False(segments[0].IsColumnar);
-        Assert.Equal(pipeline, segments[0].Transformers);
-    }
-
-    [Fact]
     public void GetSegments_OnlyColumnar_ReturnsSingleColumnarSegment()
     {
         // Arrange
         var mockColT = new Mock<IColumnarTransformer>();
         mockColT.As<IDataTransformer>();
-        mockColT.Setup(t => t.CanProcessColumnar).Returns(true);
         var pipeline = new List<IDataTransformer> { mockColT.Object };
 
         // Act
@@ -52,76 +36,36 @@ public class PipelineSegmenterTests
         Assert.Equal(pipeline, segments[0].Transformers);
     }
 
+    /// <summary>Every step runs on batches, so the steps of a branch are one segment, in pipeline order.</summary>
     [Fact]
-    public void GetSegments_MixedTypes_ReturnsCorrectAlternatingSegments()
+    public void GetSegments_EveryStep_InOneColumnarSegment_InOrder()
     {
-        // Arrange
-        var mockCol1 = CreateMockColumnar(true);
-        var mockRow1 = new Mock<IDataTransformer>().Object;
-        var mockCol2 = CreateMockColumnar(true);
+        var pipeline = new List<IDataTransformer> { Columnar(), Columnar(), Columnar() };
 
-        var pipeline = new List<IDataTransformer> { mockCol1, mockRow1, mockCol2 };
-
-        // Act
         var segments = PipelineSegmenter.GetSegments(pipeline);
 
-        // Assert
-        Assert.Equal(3, segments.Count);
-        Assert.True(segments[0].IsColumnar);
-        Assert.False(segments[1].IsColumnar);
-        Assert.True(segments[2].IsColumnar);
-
-        Assert.Single(segments[0].Transformers);
-        Assert.Equal(mockCol1, segments[0].Transformers[0]);
-
-        Assert.Single(segments[1].Transformers);
-        Assert.Equal(mockRow1, segments[1].Transformers[0]);
-
-        Assert.Single(segments[2].Transformers);
-        Assert.Equal(mockCol2, segments[2].Transformers[0]);
+        var segment = Assert.Single(segments);
+        Assert.True(segment.IsColumnar);
+        Assert.Equal(pipeline, segment.Transformers);
     }
 
+    /// <summary>A step that does not run on batches has no way through the engine: it is refused at its initialisation.</summary>
     [Fact]
-    public void GetSegments_GroupSameTypes_IntoOneSegment()
+    public async Task A_Step_That_Does_Not_Run_On_Batches_Is_Refused_Naming_It()
     {
-        // Arrange
-        var mockCol1 = CreateMockColumnar(true);
-        var mockCol2 = CreateMockColumnar(true);
-        var mockRow1 = new Mock<IDataTransformer>().Object;
+        var rowStep = new Mock<IDataTransformer>().Object;
 
-        var pipeline = new List<IDataTransformer> { mockCol1, mockCol2, mockRow1 };
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await PipelineExecutor.InitializeStepAsync(rowStep, [new PipeColumnInfo("v", typeof(int), true)], CancellationToken.None));
 
-        // Act
-        var segments = PipelineSegmenter.GetSegments(pipeline);
-
-        // Assert
-        Assert.Equal(2, segments.Count);
-        Assert.True(segments[0].IsColumnar);
-        Assert.Equal(2, segments[0].Transformers.Count);
-        Assert.False(segments[1].IsColumnar);
-        Assert.Single(segments[1].Transformers);
+        Assert.Contains(rowStep.GetType().Name, refusal.Message);
+        Assert.Contains("IColumnarTransformer", refusal.Message);
     }
 
-    [Fact]
-    public void GetSegments_WhenColumnarTransformerExplicitlyRefuses_TreatedAsRow()
-    {
-        // Arrange
-        var mockColRefuses = CreateMockColumnar(false);
-        var pipeline = new List<IDataTransformer> { mockColRefuses };
-
-        // Act
-        var segments = PipelineSegmenter.GetSegments(pipeline);
-
-        // Assert
-        Assert.Single(segments);
-        Assert.False(segments[0].IsColumnar);
-    }
-
-    private static IDataTransformer CreateMockColumnar(bool canProcess)
+    private static IDataTransformer Columnar()
     {
         var mock = new Mock<IColumnarTransformer>();
         mock.As<IDataTransformer>();
-        mock.Setup(t => t.CanProcessColumnar).Returns(canProcess);
         return mock.Object;
     }
 }

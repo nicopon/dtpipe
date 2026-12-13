@@ -30,10 +30,9 @@ public class SampleTapOverheadBenchmarks
     private static readonly IExportProgress Progress = new DtPipe.Feedback.NullExportProgress();
 
     private static readonly PipelineExecutor Executor = new(
-        Enumerable.Empty<IColumnarToRowBridgeFactory>(),
+        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
         NullLogger<PipelineExecutor>.Instance);
 
-    private List<IDataTransformer> _rowChain = null!;
     private List<IDataTransformer> _columnarChain = null!;
     private IReadOnlyList<PipeColumnInfo> _columns = null!;
 
@@ -60,26 +59,25 @@ public class SampleTapOverheadBenchmarks
     public void Setup()
     {
         _columns = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-        _rowChain = [new Increment(), new Increment(), new Increment()];
         _columnarChain = [new ColumnarIncrement(), new ColumnarIncrement(), new ColumnarIncrement()];
     }
 
-    // ── row chain ────────────────────────────────────────────────────────────
+    // ── chain to a writer of rows, bridged at the writer ─────────────────────
 
-    [Benchmark(Baseline = true)] public Task<long> RowChain_Ordinary() => RunRowAsync(null);
-    [Benchmark] public Task<long> RowChain_SampleSated() => RunRowAsync(new SatedTap());
-    [Benchmark] public Task<long> RowChain_SampleRecording() => RunRowAsync(new HungryTap());
+    [Benchmark] public Task<long> RowWriterChain_Ordinary() => RunRowAsync(null);
+    [Benchmark] public Task<long> RowWriterChain_SampleSated() => RunRowAsync(new SatedTap());
+    [Benchmark] public Task<long> RowWriterChain_SampleRecording() => RunRowAsync(new HungryTap());
 
     // ── columnar chain ───────────────────────────────────────────────────────
 
-    [Benchmark] public Task<long> ColumnarChain_Ordinary() => RunColumnarAsync(null);
+    [Benchmark(Baseline = true)] public Task<long> ColumnarChain_Ordinary() => RunColumnarAsync(null);
     [Benchmark] public Task<long> ColumnarChain_SampleSated() => RunColumnarAsync(new SatedTap());
     [Benchmark] public Task<long> ColumnarChain_SampleRecording() => RunColumnarAsync(new HungryTap());
 
     private async Task<long> RunRowAsync(ISampleTap? tap)
     {
         var writer = new NullRowWriter();
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(_rowChain);
+        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(_columnarChain);
         foreach (var s in segments) { s.InputSchema = _columns; s.OutputSchema = _columns; }
 
         using var cts = new CancellationTokenSource();
@@ -106,16 +104,8 @@ public class SampleTapOverheadBenchmarks
 
     // ── fixtures ─────────────────────────────────────────────────────────────
 
-    private sealed class Increment : IDataTransformer
-    {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => ValueTask.FromResult(columns);
-        public object?[]? Transform(IReadOnlyList<object?> row) => [(int)row[0]! + 1];
-    }
-
     private sealed class ColumnarIncrement : BaseColumnarTransformer
     {
-        public override bool CanProcessColumnar => true;
         protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
             var src = (Int32Array)batch.Column(0);

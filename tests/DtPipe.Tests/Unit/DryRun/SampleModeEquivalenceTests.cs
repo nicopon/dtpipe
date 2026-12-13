@@ -1,4 +1,6 @@
 using System.Runtime.CompilerServices;
+using Apache.Arrow;
+using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.DryRun;
@@ -21,10 +23,9 @@ namespace DtPipe.Tests.Unit.DryRun;
 /// dry-run goes through the real execution path" a verified fact and not a promise.
 ///
 /// The transformers here are minimal doubles rather than Expand/Window themselves: the
-/// property under test is the ENGINE's row semantics (1:N, N:1, end-of-stream flush), not
-/// the JS expression engine those two carry. Their own suites cover the expressions; the
-/// doubles reproduce the interface contracts exactly, including the two Transform(row)
-/// implementations that make the current divergence what it is.
+/// property under test is the ENGINE's semantics of a step that makes rows (1:N, N:1,
+/// end-of-stream flush), not the JS expression engine those two carry. Their own suites cover
+/// the expressions.
 /// </summary>
 public class SampleModeEquivalenceTests
 {
@@ -36,9 +37,9 @@ public class SampleModeEquivalenceTests
 
     public static TheoryData<string> Pipelines() => new()
     {
-        "passthrough",   // 1:1 — green today and after; anti-regression
-        "expand",        // 1:N — ExpandDataTransformer.cs:77-81 returns only the first of N
-        "window",        // N:1 — WindowDataTransformer.cs:67-76 returns null, and Flush() is never called
+        "passthrough",   // 1:1
+        "expand",        // 1:N
+        "window",        // N:1, the rest handed on at the end of the stream
     };
 
     [Theory]
@@ -53,7 +54,7 @@ public class SampleModeEquivalenceTests
 
     /// <summary>
     /// End-of-stream rows are part of a pipeline's output, so they are part of what a sample
-    /// must report. Split out from the theory because it names one contract — IDataTransformer.Flush.
+    /// must report. Split out from the theory because it names one contract — IColumnarTransformer.FlushBatchAsync.
     /// </summary>
     [Fact]
     public async Task Flushed_Rows_Are_Reported_By_Sample_Mode()
@@ -162,56 +163,63 @@ public class SampleModeEquivalenceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class PassThroughTransformer : IDataTransformer
+    private sealed class PassThroughTransformer : BaseColumnarTransformer
     {
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => ValueTask.FromResult(columns);
-        public object?[]? Transform(IReadOnlyList<object?> row) => row as object?[] ?? row.ToArray();
+        protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
+            => new(batch);
     }
 
-    /// <summary>1:N. Transform(row) mirrors ExpandDataTransformer.cs:77-81 — the first of N.</summary>
-    private sealed class ExpandingTransformer : IMultiRowTransformer
+    /// <summary>1:N: each row becomes three, as a text.</summary>
+    private sealed class ExpandingTransformer : BaseColumnarTransformer
     {
         private const int Factor = 3;
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => ValueTask.FromResult(columns);
+        private static readonly Schema Out = new([new Field("Id", StringType.Default, false)], null);
 
-        public IEnumerable<object?[]> TransformMany(IReadOnlyList<object?> row)
+        public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+            => new([new PipeColumnInfo("Id", typeof(string), false)]);
+
+        protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
-            for (var i = 0; i < Factor; i++) yield return new object?[] { $"{row[0]}.{i}" };
+            var ids = (Int32Array)batch.Column(0);
+            var expanded = new StringArray.Builder();
+            for (var i = 0; i < batch.Length; i++)
+                for (var k = 0; k < Factor; k++)
+                    expanded.Append($"{ids.GetValue(i)}.{k}");
+            return new(new RecordBatch(Out, [expanded.Build()], batch.Length * Factor));
         }
-
-        public object?[]? Transform(IReadOnlyList<object?> row) => TransformMany(row).FirstOrDefault();
     }
 
-    /// <summary>N:1 with an end-of-stream flush. Transform(row) mirrors WindowDataTransformer.cs:67-76 — null.</summary>
-    private sealed class WindowingTransformer : IMultiRowTransformer
+    /// <summary>N:1 with an end-of-stream flush: the sum of every four rows, the rest summed at the end.</summary>
+    private sealed class WindowingTransformer : BaseColumnarTransformer
     {
         private const int Window = 4;
-        private readonly List<object?> _buffer = new();
+        private static readonly Schema Out = new([new Field("Id", Int32Type.Default, false)], null);
+        private readonly List<int> _buffer = new();
 
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
-            => ValueTask.FromResult(columns);
-
-        public IEnumerable<object?[]> TransformMany(IReadOnlyList<object?> row)
+        protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
-            _buffer.Add(row[0]);
-            if (_buffer.Count < Window) yield break;
-            yield return Aggregate();
+            var ids = (Int32Array)batch.Column(0);
+            var sums = new Int32Array.Builder();
+            for (var i = 0; i < batch.Length; i++)
+            {
+                _buffer.Add(ids.GetValue(i)!.Value);
+                if (_buffer.Count == Window) sums.Append(Aggregate());
+            }
+            return new(sums.Length == 0 ? null : new RecordBatch(Out, [sums.Build()], sums.Length));
         }
 
-        public IEnumerable<object?[]> Flush()
+        public override async IAsyncEnumerable<RecordBatch> FlushBatchAsync([EnumeratorCancellation] CancellationToken ct = default)
         {
-            if (_buffer.Count > 0) yield return Aggregate();
+            await Task.CompletedTask;
+            if (_buffer.Count > 0)
+                yield return new RecordBatch(Out, [new Int32Array.Builder().Append(Aggregate()).Build()], 1);
         }
 
-        public object?[]? Transform(IReadOnlyList<object?> row) => null;
-
-        private object?[] Aggregate()
+        private int Aggregate()
         {
-            var sum = _buffer.Sum(v => Convert.ToInt32(v));
+            var sum = _buffer.Sum();
             _buffer.Clear();
-            return new object?[] { sum };
+            return sum;
         }
     }
 }

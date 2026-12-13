@@ -15,8 +15,6 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
     private readonly HashSet<string> _nullColumns;
     private int[]? _targetIndices;
 
-    public override bool CanProcessColumnar => true;
-
     public NullDataTransformer(DtPipe.Transformers.Arrow.Null.NullOptions options)
     {
         _nullColumns = new HashSet<string>(options.Columns.Select(c => c.Trim()), StringComparer.OrdinalIgnoreCase);

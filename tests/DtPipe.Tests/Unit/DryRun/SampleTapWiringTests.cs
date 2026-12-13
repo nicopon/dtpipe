@@ -28,9 +28,9 @@ public class SampleTapWiringTests
     private static readonly IReadOnlyList<PipeColumnInfo> IdSchema = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
 
     [Fact]
-    public async Task Row_Chain_Numbers_Reader_Zero_Then_Transformers_In_Order()
+    public async Task Chain_To_A_Writer_Of_Rows_Numbers_Reader_Zero_Then_Transformers_In_Order()
     {
-        var pipeline = new List<IDataTransformer> { new Add(10), new Add(100) };
+        var pipeline = new List<IDataTransformer> { new ColumnarAdd(10), new ColumnarAdd(100) };
         var run = await RunAsync(new ColumnarReader(4), new RowSink(), pipeline, quota: 4);
 
         run.Stages.Select(s => s.Index).Should().Equal(0, 1, 2);
@@ -92,19 +92,10 @@ public class SampleTapWiringTests
         return tap.Build(0, 0);
     }
 
-    private sealed class Add : IDataTransformer
-    {
-        private readonly int _by;
-        public Add(int by) => _by = by;
-        public ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> c, CancellationToken ct = default) => ValueTask.FromResult(c);
-        public object?[]? Transform(IReadOnlyList<object?> row) => [Convert.ToInt32(row[0]) + _by];
-    }
-
     private sealed class ColumnarAdd : BaseColumnarTransformer
     {
         private readonly int _by;
-        public ColumnarAdd(int by) { _by = by; CanProcessColumnar = true; }
-        public override bool CanProcessColumnar => true;
+        public ColumnarAdd(int by) => _by = by;
         protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
         {
             var src = (Int32Array)batch.Column(0);
