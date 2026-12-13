@@ -133,11 +133,6 @@ benchmark project, not in `tests/scripts/baselines/`, which holds golden *data* 
 
 Exit codes: `0` pass · `1` regression · `2` refused to render a verdict · `3` setup error.
 
-### 🛠️ Utilities
-| Script | Description |
-|:---|:---|
-| **`monitor_mem.sh`** | Memory usage monitoring helper. |
-
 ---
 
 ## Artifacts
