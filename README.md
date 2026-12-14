@@ -45,6 +45,21 @@ A first pipeline in six steps, with no database to set up:
 
 `dtpipe providers` lists what your binary carries.
 
+## Studio and distributed pipelines
+
+Two parts in beta build on the same engine; the examples above need neither.
+
+**The studio** helps you design a job before you run it. `dtpipe studio ./jobs` opens a local
+page where you edit YAML jobs and preview their rows without writing to any target. Connect a
+model, and an assistant drafts the job with you:
+[the studio](./docs/distributed.md#the-studio), [the agent](./docs/guides/agent.md).
+
+**Distributed pipelines** move data between hosts or networks that do not reach each other. A
+node runs beside each source or target, and a coordinator runs one pipeline across them, so no
+single machine holds every connection string: [docs/distributed.md](./docs/distributed.md).
+
+`dtpipe mcp` serves the same tools to an AI assistant you already use.
+
 ## Documentation
 
 | | |
@@ -52,11 +67,6 @@ A first pipeline in six steps, with no database to set up:
 | [**docs/**](./docs/README.md) | **Start here**: install, quickstart, concepts, a guide per task, a page per connection |
 | [REFERENCE.md](./REFERENCE.md) | The flags in common use, the YAML job schema, provider options, the MCP tools. `dtpipe --help` lists every flag |
 | [EXTENDING.md](./EXTENDING.md) | Writing a new adapter or transformer |
-
-Beyond the command line: one pipeline across several hosts
-([docs/distributed.md](./docs/distributed.md)), `dtpipe studio` to design and preview jobs in a
-local page, with an AI assistant if you give it a model, and `dtpipe mcp` for an assistant you
-already use.
 
 ## License
 
