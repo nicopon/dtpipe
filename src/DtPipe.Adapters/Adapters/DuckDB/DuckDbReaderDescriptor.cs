@@ -6,7 +6,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.DuckDB;
 
-public class DuckDbReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
+public class DuckDbReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatementReaderDescriptor
 {
     public string ComponentName => DuckDbMetadata.ComponentName;
     public string Category => "Reader Options";
@@ -19,8 +19,11 @@ public class DuckDbReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSq
     public ISqlDialect Dialect => new DuckDbDialect();
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new SourceStatement(((DuckDbReaderOptions)options).Query!), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (DuckDbReaderOptions)options;
-        return new DuckDataSourceReader(DuckDbConnectionHelper.GetConnectionString(connectionString), opt.Query!, opt);
+        return new DuckDataSourceReader(DuckDbConnectionHelper.GetConnectionString(connectionString), statement, opt);
     }
 }

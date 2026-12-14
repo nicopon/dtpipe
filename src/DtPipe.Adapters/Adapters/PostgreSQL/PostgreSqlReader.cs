@@ -25,7 +25,9 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
     public long MaxBatchBytes { get; set; }
 
     private readonly string _connectionString;
-    private readonly string _query;
+    private readonly SourceStatement _statement;
+    // The text the server accepted at open, which the COPY runs.
+    private string _query;
     private readonly int _timeout;
     private NpgsqlConnection? _connection;
 
@@ -33,10 +35,16 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
     public Schema? Schema { get; private set; }
 
     public PostgreSqlReader(string connectionString, string query, int timeout = 0)
+        : this(connectionString, new SourceStatement(query), timeout)
     {
-        ValidateQueryIsSafeSelect(query);
+    }
+
+    public PostgreSqlReader(string connectionString, SourceStatement statement, int timeout = 0)
+    {
+        ValidateQueryIsSafeSelect(statement.Query);
         _connectionString = connectionString;
-        _query = query;
+        _statement = statement;
+        _query = statement.Query;
         _timeout = timeout;
     }
 
@@ -55,32 +63,35 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         _connection = new NpgsqlConnection(csb.ConnectionString);
         await _connection.OpenAsync(ct);
 
-        // Introspect the query schema using SchemaOnly first before launching binary copy
-        using (var schemaCommand = new NpgsqlCommand(_query, _connection))
+        // Introspect the query schema using SchemaOnly first before launching binary copy, which then
+        // runs the text the server accepted here.
+        var (dbColumns, accepted) = await BoundedStatement.RunAsync(_statement, async sql =>
         {
+            using var schemaCommand = new NpgsqlCommand(sql, _connection);
             if (_timeout > 0) schemaCommand.CommandTimeout = _timeout;
             using var schemaReader = await schemaCommand.ExecuteReaderAsync(CommandBehavior.SchemaOnly, ct);
-            var dbColumns = (await schemaReader.GetColumnSchemaAsync(ct)).Cast<Npgsql.Schema.NpgsqlDbColumn>().ToList();
+            return (await schemaReader.GetColumnSchemaAsync(ct)).Cast<Npgsql.Schema.NpgsqlDbColumn>().ToList();
+        }, BoundedStatement.IsRefusal, ct);
+        _query = accepted;
 
-            // Every column is judged before the schema is built: a type the schema factory cannot
-            // map would otherwise fail on its own, without the column, and hide the others.
-            var plans = dbColumns.Select(Plan).ToList();
-            var refusals = dbColumns.Where((_, i) => plans[i] is null).Select(Refusal).ToList();
-            if (refusals.Count > 0)
-                throw new ColumnReadRefusedException(PostgreSqlMetadata.ComponentName, refusals);
+        // Every column is judged before the schema is built: a type the schema factory cannot
+        // map would otherwise fail on its own, without the column, and hide the others.
+        var plans = dbColumns.Select(Plan).ToList();
+        var refusals = dbColumns.Where((_, i) => plans[i] is null).Select(Refusal).ToList();
+        if (refusals.Count > 0)
+            throw new ColumnReadRefusedException(PostgreSqlMetadata.ComponentName, refusals);
 
-            Columns = dbColumns.Select((c, i) => new PipeColumnInfo(
-                c.ColumnName,
-                plans[i]!.Value.ClrType,
-                c.AllowDBNull ?? true,
-                IsCaseSensitive: c.ColumnName != c.ColumnName.ToLowerInvariant(),
-                Precision: (int?)c.NumericPrecision,
-                Scale: DeclaredScale(c, plans[i]!.Value)
-            )).ToList();
+        Columns = dbColumns.Select((c, i) => new PipeColumnInfo(
+            c.ColumnName,
+            plans[i]!.Value.ClrType,
+            c.AllowDBNull ?? true,
+            IsCaseSensitive: c.ColumnName != c.ColumnName.ToLowerInvariant(),
+            Precision: (int?)c.NumericPrecision,
+            Scale: DeclaredScale(c, plans[i]!.Value)
+        )).ToList();
 
-            _plans = plans.Select(p => p!.Value).ToArray();
-            _sourceTypes = dbColumns.Select(c => c.DataTypeName).ToArray();
-        }
+        _plans = plans.Select(p => p!.Value).ToArray();
+        _sourceTypes = dbColumns.Select(c => c.DataTypeName).ToArray();
 
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
         Schema = ArrowSchemaFactory.Create(Columns);

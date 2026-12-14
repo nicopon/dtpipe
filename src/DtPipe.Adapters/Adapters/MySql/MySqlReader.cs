@@ -1,6 +1,7 @@
 using System.Data;
 using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
+using DtPipe.Core.Abstractions;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -17,10 +18,16 @@ public sealed class MySqlReader : AdoColumnarReader
     private Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
 
     public MySqlReader(string connectionString, string query, int queryTimeout = 0)
+        : this(connectionString, new SourceStatement(query), queryTimeout)
     {
-        ValidateQueryIsSafeSelect(query, "SHOW", "DESCRIBE", "EXPLAIN");
+    }
+
+    public MySqlReader(string connectionString, SourceStatement statement, int queryTimeout = 0)
+    {
+        ValidateQueryIsSafeSelect(statement.Query, "SHOW", "DESCRIBE", "EXPLAIN");
+        Statement = statement;
         Connection = new MySqlConnection(connectionString);
-        Command = new MySqlCommand(query, (MySqlConnection)Connection) { CommandTimeout = queryTimeout };
+        Command = new MySqlCommand(statement.Query, (MySqlConnection)Connection) { CommandTimeout = queryTimeout };
     }
 
     public override async Task OpenAsync(CancellationToken ct = default)
@@ -32,7 +39,7 @@ public sealed class MySqlReader : AdoColumnarReader
         // a transaction — but opening one would hold it across the whole stream, pinning undo log
         // on the server for a read that may last minutes. Streaming outside a transaction matches
         // what mysqldump --single-transaction avoids paying when consistency is not requested.
-        Reader = await Command!.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
+        Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
 
         var dbColumns = ((MySqlDataReader)Reader).GetColumnSchema();
 

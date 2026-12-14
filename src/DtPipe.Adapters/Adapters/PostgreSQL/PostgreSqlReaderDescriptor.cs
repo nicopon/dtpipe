@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.PostgreSQL;
 
-public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
+public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatementReaderDescriptor
 {
     public string ComponentName => PostgreSqlMetadata.ComponentName;
     public string Category => "Reader Options";
@@ -20,8 +20,11 @@ public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IH
     public ISqlDialect Dialect => new PostgreSqlDialect();
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new SourceStatement(((PostgreSqlReaderOptions)options).Query!), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (PostgreSqlReaderOptions)options;
-        return new PostgreSqlReader(connectionString, opt.Query!, 0);
+        return new PostgreSqlReader(connectionString, statement, 0);
     }
 }

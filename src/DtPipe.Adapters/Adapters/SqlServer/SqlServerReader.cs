@@ -22,10 +22,16 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
     private SqlTransaction? _transaction;
 
     public SqlServerReader(string connectionString, string query, SqlServerReaderOptions options, int queryTimeout = 0)
+        : this(connectionString, new SourceStatement(query), options, queryTimeout)
     {
-        ValidateQueryIsSafeSelect(query, "EXEC", "EXECUTE");
+    }
+
+    public SqlServerReader(string connectionString, SourceStatement statement, SqlServerReaderOptions options, int queryTimeout = 0)
+    {
+        ValidateQueryIsSafeSelect(statement.Query, "EXEC", "EXECUTE");
+        Statement = statement;
         Connection = new SqlConnection(connectionString);
-        Command = new SqlCommand(query, (SqlConnection)Connection) { CommandTimeout = queryTimeout };
+        Command = new SqlCommand(statement.Query, (SqlConnection)Connection) { CommandTimeout = queryTimeout };
     }
 
     /// <summary>
@@ -57,7 +63,17 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
         _transaction = ((SqlConnection)Connection).BeginTransaction(level);
         Command!.Transaction = _transaction;
 
-        Reader = await Command!.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
+        // A refused statement may have ended the transaction (SqlTransaction.Connection turns null): the
+        // query as written then reads in a new one at the same level.
+        Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct, afterRefusal: () =>
+        {
+            if (_transaction?.Connection is null)
+            {
+                _transaction = ((SqlConnection)Connection!).BeginTransaction(level);
+                Command!.Transaction = _transaction;
+            }
+            return Task.CompletedTask;
+        });
 
         var dbColumns = ((SqlDataReader)Reader).GetColumnSchema();
 

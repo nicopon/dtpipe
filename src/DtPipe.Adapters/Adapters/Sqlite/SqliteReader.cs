@@ -19,19 +19,23 @@ namespace DtPipe.Adapters.Sqlite;
 public sealed class SqliteReader : AdoColumnarReader
 {
     private readonly string _connectionString;
-    private readonly string _query;
     private readonly int _queryTimeout;
     private readonly SemaphoreSlim _semaphore = new(1, 1);
 
     public SqliteReader(string connectionString, string query, int queryTimeout = 0)
+        : this(connectionString, new SourceStatement(query), queryTimeout)
     {
-        ValidateQueryIsSafeSelect(query, "VALUES", "PRAGMA");
+    }
+
+    public SqliteReader(string connectionString, SourceStatement statement, int queryTimeout = 0)
+    {
+        ValidateQueryIsSafeSelect(statement.Query, "VALUES", "PRAGMA");
+        Statement = statement;
 
         // Enforce ReadOnly mode
         var csb = new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly };
         _connectionString = csb.ConnectionString;
 
-        _query = query;
         _queryTimeout = queryTimeout;
     }
 
@@ -41,10 +45,9 @@ public sealed class SqliteReader : AdoColumnarReader
         await Connection.OpenAsync(ct);
 
         Command = Connection.CreateCommand();
-        Command.CommandText = _query;
         if (_queryTimeout > 0) Command.CommandTimeout = _queryTimeout;
 
-        Reader = await Command.ExecuteReaderAsync(ct);
+        Reader = await ExecuteStatementAsync(System.Data.CommandBehavior.Default, ct);
 
         // SQLite is dynamically typed — use GetFieldType(i) directly, assume all nullable
         var clrTypes = new Type[Reader.FieldCount];
@@ -92,7 +95,7 @@ public sealed class SqliteReader : AdoColumnarReader
         if (pending.Count == 0) return;
 
         await using var probe = Connection!.CreateCommand();
-        probe.CommandText = _query;
+        probe.CommandText = StatementText;
         if (_queryTimeout > 0) probe.CommandTimeout = _queryTimeout;
         await using var rows = await probe.ExecuteReaderAsync(ct);
 

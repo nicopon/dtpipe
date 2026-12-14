@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.SqlServer;
 
-public class SqlServerReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
+public class SqlServerReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatementReaderDescriptor
 {
     public string ComponentName => SqlServerMetadata.ComponentName;
     public string Category => "Reader Options";
@@ -20,8 +20,11 @@ public class SqlServerReaderDescriptor : IProviderDescriptor<IStreamReader>, IHa
     public ISqlDialect Dialect => new SqlServerDialect();
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new SourceStatement(((SqlServerReaderOptions)options).Query!), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (SqlServerReaderOptions)options;
-        return new SqlServerReader(connectionString, opt.Query!, opt, 0);
+        return new SqlServerReader(connectionString, statement, opt, 0);
     }
 }

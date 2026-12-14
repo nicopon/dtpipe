@@ -129,17 +129,14 @@ internal sealed partial class ExportRunState
         Logger.LogDebug("[Preflight] starting export from {Provider} branch {Alias}", ProviderName, Alias ?? "(main)");
         await LoadPersistedSchemaAsync(ct);
 
-        var canPushLimit = ReaderFactory.IsSource && EffectiveLimit > 0 && Options.SamplingRate >= 1.0;
-        var activePushdown = canPushLimit
-            ? new ActiveScanPushdown { Pushdown = new ScanPushdown(EffectiveLimit) }
-            : new ActiveScanPushdown();
-        Registry.Register(activePushdown);
-
-        Reader = ReaderFactory.Create(Registry);
-        ClampBatchSize(Reader, canPushLimit, EffectiveLimit);
-        if (activePushdown.Applied)
-            Logger.LogDebug("[Pushdown] applied SQL limit pushdown ({Limit} rows, wrapped={Wrapped})", EffectiveLimit, activePushdown.WasWrappedQuery);
-
+        // A source is handed the run's bound, never a reader fed by another stage (EffectiveLimit). A sample rate
+        // below one keeps a fraction of what is read, so a bounded read would leave fewer rows than the limit.
+        var pushdown = ReaderFactory.IsSource && EffectiveLimit > 0 && Options.SamplingRate >= 1.0
+            ? new ScanPushdown(EffectiveLimit)
+            : ScanPushdown.None;
+        Reader = ReaderFactory is IBoundedReaderFactory bounded
+            ? bounded.Create(Registry, pushdown)
+            : ReaderFactory.Create(Registry);
         Exception? fault = null;
         try
         {
@@ -151,28 +148,6 @@ internal sealed partial class ExportRunState
             try
             {
                 await Reader.OpenAsync(ct);
-            }
-            catch (Exception ex) when (activePushdown is { Applied: true, WasWrappedQuery: true }
-                && ex is not OperationCanceledException
-                && ex is not TimeoutException
-                && ex.InnerException is not TimeoutException)
-            {
-                Logger.LogDebug(ex, "[Pushdown] wrapped query failed at open; falling back to client-side limit");
-                try { await Reader.DisposeAsync(); } catch { }
-                Reader = null!;
-
-                Registry.Register(new ActiveScanPushdown());
-                Reader = ReaderFactory.Create(Registry);
-                ClampBatchSize(Reader, canPushLimit, EffectiveLimit);
-
-                try
-                {
-                    await Reader.OpenAsync(ct);
-                }
-                catch (Exception retryEx) when (AutoBuiltQueryHint(retryEx) is { } hint)
-                {
-                    throw new InvalidOperationException(hint, retryEx);
-                }
             }
             catch (Exception ex) when (AutoBuiltQueryHint(ex) is { } hint)
             {
@@ -193,12 +168,6 @@ internal sealed partial class ExportRunState
         }
     }
 
-    private static void ClampBatchSize(IStreamReader reader, bool canPushLimit, int effectiveLimit)
-    {
-        if (canPushLimit && reader is IBatchSizeConfigurable configurable && configurable.BatchSize > effectiveLimit)
-            configurable.BatchSize = effectiveLimit;
-    }
-
     /// <summary>
     /// Disposes the reader, then the writer, each one whatever the other does. The run's own fault is the one
     /// reported, a cancellation included (exit 130): a dispose error that follows it is logged, never put in
@@ -209,7 +178,7 @@ internal sealed partial class ExportRunState
     {
         Exception? readerFault = null;
         Exception? writerFault = null;
-        try { if (Reader is not null) await Reader.DisposeAsync(); }
+        try { await Reader.DisposeAsync(); }
         catch (Exception ex) { readerFault = ex; }
         try { if (Writer is not null) await Writer.DisposeAsync(); }
         catch (Exception ex) { writerFault = ex; }

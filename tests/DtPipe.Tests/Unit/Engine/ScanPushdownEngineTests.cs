@@ -10,7 +10,6 @@ using DtPipe.Adapters.Xml;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Configuration;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Engine;
@@ -23,6 +22,11 @@ using Xunit;
 
 namespace DtPipe.Tests.Unit.Engine;
 
+/// <summary>
+/// A scan's bound (<c>--limit</c>, <c>--dry-run N</c>) handed to a source: by the engine to the reader
+/// factory, by the factory to the reader's batch size and to a SQL source's statement, by the reader to
+/// its source.
+/// </summary>
 public sealed class ScanPushdownEngineTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"dtpipe-pushdown-{Guid.NewGuid():N}");
@@ -80,6 +84,25 @@ public sealed class ScanPushdownEngineTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    /// <summary>A file reader that ignores its location and counts the rows it was given.</summary>
+    private sealed class CountingReaderDescriptor : IProviderDescriptor<IStreamReader>
+    {
+        public List<ConfigurableCountingReader> Created { get; } = [];
+        public string ComponentName => "counting";
+        public string Category => "Test";
+        public Type OptionsType => typeof(StubOptions);
+        public bool CanHandle(string connectionString) => false;
+        public bool RequiresQuery => false;
+        public bool YieldsColumnarOutput => true;
+
+        public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        {
+            var reader = new ConfigurableCountingReader(10);
+            Created.Add(reader);
+            return reader;
+        }
+    }
+
     private sealed class CollectingWriter : IColumnarDataWriter
     {
         public long RowsWritten { get; private set; }
@@ -114,93 +137,6 @@ public sealed class ScanPushdownEngineTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class FallbackTestOptions : IOptionSet, IQueryAwareOptions
-    {
-        public static string Prefix => "fallback";
-        public static string DisplayName => "Fallback";
-        public string? Query { get; set; }
-    }
-
-    private sealed class FallbackDialect : ISqlDialect
-    {
-        public string Normalize(string identifier) => identifier;
-        public string Quote(string identifier) => $"\"{identifier}\"";
-        public bool NeedsQuoting(string identifier) => false;
-        public string BuildStagingMerge(MergeSpec spec) => "";
-        public string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown)
-            => pushdown.Limit is > 0 ? $"SELECT * FROM ({source.Query}\n) AS dtp_q LIMIT {pushdown.Limit.Value}" : null;
-    }
-
-    private sealed class FallbackReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
-    {
-        private readonly List<string> _seenQueries;
-        private readonly int _totalRows;
-
-        public FallbackReaderDescriptor(List<string> seenQueries, int totalRows)
-        {
-            _seenQueries = seenQueries;
-            _totalRows = totalRows;
-        }
-
-        public string ComponentName => "fallback";
-        public string Category => "Test";
-        public Type OptionsType => typeof(FallbackTestOptions);
-        public bool CanHandle(string connectionString) => false;
-        public bool RequiresQuery => true;
-        public bool YieldsColumnarOutput => true;
-        public ISqlDialect Dialect => new FallbackDialect();
-
-        public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
-        {
-            var q = ((FallbackTestOptions)options).Query!;
-            _seenQueries.Add(q);
-            return new FailOnWrappedOpenReader(q, _totalRows);
-        }
-    }
-
-    private sealed class FailOnWrappedOpenReader : IColumnarStreamReader, IBatchSizeConfigurable
-    {
-        private readonly string _query;
-        private readonly int _totalRows;
-        private readonly Schema _schema = new Schema.Builder()
-            .Field(f => f.Name("id").DataType(Int32Type.Default).Nullable(false))
-            .Build();
-
-        public int BatchSize { get; set; } = PipelineOptions.DefaultBatchSize;
-        public long MaxBatchBytes { get; set; }
-
-        public FailOnWrappedOpenReader(string query, int totalRows)
-        {
-            _query = query;
-            _totalRows = totalRows;
-        }
-
-        public IReadOnlyList<PipeColumnInfo>? Columns => [new("id", typeof(int), false)];
-        public Schema? Schema => _schema;
-
-        public Task OpenAsync(CancellationToken ct = default)
-        {
-            if (_query.Contains("AS dtp_q", StringComparison.Ordinal))
-                throw new InvalidOperationException("Simulated subquery wrapping refusal");
-            return Task.CompletedTask;
-        }
-
-        public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync([EnumeratorCancellation] CancellationToken ct = default)
-        {
-            int sent = 0;
-            while (sent < _totalRows)
-            {
-                int take = Math.Min(Math.Max(1, BatchSize), _totalRows - sent);
-                var arr = new Int32Array.Builder().AppendRange(Enumerable.Range(sent, take)).Build();
-                sent += take;
-                yield return new RecordBatch(_schema, [arr], take);
-                await Task.Yield();
-            }
-        }
-
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
     private static ExportRunServices CreateRunServices()
     {
         var observer = new Mock<IExportObserver>();
@@ -221,14 +157,18 @@ public sealed class ScanPushdownEngineTests : IDisposable
             Resolver: null);
     }
 
-    private static IStreamReaderFactory StubReaderFactory(Func<IStreamReader> create, bool isSource = true)
+    private static IStreamReaderFactory BoundCapturingFactory(IStreamReader reader, bool isSource, List<ScanPushdown> handed)
     {
         var mock = new Mock<IStreamReaderFactory>();
         mock.Setup(f => f.ComponentName).Returns("stub");
         mock.Setup(f => f.OptionsType).Returns(typeof(StubOptions));
         mock.Setup(f => f.OptionTypesFor(It.IsAny<string?>())).Returns([typeof(StubOptions)]);
         mock.Setup(f => f.IsSource).Returns(isSource);
-        mock.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(create);
+        mock.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(reader);
+        mock.As<IBoundedReaderFactory>()
+            .Setup(f => f.Create(It.IsAny<OptionsRegistry>(), It.IsAny<ScanPushdown>()))
+            .Callback<OptionsRegistry, ScanPushdown>((_, pushdown) => handed.Add(pushdown))
+            .Returns(reader);
         return mock.Object;
     }
 
@@ -242,245 +182,179 @@ public sealed class ScanPushdownEngineTests : IDisposable
         return mock.Object;
     }
 
-    // ── Palier 0 tests ──────────────────────────────────────────────────────
-
-    [Theory]
-    [InlineData(15, 0)]
-    [InlineData(0, 15)]
-    public async Task ExportRunState_ClampsReaderBatchSize_OnLimitAndDryRun_WithoutMutatingOptionsOrCheckpointKey(int limit, int dryRun)
+    private static async Task<CollectingWriter> ReadAsync(string engine, string path, string query, int limit, double samplingRate = 1.0)
     {
-        var reader = new ConfigurableCountingReader(1000);
-        var writer = new CollectingWriter();
-        var options = new PipelineOptions { Limit = limit, DryRunCount = dryRun, BatchSize = 32_768, NoStats = true };
         var registry = new OptionsRegistry();
+        IProviderDescriptor<IStreamReader> descriptor;
+        IQueryAwareOptions readerOptions;
+        if (engine == "sqlite")
+        {
+            readerOptions = registry.Register(new SqliteReaderOptions { Query = query });
+            descriptor = new SqliteReaderDescriptor();
+        }
+        else
+        {
+            readerOptions = registry.Register(new DuckDbReaderOptions { Query = query });
+            descriptor = new DuckDbReaderDescriptor();
+        }
+        registry.Register(new ConnectionRoute(path, "out", null, null));
+        var options = new PipelineOptions { Limit = limit, SamplingRate = samplingRate, SamplingSeed = 42, NoStats = true };
         registry.Register(options);
 
+        var writer = new CollectingWriter();
+        var factory = new CliStreamReaderFactory(descriptor, registry, new ServiceCollection().BuildServiceProvider());
+        var state = new ExportRunState(
+            CreateRunServices(), options, engine, "out", [],
+            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
+        await state.RunAsync(CancellationToken.None);
+
+        readerOptions.Query.Should().Be(query, "the bound reaches the reader explicitly, never through its options");
+        return writer;
+    }
+
+    private static async Task CreateDatabaseAsync(string engine, string path, string script)
+    {
+        DbConnection connection = engine == "sqlite"
+            ? new SqliteConnection($"Data Source={path}")
+            : new DuckDB.NET.Data.DuckDBConnection($"Data Source={path}");
+        await using (connection)
+        {
+            await connection.OpenAsync();
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = script;
+            await cmd.ExecuteNonQueryAsync();
+        }
+    }
+
+    // ── The engine hands a source its bound ─────────────────────────────────
+
+    [Theory]
+    [InlineData(15, 0, 1.0, true, 15)]
+    [InlineData(0, 15, 1.0, true, 15)]
+    [InlineData(15, 0, 0.5, true, null)]
+    [InlineData(0, 15, 1.0, false, null)]
+    public async Task The_Engine_Hands_A_Source_Its_Bound_And_Nothing_Else(int limit, int dryRun, double samplingRate, bool isSource, int? expected)
+    {
+        var handed = new List<ScanPushdown>();
+        var options = new PipelineOptions { Limit = limit, DryRunCount = dryRun, SamplingRate = samplingRate, SamplingSeed = 42, BatchSize = 32_768, NoStats = true };
+        var registry = new OptionsRegistry();
+        registry.Register(options);
         var state = new ExportRunState(
             CreateRunServices(), options, "stub", "out", [],
-            StubReaderFactory(() => reader, isSource: true),
-            CollectingWriterFactory(writer),
+            BoundCapturingFactory(new ConfigurableCountingReader(1000), isSource, handed),
+            CollectingWriterFactory(new CollectingWriter()),
             registry, alias: null, resultsCollector: null, silenceInternal: true, outputIsStdio: false);
 
         await state.RunAsync(CancellationToken.None);
 
-        reader.ObservedBatchSizeAtOpen.Should().Be(15);
-        options.BatchSize.Should().Be(32_768);
-        if (dryRun == 0)
-            writer.RowsWritten.Should().Be(15);
-
-        // CheckpointKey hashes Options.BatchSize (not the runtime clamp), so limit changes stay independent of default BatchSize.
-        var keyBefore = state.ComputeCheckpointKey();
-        var unClampedOptions = options with { BatchSize = 32_768 };
-        var state2 = new ExportRunState(
-            CreateRunServices(), unClampedOptions, "stub", "out", [],
-            StubReaderFactory(() => new ConfigurableCountingReader(1000), isSource: true),
-            CollectingWriterFactory(new CollectingWriter()),
-            new OptionsRegistry(), alias: null, resultsCollector: null, silenceInternal: true, outputIsStdio: false);
-        state2.ComputeCheckpointKey().Should().Be(keyBefore);
+        handed.Should().ContainSingle().Which.Limit.Should().Be(expected);
+        options.BatchSize.Should().Be(32_768, "the checkpoint key hashes the options, which the bound never changes");
     }
 
+    // ── The factory bounds a reader's batches ───────────────────────────────
+
     [Fact]
-    public async Task ExportRunState_DoesNotClampBatchSize_WhenSamplingRateBelowOne_OrNonSource()
+    public async Task The_Factory_Bounds_The_Batches_Of_Every_Reader_A_Glob_Opens()
     {
-        // SamplingRate < 1.0
-        var sampledReader = new ConfigurableCountingReader(100) { BatchSize = 50 };
-        var writer = new CollectingWriter();
-        var sampledOpts = new PipelineOptions { Limit = 5, SamplingRate = 0.5, SamplingSeed = 42, BatchSize = 50, NoStats = true };
-        var reg1 = new OptionsRegistry();
-        reg1.Register(sampledOpts);
+        File.WriteAllText(Path.Combine(_dir, "a.part"), "");
+        File.WriteAllText(Path.Combine(_dir, "b.part"), "");
+        var descriptor = new CountingReaderDescriptor();
+        var registry = new OptionsRegistry();
+        registry.Register(new StubOptions());
+        registry.Register(new ConnectionRoute(Path.Combine(_dir, "*.part"), "out", null, null));
+        registry.Register(new PipelineOptions { BatchSize = 32_768 });
+        var factory = new CliStreamReaderFactory(descriptor, registry, new ServiceCollection().BuildServiceProvider());
 
-        var sampledState = new ExportRunState(
-            CreateRunServices(), sampledOpts, "stub", "out", [],
-            StubReaderFactory(() => sampledReader, isSource: true),
-            CollectingWriterFactory(writer),
-            reg1, null, null, true, false);
-        await sampledState.RunAsync(CancellationToken.None);
-        sampledReader.ObservedBatchSizeAtOpen.Should().Be(50);
+        await using (var bounded = factory.Create(registry, new ScanPushdown(3)))
+        {
+            await bounded.OpenAsync();
+            await foreach (var batch in ((IColumnarStreamReader)bounded).ReadRecordBatchesAsync()) batch.Dispose();
+        }
+        descriptor.Created.Should().HaveCount(2).And.AllSatisfy(r => r.ObservedBatchSizeAtOpen.Should().Be(3));
 
-        // Non-source (e.g. channel/processor) with DryRunCount
-        var nonSourceReader = new ConfigurableCountingReader(100) { BatchSize = 50 };
-        var nonSourceOpts = new PipelineOptions { DryRunCount = 5, BatchSize = 50, NoStats = true };
-        var reg2 = new OptionsRegistry();
-        reg2.Register(nonSourceOpts);
-
-        var nonSourceState = new ExportRunState(
-            CreateRunServices(), nonSourceOpts, "stub", "out", [],
-            StubReaderFactory(() => nonSourceReader, isSource: false),
-            CollectingWriterFactory(new CollectingWriter()),
-            reg2, null, null, true, false);
-        await nonSourceState.RunAsync(CancellationToken.None);
-        nonSourceReader.ObservedBatchSizeAtOpen.Should().Be(50);
+        descriptor.Created.Clear();
+        await using (var unbounded = factory.Create(registry, ScanPushdown.None))
+        {
+            await unbounded.OpenAsync();
+        }
+        descriptor.Created.Should().ContainSingle().Which.ObservedBatchSizeAtOpen.Should().Be(32_768);
     }
 
     [Fact]
-    public async Task ConcatenatedStreamReader_ForwardsBatchSize_AndPreservesDefaultWhenUnconfigured()
-    {
-        var childReaders = new List<ConfigurableCountingReader>();
-        IStreamReader OpenChild(string _)
-        {
-            var r = new ConfigurableCountingReader(10) { BatchSize = 777, MaxBatchBytes = 888 };
-            childReaders.Add(r);
-            return r;
-        }
-
-        // Configured: forwards explicit BatchSize and MaxBatchBytes
-        await using (var configured = new ConcatenatedStreamReader(["a", "b"], OpenChild))
-        {
-            configured.BatchSize = 12;
-            configured.MaxBatchBytes = 4096;
-            await configured.OpenAsync();
-            await foreach (var b in configured.ReadRecordBatchesAsync()) b.Dispose();
-        }
-        childReaders.Should().HaveCount(2);
-        childReaders.Should().AllSatisfy(r =>
-        {
-            r.ObservedBatchSizeAtOpen.Should().Be(12);
-            r.MaxBatchBytes.Should().Be(4096);
-        });
-
-        // Unconfigured: preserves child reader's own BatchSize/MaxBatchBytes
-        childReaders.Clear();
-        await using (var unconfigured = new ConcatenatedStreamReader(["a"], OpenChild))
-        {
-            await unconfigured.OpenAsync();
-        }
-        childReaders.Should().ContainSingle();
-        childReaders[0].ObservedBatchSizeAtOpen.Should().Be(777);
-        childReaders[0].MaxBatchBytes.Should().Be(888);
-    }
-
-    [Fact]
-    public async Task JsonLStreamReader_RespectsBatchSize_AndCapsAtDefault()
+    public async Task A_JsonL_Reader_Takes_A_Smaller_Batch_Size_And_Never_Grows_Past_Its_Own()
     {
         var path = Path.Combine(_dir, "data.jsonl");
         File.WriteAllLines(path, Enumerable.Range(0, 30).Select(i => $"{{\"id\":{i}}}"));
 
-        // Small BatchSize emits batches of 5
-        await using (var small = new JsonLStreamReader(path, new JsonLReaderOptions()))
-        {
-            small.BatchSize = 5;
-            await small.OpenAsync();
-            var lengths = new List<int>();
-            await foreach (var batch in small.ReadRecordBatchesAsync())
-            {
-                using (batch) lengths.Add(batch.Length);
-            }
-            lengths.Should().Equal(5, 5, 5, 5, 5, 5);
-        }
-
-        // Large BatchSize (e.g. PipelineOptions.DefaultBatchSize = 32_768) still works and caps cleanly
-        await using (var large = new JsonLStreamReader(path, new JsonLReaderOptions()))
-        {
-            large.BatchSize = PipelineOptions.DefaultBatchSize;
-            await large.OpenAsync();
-            var lengths = new List<int>();
-            await foreach (var batch in large.ReadRecordBatchesAsync())
-            {
-                using (batch) lengths.Add(batch.Length);
-            }
-            lengths.Should().Equal(30);
-        }
+        (await BatchLengthsAsync(new JsonLStreamReader(path, new JsonLReaderOptions()) { BatchSize = 5 }))
+            .Should().Equal(5, 5, 5, 5, 5, 5);
+        (await BatchLengthsAsync(new JsonLStreamReader(path, new JsonLReaderOptions()) { BatchSize = PipelineOptions.DefaultBatchSize }))
+            .Should().Equal(30);
     }
 
     [Fact]
-    public async Task XmlStreamReader_RespectsBatchSize_AndCapsAtDefault()
+    public async Task An_Xml_Reader_Takes_A_Smaller_Batch_Size()
     {
         var path = Path.Combine(_dir, "data.xml");
         var rows = string.Concat(Enumerable.Range(0, 30).Select(i => $"<row><id>{i}</id></row>"));
         File.WriteAllText(path, $"<rows>{rows}</rows>");
 
-        await using var reader = new XmlStreamReader(path, new XmlReaderOptions { Path = "rows/row" });
-        reader.BatchSize = 5;
-        await reader.OpenAsync();
+        (await BatchLengthsAsync(new XmlStreamReader(path, new XmlReaderOptions { Path = "rows/row" }) { BatchSize = 5 }))
+            .Should().Equal(5, 5, 5, 5, 5, 5);
+    }
 
+    private static async Task<List<int>> BatchLengthsAsync(IColumnarStreamReader reader)
+    {
         var lengths = new List<int>();
-        await foreach (var batch in reader.ReadRecordBatchesAsync())
+        await using (reader)
         {
-            using (batch) lengths.Add(batch.Length);
+            await reader.OpenAsync();
+            await foreach (var batch in reader.ReadRecordBatchesAsync())
+            {
+                using (batch) lengths.Add(batch.Length);
+            }
         }
-        lengths.Should().Equal(5, 5, 5, 5, 5, 5);
+        return lengths;
     }
 
-    // ── Palier 1 end-to-end (SQLite, DuckDB, fallback) ──────────────────────
+    // ── A SQL source receives the bound in its statement ────────────────────
 
     [Fact]
-    public async Task Sqlite_Pushdown_LimitApplied_AndOriginalQueryPreservedInRegistry()
+    public async Task A_Sqlite_Query_Is_Read_Bounded_And_A_Sampled_Read_Is_Not()
     {
-        var dbPath = Path.Combine(_dir, "test.db");
-        await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
-        {
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "CREATE TABLE items (id INTEGER); " +
-                              string.Concat(Enumerable.Range(1, 50).Select(i => $"INSERT INTO items VALUES ({i}); "));
-            await cmd.ExecuteNonQueryAsync();
-        }
+        var path = Path.Combine(_dir, "items.db");
+        await CreateDatabaseAsync("sqlite", path,
+            "CREATE TABLE items (id INTEGER); " + string.Concat(Enumerable.Range(1, 50).Select(i => $"INSERT INTO items VALUES ({i}); ")));
 
-        var sp = new ServiceCollection().BuildServiceProvider();
-        var registry = new OptionsRegistry();
-        var sqlOpts = new SqliteReaderOptions { Query = "SELECT id FROM items ORDER BY id" };
-        registry.Register(sqlOpts);
-        registry.Register(new ConnectionRoute(dbPath, "out", null, null));
+        var bounded = await ReadAsync("sqlite", path, "SELECT id FROM items ORDER BY id", limit: 5);
+        bounded.Values.Should().Equal(1, 2, 3, 4, 5);
 
-        var factory = new CliStreamReaderFactory(new SqliteReaderDescriptor(), registry, sp);
-        var writer = new CollectingWriter();
-        var pipeOpts = new PipelineOptions { Limit = 5, BatchSize = 32_768, NoStats = true };
-        registry.Register(pipeOpts);
-
-        var state = new ExportRunState(
-            CreateRunServices(), pipeOpts, "sqlite", "out", [],
-            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
-        await state.RunAsync(CancellationToken.None);
-
-        writer.RowsWritten.Should().Be(5);
-        writer.Values.Should().Equal(1, 2, 3, 4, 5);
-        // Registry query must never be permanently mutated by pushdown.
-        sqlOpts.Query.Should().Be("SELECT id FROM items ORDER BY id");
-
-        // Now verify SamplingRate < 1.0 does NOT push down LIMIT 5 (would starve sampling if table has 50 rows and seed drops some)
-        var sampledWriter = new CollectingWriter();
-        var sampledPipeOpts = new PipelineOptions { Limit = 5, SamplingRate = 0.5, SamplingSeed = 42, BatchSize = 50, NoStats = true };
-        registry.Register(sampledPipeOpts);
-
-        var sampledState = new ExportRunState(
-            CreateRunServices(), sampledPipeOpts, "sqlite", "out", [],
-            factory, CollectingWriterFactory(sampledWriter), registry, null, null, true, false);
-        await sampledState.RunAsync(CancellationToken.None);
-
-        sampledWriter.RowsWritten.Should().Be(5);
+        // A sample rate keeps a fraction of what is read: bounding the read would leave fewer rows than the limit.
+        var sampled = await ReadAsync("sqlite", path, "SELECT id FROM items ORDER BY id", limit: 5, samplingRate: 0.5);
+        sampled.RowsWritten.Should().Be(5);
     }
 
     [Fact]
-    public async Task DuckDb_AutoBuiltTableQuery_PushesLimitDirectly()
+    public async Task A_DuckDb_Table_Is_Read_Bounded()
     {
-        var duckPath = Path.Combine(_dir, "test.duckdb");
-        await using (var conn = new DuckDB.NET.Data.DuckDBConnection($"Data Source={duckPath}"))
-        {
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandText = "CREATE TABLE events AS SELECT range AS id FROM range(1, 41);";
-            await cmd.ExecuteNonQueryAsync();
-        }
+        var path = Path.Combine(_dir, "events.duckdb");
+        await CreateDatabaseAsync("duckdb", path, "CREATE TABLE events AS SELECT range AS id FROM range(1, 41);");
 
-        var sp = new ServiceCollection().BuildServiceProvider();
         var registry = new OptionsRegistry();
-        var duckOpts = new DuckDbReaderOptions { Query = "SELECT * FROM events" };
-        registry.Register(duckOpts);
-        registry.Register(new AutoBuiltSourceQuery { Table = "events", QuotedTable = "events", Query = "SELECT * FROM events" });
-        registry.Register(new ConnectionRoute(duckPath, "out", null, null));
-
-        var factory = new CliStreamReaderFactory(new DuckDbReaderDescriptor(), registry, sp);
+        registry.Register(new DuckDbReaderOptions { Query = "SELECT * FROM \"events\"" });
+        registry.Register(new AutoBuiltSourceQuery { Table = "events", QuotedTable = "\"events\"", Query = "SELECT * FROM \"events\"" });
+        registry.Register(new ConnectionRoute(path, "out", null, null));
+        var options = new PipelineOptions { Limit = 7, NoStats = true };
+        registry.Register(options);
         var writer = new CollectingWriter();
-        var pipeOpts = new PipelineOptions { Limit = 7, BatchSize = 32_768, NoStats = true };
-        registry.Register(pipeOpts);
-
         var state = new ExportRunState(
-            CreateRunServices(), pipeOpts, "duck", "out", [],
-            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
+            CreateRunServices(), options, "duck", "out", [],
+            new CliStreamReaderFactory(new DuckDbReaderDescriptor(), registry, new ServiceCollection().BuildServiceProvider()),
+            CollectingWriterFactory(writer), registry, null, null, true, false);
+
         await state.RunAsync(CancellationToken.None);
 
         writer.RowsWritten.Should().Be(7);
-        duckOpts.Query.Should().Be("SELECT * FROM events");
     }
 
     [Theory]
@@ -490,17 +364,8 @@ public sealed class ScanPushdownEngineTests : IDisposable
     {
         const string query = "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY a.id DESC";
         var path = Path.Combine(_dir, engine == "sqlite" ? "joined.db" : "joined.duckdb");
-        DbConnection connection = engine == "sqlite"
-            ? new SqliteConnection($"Data Source={path}")
-            : new DuckDB.NET.Data.DuckDBConnection($"Data Source={path}");
-        await using (connection)
-        {
-            await connection.OpenAsync();
-            await using var cmd = connection.CreateCommand();
-            cmd.CommandText = "CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER); "
-                + "INSERT INTO a VALUES (1), (2), (3); INSERT INTO b VALUES (1), (2), (3);";
-            await cmd.ExecuteNonQueryAsync();
-        }
+        await CreateDatabaseAsync(engine, path, "CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER); "
+            + "INSERT INTO a VALUES (1), (2), (3); INSERT INTO b VALUES (1), (2), (3);");
 
         var unbounded = await ReadAsync(engine, path, query, limit: 0);
         var bounded = await ReadAsync(engine, path, query, limit: 2);
@@ -510,58 +375,19 @@ public sealed class ScanPushdownEngineTests : IDisposable
         bounded.Values.Should().Equal(unbounded.Values.Take(2));
     }
 
-    private static async Task<CollectingWriter> ReadAsync(string engine, string path, string query, int limit)
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("duckdb")]
+    public async Task A_Source_That_Refuses_The_Bounded_Statement_Is_Read_With_The_Query_As_Written(string engine)
     {
-        var registry = new OptionsRegistry();
-        IProviderDescriptor<IStreamReader> descriptor;
-        if (engine == "sqlite")
-        {
-            registry.Register(new SqliteReaderOptions { Query = query });
-            descriptor = new SqliteReaderDescriptor();
-        }
-        else
-        {
-            registry.Register(new DuckDbReaderOptions { Query = query });
-            descriptor = new DuckDbReaderDescriptor();
-        }
-        registry.Register(new ConnectionRoute(path, "out", null, null));
-        var options = new PipelineOptions { Limit = limit, NoStats = true };
-        registry.Register(options);
+        var path = Path.Combine(_dir, engine == "sqlite" ? "refused.db" : "refused.duckdb");
+        await CreateDatabaseAsync(engine, path, "CREATE TABLE items (id INTEGER); INSERT INTO items VALUES (1), (2), (3);");
+        var statement = new SourceStatement("SELECT id FROM items ORDER BY id", "SELECT id FROM items ORDER BY id LIMIT no_such_column");
 
-        var writer = new CollectingWriter();
-        var factory = new CliStreamReaderFactory(descriptor, registry, new ServiceCollection().BuildServiceProvider());
-        var state = new ExportRunState(
-            CreateRunServices(), options, engine, "out", [],
-            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
-        await state.RunAsync(CancellationToken.None);
-        return writer;
-    }
+        IStatementReaderDescriptor descriptor = engine == "sqlite" ? new SqliteReaderDescriptor() : new DuckDbReaderDescriptor();
+        object options = engine == "sqlite" ? new SqliteReaderOptions { Query = statement.Query } : new DuckDbReaderOptions { Query = statement.Query };
+        var reader = (IColumnarStreamReader)descriptor.Create(path, options, statement, new ServiceCollection().BuildServiceProvider());
 
-    [Fact]
-    public async Task WrappedQueryOpenFailure_FallsBackToClientSideLimit()
-    {
-        var seenQueries = new List<string>();
-        var descriptor = new FallbackReaderDescriptor(seenQueries, totalRows: 50);
-        var sp = new ServiceCollection().BuildServiceProvider();
-        var registry = new OptionsRegistry();
-        var opts = new FallbackTestOptions { Query = "SELECT id FROM t" };
-        registry.Register(opts);
-        registry.Register(new ConnectionRoute("conn", "out", null, null));
-
-        var factory = new CliStreamReaderFactory(descriptor, registry, sp);
-        var writer = new CollectingWriter();
-        var pipeOpts = new PipelineOptions { Limit = 4, BatchSize = 32_768, NoStats = true };
-        registry.Register(pipeOpts);
-
-        var state = new ExportRunState(
-            CreateRunServices(), pipeOpts, "fallback", "out", [],
-            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
-        await state.RunAsync(CancellationToken.None);
-
-        seenQueries.Should().HaveCount(2);
-        seenQueries[0].Should().Contain("AS dtp_q LIMIT 4");
-        seenQueries[1].Should().Be("SELECT id FROM t");
-        writer.RowsWritten.Should().Be(4);
-        writer.Values.Should().Equal(0, 1, 2, 3);
+        (await BatchLengthsAsync(reader)).Sum().Should().Be(3);
     }
 }

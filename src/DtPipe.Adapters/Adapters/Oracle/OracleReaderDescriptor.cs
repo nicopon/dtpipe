@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Oracle;
 
-public class OracleReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
+public class OracleReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatementReaderDescriptor
 {
     public string ComponentName => OracleMetadata.ComponentName;
     public string Category => "Reader Options";
@@ -20,8 +20,11 @@ public class OracleReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSq
     public ISqlDialect Dialect => new OracleDialect();
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new SourceStatement(((OracleReaderOptions)options).Query!), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (OracleReaderOptions)options;
-        return new OracleReader(connectionString, opt.Query!, opt, 0);
+        return new OracleReader(connectionString, statement, opt, 0);
     }
 }

@@ -19,12 +19,18 @@ namespace DtPipe.Adapters.Oracle;
 public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleReaderOptions>
 {
     public OracleReader(string connectionString, string query, OracleReaderOptions options, int queryTimeout = 0)
+        : this(connectionString, new SourceStatement(query), options, queryTimeout)
     {
-        ValidateQueryIsSafeSelect(query, "FLASHBACK", "PURGE", "CALL", "LOCK", "EXPLAIN");
+    }
+
+    public OracleReader(string connectionString, SourceStatement statement, OracleReaderOptions options, int queryTimeout = 0)
+    {
+        ValidateQueryIsSafeSelect(statement.Query, "FLASHBACK", "PURGE", "CALL", "LOCK", "EXPLAIN");
+        Statement = statement;
         Connection = new OracleConnection(connectionString);
         // ODP.NET prefetches no LONG / LONG RAW byte unless told to: left at its default, the column reads
         // back empty with no error. -1 fetches the whole value, at the memory cost of any large text column.
-        Command = new OracleCommand(query, (OracleConnection)Connection)
+        Command = new OracleCommand(statement.Query, (OracleConnection)Connection)
         {
             FetchSize = options.FetchSize,
             CommandTimeout = queryTimeout,
@@ -36,7 +42,7 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
     {
         await Connection!.OpenAsync(ct);
 
-        Reader = await Command!.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
+        Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
         Columns = ExtractColumns((OracleDataReader)Reader);
 
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency

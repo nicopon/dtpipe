@@ -18,27 +18,13 @@ namespace DtPipe.Core.Infrastructure.Readers;
 /// drop or misalign columns silently, which a glob makes easy to do by accident — one stale file
 /// among fourteen.
 /// </remarks>
-public class ConcatenatedStreamReader : IColumnarStreamReader, IBatchSizeConfigurable
+public class ConcatenatedStreamReader : IColumnarStreamReader
 {
     private readonly Func<CancellationToken, Task<IReadOnlyList<string>>> _resolveLocations;
     private readonly Func<string, IStreamReader> _open;
     private IReadOnlyList<string> _locations = [];
     private IStreamReader? _current;
     private int _index = -1;
-    private int? _batchSize;
-    private long? _maxBatchBytes;
-
-    public int BatchSize
-    {
-        get => _batchSize ?? PipelineOptions.DefaultBatchSize;
-        set => _batchSize = value;
-    }
-
-    public long MaxBatchBytes
-    {
-        get => _maxBatchBytes ?? 0;
-        set => _maxBatchBytes = value;
-    }
 
     public ConcatenatedStreamReader(IReadOnlyList<string> locations, Func<string, IStreamReader> open)
         : this(_ => Task.FromResult(locations), open)
@@ -108,11 +94,6 @@ public class ConcatenatedStreamReader : IColumnarStreamReader, IBatchSizeConfigu
 
         _index++;
         _current = _open(_locations[_index]);
-        if (_current is IBatchSizeConfigurable configurable)
-        {
-            if (_batchSize.HasValue) configurable.BatchSize = _batchSize.Value;
-            if (_maxBatchBytes.HasValue) configurable.MaxBatchBytes = _maxBatchBytes.Value;
-        }
         await _current.OpenAsync(ct).ConfigureAwait(false);
     }
 

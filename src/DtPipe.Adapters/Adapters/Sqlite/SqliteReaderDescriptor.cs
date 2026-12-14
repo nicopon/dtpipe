@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Sqlite;
 
-public class SqliteReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSqlDialect
+public class SqliteReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatementReaderDescriptor
 {
     public string ComponentName => SqliteMetadata.ComponentName;
     public string Category => "Reader Options";
@@ -20,8 +20,11 @@ public class SqliteReaderDescriptor : IProviderDescriptor<IStreamReader>, IHasSq
     public ISqlDialect Dialect => new SqliteDialect();
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
+        => Create(connectionString, options, new SourceStatement(((SqliteReaderOptions)options).Query!), serviceProvider);
+
+    public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (SqliteReaderOptions)options;
-        return new SqliteReader(SqliteConnectionHelper.ToDataSourceConnectionString(connectionString), opt.Query!, 0);
+        return new SqliteReader(SqliteConnectionHelper.ToDataSourceConnectionString(connectionString), statement, 0);
     }
 }

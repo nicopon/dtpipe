@@ -114,7 +114,7 @@ public class CliDataWriterFactory : CliProviderFactory<IDataWriter>, IDataWriter
     }
 }
 
-public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStreamReaderFactory, IHasSqlDialect
+public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStreamReaderFactory, IBoundedReaderFactory, IHasSqlDialect
 {
     public ISqlDialect? Dialect => (_descriptor as IHasSqlDialect)?.Dialect;
 
@@ -123,7 +123,14 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
     {
     }
 
-    public IStreamReader Create(OptionsRegistry registry)
+    public IStreamReader Create(OptionsRegistry registry) => Create(registry, ScanPushdown.None);
+
+    /// <summary>
+    /// Creates the reader with the scan's bound handed to it: as the batch size of a reader that takes one,
+    /// so a small bound allocates small batches, and as a bounded statement for a SQL source whose dialect
+    /// can write one. The options are never rewritten: the statement reaches the reader explicitly.
+    /// </summary>
+    public IStreamReader Create(OptionsRegistry registry, ScanPushdown pushdown)
     {
         var specificOptions = registry.Get(_descriptor.OptionsType);
 
@@ -148,60 +155,50 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
         // defaults. Warning there taught every user to ignore the one diagnostic the registry has.
         var pipelineOptions = registry.Get<PipelineOptions>();
 
+        var statement = BoundedStatementFor(specificOptions, registry, pushdown);
+        var batchSize = pushdown.Limit is > 0 ? Math.Min(pipelineOptions.BatchSize, pushdown.Limit.Value) : pipelineOptions.BatchSize;
+
         IStreamReader Build(string connection)
         {
-            var built = CreateWithPushdown(connection, specificOptions!, registry);
+            var built = statement is not null && _descriptor is IStatementReaderDescriptor sql
+                ? sql.Create(connection, specificOptions!, statement, _serviceProvider)
+                : _descriptor.Create(connection, specificOptions!, registry, _serviceProvider);
             if (built is IBatchSizeConfigurable configurable)
             {
-                configurable.BatchSize = pipelineOptions.BatchSize;
+                configurable.BatchSize = batchSize;
                 configurable.MaxBatchBytes = pipelineOptions.MaxBatchBytes;
             }
             return built;
         }
 
-        IStreamReader CreateWithPushdown(string connection, object options, OptionsRegistry reg)
-        {
-            if (options is IQueryAwareOptions queryAware
-                && Dialect is not null
-                && !string.IsNullOrWhiteSpace(queryAware.Query)
-                && reg.TryGet<ActiveScanPushdown>(out var activePushdown)
-                && activePushdown.Pushdown.Limit is > 0)
-            {
-                var quotedTable = reg.TryGet<AutoBuiltSourceQuery>(out var auto)
-                    && !string.IsNullOrEmpty(auto.QuotedTable)
-                    && string.Equals(auto.Query, queryAware.Query, StringComparison.Ordinal)
-                        ? auto.QuotedTable
-                        : null;
-
-                var pushedSql = Dialect.TryApplyPushdown(
-                    new SourceQuerySpec(queryAware.Query, quotedTable),
-                    activePushdown.Pushdown);
-
-                if (pushedSql is not null)
-                {
-                    var originalQuery = queryAware.Query;
-                    activePushdown.Applied = true;
-                    activePushdown.WasWrappedQuery = quotedTable is null;
-                    queryAware.Query = pushedSql;
-                    try
-                    {
-                        return _descriptor.Create(connection, options, reg, _serviceProvider);
-                    }
-                    finally
-                    {
-                        queryAware.Query = originalQuery;
-                    }
-                }
-            }
-
-            return _descriptor.Create(connection, options, reg, _serviceProvider);
-        }
-
         // A provider that reads through a query takes a connection (string or database file), never a pattern of
         // files: the '*' of a password is not a wildcard.
         if (_descriptor.RequiresQuery || !LocalFileGlob.IsPattern(input)) return Build(input);
-
         return new ConcatenatedStreamReader(LocalFileGlob.Expand(input), Build);
+    }
+
+    /// <summary>
+    /// The query and its bounded form when <paramref name="pushdown"/> bounds the scan and the dialect of a
+    /// statement reader can write the bound; null otherwise, and the reader runs its query as written. A query
+    /// the engine built from a table is bounded as a read of that table.
+    /// </summary>
+    private SourceStatement? BoundedStatementFor(object? options, OptionsRegistry registry, ScanPushdown pushdown)
+    {
+        if (pushdown.Limit is not > 0
+            || _descriptor is not IStatementReaderDescriptor { Dialect: { } dialect }
+            || options is not IQueryAwareOptions { Query: { } query }
+            || string.IsNullOrWhiteSpace(query))
+            return null;
+
+        var quotedTable = registry.TryGet<AutoBuiltSourceQuery>(out var auto)
+            && !string.IsNullOrEmpty(auto.QuotedTable)
+            && string.Equals(auto.Query, query, StringComparison.Ordinal)
+                ? auto.QuotedTable
+                : null;
+
+        return dialect.TryApplyPushdown(new SourceQuerySpec(query, quotedTable), pushdown) is { } bounded
+            ? new SourceStatement(query, bounded)
+            : null;
     }
 
     public IEnumerable<Type> GetSupportedOptionTypes()

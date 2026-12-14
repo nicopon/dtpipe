@@ -1,4 +1,5 @@
 using System;
+using System.Data;
 using System.Data.Common;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -35,7 +36,28 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
     public IReadOnlyList<PipeColumnInfo>? Columns { get; protected set; }
     public Schema? Schema { get; protected set; }
 
+    /// <summary>The statement this reader runs, set by its constructor.</summary>
+    protected SourceStatement Statement { get; init; } = new("");
+
+    /// <summary>The text the source accepted at open: the bounded form, or the query as written.</summary>
+    protected string StatementText { get; private set; } = "";
+
     public abstract Task OpenAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Executes <see cref="Statement"/> through <see cref="Command"/> on the open connection, bounded form
+    /// first (<see cref="BoundedStatement"/>), and records the text the source accepted.
+    /// </summary>
+    protected async Task<DbDataReader> ExecuteStatementAsync(CommandBehavior behavior, CancellationToken ct, Func<Task>? afterRefusal = null)
+    {
+        var (reader, text) = await BoundedStatement.RunAsync(Statement, sql =>
+        {
+            Command!.CommandText = sql;
+            return Command.ExecuteReaderAsync(behavior, ct);
+        }, BoundedStatement.IsRefusal, ct, afterRefusal);
+        StatementText = text;
+        return reader;
+    }
 
     /// <summary>
     /// The one type resolver the ADO readers share: the CLR type and the declared decimal

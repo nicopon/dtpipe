@@ -27,7 +27,7 @@ namespace DtPipe.Adapters.DuckDB;
 public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequiresOptions<DuckDbReaderOptions>, IBatchSizeConfigurable
 {
     private readonly DuckDBConnection _connection;
-    private readonly string _query;
+    private readonly SourceStatement _statement;
     private readonly string? _initSql;
     private readonly IStringContentResolver? _resolver;
     private readonly ILogger _logger;
@@ -48,12 +48,17 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
     // DuckDBCommand.CommandTimeout, which DuckDB.NET declares to satisfy the ADO contract and
     // never reads. Cancellation is the token.
     public DuckDataSourceReader(string connectionString, string query, DuckDbReaderOptions options, ILogger? logger = null, int queryTimeout = 0, IStringContentResolver? resolver = null, IMcpSecurityContext? mcpSecurityContext = null)
+        : this(connectionString, new SourceStatement(query), options, logger, queryTimeout, resolver, mcpSecurityContext)
+    {
+    }
+
+    public DuckDataSourceReader(string connectionString, SourceStatement statement, DuckDbReaderOptions options, ILogger? logger = null, int queryTimeout = 0, IStringContentResolver? resolver = null, IMcpSecurityContext? mcpSecurityContext = null)
     {
         _connection = new DuckDBConnection(DuckHubConnectionParser.Resolve(options.Variant, connectionString));
 
-        ValidateQueryIsSafeSelect(query);
+        ValidateQueryIsSafeSelect(statement.Query);
 
-        _query = query;
+        _statement = statement;
         _initSql = options.InitSql;
         _resolver = resolver;
         _logger = logger ?? NullLogger.Instance;
@@ -83,8 +88,23 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
         await DuckInitSqlRunner.RunAsync(_connection, _initSql, _resolver, ct);
         await DuckDbArrowResultReader.ApplyArrowSessionSettingsAsync(_connection, ct);
 
-        _arrowReader = new DuckDbArrowResultReader(_connection, _query, _logger);
-        Schema = _arrowReader.Prepare();
+        // The bounded statement first, the query as written when DuckDB refuses to prepare it: a prepare
+        // runs nothing, so the init SQL above runs once either way.
+        var ((reader, schema), _) = await BoundedStatement.RunAsync(_statement, sql =>
+        {
+            var prepared = new DuckDbArrowResultReader(_connection, sql, _logger);
+            try
+            {
+                return Task.FromResult((prepared, prepared.Prepare()));
+            }
+            catch
+            {
+                prepared.Dispose();
+                throw;
+            }
+        }, fault => fault is InvalidOperationException, ct);
+        _arrowReader = reader;
+        Schema = schema;
         Columns = ArrowSchemaFactory.ToPipeColumns(Schema)
             // Not case-sensitive, like MySQL, SQLite and SQL Server and unlike PostgreSQL and
             // Oracle. The rule those two use — a stored name that differs from the engine's
