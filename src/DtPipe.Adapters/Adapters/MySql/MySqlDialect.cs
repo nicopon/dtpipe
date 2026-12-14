@@ -49,8 +49,6 @@ public class MySqlDialect : BaseSqlDialect
 
     public override string? TableDiscoveryQuery => "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name";
 
-    protected override bool BackslashEscapesInStringLiterals => true;
-
     /// <summary>
     /// F9 — MySQL staged merge via INSERT … SELECT … ON DUPLICATE KEY UPDATE.
     /// <para>

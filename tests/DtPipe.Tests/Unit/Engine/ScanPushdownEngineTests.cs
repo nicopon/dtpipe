@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Types;
@@ -83,8 +84,13 @@ public sealed class ScanPushdownEngineTests : IDisposable
     {
         public long RowsWritten { get; private set; }
         public List<int> Values { get; } = [];
+        public List<string> ColumnNames { get; } = [];
 
-        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+        {
+            ColumnNames.AddRange(columns.Select(c => c.Name));
+            return ValueTask.CompletedTask;
+        }
 
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
         {
@@ -475,6 +481,60 @@ public sealed class ScanPushdownEngineTests : IDisposable
 
         writer.RowsWritten.Should().Be(7);
         duckOpts.Query.Should().Be("SELECT * FROM events");
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("duckdb")]
+    public async Task A_Bounded_Read_Keeps_The_Column_Names_And_The_Order_Of_The_Unbounded_One(string engine)
+    {
+        const string query = "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY a.id DESC";
+        var path = Path.Combine(_dir, engine == "sqlite" ? "joined.db" : "joined.duckdb");
+        DbConnection connection = engine == "sqlite"
+            ? new SqliteConnection($"Data Source={path}")
+            : new DuckDB.NET.Data.DuckDBConnection($"Data Source={path}");
+        await using (connection)
+        {
+            await connection.OpenAsync();
+            await using var cmd = connection.CreateCommand();
+            cmd.CommandText = "CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER); "
+                + "INSERT INTO a VALUES (1), (2), (3); INSERT INTO b VALUES (1), (2), (3);";
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        var unbounded = await ReadAsync(engine, path, query, limit: 0);
+        var bounded = await ReadAsync(engine, path, query, limit: 2);
+
+        unbounded.ColumnNames.Should().Equal("id", "id");
+        bounded.ColumnNames.Should().Equal(unbounded.ColumnNames);
+        bounded.Values.Should().Equal(unbounded.Values.Take(2));
+    }
+
+    private static async Task<CollectingWriter> ReadAsync(string engine, string path, string query, int limit)
+    {
+        var registry = new OptionsRegistry();
+        IProviderDescriptor<IStreamReader> descriptor;
+        if (engine == "sqlite")
+        {
+            registry.Register(new SqliteReaderOptions { Query = query });
+            descriptor = new SqliteReaderDescriptor();
+        }
+        else
+        {
+            registry.Register(new DuckDbReaderOptions { Query = query });
+            descriptor = new DuckDbReaderDescriptor();
+        }
+        registry.Register(new ConnectionRoute(path, "out", null, null));
+        var options = new PipelineOptions { Limit = limit, NoStats = true };
+        registry.Register(options);
+
+        var writer = new CollectingWriter();
+        var factory = new CliStreamReaderFactory(descriptor, registry, new ServiceCollection().BuildServiceProvider());
+        var state = new ExportRunState(
+            CreateRunServices(), options, engine, "out", [],
+            factory, CollectingWriterFactory(writer), registry, null, null, true, false);
+        await state.RunAsync(CancellationToken.None);
+        return writer;
     }
 
     [Fact]

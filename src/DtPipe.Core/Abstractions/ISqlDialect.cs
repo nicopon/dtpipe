@@ -59,9 +59,10 @@ public interface ISqlDialect
     string BuildParameterizedConflictClause(IReadOnlyList<string> rawKeys, IReadOnlyList<PipeColumnInfo> columns) => "";
 
     /// <summary>
-    /// Rewrites <paramref name="source"/> to push down the bounds carried by <paramref name="pushdown"/>,
-    /// or returns <c>null</c> when this dialect cannot safely push them down so the engine falls back
-    /// to client-side bounding.
+    /// Rewrites <paramref name="source"/> so the source returns only the rows <paramref name="pushdown"/>
+    /// bounds it to, or returns <c>null</c> when this dialect cannot. A rewrite returns the first rows of
+    /// the query, in its order and under its column names; the engine bounds the read again on its side,
+    /// so a declined rewrite costs speed, never rows.
     /// </summary>
     string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown) => null;
 }

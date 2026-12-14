@@ -35,17 +35,29 @@ public class SqlServerDialect : BaseSqlDialect
 
     public override string? TableDiscoveryQuery => "SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_NAME";
 
-    protected override bool BracketQuotedIdentifiers => true;
+    private const string DerivedTableAlias = "dtp_q";
 
+    private static readonly string[] BoundConflicts = [.. TrailingBoundConflicts, "OPTION"];
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// T-SQL has no bound to write after a statement but <c>OFFSET … FETCH</c>, which needs an ORDER BY, so
+    /// an ordered query takes that one at its own level. Any other is bounded by <c>TOP</c> over a derived
+    /// table: without an ORDER BY there is no order to keep, T-SQL refuses a duplicate or unnamed column
+    /// there instead of renaming it, and a CTE cannot sit inside one.
+    /// </remarks>
     public override string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown)
     {
-        if (pushdown.Limit is not (> 0)) return null;
+        if (pushdown.Limit is not { } limit || limit <= 0) return null;
         if (!string.IsNullOrWhiteSpace(source.QuotedTable))
-            return $"SELECT TOP ({pushdown.Limit.Value}) * FROM {source.QuotedTable}";
-        // T-SQL rejects CTEs (WITH) and un-topped top-level ORDER BY inside derived tables.
-        if (!TryPrepareSubquery(source.Query, allowWith: false, forbidTopLevelOrderBy: true, out var inner))
-            return null;
-        return $"SELECT TOP ({pushdown.Limit.Value}) * FROM ({inner}\n) AS {DerivedTableAlias}";
+            return $"SELECT TOP ({limit}) * FROM {source.QuotedTable}";
+
+        var shape = SqlStatementShape.Read(source.Query);
+        if (shape is null || shape.HasTopLevelWord(BoundConflicts)) return null;
+        if (shape.HasTopLevelOrderBy)
+            return $"{shape.Body}\nOFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY";
+        if (shape.LeadingKeyword == "WITH") return null;
+        return $"SELECT TOP ({limit}) * FROM ({shape.Body}\n) AS {DerivedTableAlias}";
     }
 
     // F9 — TSQL MERGE over a staging table (ported from SqlServerDataWriter).

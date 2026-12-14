@@ -1,9 +1,8 @@
 namespace DtPipe.Core.Abstractions;
 
 /// <summary>
-/// Describes the source query handed to a SQL dialect for pushdown rewriting.
-/// When <see cref="QuotedTable"/> is present, the query was built from a table reference
-/// and the dialect can emit a direct query without wrapping a subquery.
+/// The source query handed to a SQL dialect to bound. <see cref="QuotedTable"/> is present when the
+/// engine built the query from a table, so the dialect can bound a plain read of that table.
 /// </summary>
 public sealed record SourceQuerySpec(string Query, string? QuotedTable = null);
 

@@ -6,12 +6,11 @@ namespace DtPipe.Adapters.Common;
 /// its own extra keywords, so a comment-aware rule exists once.
 /// </summary>
 /// <remarks>
-/// Leading whitespace and plain comments (<c>-- …</c>, <c>/* … */</c>) are skipped, because the server
-/// ignores them too. Two shapes are refused instead of skipped: <c>/*!</c>, which MySQL executes, and
-/// a <c>/*</c> opened inside a comment, which PostgreSQL nests and MySQL does not — the two engines
-/// would disagree on where the comment ends, so the keyword read here could differ from the one run.
-/// This is a guard against a mistaken statement, not the defence: sessions are opened read-only
-/// where the engine allows it.
+/// The text is read through <see cref="SqlScanner"/>, which the dialects' scan pushdown reads through
+/// too, so a comment ends at the same place for both. Leading whitespace and comments are skipped,
+/// because the server ignores them too; a comment the engines would end at different places is refused,
+/// since the keyword read here could differ from the one run. This is a guard against a mistaken
+/// statement, not the defence: sessions are opened read-only where the engine allows it.
 /// <para><see cref="StripComments"/> applies the same reading to a whole text, for a classifier that
 /// scans for verbs rather than for the first keyword.</para>
 /// </remarks>
@@ -41,135 +40,56 @@ public static class SqlQueryGuard
         var i = 0;
         while (i < query.Length)
         {
-            var c = query[i];
-            if (char.IsWhiteSpace(c)) { i++; continue; }
-
-            if (c == '-' && i + 1 < query.Length && query[i + 1] == '-')
+            if (!SqlScanner.TryRead(query, i, everyDoubleDashIsComment: true, out var token, out var refusal))
             {
-                while (i < query.Length && query[i] != '\n' && query[i] != '\r') i++;
-                continue;
-            }
-
-            if (c == '/' && i + 1 < query.Length && query[i + 1] == '*')
-            {
-                if (!TryReadBlockComment(query, i, out var after, out reason))
+                if (token.Kind == SqlTokenKind.Comment)
+                {
+                    reason = refusal;
                     return null;
-                i = after;
+                }
+                break;
+            }
+
+            if (token.Kind is SqlTokenKind.Space or SqlTokenKind.Comment)
+            {
+                i = token.End;
                 continue;
             }
 
+            if (token.Kind == SqlTokenKind.Word)
+            {
+                reason = "";
+                return query.Substring(token.Start, token.Length);
+            }
             break;
         }
 
-        var start = i;
-        while (i < query.Length && (char.IsLetterOrDigit(query[i]) || query[i] == '_')) i++;
-        if (i == start)
-        {
-            reason = "the query must start with a keyword (SELECT, WITH…), after any whitespace or -- and /* */ comments.";
-            return null;
-        }
-
-        reason = "";
-        return query[start..i];
+        reason = "the query must start with a keyword (SELECT, WITH…), after any whitespace or -- and /* */ comments.";
+        return null;
     }
 
     /// <summary>
     /// The text with every comment replaced by one space, or the text unchanged when it holds anything
     /// the engines would read differently. Unchanged is the safe answer: a classifier that scans for
-    /// verbs then sees more text, never less.
+    /// verbs then sees more text, never less. Quoted spans are copied through, so a <c>--</c> inside one
+    /// is not a comment.
     /// </summary>
-    /// <remarks>
-    /// Only a construct every engine reads as a comment is removed: <c>/* … */</c> by the rule of
-    /// <see cref="LeadingKeyword"/>, and <c>--</c> followed by whitespace or the end of the text (MySQL
-    /// reads <c>1--1</c> as arithmetic). A <c>#</c> comment stays as text. The text is left unchanged
-    /// when a quoted span cannot be delimited the same way everywhere: a backslash inside a literal
-    /// (MySQL, PostgreSQL <c>E''</c>), an Oracle <c>q''</c> literal, a PostgreSQL or DuckDB dollar
-    /// quote, a span that is never closed. Quoted spans and identifiers — <c>'…'</c>, <c>"…"</c>,
-    /// <c>`…`</c>, <c>[…]</c> — are copied through, so a <c>--</c> inside one is not a comment.
-    /// </remarks>
     public static string StripComments(string query)
     {
         var result = new System.Text.StringBuilder(query.Length);
         var i = 0;
         while (i < query.Length)
         {
-            var c = query[i];
-
-            if (c == '-' && i + 1 < query.Length && query[i + 1] == '-'
-                && (i + 2 >= query.Length || char.IsWhiteSpace(query[i + 2])))
-            {
-                while (i < query.Length && query[i] != '\n' && query[i] != '\r') i++;
-                result.Append(' ');
-                continue;
-            }
-
-            if (c == '/' && i + 1 < query.Length && query[i + 1] == '*')
-            {
-                if (!TryReadBlockComment(query, i, out var after, out _))
-                    return query;
-                i = after;
-                result.Append(' ');
-                continue;
-            }
-
-            if (c is '\'' or '"' or '`' or '[')
-            {
-                if (c == '\'' && i > 0 && query[i - 1] is 'q' or 'Q')
-                    return query;
-
-                var close = c == '[' ? ']' : c;
-                var end = i + 1;
-                while (true)
-                {
-                    if (end >= query.Length || query[end] == '\\')
-                        return query;
-                    if (query[end] == close)
-                    {
-                        if (end + 1 < query.Length && query[end + 1] == close) { end += 2; continue; }
-                        break;
-                    }
-                    end++;
-                }
-
-                result.Append(query, i, end + 1 - i);
-                i = end + 1;
-                continue;
-            }
-
-            if (c == '$' && i + 1 < query.Length && (query[i + 1] == '$' || char.IsLetter(query[i + 1]) || query[i + 1] == '_'))
+            if (!SqlScanner.TryRead(query, i, everyDoubleDashIsComment: false, out var token, out _))
                 return query;
 
-            result.Append(c);
-            i++;
+            if (token.Kind == SqlTokenKind.Comment)
+                result.Append(' ');
+            else
+                result.Append(query, token.Start, token.Length);
+            i = token.End;
         }
 
         return result.ToString();
-    }
-
-    /// <summary>Reads the <c>/* … */</c> comment at <paramref name="start"/>, refusing the shapes the engines read differently.</summary>
-    private static bool TryReadBlockComment(string query, int start, out int after, out string reason)
-    {
-        after = start;
-        if (start + 2 < query.Length && query[start + 2] == '!')
-        {
-            reason = "a leading /*! … */ comment is executed by MySQL, so it is not skipped.";
-            return false;
-        }
-
-        var end = query.IndexOf("*/", start + 2, StringComparison.Ordinal);
-        if (end < 0)
-        {
-            reason = "a leading /* comment is never closed.";
-            return false;
-        }
-        if (query.IndexOf("/*", start + 2, end - (start + 2), StringComparison.Ordinal) >= 0)
-        {
-            reason = "a leading comment contains another /*; engines disagree on where it ends.";
-            return false;
-        }
-
-        after = end + 2;
-        reason = "";
-        return true;
     }
 }
