@@ -18,14 +18,18 @@ using DtPipe.Core.Infrastructure.Discovery;
 
 namespace DtPipe.Adapters.JsonL;
 
-public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable
+public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
+    private const int DefaultBatchSize = 1000;
     private readonly ReaderInput _input;
     private readonly JsonLReaderOptions _options;
     private readonly ILogger _logger;
 
     private Stream? _stream;
     private StreamReader? _streamReader;
+
+    public int BatchSize { get; set; } = DefaultBatchSize;
+    public long MaxBatchBytes { get; set; }
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
@@ -469,7 +473,7 @@ public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapa
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
-        int batchSize = 1000;
+        int batchSize = Math.Max(1, Math.Min(BatchSize, DefaultBatchSize));
         if (_streamReader is null || Columns is null || Schema is null)
             throw new InvalidOperationException("Call OpenAsync first.");
 

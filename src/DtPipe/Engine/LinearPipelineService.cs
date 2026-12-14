@@ -259,8 +259,9 @@ public class LinearPipelineService
                 var readerTable = (readerOpts as ITableAwareOptions)?.Table;
                 if (!string.IsNullOrWhiteSpace(readerTable))
                 {
-                    readerOpts.Query = $"SELECT * FROM {SqlIdentifierHelper.QuoteQualifiedName(dialect, readerTable)}";
-                    _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = readerTable, Query = readerOpts.Query });
+                    var quotedTable = SqlIdentifierHelper.QuoteQualifiedName(dialect, readerTable);
+                    readerOpts.Query = $"SELECT * FROM {quotedTable}";
+                    _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = readerTable, QuotedTable = quotedTable, Query = readerOpts.Query });
                 }
                 else
                 {
@@ -271,8 +272,9 @@ public class LinearPipelineService
                     var tableVal = (writerOpts as ITableAwareOptions)?.Table;
                     if (!string.IsNullOrWhiteSpace(tableVal))
                     {
-                        readerOpts.Query = $"SELECT * FROM {SqlIdentifierHelper.QuoteQualifiedName(dialect, tableVal)}";
-                        _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = tableVal, Query = readerOpts.Query });
+                        var quotedTable = SqlIdentifierHelper.QuoteQualifiedName(dialect, tableVal);
+                        readerOpts.Query = $"SELECT * FROM {quotedTable}";
+                        _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = tableVal, QuotedTable = quotedTable, Query = readerOpts.Query });
                     }
                 }
             }

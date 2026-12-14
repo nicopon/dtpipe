@@ -17,5 +17,6 @@ public class AutoBuiltSourceQuery : IOptionSet
     public static string DisplayName => "Auto-built Source Query";
 
     public string Table { get; init; } = string.Empty;
+    public string QuotedTable { get; init; } = string.Empty;
     public string Query { get; init; } = string.Empty;
 }

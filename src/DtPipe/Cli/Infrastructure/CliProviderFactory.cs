@@ -150,13 +150,51 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
 
         IStreamReader Build(string connection)
         {
-            var built = _descriptor.Create(connection, specificOptions!, registry, _serviceProvider);
+            var built = CreateWithPushdown(connection, specificOptions!, registry);
             if (built is IBatchSizeConfigurable configurable)
             {
                 configurable.BatchSize = pipelineOptions.BatchSize;
                 configurable.MaxBatchBytes = pipelineOptions.MaxBatchBytes;
             }
             return built;
+        }
+
+        IStreamReader CreateWithPushdown(string connection, object options, OptionsRegistry reg)
+        {
+            if (options is IQueryAwareOptions queryAware
+                && Dialect is not null
+                && !string.IsNullOrWhiteSpace(queryAware.Query)
+                && reg.TryGet<ActiveScanPushdown>(out var activePushdown)
+                && activePushdown.Pushdown.Limit is > 0)
+            {
+                var quotedTable = reg.TryGet<AutoBuiltSourceQuery>(out var auto)
+                    && !string.IsNullOrEmpty(auto.QuotedTable)
+                    && string.Equals(auto.Query, queryAware.Query, StringComparison.Ordinal)
+                        ? auto.QuotedTable
+                        : null;
+
+                var pushedSql = Dialect.TryApplyPushdown(
+                    new SourceQuerySpec(queryAware.Query, quotedTable),
+                    activePushdown.Pushdown);
+
+                if (pushedSql is not null)
+                {
+                    var originalQuery = queryAware.Query;
+                    activePushdown.Applied = true;
+                    activePushdown.WasWrappedQuery = quotedTable is null;
+                    queryAware.Query = pushedSql;
+                    try
+                    {
+                        return _descriptor.Create(connection, options, reg, _serviceProvider);
+                    }
+                    finally
+                    {
+                        queryAware.Query = originalQuery;
+                    }
+                }
+            }
+
+            return _descriptor.Create(connection, options, reg, _serviceProvider);
         }
 
         // A provider that reads through a query takes a connection (string or database file), never a pattern of

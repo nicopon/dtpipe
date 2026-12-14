@@ -1,3 +1,5 @@
+using DtPipe.Core.Abstractions;
+
 namespace DtPipe.Adapters.Shared.Dialects;
 
 public class OracleDialect : BaseSqlDialect
@@ -34,4 +36,14 @@ public class OracleDialect : BaseSqlDialect
     }
 
     public override string? TableDiscoveryQuery => "SELECT table_name, 'TABLE' AS table_type FROM user_tables ORDER BY table_name";
+
+    public override string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown)
+    {
+        if (pushdown.Limit is not (> 0)) return null;
+        if (!string.IsNullOrWhiteSpace(source.QuotedTable))
+            return $"SELECT * FROM {source.QuotedTable} FETCH FIRST {pushdown.Limit.Value} ROWS ONLY";
+        if (!TryPrepareSubquery(source.Query, allowWith: true, forbidTopLevelOrderBy: false, out var inner))
+            return null;
+        return $"SELECT * FROM ({inner}\n) {DerivedTableAlias} FETCH FIRST {pushdown.Limit.Value} ROWS ONLY";
+    }
 }

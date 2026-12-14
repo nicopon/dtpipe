@@ -57,4 +57,11 @@ public interface ISqlDialect
     /// Empty when unsupported.
     /// </summary>
     string BuildParameterizedConflictClause(IReadOnlyList<string> rawKeys, IReadOnlyList<PipeColumnInfo> columns) => "";
+
+    /// <summary>
+    /// Rewrites <paramref name="source"/> to push down the bounds carried by <paramref name="pushdown"/>,
+    /// or returns <c>null</c> when this dialect cannot safely push them down so the engine falls back
+    /// to client-side bounding.
+    /// </summary>
+    string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown) => null;
 }

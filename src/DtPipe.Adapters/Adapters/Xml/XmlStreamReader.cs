@@ -16,8 +16,9 @@ using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.Xml;
 
-public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable
+public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
+    private const int DefaultBatchSize = 10000;
     private readonly string _filePath;
     private readonly XmlReaderOptions _options;
     private readonly ILogger _logger;
@@ -42,6 +43,9 @@ public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
     private readonly Dictionary<string, XmlTypedColumn> _columnParsers = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, Type>? _typeOverrides;
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
+
+    public int BatchSize { get; set; } = DefaultBatchSize;
+    public long MaxBatchBytes { get; set; }
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
@@ -391,7 +395,7 @@ public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
-        int batchSize = 10000;
+        int batchSize = Math.Max(1, Math.Min(BatchSize, DefaultBatchSize));
         var batch = new List<Dictionary<string, object?>>(batchSize);
 
         // Drain STDIN buffer (records consumed during schema inference)

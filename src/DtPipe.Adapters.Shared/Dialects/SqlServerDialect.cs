@@ -34,6 +34,19 @@ public class SqlServerDialect : BaseSqlDialect
 
     public override string? TableDiscoveryQuery => "SELECT TABLE_NAME AS table_name, TABLE_TYPE AS table_type FROM INFORMATION_SCHEMA.TABLES ORDER BY TABLE_NAME";
 
+    protected override bool BracketQuotedIdentifiers => true;
+
+    public override string? TryApplyPushdown(SourceQuerySpec source, ScanPushdown pushdown)
+    {
+        if (pushdown.Limit is not (> 0)) return null;
+        if (!string.IsNullOrWhiteSpace(source.QuotedTable))
+            return $"SELECT TOP ({pushdown.Limit.Value}) * FROM {source.QuotedTable}";
+        // T-SQL rejects CTEs (WITH) and un-topped top-level ORDER BY inside derived tables.
+        if (!TryPrepareSubquery(source.Query, allowWith: false, forbidTopLevelOrderBy: true, out var inner))
+            return null;
+        return $"SELECT TOP ({pushdown.Limit.Value}) * FROM ({inner}\n) AS {DerivedTableAlias}";
+    }
+
     // F9 — TSQL MERGE over a staging table (ported from SqlServerDataWriter).
     // Ignore mode omits the WHEN MATCHED clause: existing keys are left untouched,
     // only new keys are inserted (same semantics as ON CONFLICT DO NOTHING).
