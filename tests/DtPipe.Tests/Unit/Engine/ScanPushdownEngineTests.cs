@@ -281,7 +281,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task A_JsonL_Reader_Takes_A_Smaller_Batch_Size_And_Never_Grows_Past_Its_Own()
+    public async Task A_JsonL_Reader_Takes_A_Smaller_Batch_Size_Or_A_Byte_Bound_And_Never_Grows_Past_Its_Own()
     {
         var path = Path.Combine(_dir, "data.jsonl");
         File.WriteAllLines(path, Enumerable.Range(0, 30).Select(i => $"{{\"id\":{i}}}"));
@@ -290,10 +290,12 @@ public sealed class ScanPushdownEngineTests : IDisposable
             .Should().Equal(5, 5, 5, 5, 5, 5);
         (await BatchLengthsAsync(new JsonLStreamReader(path, new JsonLReaderOptions()) { BatchSize = PipelineOptions.DefaultBatchSize }))
             .Should().Equal(30);
+        (await BatchLengthsAsync(new JsonLStreamReader(path, new JsonLReaderOptions()) { MaxBatchBytes = 1 }))
+            .Should().Equal(Enumerable.Repeat(1, 30));
     }
 
     [Fact]
-    public async Task An_Xml_Reader_Takes_A_Smaller_Batch_Size()
+    public async Task An_Xml_Reader_Takes_A_Smaller_Batch_Size_Or_A_Byte_Bound()
     {
         var path = Path.Combine(_dir, "data.xml");
         var rows = string.Concat(Enumerable.Range(0, 30).Select(i => $"<row><id>{i}</id></row>"));
@@ -301,6 +303,8 @@ public sealed class ScanPushdownEngineTests : IDisposable
 
         (await BatchLengthsAsync(new XmlStreamReader(path, new XmlReaderOptions { Path = "rows/row" }) { BatchSize = 5 }))
             .Should().Equal(5, 5, 5, 5, 5, 5);
+        (await BatchLengthsAsync(new XmlStreamReader(path, new XmlReaderOptions { Path = "rows/row" }) { MaxBatchBytes = 1 }))
+            .Should().Equal(Enumerable.Repeat(1, 30));
     }
 
     private static async Task<List<int>> BatchLengthsAsync(IColumnarStreamReader reader)

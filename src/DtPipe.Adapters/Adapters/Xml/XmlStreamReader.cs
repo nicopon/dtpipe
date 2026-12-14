@@ -395,7 +395,12 @@ public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
+        // BatchSize lowers a batch below this reader's own size (a --limit, a smaller --batch-size) and never
+        // raises it: the pipeline's default is far above it, and a batch holds its records as dictionaries
+        // until it is serialised.
         int batchSize = Math.Max(1, Math.Min(BatchSize, DefaultBatchSize));
+        var maxBytes = MaxBatchBytes;
+        long bytes = 0;
         var batch = new List<Dictionary<string, object?>>(batchSize);
 
         // Drain STDIN buffer (records consumed during schema inference)
@@ -404,10 +409,12 @@ public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
             foreach (var buffered in _stdinBuffer)
             {
                 batch.Add(buffered);
-                if (batch.Count >= batchSize)
+                if (maxBytes > 0) bytes += RecordBytes.Estimate(buffered);
+                if (batch.Count >= batchSize || (maxBytes > 0 && bytes >= maxBytes))
                 {
                     yield return await SerializeAsync(batch);
                     batch.Clear();
+                    bytes = 0;
                 }
             }
             _stdinBuffer = null;
@@ -417,11 +424,13 @@ public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapabl
         {
             var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record };
             batch.Add(dict);
+            if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 
-            if (batch.Count >= batchSize)
+            if (batch.Count >= batchSize || (maxBytes > 0 && bytes >= maxBytes))
             {
                 yield return await SerializeAsync(batch);
                 batch.Clear();
+                bytes = 0;
             }
         }
 

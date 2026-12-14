@@ -473,7 +473,12 @@ public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapa
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {
+        // BatchSize lowers a batch below this reader's own size (a --limit, a smaller --batch-size) and never
+        // raises it: the pipeline's default is far above it, and a batch holds its records as dictionaries
+        // until it is serialised.
         int batchSize = Math.Max(1, Math.Min(BatchSize, DefaultBatchSize));
+        var maxBytes = MaxBatchBytes;
+        long bytes = 0;
         if (_streamReader is null || Columns is null || Schema is null)
             throw new InvalidOperationException("Call OpenAsync first.");
 
@@ -485,11 +490,13 @@ public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapa
             var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = record };
             RefuseKeyOutsideSchema(dict, ++number);
             batch.Add(dict);
+            if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 
-            if (batch.Count >= batchSize)
+            if (batch.Count >= batchSize || (maxBytes > 0 && bytes >= maxBytes))
             {
                 yield return await SerializeAsync(batch, number - batch.Count + 1);
                 batch.Clear();
+                bytes = 0;
             }
         }
 
