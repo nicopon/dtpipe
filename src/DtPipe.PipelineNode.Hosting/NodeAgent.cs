@@ -200,7 +200,7 @@ internal sealed class NodeAgent : BackgroundService
     /// renewal, none of which the control hub's invalidation sees, and a cached token would be the one the coordinator refused, or
     /// the one a renewal is replacing.
     /// </summary>
-    internal static Task<string> DataPlaneTokenAsync(OidcTokenClient tokens) => tokens.GetAsync(fresh: true);
+    internal static Task<string> DataPlaneTokenAsync(OidcTokenClient tokens, CancellationToken ct) => tokens.GetAsync(fresh: true, ct);
 
     private static readonly TimeSpan ReconnectDelay = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan AnnounceTimeout = TimeSpan.FromSeconds(30);
@@ -299,7 +299,7 @@ internal sealed class NodeAgent : BackgroundService
             node = await PipelineNode.ConnectAsync(new NodeClientOptions
             {
                 HubUrl = _options.CoordinatorUrl.TrimEnd('/') + DataPlaneRoutes.Prefix,
-                AccessTokenProvider = () => DataPlaneTokenAsync(_tokens),
+                AccessTokenProvider = ct => DataPlaneTokenAsync(_tokens, ct),
                 BatchBytes = _options.BatchBytes,
                 MaxInFlightBatches = _options.MaxInFlightBatches,
                 EndToEndEncryption = _endToEnd.Enabled,

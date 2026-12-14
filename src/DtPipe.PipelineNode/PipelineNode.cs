@@ -23,9 +23,10 @@ public sealed class NodeClientOptions
     /// <summary>Supplies the bearer token a hub in production mode identifies this node by; the hub
     /// reads the node's group from the token, never from an option. TransportR calls it when the
     /// connection opens, again as the token nears its expiry, and once more after a stream is
-    /// refused with 401. Null connects anonymously, which only a development-mode hub accepts. A
-    /// provider that throws leaves the previous token in place.</summary>
-    public Func<Task<string>>? AccessTokenProvider { get; init; }
+    /// refused with 401, with a token TransportR cancels when it abandons the call. Null connects
+    /// anonymously, which only a development-mode hub accepts. A provider that throws leaves the
+    /// previous token in place.</summary>
+    public Func<CancellationToken, Task<string>>? AccessTokenProvider { get; init; }
 
     /// <summary>TransportR batch size in bytes. Bounds sender memory together with <see cref="MaxInFlightBatches"/>:
     /// roughly this × <see cref="MaxInFlightBatches"/> bytes in flight.</summary>

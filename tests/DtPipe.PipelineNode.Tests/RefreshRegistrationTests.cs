@@ -31,7 +31,7 @@ public class RefreshRegistrationTests
         PipelineNode.ConnectAsync(new NodeClientOptions
         {
             HubUrl = host.HubUrl,
-            AccessTokenProvider = () => Task.FromResult(jwt.Mint(subject, "unused", TimeSpan.FromHours(1))),
+            AccessTokenProvider = _ => Task.FromResult(jwt.Mint(subject, "unused", TimeSpan.FromHours(1))),
         });
 
     private static async Task<ClientRegistration> RegistrationOfAsync(CoordinatorTestHost host, PipelineNode node) =>

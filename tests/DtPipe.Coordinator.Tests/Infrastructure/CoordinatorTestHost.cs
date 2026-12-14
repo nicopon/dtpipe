@@ -178,7 +178,7 @@ public sealed class CoordinatorTestHost : IAsyncDisposable
         var builder = new ByteStreamClientBuilder(batchBytes: 65536)
             .WithUrl(HubUrl);
         if (token is not null)
-            builder.WithTokenProvider(() => Task.FromResult(token));
+            builder.WithTokenProvider(_ => Task.FromResult(token));
         return builder.Build();
     }
 

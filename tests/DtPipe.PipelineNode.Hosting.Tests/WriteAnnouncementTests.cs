@@ -128,7 +128,7 @@ public sealed class WriteAnnouncementTests
 
     private static ByteStreamClient Client(string url, OidcTokenClient tokens) => new ByteStreamClientBuilder(batchBytes: 65536)
         .WithUrl(url + DataPlaneRoutes.Prefix)
-        .WithTokenProvider(() => tokens.GetAsync())
+        .WithTokenProvider(ct => tokens.GetAsync(ct: ct))
         .WithWriteTransportProbe()
         .Build();
 }

@@ -236,8 +236,8 @@ public sealed class KeyTokenTests
             Assert.Equal(2, asked);
 
             // TransportR asks again after a 401 and at a renewal: each ask reaches the provider.
-            await NodeAgent.DataPlaneTokenAsync(tokens);
-            await NodeAgent.DataPlaneTokenAsync(tokens);
+            await NodeAgent.DataPlaneTokenAsync(tokens, Ct);
+            await NodeAgent.DataPlaneTokenAsync(tokens, Ct);
             Assert.Equal(4, asked);
         });
     }

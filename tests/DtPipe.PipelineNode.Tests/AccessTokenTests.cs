@@ -24,7 +24,7 @@ public class AccessTokenTests
             new NodeClientOptions
             {
                 HubUrl = host.HubUrl,
-                AccessTokenProvider = () =>
+                AccessTokenProvider = _ =>
                 {
                     Interlocked.Increment(ref producerCalls);
                     return Task.FromResult(jwt.Mint("producer", "test", TimeSpan.FromHours(1)));
@@ -40,7 +40,7 @@ public class AccessTokenTests
             new NodeClientOptions
             {
                 HubUrl = host.HubUrl,
-                AccessTokenProvider = () => Task.FromResult(jwt.Mint("consumer", "test", TimeSpan.FromHours(1))),
+                AccessTokenProvider = _ => Task.FromResult(jwt.Mint("consumer", "test", TimeSpan.FromHours(1))),
             },
             new FragmentLaunch
             {
@@ -101,7 +101,7 @@ public class AccessTokenTests
                 new NodeClientOptions
                 {
                     HubUrl = host.HubUrl,
-                    AccessTokenProvider = () => Task.FromResult(stranger.Mint("producer", "test", TimeSpan.FromHours(1))),
+                    AccessTokenProvider = _ => Task.FromResult(stranger.Mint("producer", "test", TimeSpan.FromHours(1))),
                 },
                 new FragmentLaunch
                 {
