@@ -30,7 +30,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
     private readonly ILogger<MySqlDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
 
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Shared.Dialects.MySqlDialect();
+    private readonly ISqlDialect _dialect = new DtPipe.Adapters.MySql.MySqlDialect();
     public override ISqlDialect Dialect => _dialect;
 
     private readonly List<string> _keyColumns = new();

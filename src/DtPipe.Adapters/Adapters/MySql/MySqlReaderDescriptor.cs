@@ -1,5 +1,4 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Adapters.Shared.Dialects;
 
 namespace DtPipe.Adapters.MySql;
 

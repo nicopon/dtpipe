@@ -187,7 +187,7 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         return new ColumnReadRefusal(column.ColumnName, column.DataTypeName, $"{name}::{target}{(isArray ? "[]" : "")} AS {name}");
     }
 
-    private static readonly DtPipe.Adapters.Shared.Dialects.PostgreSqlDialect Dialect = new();
+    private static readonly DtPipe.Adapters.PostgreSQL.PostgreSqlDialect Dialect = new();
 
     private static string QuoteIfNeeded(string name)
         => Dialect.NeedsQuoting(name) ? "\"" + name.Replace("\"", "\"\"") + "\"" : name;

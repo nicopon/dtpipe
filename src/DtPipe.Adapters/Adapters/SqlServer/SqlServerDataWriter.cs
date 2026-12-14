@@ -32,7 +32,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
     private readonly ILogger<SqlServerDataWriter> _logger;
 
     // Explicit backing field for dialect to implement abstract property
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Shared.Dialects.SqlServerDialect();
+    private readonly ISqlDialect _dialect = new DtPipe.Adapters.SqlServer.SqlServerDialect();
     public override ISqlDialect Dialect => _dialect;
 
     public override bool RequiresTargetInspection => _options.Strategy != SqlServerWriteStrategy.Recreate;

@@ -1,7 +1,8 @@
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 
-namespace DtPipe.Adapters.Shared.Dialects;
+namespace DtPipe.Adapters.Sqlite;
 
 public class SqliteDialect : BaseSqlDialect
 {

@@ -49,7 +49,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnarD
     // Action<array, rowIndex, importer> — sync Npgsql Write<T>(), zero boxing, zero Task allocation
     private Action<IArrowArray, int, NpgsqlBinaryImporter>[]? _arrowColumnWriters;
 
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Shared.Dialects.PostgreSqlDialect();
+    private readonly ISqlDialect _dialect = new DtPipe.Adapters.PostgreSQL.PostgreSqlDialect();
     public override ISqlDialect Dialect => _dialect;
 
     public override bool RequiresTargetInspection => _options.Strategy != PostgreSqlWriteStrategy.Recreate;

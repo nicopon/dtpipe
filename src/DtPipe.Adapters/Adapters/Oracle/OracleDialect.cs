@@ -1,6 +1,7 @@
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 
-namespace DtPipe.Adapters.Shared.Dialects;
+namespace DtPipe.Adapters.Oracle;
 
 public class OracleDialect : BaseSqlDialect
 {

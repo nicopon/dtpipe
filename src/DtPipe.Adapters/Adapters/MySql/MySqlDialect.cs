@@ -1,6 +1,7 @@
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 
-namespace DtPipe.Adapters.Shared.Dialects;
+namespace DtPipe.Adapters.MySql;
 
 public class MySqlDialect : BaseSqlDialect
 {

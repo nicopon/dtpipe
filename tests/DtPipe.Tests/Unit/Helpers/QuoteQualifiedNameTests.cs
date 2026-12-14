@@ -1,5 +1,8 @@
 using AwesomeAssertions;
-using DtPipe.Adapters.Shared.Dialects;
+using DtPipe.Adapters.MySql;
+using DtPipe.Adapters.Oracle;
+using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Adapters.SqlServer;
 using DtPipe.Core.Helpers;
 using Xunit;
 

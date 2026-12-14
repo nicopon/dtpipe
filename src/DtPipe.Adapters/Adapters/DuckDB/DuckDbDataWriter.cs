@@ -46,7 +46,7 @@ public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IK
     private readonly DuckDbWriterOptions _options;
     private readonly ILogger<DuckDbDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Shared.Dialects.DuckDbDialect();
+    private readonly ISqlDialect _dialect = new DtPipe.Adapters.DuckDB.DuckDbDialect();
 
     public bool RequiresTargetInspection => _options.Strategy != DuckDbWriteStrategy.Recreate;
 

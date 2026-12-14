@@ -79,7 +79,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     private readonly ITypeMapper _typeMapper;
     private List<string> _keyColumns = new();
 
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Shared.Dialects.SqliteDialect();
+    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Sqlite.SqliteDialect();
     public override ISqlDialect Dialect => _dialect;
 
     public override bool RequiresTargetInspection => _options.Strategy != SqliteWriteStrategy.Recreate;

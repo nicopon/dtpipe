@@ -4,7 +4,6 @@ using DtPipe.Core.Options;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
-using DtPipe.Adapters.Shared.Dialects;
 
 namespace DtPipe.Adapters.PostgreSQL;
 

@@ -50,7 +50,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     private List<string> _keyColumns = new();
     private List<int> _keyIndices = new();
 
-    public override ISqlDialect Dialect => new DtPipe.Adapters.Shared.Dialects.OracleDialect();
+    public override ISqlDialect Dialect => new DtPipe.Adapters.Oracle.OracleDialect();
 
     public override bool RequiresTargetInspection => _options.Strategy != OracleWriteStrategy.Recreate;
 

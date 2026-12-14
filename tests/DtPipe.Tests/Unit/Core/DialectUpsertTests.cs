@@ -1,5 +1,9 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Adapters.Shared.Dialects;
+using DtPipe.Adapters.DuckDB;
+using DtPipe.Adapters.MySql;
+using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Adapters.SqlServer;
+using DtPipe.Adapters.Sqlite;
 using DtPipe.Core.Models;
 using Xunit;
 

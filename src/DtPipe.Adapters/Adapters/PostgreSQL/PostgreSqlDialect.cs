@@ -1,4 +1,6 @@
-namespace DtPipe.Adapters.Shared.Dialects;
+using DtPipe.Adapters.Common;
+
+namespace DtPipe.Adapters.PostgreSQL;
 
 public class PostgreSqlDialect : BaseSqlDialect
 {
