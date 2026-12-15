@@ -51,6 +51,21 @@ failed, so `DuckDbArrowResultReader` asks the result before ending: taken for th
 mid-stream exits 0 with part of its rows. `[CI: ReadConformanceTests, DuckDBSqlProcessorTests,
 validate_cancellation.sh]`
 
+## A bound pushed to a SQL source reads the head of the unbounded read
+
+**A dialect writes a scan's bound after the query's last clause, never around the query.**
+`ISqlDialect.TryApplyPushdown` returns the first rows of the query, in its order and under its column names,
+or declines: a derived table may rename a duplicate column and need not keep the inner order, so only T-SQL,
+which has no trailing bound without an ORDER BY, bounds an unordered query with `TOP` over one, where it
+refuses a duplicate name instead of renaming it. The query is read through `SqlScanner`, the reading
+`SqlQueryGuard` shares, so a span the engines delimit differently declines the bound.
+**The bound reaches the reader as a `SourceStatement`, never through its options**, and the reader runs the
+bounded text first and the query as written when the source refuses it, on the connection it opened: a
+refusal is never a second login nor a second `--duck-init`. The engine bounds the read again, so a declined
+bound costs speed, never rows.
+`[CI: SqlDialectPushdownTests, ScanPushdownEngineTests]` `[local: validate_type_conformance.sh —
+ServerScanPushdownTests, the four servers]`
+
 ## The conformance table
 
 **A reader reads a cell into the value its column's type holds or refuses it naming the column; a writer

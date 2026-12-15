@@ -411,6 +411,68 @@ public class OrderedPipelineTests
         fakeFactory.CliCreateCalls.Should().Be(0, "the CLI string[] surface must not be used for a YAML branch");
     }
 
+    // LinearPipelineService --table auto-build (.claude/rules/engine-invariants.md engine-change obligation): the query
+    // built from a table records the table as quoted, so a bound reaches the source as a plain read of that table.
+    [Fact]
+    public async Task ExecuteAsync_ATableRead_RecordsTheQuotedTableItsQueryReads()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"dtpipe-table-{Guid.NewGuid():N}.db");
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var create = connection.CreateCommand();
+            create.CommandText = "CREATE TABLE \"Items\" (id INTEGER); INSERT INTO \"Items\" VALUES (1), (2), (3);";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        try
+        {
+            var registry = new OptionsRegistry();
+            registry.Register(new DtPipe.Adapters.Sqlite.SqliteReaderOptions { Table = "Items" });
+            registry.Register(new DtPipe.Adapters.Null.NullDataWriterOptions());
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddSingleton(registry);
+            services.AddSingleton<IStreamReaderFactory>(sp => new CliStreamReaderFactory(
+                new DtPipe.Adapters.Sqlite.SqliteReaderDescriptor(), sp.GetRequiredService<OptionsRegistry>(), sp));
+            services.AddSingleton<IDataWriterFactory>(sp => new CliDataWriterFactory(
+                new DtPipe.Adapters.Null.NullDataWriterFactory(), sp.GetRequiredService<OptionsRegistry>(), sp));
+            services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
+            services.AddSingleton<ExportService>();
+            services.AddSingleton<HookExecutor>();
+            services.AddSingleton<MetricsService>();
+            services.AddSingleton<SchemaValidationService>();
+            services.AddSingleton<PipelineExecutor>();
+            services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
+            services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(System.Array.Empty<IStreamTransformerFactory>());
+            var mockProgress = new Mock<IExportProgress>();
+            mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
+            var mockObserver = new Mock<IExportObserver>();
+            mockObserver.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<(string Name, bool IsColumnar)>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
+                .Returns(mockProgress.Object);
+            services.AddSingleton(mockObserver.Object);
+            var serviceProvider = services.BuildServiceProvider();
+            var pipelineService = new LinearPipelineService(
+                new List<ICliContributor>(),
+                serviceProvider,
+                serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
+                registry,
+                Mock.Of<IRunHost>());
+
+            var exitCode = await pipelineService.ExecuteAsync(
+                new BranchRun(new JobDefinition { Input = $"sqlite:{path}", Output = "null:", Limit = 2 }), default);
+
+            exitCode.Should().Be(0, pipelineService.Failure);
+            var auto = registry.Get<AutoBuiltSourceQuery>();
+            auto.QuotedTable.Should().Be(DtPipe.Core.Helpers.SqlIdentifierHelper.QuoteQualifiedName(new DtPipe.Adapters.Sqlite.SqliteDialect(), "Items"));
+            auto.Query.Should().Be($"SELECT * FROM {auto.QuotedTable}");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     // LinearPipelineService failure reporting (.claude/rules/engine-invariants.md engine-change obligation): a branch that
     // faults must leave the reason on the service, not only on the console. A caller that silences
     // the console to read a tool result got `exitCode: 1` with nothing to act on — and
