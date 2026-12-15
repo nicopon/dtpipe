@@ -1,3 +1,5 @@
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using Oracle.ManagedDataAccess.Client;
@@ -9,7 +11,7 @@ using DtPipe.Adapters.Oracle;
 using Microsoft.Extensions.Logging;
 using DtPipe.Core.Helpers;
 
-public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// Oracle has no type for a time of day (INTERVAL is a duration): such a column is refused.
@@ -210,7 +212,27 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override string AddColumnKeyword => "ADD";
 
-    public override async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    public override ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+        => WriteAsync(rows.Count, (row, column) => rows[row][column], ct);
+
+    /// <summary>
+    /// Binds a batch a column at a time, which is what the driver's array binding takes: a cell reads as its column's
+    /// reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the batch, and goes through
+    /// the column's converter. The writer owns the batch and disposes it.
+    /// </summary>
+    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    {
+        using (batch)
+        {
+            if (batch.Length == 0) return;
+            var cells = new Func<int, object?>[batch.ColumnCount];
+            for (var i = 0; i < cells.Length; i++)
+                cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
+            await WriteAsync(batch.Length, (row, column) => cells[column](row), ct);
+        }
+    }
+
+    private async ValueTask WriteAsync(int rowCount, Func<int, int, object?> cell, CancellationToken ct)
     {
         if (_columns is null) throw new InvalidOperationException("Not initialized");
 
@@ -219,8 +241,10 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             if (_mergeCommand == null || _mergeParameters == null) throw new InvalidOperationException("Merge command not initialized");
 
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.LogDebug("Executing Merge for batch of {Count} rows", rows.Count);
-            await BindAndExecuteAsync(_mergeCommand, _mergeParameters, rows, ct);
+                _logger.LogDebug("Executing Merge for batch of {Count} rows", rowCount);
+            _mergeCommand.ArrayBindCount = rowCount;
+            BindColumns(_mergeParameters, rowCount, cell);
+            await _mergeCommand.ExecuteNonQueryAsync(ct);
             return;
         }
 
@@ -232,9 +256,8 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             if (_insertCommand == null || _insertParameters == null)
                 throw new InvalidOperationException("Insert command not initialized");
 
-            int rowCount = rows.Count;
             _insertCommand.ArrayBindCount = rowCount;
-            TransposeAndBindParameters(_insertParameters, rows);
+            BindColumns(_insertParameters, rowCount, cell);
 
             try
             {
@@ -244,14 +267,6 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             }
             catch (Exception ex)
             {
-                if (_logger.IsEnabled(LogLevel.Warning))
-                    _logger.LogWarning(ex, "Array Binding Insert failed. Starting in-depth analysis of the batch...");
-
-                var analysis = await BatchFailureAnalyzer.AnalyzeAsync(this, rows, _columns, ct);
-                if (!string.IsNullOrEmpty(analysis))
-                {
-                    throw new InvalidOperationException($"Array Binding Insert Failed with detailed analysis:\n{analysis}{Environment.NewLine}SQL: {_insertCommand.CommandText}", ex);
-                }
                 throw new InvalidOperationException($"Array Binding Insert Failed.{Environment.NewLine}SQL: {_insertCommand.CommandText}{Environment.NewLine}Error: {ex.Message}", ex);
             }
         }
@@ -259,63 +274,43 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         {
             if (_bulkCopy == null) throw new InvalidOperationException("BulkCopy not initialized");
 
-            _bulkCopy.BatchSize = rows.Count;
+            _bulkCopy.BatchSize = rowCount;
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.LogDebug("Starting BulkCopy for batch of {Count} rows into {Table}", rows.Count, _quotedTargetTableName);
+                _logger.LogDebug("Starting BulkCopy for batch of {Count} rows into {Table}", rowCount, _quotedTargetTableName);
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
             // The bulk copy reads the cells the converters give, as the array binding binds them.
-            using var dataReader = new ObjectArrayDataReader(_columns, Converted(rows));
-            try
-            {
-                await Task.Run(() => _bulkCopy.WriteToServer(dataReader), ct);
-            }
-            catch (Exception ex)
-            {
-                if (_logger.IsEnabled(LogLevel.Warning))
-                    _logger.LogWarning(ex, "OracleBulkCopy failed. Starting in-depth analysis of the batch...");
-                var analysis = await BatchFailureAnalyzer.AnalyzeAsync(this, rows, _columns, ct);
-                if (!string.IsNullOrEmpty(analysis))
-                {
-                    throw new InvalidOperationException($"Bulk Copy Failed with detailed analysis:\n{analysis}", ex);
-                }
-                throw; // Rethrow original if we couldn't find the specific culprit
-            }
+            using var dataReader = new ObjectArrayDataReader(_columns, Converted(rowCount, cell));
+            await Task.Run(() => _bulkCopy.WriteToServer(dataReader), ct);
             watch.Stop();
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("BulkCopy finished in {ElapsedMs}ms", watch.ElapsedMilliseconds);
         }
     }
 
-    private List<object?[]> Converted(IReadOnlyList<object?[]> rows)
+    // The driver's bulk copy reads a record at a time: the cells of each, through the column's converter.
+    private List<object?[]> Converted(int rowCount, Func<int, int, object?> cell)
     {
-        var converted = new List<object?[]>(rows.Count);
-        foreach (var row in rows)
+        var converted = new List<object?[]>(rowCount);
+        for (var row = 0; row < rowCount; row++)
         {
-            var cells = new object?[row.Length];
+            var cells = new object?[_columns!.Count];
             for (var i = 0; i < cells.Length; i++)
-                cells[i] = row[i] is null || row[i] == DBNull.Value ? null : _converters![i](row[i]) is { } c && c != DBNull.Value ? c : null;
+            {
+                var value = cell(row, i);
+                cells[i] = value is null || value == DBNull.Value ? null : _converters![i](value) is { } c && c != DBNull.Value ? c : null;
+            }
             converted.Add(cells);
         }
         return converted;
     }
 
-    private async Task BindAndExecuteAsync(OracleCommand cmd, OracleParameter[] paramsArray, IReadOnlyList<object?[]> rows, CancellationToken ct)
-    {
-        int rowCount = rows.Count;
-        cmd.ArrayBindCount = rowCount;
-        TransposeAndBindParameters(paramsArray, rows);
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
     /// <summary>
-    /// Transposes row-oriented data into column-oriented Oracle arrays and binds them to parameters.
+    /// Binds each column's cells as one array of its parameter, through the column's converter.
     /// Used by both Insert (Array Binding) and Merge (MERGE SQL) paths.
     /// </summary>
-    private void TransposeAndBindParameters(OracleParameter[] paramsArray, IReadOnlyList<object?[]> rows)
+    private void BindColumns(OracleParameter[] paramsArray, int rowCount, Func<int, int, object?> cell)
     {
-        int rowCount = rows.Count;
-
         for (int colIndex = 0; colIndex < _columns!.Count; colIndex++)
         {
             var colValues = new object?[rowCount];
@@ -324,7 +319,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
             for (int rowIndex = 0; rowIndex < rowCount; rowIndex++)
             {
-                var val = rows[rowIndex][colIndex];
+                var val = cell(rowIndex, colIndex);
                 if (val is null || val == DBNull.Value)
                 {
                     colValues[rowIndex] = DBNull.Value;
