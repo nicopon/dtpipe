@@ -1,5 +1,6 @@
 using System.Data.Common;
 using DtPipe.Core.Abstractions;
+using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Common;
 
@@ -21,14 +22,16 @@ internal static class BoundedStatement
     /// <summary>
     /// Runs <paramref name="run"/> over the bounded text, then over the query when <paramref name="isRefusal"/>
     /// names the fault, and returns its result with the text the source accepted.
-    /// <paramref name="afterRefusal"/> restores what a refused statement may have ended (a transaction).
+    /// <paramref name="afterRefusal"/> restores what a refused statement may have ended (a transaction);
+    /// <paramref name="logger"/>, when the reader has one, records the refusal, which costs the bound.
     /// </summary>
     public static async Task<(T Result, string Text)> RunAsync<T>(
         SourceStatement statement,
         Func<string, Task<T>> run,
         Func<Exception, bool> isRefusal,
         CancellationToken ct,
-        Func<Task>? afterRefusal = null)
+        Func<Task>? afterRefusal = null,
+        ILogger? logger = null)
     {
         if (statement.Bounded is { } bounded)
         {
@@ -38,6 +41,7 @@ internal static class BoundedStatement
             }
             catch (Exception fault) when (!ct.IsCancellationRequested && isRefusal(fault))
             {
+                logger?.LogDebug(fault, "[Pushdown] The source refused the bounded statement; reading the query as written.");
                 if (afterRefusal is not null) await afterRefusal();
             }
         }

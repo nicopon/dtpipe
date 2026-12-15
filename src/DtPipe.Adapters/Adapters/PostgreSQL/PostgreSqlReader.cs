@@ -28,6 +28,8 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
     private readonly SourceStatement _statement;
     // The text the server accepted at open, which the COPY runs.
     private string _query;
+
+    internal string AcceptedStatement => _query;
     private readonly int _timeout;
     private NpgsqlConnection? _connection;
 

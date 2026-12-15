@@ -57,14 +57,16 @@ validate_cancellation.sh]`
 `ISqlDialect.TryApplyPushdown` returns the first rows of the query, in its order and under its column names,
 or declines: a derived table may rename a duplicate column and need not keep the inner order, so only T-SQL,
 which has no trailing bound without an ORDER BY, bounds an unordered query with `TOP` over one, where it
-refuses a duplicate name instead of renaming it. The query is read through `SqlScanner`, the reading
-`SqlQueryGuard` shares, so a span the engines delimit differently declines the bound.
+refuses a duplicate name instead of renaming it. A reader that types a column off its rows (SQLite's NULL
+probe) reads them from the query as written, never the bounded text. The query is read through `SqlScanner`,
+the reading `SqlQueryGuard` shares, so a span the engines delimit differently declines the bound.
 **The bound reaches the reader as a `SourceStatement`, never through its options**, and the reader runs the
 bounded text first and the query as written when the source refuses it, on the connection it opened: a
 refusal is never a second login nor a second `--duck-init`. The engine bounds the read again, so a declined
 bound costs speed, never rows.
-`[CI: SqlDialectPushdownTests, ScanPushdownEngineTests]` `[local: validate_type_conformance.sh —
-ServerScanPushdownTests, the four servers]`
+`[CI: SqlDialectPushdownTests, ScanPushdownEngineTests — names, types and order on SQLite and DuckDB]`
+`[local: validate_type_conformance.sh — ServerScanPushdownTests: the head of the read and the bounded text
+each server runs]`
 
 ## The conformance table
 

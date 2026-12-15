@@ -40,7 +40,7 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
     protected SourceStatement Statement { get; init; } = new("");
 
     /// <summary>The text the source accepted at open: the bounded form, or the query as written.</summary>
-    protected string StatementText { get; private set; } = "";
+    internal string AcceptedStatement { get; private set; } = "";
 
     public abstract Task OpenAsync(CancellationToken ct = default);
 
@@ -55,7 +55,7 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
             Command!.CommandText = sql;
             return Command.ExecuteReaderAsync(behavior, ct);
         }, BoundedStatement.IsRefusal, ct, afterRefusal);
-        StatementText = text;
+        AcceptedStatement = text;
         return reader;
     }
 

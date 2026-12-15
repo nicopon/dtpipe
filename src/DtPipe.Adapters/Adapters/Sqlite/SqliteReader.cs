@@ -95,7 +95,9 @@ public sealed class SqliteReader : AdoColumnarReader
         if (pending.Count == 0) return;
 
         await using var probe = Connection!.CreateCommand();
-        probe.CommandText = StatementText;
+        // The query as written, never its bounded form: a column's type must not hang on how many rows a
+        // run keeps, or a sample would announce a type the run does not.
+        probe.CommandText = Statement.Query;
         if (_queryTimeout > 0) probe.CommandTimeout = _queryTimeout;
         await using var rows = await probe.ExecuteReaderAsync(ct);
 

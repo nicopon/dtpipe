@@ -28,6 +28,9 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
 {
     private readonly DuckDBConnection _connection;
     private readonly SourceStatement _statement;
+
+    /// <summary>The text DuckDB prepared at open: the bounded form, or the query as written.</summary>
+    internal string AcceptedStatement { get; private set; } = "";
     private readonly string? _initSql;
     private readonly IStringContentResolver? _resolver;
     private readonly ILogger _logger;
@@ -90,7 +93,7 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
 
         // The bounded statement first, the query as written when DuckDB refuses to prepare it: a prepare
         // runs nothing, so the init SQL above runs once either way.
-        var ((reader, schema), _) = await BoundedStatement.RunAsync(_statement, sql =>
+        var ((reader, schema), accepted) = await BoundedStatement.RunAsync(_statement, sql =>
         {
             var prepared = new DuckDbArrowResultReader(_connection, sql, _logger);
             try
@@ -102,8 +105,9 @@ public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequi
                 prepared.Dispose();
                 throw;
             }
-        }, fault => fault is InvalidOperationException, ct);
+        }, fault => fault is InvalidOperationException, ct, logger: _logger);
         _arrowReader = reader;
+        AcceptedStatement = accepted;
         Schema = schema;
         Columns = ArrowSchemaFactory.ToPipeColumns(Schema)
             // Not case-sensitive, like MySQL, SQLite and SQL Server and unlike PostgreSQL and

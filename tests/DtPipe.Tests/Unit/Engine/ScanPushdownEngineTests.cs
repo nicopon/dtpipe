@@ -108,10 +108,12 @@ public sealed class ScanPushdownEngineTests : IDisposable
         public long RowsWritten { get; private set; }
         public List<int> Values { get; } = [];
         public List<string> ColumnNames { get; } = [];
+        public List<Type> ColumnTypes { get; } = [];
 
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
         {
             ColumnNames.AddRange(columns.Select(c => c.Name));
+            ColumnTypes.AddRange(columns.Select(c => c.ClrType));
             return ValueTask.CompletedTask;
         }
 
@@ -364,9 +366,10 @@ public sealed class ScanPushdownEngineTests : IDisposable
     [Theory]
     [InlineData("sqlite")]
     [InlineData("duckdb")]
-    public async Task A_Bounded_Read_Keeps_The_Column_Names_And_The_Order_Of_The_Unbounded_One(string engine)
+    public async Task A_Bounded_Read_Keeps_The_Columns_And_The_Order_Of_The_Unbounded_One(string engine)
     {
-        const string query = "SELECT a.id, b.id FROM a JOIN b ON a.id = b.id ORDER BY a.id DESC";
+        // x is NULL in the rows the bound keeps: a type read off those rows would differ from the run's.
+        const string query = "SELECT a.id, b.id, CASE WHEN a.id < 2 THEN a.id * 10 END AS x FROM a JOIN b ON a.id = b.id ORDER BY a.id DESC";
         var path = Path.Combine(_dir, engine == "sqlite" ? "joined.db" : "joined.duckdb");
         await CreateDatabaseAsync(engine, path, "CREATE TABLE a (id INTEGER); CREATE TABLE b (id INTEGER); "
             + "INSERT INTO a VALUES (1), (2), (3); INSERT INTO b VALUES (1), (2), (3);");
@@ -374,24 +377,38 @@ public sealed class ScanPushdownEngineTests : IDisposable
         var unbounded = await ReadAsync(engine, path, query, limit: 0);
         var bounded = await ReadAsync(engine, path, query, limit: 2);
 
-        unbounded.ColumnNames.Should().Equal("id", "id");
+        unbounded.ColumnNames.Should().Equal("id", "id", "x");
         bounded.ColumnNames.Should().Equal(unbounded.ColumnNames);
+        bounded.ColumnTypes.Should().Equal(unbounded.ColumnTypes);
         bounded.Values.Should().Equal(unbounded.Values.Take(2));
     }
 
     [Theory]
     [InlineData("sqlite")]
     [InlineData("duckdb")]
-    public async Task A_Source_That_Refuses_The_Bounded_Statement_Is_Read_With_The_Query_As_Written(string engine)
+    public async Task A_Source_Runs_The_Bounded_Statement_And_The_Query_As_Written_When_It_Refuses_That_One(string engine)
     {
         var path = Path.Combine(_dir, engine == "sqlite" ? "refused.db" : "refused.duckdb");
         await CreateDatabaseAsync(engine, path, "CREATE TABLE items (id INTEGER); INSERT INTO items VALUES (1), (2), (3);");
-        var statement = new SourceStatement("SELECT id FROM items ORDER BY id", "SELECT id FROM items ORDER BY id LIMIT no_such_column");
-
+        const string query = "SELECT id FROM items ORDER BY id";
         IStatementReaderDescriptor descriptor = engine == "sqlite" ? new SqliteReaderDescriptor() : new DuckDbReaderDescriptor();
-        object options = engine == "sqlite" ? new SqliteReaderOptions { Query = statement.Query } : new DuckDbReaderOptions { Query = statement.Query };
-        var reader = (IColumnarStreamReader)descriptor.Create(path, options, statement, new ServiceCollection().BuildServiceProvider());
+        object options = engine == "sqlite" ? new SqliteReaderOptions { Query = query } : new DuckDbReaderOptions { Query = query };
+        var sp = new ServiceCollection().BuildServiceProvider();
 
-        (await BatchLengthsAsync(reader)).Sum().Should().Be(3);
+        var bounded = descriptor.Dialect!.TryApplyPushdown(new SourceQuerySpec(query), new ScanPushdown(2))!;
+        var accepting = (IColumnarStreamReader)descriptor.Create(path, options, new SourceStatement(query, bounded), sp);
+        (await BatchLengthsAsync(accepting)).Sum().Should().Be(2);
+        Accepted(accepting).Should().Be(bounded);
+
+        var refusing = (IColumnarStreamReader)descriptor.Create(path, options, new SourceStatement(query, query + " LIMIT no_such_column"), sp);
+        (await BatchLengthsAsync(refusing)).Sum().Should().Be(3);
+        Accepted(refusing).Should().Be(query);
     }
+
+    private static string Accepted(IStreamReader reader) => reader switch
+    {
+        DtPipe.Adapters.Common.AdoColumnarReader ado => ado.AcceptedStatement,
+        DuckDataSourceReader duck => duck.AcceptedStatement,
+        _ => throw new ArgumentException(reader.GetType().Name),
+    };
 }
