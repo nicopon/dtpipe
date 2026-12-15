@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Collections;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -8,7 +10,7 @@ using Microsoft.IO;
 
 namespace DtPipe.Adapters.JsonL;
 
-public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class JsonLDataWriter : IColumnarDataWriter, IRequiresOptions<JsonLWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
@@ -123,41 +125,51 @@ public sealed class JsonLDataWriter : IRowDataWriter, IRequiresOptions<JsonLWrit
         return ValueTask.CompletedTask;
     }
 
-    public async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    /// <summary>
+    /// Writes a batch a record at a time, which is the form of a JSON line: a cell reads as its column's reading
+    /// (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the batch. The writer owns the
+    /// batch and disposes it.
+    /// </summary>
+    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_columns is null || _outputStream is null || _memoryStream is null)
-            throw new InvalidOperationException("Call InitializeAsync first.");
-
-        var jsonOptions = new JsonWriterOptions
+        using (batch)
         {
-            Indented = _options.Indented,
-            SkipValidation = true
-        };
+            if (_columns is null || _outputStream is null || _memoryStream is null)
+                throw new InvalidOperationException("Call InitializeAsync first.");
 
-        foreach (var row in rows)
-        {
-            _recordsWritten++;
-            using (var writer = new Utf8JsonWriter((Stream)_memoryStream, jsonOptions))
+            var jsonOptions = new JsonWriterOptions
             {
-                writer.WriteStartObject();
-                for (int i = 0; i < row.Length; i++)
+                Indented = _options.Indented,
+                SkipValidation = true
+            };
+
+            var cells = new Func<int, object?>[batch.ColumnCount];
+            for (var i = 0; i < cells.Length; i++)
+                cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
+
+            for (var row = 0; row < batch.Length; row++)
+            {
+                _recordsWritten++;
+                using (var writer = new Utf8JsonWriter((Stream)_memoryStream, jsonOptions))
                 {
-                    var col = _columns[i];
-                    var val = row[i];
-
-                    writer.WritePropertyName(col.Name);
-                    WriteValue(writer, val, col.Name);
+                    writer.WriteStartObject();
+                    for (int i = 0; i < cells.Length; i++)
+                    {
+                        var col = _columns[i];
+                        writer.WritePropertyName(col.Name);
+                        WriteValue(writer, cells[i](row), col.Name);
+                    }
+                    writer.WriteEndObject();
+                    writer.Flush();
                 }
-                writer.WriteEndObject();
-                writer.Flush();
+                _memoryStream.WriteByte((byte)'\n');
+                _rowsInBuffer++;
             }
-            _memoryStream.WriteByte((byte)'\n');
-            _rowsInBuffer++;
-        }
 
-        if (_rowsInBuffer >= FlushThreshold)
-        {
-            await FlushBufferToFileAsync(ct);
+            if (_rowsInBuffer >= FlushThreshold)
+            {
+                await FlushBufferToFileAsync(ct);
+            }
         }
     }
 

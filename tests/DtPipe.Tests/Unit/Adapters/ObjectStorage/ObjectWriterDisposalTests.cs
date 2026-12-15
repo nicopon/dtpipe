@@ -71,8 +71,7 @@ public class ObjectWriterDisposalTests
             _ => new JsonLDataWriter(output, new JsonLWriterOptions()),
         };
         await writer.InitializeAsync(Columns);
-        if (writer is IColumnarDataWriter columnar) await columnar.WriteRecordBatchAsync(Batch());
-        else await ((IRowDataWriter)writer).WriteBatchAsync([["a"], ["b"]]);
+        await ((IColumnarDataWriter)writer).WriteRecordBatchAsync(Batch());
         var stagedBefore = upload.Stages;
 
         await writer.DisposeAsync();

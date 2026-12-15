@@ -79,7 +79,7 @@ public class JsonLAdapterTests : IAsyncLifetime
 
         // Act
         await writer.InitializeAsync(columns);
-        await writer.WriteBatchAsync(rows);
+        await writer.WriteRecordBatchAsync(rows.ToRecordBatch(columns));
         await writer.CompleteAsync();
         await writer.DisposeAsync();
 
@@ -115,7 +115,7 @@ public class JsonLAdapterTests : IAsyncLifetime
             // Act 2: Write
             var writer = new JsonLDataWriter(finalPath, new JsonLWriterOptions());
             await writer.InitializeAsync(columns);
-            await writer.WriteBatchAsync(rows);
+            await writer.WriteRecordBatchAsync(rows.ToRecordBatch(columns));
             await writer.CompleteAsync();
             await writer.DisposeAsync();
 
