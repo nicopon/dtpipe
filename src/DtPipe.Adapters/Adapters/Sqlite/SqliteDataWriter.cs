@@ -3,6 +3,8 @@ using System.Data.Common;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -13,7 +15,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Sqlite;
 
-public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
+public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate
 {
     private long _recordsWritten;
 
@@ -153,84 +155,92 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         return await existsCmd.ExecuteScalarAsync(ct) != null;
     }
 
-    public override async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    public override ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+        => rows.Count == 0 ? ValueTask.CompletedTask : InsertAsync(rows.Count, (row, column) => rows[row][column], ct);
+
+    /// <summary>
+    /// Inserts the records of a batch one by one, which is how SQLite takes them, in one transaction: a cell reads
+    /// as its column's reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the
+    /// batch. The writer owns the batch and disposes it.
+    /// </summary>
+    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (rows.Count == 0) return;
+        using (batch)
+        {
+            if (batch.Length == 0) return;
+            var cells = new Func<int, object?>[batch.ColumnCount];
+            for (var i = 0; i < cells.Length; i++)
+                cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
+            await InsertAsync(batch.Length, (row, column) => cells[column](row), ct);
+        }
+    }
+
+    private async ValueTask InsertAsync(int count, Func<int, int, object?> cell, CancellationToken ct)
+    {
         if (_connection!.State != ConnectionState.Open) await ((DbConnection)_connection).OpenAsync(ct);
 
-        try
+        await using var transaction = await ((DbConnection)_connection).BeginTransactionAsync(ct);
+
+        var paramNames = string.Join(", ", Enumerable.Range(0, _columns!.Count).Select(i => $"@p{i}"));
+        var columnNames = string.Join(", ", _columns.Select(c => SqlIdentifierHelper.GetSafeIdentifier(_dialect, c)));
+
+        using var cmd = (SqliteCommand)_connection.CreateCommand();
+        cmd.Transaction = (SqliteTransaction)transaction;
+
+        var sql = new StringBuilder();
+        if (_options.Strategy == SqliteWriteStrategy.Ignore)
         {
-            await using var transaction = await ((DbConnection)_connection).BeginTransactionAsync(ct);
+            sql.Append($"INSERT OR IGNORE INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
+        }
+        else if (_options.Strategy == SqliteWriteStrategy.Upsert)
+        {
+            // F9: conflict-clause shape is dialect-owned; VALUES stay writer-side params.
+            sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames}) ");
+            sql.Append(_dialect.BuildParameterizedConflictClause(_keyColumns, _columns));
+        }
+        else
+        {
+            sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
+        }
 
-            var paramNames = string.Join(", ", Enumerable.Range(0, _columns!.Count).Select(i => $"@p{i}"));
-            var columnNames = string.Join(", ", _columns.Select(c => SqlIdentifierHelper.GetSafeIdentifier(_dialect, c)));
+        cmd.CommandText = sql.ToString();
+        _decimalBecomesDouble ??= await DecimalBecomesDoubleAsync(ct);
+        _textBecomesNumber ??= await TextBecomesNumberAsync(ct);
 
-            using var cmd = (SqliteCommand)_connection.CreateCommand();
-            cmd.Transaction = (SqliteTransaction)transaction;
+        for (int i = 0; i < _columns.Count; i++)
+        {
+            cmd.Parameters.Add(new SqliteParameter($"@p{i}", null));
+        }
 
-            var sql = new StringBuilder();
-            if (_options.Strategy == SqliteWriteStrategy.Ignore)
-            {
-                sql.Append($"INSERT OR IGNORE INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
-            }
-            else if (_options.Strategy == SqliteWriteStrategy.Upsert)
-            {
-                // F9: conflict-clause shape is dialect-owned; VALUES stay writer-side params.
-                sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames}) ");
-                sql.Append(_dialect.BuildParameterizedConflictClause(_keyColumns, _columns));
-            }
-            else
-            {
-                sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
-            }
-
-            cmd.CommandText = sql.ToString();
-            _decimalBecomesDouble ??= await DecimalBecomesDoubleAsync(ct);
-            _textBecomesNumber ??= await TextBecomesNumberAsync(ct);
-
+        for (var row = 0; row < count; row++)
+        {
+            _recordsWritten++;
             for (int i = 0; i < _columns.Count; i++)
             {
-                cmd.Parameters.Add(new SqliteParameter($"@p{i}", null));
+                var value = cell(row, i);
+                // SQLite stores a NaN as NULL, with no error of its own.
+                if (value is double.NaN or float.NaN)
+                    throw new ColumnValueRefusedException(
+                        $"Record {_recordsWritten}", _columns[i].Name, value.GetType().Name.ToLowerInvariant(),
+                        "holds NaN, which SQLite stores as NULL",
+                        "Filter the value out, or read the column as text: declare it 'string', or cast it in the source query.");
+                if (value is decimal number && _decimalBecomesDouble[i]
+                    && !TextNumber.DoubleHolds(number.ToString(CultureInfo.InvariantCulture), out _))
+                    throw new ColumnValueRefusedException(
+                        $"Record {_recordsWritten}", _columns[i].Name, "decimal",
+                        "holds a number a SQLite REAL column would round",
+                        "Keep it as text: declare the column 'string', or cast it in the source query.");
+                if (value is string text && _textBecomesNumber[i] && RoundedAsNumber(text))
+                    throw new ColumnValueRefusedException(
+                        $"Record {_recordsWritten}", _columns[i].Name, "string",
+                        "holds a number this column's numeric affinity would store as a REAL, which rounds it",
+                        "Keep it as text: write it to a TEXT column, or round it in the source query.");
+                cmd.Parameters[i].Value = ToBindValue(CompositeCellJson.RenderIfComposite(value)) ?? DBNull.Value;
             }
-
-            foreach (var row in rows)
-            {
-                _recordsWritten++;
-                for (int i = 0; i < _columns.Count; i++)
-                {
-                    // SQLite stores a NaN as NULL, with no error of its own.
-                    if (row[i] is double.NaN or float.NaN)
-                        throw new ColumnValueRefusedException(
-                            $"Record {_recordsWritten}", _columns[i].Name, row[i]!.GetType().Name.ToLowerInvariant(),
-                            "holds NaN, which SQLite stores as NULL",
-                            "Filter the value out, or read the column as text: declare it 'string', or cast it in the source query.");
-                    if (row[i] is decimal number && _decimalBecomesDouble[i]
-                        && !TextNumber.DoubleHolds(number.ToString(CultureInfo.InvariantCulture), out _))
-                        throw new ColumnValueRefusedException(
-                            $"Record {_recordsWritten}", _columns[i].Name, "decimal",
-                            "holds a number a SQLite REAL column would round",
-                            "Keep it as text: declare the column 'string', or cast it in the source query.");
-                    if (row[i] is string text && _textBecomesNumber[i] && RoundedAsNumber(text))
-                        throw new ColumnValueRefusedException(
-                            $"Record {_recordsWritten}", _columns[i].Name, "string",
-                            "holds a number this column's numeric affinity would store as a REAL, which rounds it",
-                            "Keep it as text: write it to a TEXT column, or round it in the source query.");
-                    cmd.Parameters[i].Value = ToBindValue(CompositeCellJson.RenderIfComposite(row[i])) ?? DBNull.Value;
-                }
-                await cmd.ExecuteNonQueryAsync(ct);
-            }
-
-            await transaction.CommitAsync(ct);
+            await cmd.ExecuteNonQueryAsync(ct);
         }
-        catch (Exception ex) when (ex is not ColumnValueRefusedException)
-        {
-            var analysis = await BatchFailureAnalyzer.AnalyzeAsync(this, rows, _columns!, ct);
-            if (!string.IsNullOrEmpty(analysis))
-            {
-                throw new InvalidOperationException($"SQLite Insert Failed with detailed analysis:\n{analysis}", ex);
-            }
-            throw;
-        }
+
+        await transaction.CommitAsync(ct);
     }
 
 
