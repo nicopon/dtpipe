@@ -25,7 +25,7 @@ public class SampleTapRecorderTests
 
         tap.WantsMore.Should().BeTrue("no row has been offered yet");
 
-        for (var i = 0; i < 3; i++) tap.OnRow(0, new object?[] { i });
+        for (var i = 0; i < 3; i++) Offer(tap, 0, i);
 
         tap.WantsMore.Should().BeFalse("every declared stage has its quota");
     }
@@ -37,8 +37,8 @@ public class SampleTapRecorderTests
         tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
         tap.OnStageSchema(1, "filter", IdSchema, isColumnar: false);
 
-        tap.OnRow(0, new object?[] { 1 });
-        tap.OnRow(0, new object?[] { 2 });
+        Offer(tap, 0, 1);
+        Offer(tap, 0, 2);
 
         tap.WantsMore.Should().BeTrue("stage 1 has seen nothing — a filter that drops early rows still emits later ones");
     }
@@ -49,7 +49,7 @@ public class SampleTapRecorderTests
         var tap = new SampleTapRecorder(quota: 5);
         tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
 
-        for (var i = 0; i < 100; i++) tap.OnRow(0, new object?[] { i });
+        for (var i = 0; i < 100; i++) Offer(tap, 0, i);
 
         var stage = tap.Build(rowsRead: 100, rowsWritten: 100).Stages.Single();
         stage.Rows.Should().HaveCount(5, "the quota bounds what is kept");
@@ -101,7 +101,7 @@ public class SampleTapRecorderTests
     {
         var tap = new SampleTapRecorder(quota: 1);
 
-        var act = () => tap.OnRow(7, new object?[] { 1 });
+        var act = () => Offer(tap, 7, 1);
 
         act.Should().NotThrow("a tap must never be able to fail the run it observes");
     }
@@ -112,8 +112,17 @@ public class SampleTapRecorderTests
         var tap = new SampleTapRecorder(quota: 10_000);
         tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
 
-        for (var i = 0; i < SampleTapRecorder.MaxQuota + 50; i++) tap.OnRow(0, new object?[] { i });
+        for (var i = 0; i < SampleTapRecorder.MaxQuota + 50; i++) Offer(tap, 0, i);
 
         tap.Build(0, 0).Stages.Single().Rows.Should().HaveCount(SampleTapRecorder.MaxQuota);
+    }
+
+    // Offers one record, as a batch of one row, the way the engine offers what flows past a stage.
+    private static void Offer(SampleTapRecorder tap, int stage, int id)
+    {
+        using var batch = new RecordBatch(
+            new Schema.Builder().Field(f => f.Name("Id").DataType(Int32Type.Default).Nullable(false)).Build(),
+            [new Int32Array.Builder().Append(id).Build()], 1);
+        tap.OnBatch(stage, batch);
     }
 }

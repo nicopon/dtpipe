@@ -44,9 +44,7 @@ public class ArrowOwnershipTests
     public async Task ApplyColumnarSegmentAsync_DisposesEveryInput_ThroughAnAliasingTransformer()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         // Project with a rename returns a NEW batch that aliases every input column — the exact
         // case the ownership contract targets (transformer retains, segment runner disposes input).
@@ -93,9 +91,7 @@ public class ArrowOwnershipTests
     public async Task Limit_CutsTheBatchAsAView_ThePoolIsHeldUntilTheWriterDisposesIt()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         async IAsyncEnumerable<RecordBatch> Source()
         {
@@ -143,9 +139,7 @@ public class ArrowOwnershipTests
     public async Task Sampling_ADictionaryColumn_SharesItsValuesWithTheWriter_ThePoolEndsAtZero()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(
-            System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
         var tagType = new DictionaryType(Int32Type.Default, StringType.Default, false);
         var schema = new Schema([new Field("id", Int32Type.Default, false), new Field("tag", tagType, true)], null);
 
@@ -338,9 +332,7 @@ public class ArrowOwnershipTests
                 new("name", typeof(string), true),
             });
 
-            var executor = new PipelineExecutor(
-                System.Linq.Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-                NullLogger<PipelineExecutor>.Instance);
+            var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
             var seen = 0;
             await foreach (var outBatch in executor.ApplyColumnarSegmentAsync(

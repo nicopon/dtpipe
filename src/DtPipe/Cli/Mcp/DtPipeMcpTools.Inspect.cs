@@ -165,7 +165,7 @@ public partial class DtPipeMcpTools
 
 
     /// <summary>
-    /// The rows of the reader's batches, each cell read as a writer of rows reads it. A batch is disposed once its
+    /// The rows of the reader's batches, each cell read through its column's reading, as a writer reads it. A batch is disposed once its
     /// rows are read, and a caller that stops early leaves the rest unread.
     /// </summary>
     private static async IAsyncEnumerable<object?[]> ReadRowsAsync(

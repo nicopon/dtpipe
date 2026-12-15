@@ -126,15 +126,6 @@ public class TargetColumnGuardTests
         Assert.Same(writer, TargetColumnGuard.Wrap(writer, writer, null, [new PipeColumnInfo(new Field("n", Int64Type.Default, true))]));
     }
 
-    /// <summary>A row carries no field, so a created column is judged where batches reach it.</summary>
-    [Fact]
-    public void A_Row_Writer_Of_Created_Columns_Has_No_Guard()
-    {
-        var writer = new TypedRowWriter();
-
-        Assert.Same(writer, TargetColumnGuard.Wrap(writer, writer, null, [new PipeColumnInfo(Cents)]));
-    }
-
     [Fact]
     public async Task A_Batch_Finer_Than_An_Existing_Column_Is_Refused_Where_The_Description_Is_Not()
     {
@@ -219,12 +210,4 @@ public class TargetColumnGuardTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class TypedRowWriter : IRowDataWriter, IHoldsDeclaredColumns
-    {
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
 }

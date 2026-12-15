@@ -29,34 +29,6 @@ public class SampleModeSinkTests
     }
 
     [Fact]
-    public void Wrap_Mirrors_A_Row_Writer_And_Does_Not_Claim_Columnar()
-    {
-        var sink = SampleModeSink.Wrap(new SpyRowWriter());
-
-        sink.Should().BeAssignableTo<IRowDataWriter>();
-        sink.Should().NotBeAssignableTo<IColumnarDataWriter>(
-            "claiming columnar over a row writer would add a bridge the real run does not have");
-    }
-
-    [Fact]
-    public async Task Row_Sink_Never_Reaches_The_Real_Writer()
-    {
-        var spy = new SpyRowWriter();
-        var sink = (IRowDataWriter)SampleModeSink.Wrap(spy);
-
-        await sink.InitializeAsync(Columns);
-        await sink.WriteBatchAsync([[1], [2], [3]]);
-        await sink.CompleteAsync();
-        await sink.ExecuteCommandAsync("TRUNCATE TABLE target");
-
-        spy.Initialized.Should().BeFalse();
-        spy.RowsWritten.Should().Be(0);
-        spy.Completed.Should().BeFalse();
-        spy.Commands.Should().BeEmpty();
-        ((ISampleModeSink)sink).RowsWritten.Should().Be(3, "the sink still counts what the pipeline delivered");
-    }
-
-    [Fact]
     public async Task Columnar_Sink_Never_Reaches_The_Real_Writer()
     {
         var spy = new SpyColumnarWriter();
@@ -89,7 +61,7 @@ public class SampleModeSinkTests
     [Fact]
     public async Task Disposing_The_Sink_Disposes_The_Uninitialised_Writer()
     {
-        var spy = new SpyRowWriter();
+        var spy = new SpyWriter();
         var sink = SampleModeSink.Wrap(spy);
 
         await sink.DisposeAsync();
@@ -109,7 +81,7 @@ public class SampleModeSinkTests
         return new RecordBatch(schema, new IArrowArray[] { array }, rows);
     }
 
-    private sealed class SpyRowWriter : IRowDataWriter
+    private sealed class SpyWriter : IColumnarDataWriter
     {
         public bool Initialized;
         public bool Completed;
@@ -118,7 +90,7 @@ public class SampleModeSinkTests
         public List<string> Commands { get; } = new();
 
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) { Initialized = true; return ValueTask.CompletedTask; }
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) { RowsWritten += rows.Count; return ValueTask.CompletedTask; }
+        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) { RowsWritten += batch.Length; batch.Dispose(); return ValueTask.CompletedTask; }
         public ValueTask CompleteAsync(CancellationToken ct = default) { Completed = true; return ValueTask.CompletedTask; }
         public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) { Commands.Add(command); return ValueTask.CompletedTask; }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }

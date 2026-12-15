@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Cursor;
+using DtPipe.Tests.Helpers;
 using Xunit;
 using Moq;
 using Apache.Arrow;
@@ -12,7 +13,7 @@ using Apache.Arrow.Types;
 
 namespace DtPipe.Tests.Unit.Cursor;
 
-public class FakeRowDataWriter : IRowDataWriter
+public class FakeDataWriter : IColumnarDataWriter
 {
     public bool InitializeCalled { get; private set; }
     public bool WriteBatchCalled { get; private set; }
@@ -29,10 +30,13 @@ public class FakeRowDataWriter : IRowDataWriter
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        WriteBatchCalled = true;
-        Batches.AddRange(rows);
+        using (batch)
+        {
+            WriteBatchCalled = true;
+            Batches.AddRange(TestBatchBuilder.ToRows(batch));
+        }
         return ValueTask.CompletedTask;
     }
 
@@ -60,8 +64,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task InitializeAsync_ColumnExists_Succeeds()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "updated_at");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "updated_at");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -78,8 +82,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task InitializeAsync_ColumnMissing_Throws()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "updated_at");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "updated_at");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -92,8 +96,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task InitializeAsync_ColumnCaseInsensitive_Succeeds()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "updated_at");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "updated_at");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -109,8 +113,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task WriteBatchAsync_TracksMaxDateTime()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "updated_at");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "updated_at");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -134,8 +138,8 @@ public class CursorTrackingDecoratorTests
             new object?[] { 4, baseTime.AddHours(5) }
         };
 
-        await decorator.WriteBatchAsync(batch1);
-        await decorator.WriteBatchAsync(batch2);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch1));
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch2));
 
         var max = decorator.TrackedMaxValue;
         Assert.NotNull(max);
@@ -151,10 +155,11 @@ public class CursorTrackingDecoratorTests
     [InlineData("2026-01-02T00:00:01.0000000", "2026-01-02T00:00:01.000")]
     public async Task TrackedMaxValue_KeepsEveryDigitTheValueCarries(string seen, string kept)
     {
-        var decorator = new CursorTrackingRowDecorator(new FakeRowDataWriter(), "updated_at");
-        await decorator.InitializeAsync([new PipeColumnInfo("updated_at", typeof(DateTime), false)]);
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "updated_at");
+        await decorator.InitializeAsync([new PipeColumnInfo(new Field("updated_at", new TimestampType(TimeUnit.Nanosecond, (string?)null), false))]);
 
-        await decorator.WriteBatchAsync([[DateTime.Parse(seen, System.Globalization.CultureInfo.InvariantCulture)]]);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, [[DateTime.Parse(seen, System.Globalization.CultureInfo.InvariantCulture)]]));
 
         Assert.Equal(kept, decorator.TrackedMaxValue!.Value);
     }
@@ -165,9 +170,10 @@ public class CursorTrackingDecoratorTests
     [InlineData("fr-FR")]
     public async Task TrackedMaxValue_RecordsADateAsIsoDate_WhateverTheCulture(string culture)
     {
-        var decorator = new CursorTrackingRowDecorator(new FakeRowDataWriter(), "n");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "n");
         await decorator.InitializeAsync([new PipeColumnInfo("n", typeof(DateOnly), false)]);
-        await decorator.WriteBatchAsync([[new DateOnly(2024, 1, 2)], [new DateOnly(2023, 12, 31)]]);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, [[new DateOnly(2024, 1, 2)], [new DateOnly(2023, 12, 31)]]));
 
         var saved = System.Globalization.CultureInfo.CurrentCulture;
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
@@ -188,9 +194,10 @@ public class CursorTrackingDecoratorTests
     [InlineData("fr-FR")]
     public async Task TrackedMaxValue_RecordsATimeWithItsSecondsAndFraction_WhateverTheCulture(string culture)
     {
-        var decorator = new CursorTrackingRowDecorator(new FakeRowDataWriter(), "n");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "n");
         await decorator.InitializeAsync([new PipeColumnInfo("n", typeof(TimeOnly), false)]);
-        await decorator.WriteBatchAsync([[new TimeOnly(9, 30)], [new TimeOnly(13, 45, 10, 500)]]);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, [[new TimeOnly(9, 30)], [new TimeOnly(13, 45, 10, 500)]]));
 
         var saved = System.Globalization.CultureInfo.CurrentCulture;
         System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(culture);
@@ -209,8 +216,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task WriteBatchAsync_TracksMaxInt()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -231,8 +238,8 @@ public class CursorTrackingDecoratorTests
             new object?[] { 5, "Charlie" }
         };
 
-        await decorator.WriteBatchAsync(batch1);
-        await decorator.WriteBatchAsync(batch2);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch1));
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch2));
 
         var max = decorator.TrackedMaxValue;
         Assert.NotNull(max);
@@ -244,8 +251,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task WriteBatchAsync_IgnoresNullValues()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -261,7 +268,7 @@ public class CursorTrackingDecoratorTests
             new object?[] { DBNull.Value }
         };
 
-        await decorator.WriteBatchAsync(batch);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch));
 
         var max = decorator.TrackedMaxValue;
         Assert.NotNull(max);
@@ -271,8 +278,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task WriteBatchAsync_EmptyBatch_NoChange()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -280,7 +287,7 @@ public class CursorTrackingDecoratorTests
         };
 
         await decorator.InitializeAsync(columns);
-        await decorator.WriteBatchAsync(new List<object?[]>());
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, new List<object?[]>()));
 
         Assert.Null(decorator.TrackedMaxValue);
     }
@@ -288,8 +295,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task WriteBatchAsync_DelegatesToInner()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         var columns = new List<PipeColumnInfo>
         {
@@ -303,7 +310,7 @@ public class CursorTrackingDecoratorTests
             new object?[] { 1 }
         };
 
-        await decorator.WriteBatchAsync(batch);
+        await decorator.WriteRecordBatchAsync(BatchOf(inner, batch));
 
         Assert.True(inner.WriteBatchCalled);
         Assert.Single(inner.Batches);
@@ -313,8 +320,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public async Task CompleteAsync_DelegatesToInner()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         await decorator.CompleteAsync();
 
@@ -324,8 +331,8 @@ public class CursorTrackingDecoratorTests
     [Fact]
     public void TrackedMaxValue_IsNull_BeforeAnyWrite()
     {
-        var inner = new FakeRowDataWriter();
-        var decorator = new CursorTrackingRowDecorator(inner, "id");
+        var inner = new FakeDataWriter();
+        var decorator = new CursorTrackingColumnarDecorator(inner, "id");
 
         Assert.Null(decorator.TrackedMaxValue);
     }
@@ -370,4 +377,7 @@ public class CursorTrackingDecoratorTests
 
         mockInner.Verify(w => w.WriteRecordBatchAsync(batch, default), Times.Once);
     }
+
+    // The rows as a batch of the columns the decorator was initialised with, which it handed its writer.
+    private static RecordBatch BatchOf(FakeDataWriter inner, IReadOnlyList<object?[]> rows) => rows.ToRecordBatch(inner.Columns!);
 }

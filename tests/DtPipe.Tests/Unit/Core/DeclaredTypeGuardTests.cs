@@ -72,7 +72,7 @@ public sealed class DeclaredTypeGuardTests
     [Fact]
     public async Task A_Step_That_Hands_On_A_Batch_Its_Schema_Does_Not_Describe_Is_Refused_Naming_It()
     {
-        var executor = new PipelineExecutor([], NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
@@ -87,7 +87,7 @@ public sealed class DeclaredTypeGuardTests
     [Fact]
     public async Task A_Source_That_Hands_Over_A_Batch_Its_Schema_Does_Not_Describe_Is_Refused()
     {
-        var executor = new PipelineExecutor([], NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
         var reader = new MislabellingReader();
         using var cts = new CancellationTokenSource();
 

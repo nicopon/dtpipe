@@ -44,7 +44,7 @@ A `RecordBatch` imported by `CArrowArrayImporter` follows the ordinary rule — 
 what it receives — but the C Data release callback frees its memory, which never passes through a
 `MemoryAllocator`. `TrackingMemoryPool` (and so `ArrowOwnershipTests`) cannot observe it.
 `CDataReleaseProbe` counts the release callback instead, and `CDataOwnershipTests` runs the engine's
-consumers — segment runner, writer boundary and its `--limit` slice, fan-out, row bridge — over
+consumers — segment runner, writer boundary and its `--limit` slice, fan-out — over
 imported batches.
 
 **Never use peak memory to check ownership.** A finalizer releases a batch a consumer forgot to

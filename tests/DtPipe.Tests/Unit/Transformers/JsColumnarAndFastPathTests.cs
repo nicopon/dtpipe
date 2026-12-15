@@ -576,9 +576,7 @@ public class JsColumnarAndFastPathTests : IDisposable
     public async Task AllFourColumnarTransformers_ReturnTrackingMemoryPoolToZero()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(
-            Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var listType = new ListType(new Field("item", StringType.Default, true));
         var uuidMeta = new Dictionary<string, string> { ["ARROW:extension:name"] = "arrow.uuid" };

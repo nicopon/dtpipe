@@ -21,7 +21,7 @@ Each rule ends with its guard: `[CI: check]`, `[local: check]` (runs only when s
 - `docs/` stays plain Markdown: no site generator, no build step, no published artefact.
 - No `COOKBOOK.md`; walkthroughs live in `docs/guides/`.
 - No root `CHANGELOG.md`; the changelog is kept outside the repository.
-- No `DtPipe.ArrowBridge` package; `Core/Infrastructure/Arrow/` stays in Core behind its two-type
+- No `DtPipe.ArrowBridge` package; `Core/Infrastructure/Arrow/` stays in Core behind its one-type
   surface.
 - The micro perf gate stays out of CI: shared runners are no stable measure.
 - Checkpoint encryption has no opt-out.
@@ -128,7 +128,7 @@ Data flow: `args` → `PipelineLexer.Parse` → `PipelineToJobConverter` → `Da
 `DagOrchestrator` runs this chain once per branch, concurrently; a linear run goes through it once.
 Fundamental shape: `IStreamReader` → `IDataTransformer[]` → `IDataWriter`.
 
-Key interfaces: `IStreamReader` / `IColumnarStreamReader`; `IDataWriter` / `IRowDataWriter` /
+Key interfaces: `IStreamReader` / `IColumnarStreamReader`; `IDataWriter` /
 `IColumnarDataWriter`; `IDataTransformer` / `IDataTransformerFactory`; `IStreamTransformerFactory`
 (multi-input, receives `BranchChannelContext`); `ICliContributor` / `OptionsRegistry`.
 

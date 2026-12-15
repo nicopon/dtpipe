@@ -19,17 +19,16 @@ namespace DtPipe.Engine;
 /// The column judged is the existing one the target reports, by its scale; or, for a target the run creates, the field
 /// the writer is told and creates the column from (<see cref="IHoldsDeclaredColumns"/>). A batch whose field widens to
 /// the column's (<see cref="ArrowWidening"/>), its own included, is not read, and a run with no decimal or timestamp
-/// column to judge has no guard at all. A row carries no field: on rows, only a decimal the run's own description
-/// declares finer than an existing column is read. The shape mirrors the writer's capabilities, which the engine routes by.
+/// column to judge has no guard at all.
 /// </para>
 /// </summary>
 internal static class TargetColumnGuard
 {
     /// <summary>
     /// One column judged, and the field the run declares for it: the column the run created from that field, or the type
-    /// and scale of the column that was there, with whether the declared field may bring a decimal that column does not keep.
+    /// and scale of the column that was there.
     /// </summary>
-    private sealed record Column(int Ordinal, string Name, Field Declared, string? ExistingType = null, int? ExistingScale = null, bool DescriptionFiner = false);
+    private sealed record Column(int Ordinal, string Name, Field Declared, string? ExistingType = null, int? ExistingScale = null);
 
     /// <summary>
     /// <paramref name="effective"/>, the writer the run writes through, behind a guard, or itself when no column needs one.
@@ -44,13 +43,7 @@ internal static class TargetColumnGuard
             : [];
         if (judged.Length == 0) return effective;
 
-        return effective switch
-        {
-            IColumnarDataWriter and IRowDataWriter => new EitherShape(effective, judged),
-            IColumnarDataWriter columnar => new Columnar(columnar, judged),
-            IRowDataWriter row when judged.Any(c => c.DescriptionFiner) => new Row(row, judged),
-            _ => effective
-        };
+        return effective is IColumnarDataWriter columnar ? new Columnar(columnar, judged) : effective;
     }
 
     private static Column[] Existing(SchemaCompatibilityReport report, IReadOnlyList<PipeColumnInfo> columns)
@@ -65,9 +58,7 @@ internal static class TargetColumnGuard
             var ordinal = IndexOf(columns, source);
             if (ordinal < 0) continue;
 
-            // The most decimals the description can bring: nothing to read on rows when the column keeps them all.
-            var finer = WidthOf(columns[ordinal].Field).Scale > keeps;
-            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, keeps, finer));
+            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, keeps));
         }
         return judged.ToArray();
     }
@@ -201,29 +192,13 @@ internal static class TargetColumnGuard
     private abstract class Guard : IDataWriter
     {
         private readonly IDataWriter _inner;
-        private readonly Column[] _columns;
         private readonly Judgment[] _judgments;
         private long _checked;
 
         protected Guard(IDataWriter inner, Column[] columns)
         {
             _inner = inner;
-            _columns = columns;
             _judgments = columns.Select(c => new Judgment(c)).ToArray();
-        }
-
-        protected void Check(IReadOnlyList<object?[]> rows)
-        {
-            for (var r = 0; r < rows.Count; r++)
-            {
-                foreach (var column in _columns)
-                {
-                    if (column is { DescriptionFiner: true, ExistingScale: int keeps } && rows[r][column.Ordinal] is decimal value
-                        && !DecimalWidth.Keeps(value, keeps))
-                        throw ExistingRefusal(column, column.Declared)(_checked + r + 1);
-                }
-            }
-            _checked += rows.Count;
         }
 
         protected void Check(RecordBatch batch)
@@ -245,19 +220,6 @@ internal static class TargetColumnGuard
             catch { batch.Dispose(); throw; }
             return writer.WriteRecordBatchAsync(batch, ct);
         }
-
-        protected ValueTask WriteChecked(IRowDataWriter writer, IReadOnlyList<object?[]> rows, CancellationToken ct)
-        {
-            Check(rows);
-            return writer.WriteBatchAsync(rows, ct);
-        }
-    }
-
-    private sealed class Row : Guard, IRowDataWriter
-    {
-        private readonly IRowDataWriter _writer;
-        public Row(IRowDataWriter writer, Column[] columns) : base(writer, columns) => _writer = writer;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => WriteChecked(_writer, rows, ct);
     }
 
     private sealed class Columnar : Guard, IColumnarDataWriter
@@ -265,13 +227,5 @@ internal static class TargetColumnGuard
         private readonly IColumnarDataWriter _writer;
         public Columnar(IColumnarDataWriter writer, Column[] columns) : base(writer, columns) => _writer = writer;
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) => WriteChecked(_writer, batch, ct);
-    }
-
-    private sealed class EitherShape : Guard, IRowDataWriter, IColumnarDataWriter
-    {
-        private readonly IDataWriter _writer;
-        public EitherShape(IDataWriter writer, Column[] columns) : base(writer, columns) => _writer = writer;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => WriteChecked((IRowDataWriter)_writer, rows, ct);
-        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) => WriteChecked((IColumnarDataWriter)_writer, batch, ct);
     }
 }

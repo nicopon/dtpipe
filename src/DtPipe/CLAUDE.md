@@ -102,10 +102,8 @@ outside — tell them apart first:
   the transformers in pipeline order. `ReportTransform` takes the same stage number and counts per
   stage, never per transformer name, so two transformers of one type keep their own count.
   `[CI: ProgressReporterTests]`
-- **`SampleModeSink`** — a decorator per shape, selected by the real writer's **capability**, the way
-  `CursorTracking{Row,Columnar}Decorator` is. The engine reads row-vs-columnar mode off
-  `writer is IColumnarDataWriter`, so a sink of the wrong kind changes the bridge at the writer. A writer with both contracts and a bulk path is pulled to Arrow; only `IEitherShapeWriter`
-  and its sink get what the chain ends in.
+- **`SampleModeSink`** — takes the batches the chain ends in, as the real writer would, and holds
+  the real writer for inspection only: it never initialises it nor forwards a write.
 - **`SampleRun`** — the capture, read by both the renderer and the checkpoint store.
 - **The sink replaces a writer that leaves the process, never the channel between two branches.**
   `ExportRunState.NeutralisesWriter` reads `WriterFactory.CapabilityKind`, the capability the
@@ -237,7 +235,7 @@ at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, Se
 `[unchecked: two processes on Windows]`
 
 **A checkpoint holds what the writer receives.** `ExecuteSegmentedPipelineAsync` tees the batches the
-chain ends in, which are Arrow whatever the writer, ahead of the bridge to rows of a writer of rows.
+chain ends in, which the writer receives as they are.
 
 `[CI: CheckpointCipherTests, CheckpointKeyTests, CheckpointRoundTripTests; CheckpointKeyIdentityTests
 for the caller of `Compute`, BranchFingerprintTests]`

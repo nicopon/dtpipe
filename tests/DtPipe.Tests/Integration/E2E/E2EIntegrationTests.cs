@@ -91,7 +91,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<IDataTransformerFactory, FakeDataTransformerFactory>();
 
         // Bridge Factories
-        services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
 
 
         services.AddSingleton<ExportService>();
@@ -205,7 +204,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<IDataTransformerFactory, FormatDataTransformerFactory>();
 
         // Bridge Factories
-        services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
 
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();
@@ -314,7 +312,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<IDataTransformerFactory, FormatDataTransformerFactory>();
 
         // Bridge Factories
-        services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
 
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();
@@ -421,7 +418,6 @@ public class E2EIntegrationTests : IAsyncLifetime
             sp));
 
         // Bridge Factories
-        services.AddSingleton<IColumnarToRowBridgeFactory, DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory>();
 
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();

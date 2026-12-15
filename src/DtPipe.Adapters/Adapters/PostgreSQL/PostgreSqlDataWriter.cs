@@ -41,8 +41,8 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
 
     // Stable mapping: Metadata Index -> Source Index
     private int[]? _targetToSourceMap;
-    // Per-column converters, built once in EnsureMetaDataInitializedAsync: the row path converts every cell through
-    // them, the columnar path the cells of a column whose type ColumnConverterFactory judges value by value.
+    // Per-column converters, built once in EnsureMetaDataInitializedAsync: the cells of a column whose type
+    // ColumnConverterFactory judges value by value go through them.
     private Func<object?, object?>[]? _converters;
     private bool[]? _judged;
     // Per-column typed writers — built once in EnsureMetaDataInitializedAsync (columnar path)

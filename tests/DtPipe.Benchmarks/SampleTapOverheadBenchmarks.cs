@@ -12,7 +12,7 @@ namespace DtPipe.Benchmarks;
 
 /// <summary>
 /// The price of the observation seam that unifies the dry-run with the real path.
-/// The tap is offered every row and every batch, so "a null tap costs
+/// The tap is offered every batch, so "a null tap costs
 /// nothing" is a claim that has to be a number.
 ///
 /// <c>*_Ordinary</c> is a run with no tap at all — what every non-sampling run does, and the
@@ -29,9 +29,7 @@ public class SampleTapOverheadBenchmarks
 
     private static readonly IExportProgress Progress = new DtPipe.Feedback.NullExportProgress();
 
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     private List<IDataTransformer> _columnarChain = null!;
     private IReadOnlyList<PipeColumnInfo> _columns = null!;
@@ -42,7 +40,6 @@ public class SampleTapOverheadBenchmarks
         public bool WantsMore => true;
         public long Rows;
         public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar) { }
-        public void OnRow(int stageIndex, IReadOnlyList<object?> row) => Rows++;
         public void OnBatch(int stageIndex, RecordBatch batch) => Rows += batch.Length;
     }
 
@@ -51,7 +48,6 @@ public class SampleTapOverheadBenchmarks
     {
         public bool WantsMore => false;
         public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar) { }
-        public void OnRow(int stageIndex, IReadOnlyList<object?> row) => throw new InvalidOperationException("offered while sated");
         public void OnBatch(int stageIndex, RecordBatch batch) => throw new InvalidOperationException("offered while sated");
     }
 
@@ -62,31 +58,11 @@ public class SampleTapOverheadBenchmarks
         _columnarChain = [new ColumnarIncrement(), new ColumnarIncrement(), new ColumnarIncrement()];
     }
 
-    // ── chain to a writer of rows, bridged at the writer ─────────────────────
-
-    [Benchmark] public Task<long> RowWriterChain_Ordinary() => RunRowAsync(null);
-    [Benchmark] public Task<long> RowWriterChain_SampleSated() => RunRowAsync(new SatedTap());
-    [Benchmark] public Task<long> RowWriterChain_SampleRecording() => RunRowAsync(new HungryTap());
-
     // ── columnar chain ───────────────────────────────────────────────────────
 
     [Benchmark(Baseline = true)] public Task<long> ColumnarChain_Ordinary() => RunColumnarAsync(null);
     [Benchmark] public Task<long> ColumnarChain_SampleSated() => RunColumnarAsync(new SatedTap());
     [Benchmark] public Task<long> ColumnarChain_SampleRecording() => RunColumnarAsync(new HungryTap());
-
-    private async Task<long> RunRowAsync(ISampleTap? tap)
-    {
-        var writer = new NullRowWriter();
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(_columnarChain);
-        foreach (var s in segments) { s.InputSchema = _columns; s.OutputSchema = _columns; }
-
-        using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            new IntReader(Rows), writer, segments, _columns,
-            new PipelineOptions { BatchSize = BatchSize },
-            Progress, cts, cts.Token, tap);
-        return writer.Rows;
-    }
 
     private async Task<long> RunColumnarAsync(ISampleTap? tap)
     {
@@ -136,16 +112,6 @@ public class SampleTapOverheadBenchmarks
             await Task.CompletedTask;
         }
 
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed class NullRowWriter : IRowDataWriter
-    {
-        public long Rows;
-        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) { Rows += rows.Count; return ValueTask.CompletedTask; }
-        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

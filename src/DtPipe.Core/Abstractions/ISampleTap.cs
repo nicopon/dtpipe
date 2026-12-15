@@ -31,9 +31,6 @@ public interface ISampleTap
     /// <summary>Declares a stage before any row is offered for it.</summary>
     void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar);
 
-    /// <summary>Offers one row leaving <paramref name="stageIndex"/>.</summary>
-    void OnRow(int stageIndex, IReadOnlyList<object?> row);
-
     /// <summary>Offers one batch leaving <paramref name="stageIndex"/>. Read-only, not owned.</summary>
     void OnBatch(int stageIndex, RecordBatch batch);
 }

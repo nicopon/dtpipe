@@ -20,8 +20,8 @@ namespace DtPipe.Benchmarks;
 ///   A. Arrow build   — PostgreSqlReader appending each cell into an Arrow builder
 ///                      (the Npgsql socket and binary-COPY parse are NOT dtpipe code
 ///                      and are deliberately out of scope here)
-///   B. Bridge        — RecordBatch → object?[] rows, the columnar→row materialization
-///                      the executor performs for a writer that takes rows
+///   B. Rows          — RecordBatch → object?[] rows, the materialization a writer whose
+///                      driver takes records performs inside itself
 ///   C. CSV write     — CsvDataWriter.FormatValue + CsvHelper + the periodic flush
 ///
 /// The schema is the bench dataset verbatim: id (Guid), name, email (string),
@@ -156,32 +156,7 @@ public class PgToCsvCellBenchmarks
     [Benchmark(Description = "A4 Arrow build — string column only")]
     public IArrowArray A4_ArrowBuild_String() => BuildStringArray(_names);
 
-    // ── B. The columnar → row bridge ─────────────────────────────────────────
-
-    /// <summary>
-    /// The materialization the executor performs, through the same async bridge.
-    /// ArrowColumnarToRowBridge yields an ArrowRowView struct as IReadOnlyList&lt;object?&gt;,
-    /// and PipelineExecutor dispatches on the concrete type so the view sizes its array
-    /// once. The gap against B2 is what the IAsyncEnumerable machinery costs; the gap
-    /// against B3 is the whole price of handing the writer a row array.
-    /// </summary>
-    [Benchmark(Description = "B1 Bridge — 5 columns, as the executor materializes")]
-    public async Task<int> B1_Bridge_AsExecutorDoes()
-    {
-        var bridge = new ArrowColumnarToRowBridge();
-        int n = 0;
-        await foreach (var row in bridge.ConvertBatchToRowsAsync(_batch))
-        {
-            var materialized = row switch
-            {
-                object?[] arr => arr,
-                ArrowRowView view => view.ToArray(),
-                _ => System.Linq.Enumerable.ToArray(row),
-            };
-            n += materialized.Length;
-        }
-        return n;
-    }
+    // ── B. Batch to rows: what a writer that takes records pays ──────────────
 
     /// <summary>
     /// The same materialization without the async bridge: ArrowRowView.ToArray over a

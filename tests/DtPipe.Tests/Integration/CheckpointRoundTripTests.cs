@@ -44,9 +44,7 @@ public class CheckpointRoundTripTests : IDisposable
         if (Directory.Exists(_tmp)) Directory.Delete(_tmp, recursive: true);
     }
 
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     [Fact]
     public async Task A_Tee_Does_Not_Change_What_The_Writer_Receives()
@@ -179,40 +177,6 @@ public class CheckpointRoundTripTests : IDisposable
         Key(42).Should().Be(Key(42));
     }
 
-    /// <summary>
-    /// A pipeline that ends in a writer of rows tees the batches the chain ends in, at the writer
-    /// boundary, then bridges them to rows.
-    /// </summary>
-    [Fact]
-    public async Task A_Row_Mode_Pipeline_Can_Still_Be_Materialised()
-    {
-        var written = await RunAsync(checkpointKey: "k1", rowWriter: true);
-
-        written.Should().Equal(Enumerable.Range(0, 8));
-
-        var replayed = new List<int>();
-        await foreach (var batch in _store.ReadAsync("k1"))
-        {
-            using (batch)
-            {
-                var ids = (Int32Array)batch.Column(0);
-                for (var i = 0; i < batch.Length; i++) replayed.Add(ids.GetValue(i)!.Value);
-            }
-        }
-
-        replayed.Should().Equal(written, "what was materialised is what the writer received");
-    }
-
-    [Fact]
-    public async Task The_Bridge_Is_Added_Only_When_Materialising()
-    {
-        var withCheckpoint = await RunAsync(checkpointKey: "k1", rowWriter: true);
-        var without = await RunAsync(checkpointKey: null, rowWriter: true);
-
-        without.Should().Equal(withCheckpoint,
-            "the round-trip must not change the rows, and without --checkpoint it does not happen at all");
-    }
-
     [Fact]
     public void Resuming_From_A_Missing_Checkpoint_Names_What_Is_Available()
     {
@@ -232,7 +196,7 @@ public class CheckpointRoundTripTests : IDisposable
 
     private async Task<List<int>> RunAsync(
         string? checkpointKey, bool transform = false, TrackingMemoryPool? pool = null, int failAfter = -1,
-        double samplingRate = 1.0, int? samplingSeed = null, bool rowWriter = false)
+        double samplingRate = 1.0, int? samplingSeed = null)
     {
         var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
         IStreamReader reader = new BatchReader(8, pool, failAfter);
@@ -246,33 +210,17 @@ public class CheckpointRoundTripTests : IDisposable
         foreach (var s in segments) { s.InputSchema = columns; s.OutputSchema = schema; }
 
         var columnarWriter = new CollectingColumnarWriter();
-        var rowSink = new CollectingRowWriter();
-        IDataWriter writer = rowWriter ? rowSink : columnarWriter;
 
         Func<IAsyncEnumerable<RecordBatch>, IAsyncEnumerable<RecordBatch>>? materialise =
             checkpointKey is null ? null : src => CheckpointTee.TeeAsync(src, _store, checkpointKey);
 
         using var cts = new CancellationTokenSource();
         await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, segments, schema,
+            reader, columnarWriter, segments, schema,
             new PipelineOptions { BatchSize = 3, SamplingRate = samplingRate, SamplingSeed = samplingSeed },
             Mock.Of<IExportProgress>(), cts, cts.Token, null, materialise);
 
-        return rowWriter ? rowSink.Ids : columnarWriter.Ids;
-    }
-
-    private sealed class CollectingRowWriter : IRowDataWriter
-    {
-        public List<int> Ids { get; } = new();
-        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> c, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-        {
-            foreach (var r in rows) Ids.Add(Convert.ToInt32(r[0]));
-            return ValueTask.CompletedTask;
-        }
-        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        return columnarWriter.Ids;
     }
 
     private sealed class Offset : BaseColumnarTransformer

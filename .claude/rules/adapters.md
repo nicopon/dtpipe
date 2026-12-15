@@ -115,13 +115,13 @@ column's scale, armed from the compatibility report, so a new database writer is
 a created column was typed from (a `--merge` branch of another scale, width or unit) against that field,
 for a writer that declares it types its columns so (`IHoldsDeclaredColumns`): by the value, unless the
 field widens to the column's (`ArrowWidening`). A writer whose columns take any value of their type, or
-that fixes them from its first batch and refuses any other, does not declare it. A row carries no field,
-so a row writer's created columns are not judged. `[CI: WriteConformanceTests, TargetColumnGuardTests]`
+that fixes them from its first batch and refuses any other, does not declare it.
+`[CI: WriteConformanceTests, TargetColumnGuardTests]`
 `[local: validate_type_conformance.sh]`
 
 **A reader that walks a column reads it through `ArrowTypeMap.CompileValueReader`**, never a switch of
-its own, so it reads each cell as `GetValue` does: `RecordBatchDataReader` compiles one per column, the
-columnar→row bridge one per column of each batch (`ArrowTypeMapper.CompileValueReaders`). **A writer that reads a decimal cell of a batch reads it so
+its own, so it reads each cell as `GetValue` does: `RecordBatchDataReader` compiles one per column, a
+writer that walks a batch's records one per column of each batch. **A writer that reads a decimal cell of a batch reads it so
 too**, never through `Decimal128Array.GetValue`, which rounds what a `decimal` cannot hold: the
 PostgreSQL COPY and the Parquet converter compile one per column.
 `[CI: CompileValueReaderTests, WriteConformanceTests]` `[local: validate_type_conformance.sh]`

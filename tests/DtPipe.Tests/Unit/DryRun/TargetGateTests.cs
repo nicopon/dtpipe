@@ -175,7 +175,7 @@ public sealed class TargetGateTests : IDisposable
     /// stands, and a <c>locked</c> file refuses any run. <see cref="InitializeAsync"/> creates the directory and writes
     /// the rows to its <c>rows</c> file.
     /// </summary>
-    private sealed class JudgedTargetWriter(string directory) : IRowDataWriter, ITargetGate
+    private sealed class JudgedTargetWriter(string directory) : IColumnarDataWriter, ITargetGate
     {
         public int Judgments { get; private set; }
         public bool Initialized { get; private set; }
@@ -209,7 +209,12 @@ public sealed class TargetGateTests : IDisposable
             return ValueTask.CompletedTask;
         }
 
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            using (batch) return WriteRows(TestBatchBuilder.ToRows(batch), ct);
+        }
+
+        private ValueTask WriteRows(IReadOnlyList<object?[]> rows, CancellationToken ct)
         {
             File.AppendAllLines(Path.Combine(directory, "rows"), rows.Select(r => string.Join(",", r)));
             RowsWritten += rows.Count;

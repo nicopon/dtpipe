@@ -108,7 +108,7 @@ public sealed class SchemaPersistenceTests : IDisposable
             new HookExecutor(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor([new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()], Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
+            new PipelineExecutor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }
 
     [Fact]
@@ -211,10 +211,10 @@ public sealed class SchemaPersistenceTests : IDisposable
         public IDataWriter Create(OptionsRegistry registry) => new StubRowWriter();
     }
 
-    private sealed class StubRowWriter : IRowDataWriter
+    private sealed class StubRowWriter : IColumnarDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
         public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

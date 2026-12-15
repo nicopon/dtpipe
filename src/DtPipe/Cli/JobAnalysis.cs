@@ -175,7 +175,7 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
     /// Runs the pipeline in sample mode and shapes what it observed into JSON.
     ///
     /// It goes through JobService like any other run — the same reader, transformers,
-    /// segmentation and bridges — because a tool that answered from its own walk over the data
+    /// segmentation and writer — because a tool that answered from its own walk over the data
     /// would be a second engine. Such a tool never runs a transformer, so it could not tell a
     /// model that its --window step produced nothing.
     /// </summary>

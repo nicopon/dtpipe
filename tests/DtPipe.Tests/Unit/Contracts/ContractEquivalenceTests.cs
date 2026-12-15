@@ -37,9 +37,7 @@ public class ContractEquivalenceTests
     private const int Rows = 40;
     private const int SampleSize = 10;
 
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     public static TheoryData<string> Pipelines() => new()
     {
@@ -206,10 +204,10 @@ public class ContractEquivalenceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CapturingWriter : IRowDataWriter
+    private sealed class CapturingWriter : IColumnarDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
         public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

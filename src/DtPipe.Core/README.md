@@ -22,7 +22,7 @@ DtPipe.Core/
 ├── Attributes/         # [ComponentOption] attribute
 ├── Dialects/           # ISqlDialect, SQL generation helpers
 ├── Helpers/            # Shared utility helpers
-├── Infrastructure/     # Arrow type mapping, schema factory, row↔columnar bridges
+├── Infrastructure/     # Arrow type mapping, schema factory, rows to batches
 │   └── Arrow/
 ├── Models/             # Shared data models (PipeColumnInfo, etc.)
 ├── Options/            # IOptionSet, IQueryAwareOptions, IKeyAwareOptions, OptionsRegistry
@@ -42,8 +42,7 @@ DtPipe.Core/
 | `IStreamReaderFactory` | Creates `IStreamReader` instances |
 | `IColumnarStreamReader` | Reads Apache Arrow `RecordBatch` streams, as every reader does |
 | `IDataWriter` | Base contract for all writers |
-| `IRowDataWriter` | Writes `object?[]` rows to a destination |
-| `IColumnarDataWriter` | Writes Arrow `RecordBatch` directly (no row conversion) |
+| `IColumnarDataWriter` | Writes the Arrow `RecordBatch` the engine hands every writer |
 | `IDataWriterFactory` | Creates `IDataWriter` instances |
 | `IDataTransformer` | A step of the pipeline: the columns it takes and hands on |
 | `IDataTransformerFactory` | Creates `IDataTransformer` instances |

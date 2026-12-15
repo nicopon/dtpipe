@@ -76,17 +76,18 @@ Representation rules live under their own names in `Apache.Arrow.Serialization/M
 directions of `TemporalNormalization` together**; never call `new DateTimeOffset(dt)`, which resolves
 against the local zone. `[CI: validate_core_boundary.sh]` `[local: validate_temporal.sh]`
 
-`Core/Infrastructure/Arrow/` exposes exactly two DtPipe types: `PipeColumnInfo` and
-`IColumnarToRowBridge`. The standalone Arrow libraries never reference DtPipe.
+`Core/Infrastructure/Arrow/` exposes exactly one DtPipe type: `PipeColumnInfo`. The standalone Arrow
+libraries never reference DtPipe.
 `[CI: validate_core_boundary.sh]`
 
 ## Routing a writer
 
-`PipelineExecutor` routes by the writer's contracts. A writer with a columnar contract pulls the
-pipeline to Arrow, row contract or not: that is a database's bulk path. **Only `IEitherShapeWriter` gets
-what the chain ends in**, with no bridge, and a sink or decorator in front of one mirrors it, or the
-sample is not the run. Every reader hands the engine batches (`IColumnarStreamReader`) and every step runs
-on them (`IColumnarTransformer`): a row exists only at the bridge in front of a writer of rows.
+**The engine carries batches from the reader to the writer, and converts none to rows.** Every reader
+hands the engine batches (`IColumnarStreamReader`), every step runs on them (`IColumnarTransformer`) and
+every writer takes them (`IColumnarDataWriter`); `PipelineExecutor` refuses, naming it, a writer that does
+not. A driver or a text that takes records gets them inside its writer, each cell read through
+`ArrowTypeMap.CompileValueReader`. A sink or a decorator in front of a writer takes batches too, or the
+sample is not the run.
 `[CI: PipelineExecutorTests, WriteConformanceTests]`
 
 ## A batch's schema is its arrays
@@ -149,13 +150,12 @@ its child, are read once for the process, under the flag.
 ## Sample mode — there is no second engine
 
 `--dry-run N` is **the real execution over N source rows with the writer neutralised**: same reader,
-transformers, segmentation and bridges. Never add an analyser beside `PipelineExecutor`; a second
-engine disagrees with the real run. The sink mirrors the real writer's capability (row or
-columnar), never a fixed sink. Sample mode suppresses schema migration, all four hooks, the cursor
-and the metrics file. The neutralisation aims at writers that leave the process: the channel between
-two branches carries its rows as in the real run, and the bound `N` applies to a source reader
-only (`IStreamReaderFactory.IsSource`), never to a branch reading another, a processor or a
-checkpoint.
+transformers and segmentation. Never add an analyser beside `PipelineExecutor`; a second
+engine disagrees with the real run. The sink takes the batches the real writer would take. Sample
+mode suppresses schema migration, all four hooks, the cursor and the metrics file. The
+neutralisation aims at writers that leave the process: the channel between two branches carries
+its rows as in the real run, and the bound `N` applies to a source reader only
+(`IStreamReaderFactory.IsSource`), never to a branch reading another, a processor or a checkpoint.
 
 Safety is a **read-side** problem: a source can mutate (`DELETE … RETURNING`, `--duck-init`,
 `ATTACH`). `SampleModeSafetyGate` classifies the resolved source SQL; `ReadOnlySessionSql` lets the

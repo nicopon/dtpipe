@@ -67,9 +67,7 @@ public class SampleModeEquivalenceTests
     // Harness — the two sides of the property
     // ─────────────────────────────────────────────────────────────────────────
 
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     /// <summary>The real path: what the writer actually receives, bounded to N input rows.</summary>
     private static async Task<List<object?[]>> RunRealPipelineAsync(List<IDataTransformer> pipeline, int limit)
@@ -149,11 +147,16 @@ public class SampleModeEquivalenceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CapturingWriter : IRowDataWriter
+    private sealed class CapturingWriter : IColumnarDataWriter
     {
         public List<object?[]> Rows { get; } = new();
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            using (batch) return WriteRows(TestBatchBuilder.ToRows(batch), ct);
+        }
+
+        private ValueTask WriteRows(IReadOnlyList<object?[]> rows, CancellationToken ct)
         {
             Rows.AddRange(rows);
             return ValueTask.CompletedTask;

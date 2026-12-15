@@ -152,9 +152,7 @@ public class CDataOwnershipTests
     public async Task ApplyColumnarSegmentAsync_ReleasesEveryImportedBatch_ThroughAnAliasingTransformer()
     {
         using var probe = new CDataReleaseProbe();
-        var executor = new PipelineExecutor(
-            Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var project = new ProjectDataTransformer(new ProjectOptions { Rename = new[] { "id:ident" } });
         await project.InitializeAsync(Columns());
@@ -188,9 +186,7 @@ public class CDataOwnershipTests
     public async Task DrainColumnarSourceAsync_ReleasesEveryImportedBatch_IncludingTheSlicedOne()
     {
         using var probe = new CDataReleaseProbe();
-        var executor = new PipelineExecutor(
-            Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-            NullLogger<PipelineExecutor>.Instance);
+        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var writer = new RecordingColumnarWriter();
         var sources = Enumerable.Range(0, 3).Select(b => MakeBatch(10, b * 10));
@@ -206,28 +202,6 @@ public class CDataOwnershipTests
         writer.Ids.Should().HaveCount(15).And.EndWith(new[] { 14 });
         probe.Imported.Should().Be(2, "the limit stops the source after the second batch");
         probe.Released.Should().Be(2, "the whole batch and the sliced one both reach a single release");
-    }
-
-    /// <summary>The terminal row consumer: values readable, then released on the way out.</summary>
-    [Fact]
-    public async Task ColumnarToRowBridge_ReleasesTheImportedBatch_AfterTheRowsAreMaterialised()
-    {
-        using var probe = new CDataReleaseProbe();
-        var bridge = new ArrowColumnarToRowBridge();
-
-        RecordBatch imported;
-        using (var source = MakeBatch(12)) imported = probe.Import(source);
-
-        var rows = new List<IReadOnlyList<object?>>();
-        using (imported)
-        {
-            await foreach (var row in bridge.ConvertBatchToRowsAsync(imported, TestContext.Current.CancellationToken))
-                rows.Add(row.ToArray());
-        }
-
-        rows.Should().HaveCount(12);
-        rows[5][0].Should().Be(5);
-        probe.Released.Should().Be(1);
     }
 
     /// <summary>

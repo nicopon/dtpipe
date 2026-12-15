@@ -173,9 +173,7 @@ public class LinearPipelineServiceTests
             hookExecutor: new HookExecutor(observer, NullLogger<HookExecutor>.Instance),
             metricsService: new MetricsService(observer, NullLogger<MetricsService>.Instance),
             schemaValidator: new SchemaValidationService(observer, NullLogger<SchemaValidationService>.Instance),
-            pipelineExecutor: new PipelineExecutor(
-                Enumerable.Empty<IColumnarToRowBridgeFactory>(),
-                NullLogger<PipelineExecutor>.Instance),
+            pipelineExecutor: new PipelineExecutor(NullLogger<PipelineExecutor>.Instance),
             channelRegistry: new MemoryChannelRegistry());
 
         var services = new ServiceCollection();

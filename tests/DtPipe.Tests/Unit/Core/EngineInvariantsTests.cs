@@ -50,11 +50,16 @@ public class EngineInvariantsTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CountingWriter : IRowDataWriter
+    private sealed class CountingWriter : IColumnarDataWriter
     {
         public long Rows { get; private set; }
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            using (batch) return WriteRows(TestBatchBuilder.ToRows(batch), ct);
+        }
+
+        private ValueTask WriteRows(IReadOnlyList<object?[]> rows, CancellationToken ct)
         {
             Rows += rows.Count;
             return ValueTask.CompletedTask;
@@ -109,9 +114,7 @@ public class EngineInvariantsTests
     // Harness — a minimal branch executor mirroring JobExecutor's wiring
     // ─────────────────────────────────────────────────────────────────────────
 
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     private static async Task<int> RunLinearBranchAsync(
         IStreamReaderFactory readerFactory,
@@ -126,8 +129,8 @@ public class EngineInvariantsTests
         await using var writer = writerFactory.Create(registry);
         await writer.InitializeAsync(columns, ct);
 
-        if (writer is not IRowDataWriter)
-            throw new InvalidOperationException("Expected a row writer in these tests.");
+        if (writer is not IColumnarDataWriter)
+            throw new InvalidOperationException("Expected a writer of batches in these tests.");
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         await Executor.ExecuteSegmentedPipelineAsync(
             reader, writer, new List<DtPipe.Core.Pipelines.PipelineSegment>(), columns, new PipelineOptions { BatchSize = 5 },

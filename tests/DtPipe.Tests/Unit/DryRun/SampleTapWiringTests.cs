@@ -21,24 +21,9 @@ namespace DtPipe.Tests.Unit.DryRun;
 /// </summary>
 public class SampleTapWiringTests
 {
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     private static readonly IReadOnlyList<PipeColumnInfo> IdSchema = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
-
-    [Fact]
-    public async Task Chain_To_A_Writer_Of_Rows_Numbers_Reader_Zero_Then_Transformers_In_Order()
-    {
-        var pipeline = new List<IDataTransformer> { new ColumnarAdd(10), new ColumnarAdd(100) };
-        var run = await RunAsync(new ColumnarReader(4), new RowSink(), pipeline, quota: 4);
-
-        run.Stages.Select(s => s.Index).Should().Equal(0, 1, 2);
-        Rows(run, 0).Should().Equal(0, 1, 2, 3);
-        // stage 1 is after the first transformer, stage 2 after the second
-        Rows(run, 1).Should().Equal(10, 11, 12, 13);
-        Rows(run, 2).Should().Equal(110, 111, 112, 113);
-    }
 
     [Fact]
     public async Task Columnar_Chain_Numbers_Stages_The_Same_Way()
@@ -55,7 +40,7 @@ public class SampleTapWiringTests
     [Fact]
     public async Task Reader_Only_Pipeline_Still_Captures_Stage_Zero()
     {
-        var run = await RunAsync(new ColumnarReader(3), new RowSink(), new List<IDataTransformer>(), quota: 3);
+        var run = await RunAsync(new ColumnarReader(3), new ColumnarSink(), new List<IDataTransformer>(), quota: 3);
 
         run.Stages.Should().ContainSingle().Which.Index.Should().Be(0);
         run.Stages[0].TotalSeen.Should().Be(3, "a pipeline with no transformers still has a source to show");
@@ -119,15 +104,6 @@ public class SampleTapWiringTests
             yield return new RecordBatch(_schema, new IArrowArray[] { b.Build() }, _n);
             await Task.CompletedTask;
         }
-        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-    }
-
-    private sealed class RowSink : IRowDataWriter
-    {
-        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> c, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 

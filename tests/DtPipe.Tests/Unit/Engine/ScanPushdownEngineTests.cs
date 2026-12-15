@@ -153,7 +153,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
             new HookExecutor(observer.Object, NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor([new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()], NullLogger<PipelineExecutor>.Instance),
+            new PipelineExecutor(NullLogger<PipelineExecutor>.Instance),
             ChannelRegistry: null,
             Reports: null,
             Resolver: null);

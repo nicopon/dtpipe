@@ -1,5 +1,4 @@
 using Apache.Arrow;
-using DtPipe.Adapters.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -30,7 +29,6 @@ public class ExportServiceIntegrationTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<OptionsRegistry>();
-        services.AddSingleton<IColumnarToRowBridgeFactory, ArrowColumnarToRowBridgeFactory>();
 
         var mockProgress = new Mock<IExportProgress>();
         mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));

@@ -17,7 +17,6 @@ namespace DtPipe.Adapters.DuckDB;
 
 /// <summary>
 /// A natively columnar data writer for DuckDB that focuses on high-performance Arrow ingestion.
-/// Does not support IRowDataWriter; row-based sources are automatically bridged to Arrow by the orchestrator.
 /// <para>
 /// A run is one transaction, opened by <see cref="InitializeAsync"/> and committed at the end of
 /// <see cref="CompleteAsync"/>: what the strategy does to the target (DROP, CREATE, TRUNCATE, DELETE), the

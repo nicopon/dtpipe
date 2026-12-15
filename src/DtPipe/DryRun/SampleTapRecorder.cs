@@ -60,19 +60,6 @@ public sealed class SampleTapRecorder : ISampleTap
         _wantsMore = true;
     }
 
-    public void OnRow(int stageIndex, IReadOnlyList<object?> row)
-    {
-        if (!_stages.TryGetValue(stageIndex, out var stage)) return;
-
-        stage.TotalSeen++;
-        if (stage.Rows.Count >= _quota) { RecomputeWantsMore(); return; }
-
-        var values = row as object?[] ?? row.ToArray();
-        stage.Rows.Add(values);
-        _typeObserver.ObserveRow(stage.Schema, values);
-        RecomputeWantsMore();
-    }
-
     /// <summary>
     /// Extracts what is still missing and lets the batch go: the segment runner owns it
     /// (.claude/rules/engine-invariants.md › "RecordBatch ownership"), so nothing here disposes it or keeps it.

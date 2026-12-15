@@ -11,7 +11,6 @@ using DtPipe.Transformers.Arrow.Fake;
 using DtPipe.Transformers.Arrow.Format;
 using DtPipe.Transformers.Arrow.Null;
 using DtPipe.Transformers.Arrow.Overwrite;
-using DtPipe.Adapters.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Services;
 using AwesomeAssertions;
@@ -95,7 +94,6 @@ public class PipelineStressTests : IAsyncLifetime
         services.AddSingleton<IDataTransformerFactory, OverwriteDataTransformerFactory>();
         services.AddSingleton<IDataTransformerFactory, FakeDataTransformerFactory>();
         services.AddSingleton<IDataTransformerFactory, FormatDataTransformerFactory>();
-        services.AddSingleton<IColumnarToRowBridgeFactory, ArrowColumnarToRowBridgeFactory>();
         services.AddSingleton<ExportService>();
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();

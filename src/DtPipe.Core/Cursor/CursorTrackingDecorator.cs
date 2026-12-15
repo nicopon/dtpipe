@@ -9,17 +9,21 @@ using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 
-public class CursorTrackingRowDecorator : IRowDataWriter, ICursorTracker
+/// <summary>
+/// Stands in front of a writer under <c>--cursor</c>: it reads the cursor column of each batch on its way to the writer
+/// and keeps the greatest value, which the run writes to its state once the writer completes.
+/// </summary>
+public class CursorTrackingColumnarDecorator : IColumnarDataWriter, ICursorTracker
 {
-    private readonly IDataWriter _inner;
+    private readonly IColumnarDataWriter _inner;
     private readonly string _cursorColumn;
     private PipeColumnInfo? _cursorColumnInfo;
     private CursorType _cursorType;
     private object? _maxValueRaw;
 
-    protected int CursorColumnIndex { get; private set; } = -1;
+    private int CursorColumnIndex { get; set; } = -1;
 
-    public CursorTrackingRowDecorator(IDataWriter inner, string cursorColumn)
+    public CursorTrackingColumnarDecorator(IColumnarDataWriter inner, string cursorColumn)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _cursorColumn = cursorColumn ?? throw new ArgumentNullException(nameof(cursorColumn));
@@ -100,24 +104,23 @@ public class CursorTrackingRowDecorator : IRowDataWriter, ICursorTracker
         await _inner.InitializeAsync(columns, ct);
     }
 
-    public async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
+    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_inner is IRowDataWriter rowWriter)
+        if (CursorColumnIndex >= 0 && CursorColumnIndex < batch.Schema.FieldsList.Count)
         {
-            foreach (var row in rows)
+            var cursorArray = batch.Column(CursorColumnIndex);
+            var cursorField = batch.Schema.FieldsList[CursorColumnIndex];
+            for (int i = 0; i < batch.Length; i++)
             {
-                if (row.Length > CursorColumnIndex)
+                if (!cursorArray.IsNull(i))
                 {
-                    var val = row[CursorColumnIndex];
+                    var val = DtPipe.Core.Infrastructure.Arrow.ArrowTypeMapper.GetValueForField(
+                        cursorArray, cursorField, i);
                     ProcessTrackedValue(val);
                 }
             }
-            await rowWriter.WriteBatchAsync(rows, ct);
         }
-        else
-        {
-            throw new InvalidOperationException("Inner writer does not support row-based data writing.");
-        }
+        await _inner.WriteRecordBatchAsync(batch, ct);
     }
 
     public ValueTask CompleteAsync(CancellationToken ct = default)
@@ -135,7 +138,7 @@ public class CursorTrackingRowDecorator : IRowDataWriter, ICursorTracker
         return _inner.DisposeAsync();
     }
 
-    protected void ProcessTrackedValue(object? val)
+    private void ProcessTrackedValue(object? val)
     {
         if (val == null || val == DBNull.Value) return;
 
@@ -211,35 +214,5 @@ public class CursorTrackingRowDecorator : IRowDataWriter, ICursorTracker
         var str1 = Convert.ToString(val1) ?? "";
         var str2 = Convert.ToString(val2) ?? "";
         return string.CompareOrdinal(str1, str2);
-    }
-}
-
-public class CursorTrackingColumnarDecorator : CursorTrackingRowDecorator, IColumnarDataWriter
-{
-    private readonly IColumnarDataWriter _columnarInner;
-
-    public CursorTrackingColumnarDecorator(IColumnarDataWriter inner, string cursorColumn)
-        : base(inner, cursorColumn)
-    {
-        _columnarInner = inner ?? throw new ArgumentNullException(nameof(inner));
-    }
-
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
-    {
-        if (CursorColumnIndex >= 0 && CursorColumnIndex < batch.Schema.FieldsList.Count)
-        {
-            var cursorArray = batch.Column(CursorColumnIndex);
-            var cursorField = batch.Schema.FieldsList[CursorColumnIndex];
-            for (int i = 0; i < batch.Length; i++)
-            {
-                if (!cursorArray.IsNull(i))
-                {
-                    var val = DtPipe.Core.Infrastructure.Arrow.ArrowTypeMapper.GetValueForField(
-                        cursorArray, cursorField, i);
-                    ProcessTrackedValue(val);
-                }
-            }
-        }
-        await _columnarInner.WriteRecordBatchAsync(batch, ct);
     }
 }

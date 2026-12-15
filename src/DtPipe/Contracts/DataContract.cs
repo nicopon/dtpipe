@@ -13,7 +13,7 @@ namespace DtPipe.Contracts;
 ///
 /// <para>
 /// A contract is <em>captured</em>, never declared: it is read off the real execution path —
-/// transformers, DuckDB SQL and the row↔columnar bridges included — by the engine that will run
+/// transformers and DuckDB SQL included — by the engine that will run
 /// the job. That is the whole of its originality, and the first thing a careless change destroys.
 /// </para>
 ///

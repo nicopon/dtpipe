@@ -35,7 +35,7 @@ exception that arrives after the verdict without changing the verdict.
 `IDataTransformer`: `InitializeAsync` (schema); `IColumnarTransformer`: `TransformBatchAsync`,
 `FlushBatchAsync` (end of stream). Every step runs on batches: `PipelineSegmenter` hands the engine one
 segment of every step, and `PipelineExecutor.InitializeStepAsync` refuses a step that is not an
-`IColumnarTransformer`. A row exists only at the bridge in front of a writer of rows.
+`IColumnarTransformer`. A writer takes the batches the chain ends in.
 
 ## RecordBatch ownership
 
@@ -51,10 +51,8 @@ Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an u
   **must** wrap that column in `ArrowOwnership.RetainArray(...)`, or the input's dispose frees
   buffers the output still points at. `git grep RetainArray` shows the idiom.
 - The **writer** takes ownership in `WriteRecordBatchAsync` and disposes.
-- `BridgeColumnarToRowsAsync` is a terminal consumer: `using (batch)`.
-- **An `ArrowRowView` reads its batch until the consumer pulls past that batch's last row**, when
-  `BridgeColumnarToRowsAsync` disposes it; a view kept longer reads freed buffers. A writer of rows
-  that keeps a row beyond its call keeps `ToArray()`, never the view. `[unchecked]`
+- **An `ArrowRowView` reads its batch only while the batch lives**: a view kept past the batch's
+  disposal reads freed buffers, so a step that keeps a row keeps `ToArray()`, never the view. `[unchecked]`
 - A reader handing over **Arrow IPC** batches re-homes them through `ArrowOwnership.TakeOwnership`.
   IPC column buffers carry no shared handle — the message body is one allocation owned by the
   `RecordBatch` — so `RetainArray` bumps nothing there. Apache.Arrow keeps its sharing machinery
@@ -74,9 +72,9 @@ retaining it]`
 
 ## Infrastructure/Arrow boundary
 
-`Infrastructure/Arrow/` is generic Arrow code inside Core (type-map facade, row↔columnar bridges,
-`ArrowOwnership`), **not** standalone. Its surface onto the rest of DtPipe is exactly two types:
-`PipeColumnInfo` and `IColumnarToRowBridge`. Keep engine concerns out of it:
+`Infrastructure/Arrow/` is generic Arrow code inside Core (type-map facade, rows to batches,
+`ArrowOwnership`), **not** standalone. Its surface onto the rest of DtPipe is exactly one type:
+`PipeColumnInfo`. Keep engine concerns out of it:
 this is the hottest path in the product.
 
 `[CI: validate_core_boundary.sh — the allowlist is checked against every type Core/Models and

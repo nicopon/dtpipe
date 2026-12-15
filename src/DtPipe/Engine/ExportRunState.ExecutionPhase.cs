@@ -51,17 +51,12 @@ internal sealed partial class ExportRunState
         EffectiveWriter = Writer;
         if (!IsSampleMode && !string.IsNullOrEmpty(Options.Cursor) && !string.IsNullOrEmpty(Options.State))
         {
+            // A writer that takes no batches is refused by the engine before a row moves.
             if (Writer is IColumnarDataWriter columnar)
             {
-                var colDecorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(columnar, Options.Cursor);
-                CursorTracker = colDecorator;
-                EffectiveWriter = colDecorator;
-            }
-            else
-            {
-                var rowDecorator = new DtPipe.Core.Cursor.CursorTrackingRowDecorator(Writer, Options.Cursor);
-                CursorTracker = rowDecorator;
-                EffectiveWriter = rowDecorator;
+                var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(columnar, Options.Cursor);
+                CursorTracker = decorator;
+                EffectiveWriter = decorator;
             }
         }
 

@@ -18,14 +18,10 @@ namespace DtPipe.Engine;
 
 public sealed class PipelineExecutor
 {
-    private readonly IEnumerable<IColumnarToRowBridgeFactory> _columnarToRowBridgeFactories;
     private readonly ILogger<PipelineExecutor> _logger;
 
-    public PipelineExecutor(
-        IEnumerable<IColumnarToRowBridgeFactory> columnarToRowBridgeFactories,
-        ILogger<PipelineExecutor> logger)
+    public PipelineExecutor(ILogger<PipelineExecutor> logger)
     {
-        _columnarToRowBridgeFactories = columnarToRowBridgeFactories ?? throw new ArgumentNullException(nameof(columnarToRowBridgeFactories));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -49,21 +45,6 @@ public sealed class PipelineExecutor
         {
             if (tap.WantsMore) tap.OnBatch(stageIndex, batch);
             yield return batch;
-        }
-    }
-
-    private static IAsyncEnumerable<IReadOnlyList<object?>> TapRowsAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> source, ISampleTap? tap, int stageIndex, CancellationToken ct)
-        => tap is null ? source : TapRowsCoreAsync(source, tap, stageIndex, ct);
-
-    private static async IAsyncEnumerable<IReadOnlyList<object?>> TapRowsCoreAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> source, ISampleTap tap, int stageIndex,
-        [EnumeratorCancellation] CancellationToken ct)
-    {
-        await foreach (var row in source.WithCancellation(ct))
-        {
-            if (tap.WantsMore) tap.OnRow(stageIndex, row);
-            yield return row;
         }
     }
 
@@ -116,40 +97,24 @@ public sealed class PipelineExecutor
     {
         var columnarReader = reader as IColumnarStreamReader
             ?? throw new InvalidOperationException($"Reader '{reader.GetType().Name}' does not read batches: a reader implements IColumnarStreamReader.");
+        var columnarWriter = writer as IColumnarDataWriter
+            ?? throw new InvalidOperationException($"Writer '{writer.GetType().Name}' does not take batches: a writer implements IColumnarDataWriter.");
 
         if (segments.Count == 0)
         {
-            if (writer is IColumnarDataWriter cw)
+            // No step: the reader's batches go straight to the writer.
+            var source = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
+            if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
             {
-                // Both columnar: direct zero-copy transfer
-                var source = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
-                if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
-                {
-                    var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
-                    source = ApplySamplingAsync(source, options.SamplingRate, sampler, ct);
-                }
-                // The bound sits ahead of the tap, as it does in the segmented path: the reader stage
-                // reports what the run read, not the whole batch the limit then cut.
-                if (options.Limit > 0) source = ApplyLimitAsync(source, options.Limit, ct);
-                source = TapBatchesAsync(source, tap, ReaderStage, ct);
-                if (materialise is not null) source = materialise(source);
-                await DirectColumnarTransferAsync(source, cw, options.Limit, progress, ct);
+                var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
+                source = ApplySamplingAsync(source, options.SamplingRate, sampler, ct);
             }
-            else if (writer is IRowDataWriter rw)
-            {
-                // Row-mode writer: the bridge to rows stands at the writer boundary.
-                var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault()
-                    ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-                var batchSource = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
-                if (materialise is not null) batchSource = materialise(batchSource);
-                var rowSource = TapRowsAsync(
-                    BridgeColumnarToRowsAsync(batchSource, bridgeFac, ct), tap, ReaderStage, ct);
-                await DirectRowTransferFromRowsAsync(rowSource, rw, options.BatchSize, options.Limit, options.SamplingRate, options.SamplingSeed, progress, ct);
-            }
-            else
-            {
-                throw new InvalidOperationException($"Writer '{writer.GetType().Name}' supports neither IRowDataWriter nor IColumnarDataWriter.");
-            }
+            // The bound sits ahead of the tap, as it does in the segmented path: the reader stage
+            // reports what the run read, not the whole batch the limit then cut.
+            if (options.Limit > 0) source = ApplyLimitAsync(source, options.Limit, ct);
+            source = TapBatchesAsync(source, tap, ReaderStage, ct);
+            if (materialise is not null) source = materialise(source);
+            await DirectColumnarTransferAsync(source, columnarWriter, options.Limit, progress, ct);
             return;
         }
 
@@ -179,23 +144,10 @@ public sealed class PipelineExecutor
         if (materialise is not null)
             batches = materialise(batches);
 
-        if (writer is IColumnarDataWriter columnarWriter)
-        {
-            // Limit 0: the bound is the source's, applied once at its entry. Re-applying it here would
-            // cap rows WRITTEN, which is a different question from the rows read that --limit asks
-            // about, and the two disagree behind a filter.
-            await ConsumeColumnarStreamAsync(batches, columnarWriter, limit: 0, progress, ct);
-        }
-        else if (writer is IRowDataWriter rowWriter)
-        {
-            // Row-mode writer: the bridge to rows stands at the writer boundary.
-            var bridgeFac = _columnarToRowBridgeFactories.FirstOrDefault() ?? throw new InvalidOperationException("No ColumnarToRowBridgeFactory");
-            await ConsumeRowStreamAsync(BridgeColumnarToRowsAsync(batches, bridgeFac, ct), rowWriter, options.BatchSize, progress, ct);
-        }
-        else
-        {
-            throw new InvalidOperationException($"Writer '{writer.GetType().Name}' supports neither IRowDataWriter nor IColumnarDataWriter.");
-        }
+        // Limit 0: the bound is the source's, applied once at its entry. Re-applying it here would
+        // cap rows WRITTEN, which is a different question from the rows read that --limit asks
+        // about, and the two disagree behind a filter.
+        await ConsumeColumnarStreamAsync(batches, columnarWriter, limit: 0, progress, ct);
     }
 
     /// <summary>
@@ -209,24 +161,6 @@ public sealed class PipelineExecutor
             throw new InvalidOperationException(
                 $"The step {step.GetType().Name} does not run on batches: a step implements IColumnarTransformer.");
         return step.InitializeAsync(columns, ct);
-    }
-
-    private async IAsyncEnumerable<IReadOnlyList<object?>> BridgeColumnarToRowsAsync(
-        IAsyncEnumerable<RecordBatch> batches,
-        IColumnarToRowBridgeFactory factory,
-        [EnumeratorCancellation] CancellationToken ct)
-    {
-        var bridge = factory.CreateBridge();
-        await foreach (var batch in batches.WithCancellation(ct))
-        {
-            using (batch)
-            {
-                await foreach (var row in bridge.ConvertBatchToRowsAsync(batch, ct))
-                {
-                    yield return row;
-                }
-            }
-        }
     }
 
     internal async IAsyncEnumerable<RecordBatch> ApplyColumnarSegmentAsync(
@@ -338,82 +272,6 @@ public sealed class PipelineExecutor
         CancellationToken ct)
     {
         await DrainColumnarSourceAsync(source, writer, limit, progress, reportReads: false, ct);
-    }
-
-    internal async Task ConsumeRowStreamAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> source,
-        IRowDataWriter writer,
-        int batchSize,
-        IExportProgress progress,
-        CancellationToken ct)
-    {
-        var batcher = new SampledBatcher(writer, batchSize, 0, 1.0, null, progress, reportReads: false);
-        try
-        {
-            await foreach (var row in source.WithCancellation(ct))
-            {
-                await batcher.ProcessRowAsync(row, ct);
-            }
-        }
-        catch (LimitReachedException) { }
-        finally
-        {
-            await batcher.FlushAsync(ct);
-        }
-    }
-
-    internal async Task DrainRowSourceAsync(
-        IAsyncEnumerable<object?[]> rows,
-        IRowDataWriter writer,
-        int batchSize,
-        int limit,
-        double samplingRate,
-        int? samplingSeed,
-        IExportProgress progress,
-        CancellationToken ct)
-    {
-        var batcher = new SampledBatcher(writer, batchSize, limit, samplingRate, samplingSeed, progress, reportReads: true);
-        try
-        {
-            await foreach (var row in rows.WithCancellation(ct))
-            {
-                await batcher.ProcessRowAsync(row, ct);
-            }
-        }
-        catch (LimitReachedException) { }
-        finally
-        {
-            await batcher.FlushAsync(ct);
-        }
-    }
-
-    private async Task DirectRowTransferFromRowsAsync(
-        IAsyncEnumerable<IReadOnlyList<object?>> rows,
-        IRowDataWriter writer,
-        int batchSize,
-        int limit,
-        double samplingRate,
-        int? samplingSeed,
-        IExportProgress progress,
-        CancellationToken ct)
-    {
-        async IAsyncEnumerable<object?[]> MaterializeRows([EnumeratorCancellation] CancellationToken innerCt = default)
-        {
-            await foreach (var r in rows.WithCancellation(innerCt))
-            {
-                // ArrowRowView is a struct, so the array arm never matches what the
-                // columnar→row bridge yields. Naming the view calls its own ToArray directly,
-                // with no interface dispatch and no boxed iterator behind it.
-                yield return r switch
-                {
-                    object?[] arr => arr,
-                    ArrowRowView view => view.ToArray(),
-                    _ => r.ToArray(),
-                };
-            }
-        }
-
-        await DrainRowSourceAsync(MaterializeRows(ct), writer, batchSize, limit, samplingRate, samplingSeed, progress, ct);
     }
 
     /// <summary>

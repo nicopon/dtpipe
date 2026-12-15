@@ -17,9 +17,7 @@ namespace DtPipe.Tests.Helpers;
 /// </summary>
 internal static class SampleRunHarness
 {
-    private static readonly PipelineExecutor Executor = new(
-        [new DtPipe.Adapters.Infrastructure.Arrow.ArrowColumnarToRowBridgeFactory()],
-        NullLogger<PipelineExecutor>.Instance);
+    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
 
     public static async Task<SampleReport> AnalyzeAsync(
         IStreamReader reader,
@@ -75,10 +73,10 @@ internal static class SampleRunHarness
             tap.TypeHints);
     }
 
-    private sealed class NoOpRowWriter : IRowDataWriter
+    private sealed class NoOpRowWriter : IColumnarDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-        public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
         public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
