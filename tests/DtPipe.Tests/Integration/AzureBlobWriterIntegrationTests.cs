@@ -240,27 +240,18 @@ public class AzureBlobWriterIntegrationTests
             var writer = new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (writer)
             {
-                if (writer is IColumnarDataWriter colWriter)
+                var colWriter = (IColumnarDataWriter)writer;
+                await colWriter.InitializeAsync(columns);
+                var idBuilder = new StringArray.Builder();
+                var nameBuilder = new StringArray.Builder();
+                foreach (var r in rows)
                 {
-                    await colWriter.InitializeAsync(columns);
-                    var idBuilder = new StringArray.Builder();
-                    var nameBuilder = new StringArray.Builder();
-                    foreach (var r in rows)
-                    {
-                        idBuilder.Append((string)r[0]!);
-                        nameBuilder.Append((string)r[1]!);
-                    }
-                    using var batch = new RecordBatch(ArrowSchemaFactory.Create(columns), [idBuilder.Build(), nameBuilder.Build()], rows.Count);
-                    await colWriter.WriteRecordBatchAsync(batch);
-                    await colWriter.CompleteAsync();
+                    idBuilder.Append((string)r[0]!);
+                    nameBuilder.Append((string)r[1]!);
                 }
-                else
-                {
-                    var rowWriter = (IRowDataWriter)writer;
-                    await rowWriter.InitializeAsync(columns);
-                    await rowWriter.WriteBatchAsync(rows);
-                    await rowWriter.CompleteAsync();
-                }
+                using var batch = new RecordBatch(ArrowSchemaFactory.Create(columns), [idBuilder.Build(), nameBuilder.Build()], rows.Count);
+                await colWriter.WriteRecordBatchAsync(batch);
+                await colWriter.CompleteAsync();
             }
 
             if (extension == ".tsv")

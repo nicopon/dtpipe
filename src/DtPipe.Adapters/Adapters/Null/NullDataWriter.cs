@@ -5,17 +5,13 @@ using DtPipe.Core.Models;
 namespace DtPipe.Adapters.Null;
 
 /// <summary>
-/// Discards everything, in whichever mode the pipeline is already in.
-///
-/// It takes either shape on purpose. This writer exists to measure reader and transformer throughput,
-/// and a sink of one shape would make the engine bridge to reach it, which measures the bridge instead of
-/// the pipeline.
+/// Discards every batch it is handed. It exists to measure reader and transformer throughput: the engine hands it
+/// the batches the chain ends in, as it hands any writer, so what it measures is the pipeline.
 /// </summary>
-public class NullDataWriter : IEitherShapeWriter
+public class NullDataWriter : IColumnarDataWriter
 {
     public string ComponentName => "null";
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
-    public ValueTask WriteBatchAsync(IReadOnlyList<object?[]> batch, CancellationToken ct = default) => ValueTask.CompletedTask;
 
     /// <summary>Takes ownership like any columnar writer: Arrow buffers are off-heap, so a
     /// dropped reference is a leak the GC never reports.</summary>

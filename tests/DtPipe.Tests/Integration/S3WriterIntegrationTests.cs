@@ -109,10 +109,10 @@ public class S3WriterIntegrationTests
 
         try
         {
-            await using (var writer = (IRowDataWriter)Writer(key))
+            await using (var writer = (IColumnarDataWriter)Writer(key))
             {
                 await writer.InitializeAsync(Columns);
-                foreach (var chunk in rows.Chunk(1000)) await writer.WriteBatchAsync(chunk);
+                foreach (var chunk in rows.Chunk(1000)) await writer.WriteRecordBatchAsync(chunk.ToRecordBatch(Columns));
                 Assert.Equal(1, await LocalS3.PendingUploadsAsync(client, key));
                 await writer.CompleteAsync();
             }
@@ -143,29 +143,29 @@ public class S3WriterIntegrationTests
 
         try
         {
-            await using (var seed = (IRowDataWriter)Writer(key))
+            await using (var seed = (IColumnarDataWriter)Writer(key))
             {
                 await seed.InitializeAsync(Columns);
-                await seed.WriteBatchAsync([[100, "seed"]]);
+                await seed.WriteRecordBatchAsync(new[] { new object?[] { 100, "seed" } }.ToRecordBatch(Columns));
                 await seed.CompleteAsync();
             }
             var initial = await LocalS3.DownloadAsync(client, key);
 
             // A run that fails after a part is uploaded.
-            await using (var failing = (IRowDataWriter)Writer(key))
+            await using (var failing = (IColumnarDataWriter)Writer(key))
             {
                 await failing.InitializeAsync(Columns);
-                await failing.WriteBatchAsync(rows);
+                await failing.WriteRecordBatchAsync(rows.ToRecordBatch(Columns));
                 Assert.Equal(1, await LocalS3.PendingUploadsAsync(client, key));
             }
             Assert.Equal(0, await LocalS3.PendingUploadsAsync(client, key));
             Assert.Equal(initial, await LocalS3.DownloadAsync(client, key));
 
             // A run cancelled before its commit.
-            await using (var cancelled = (IRowDataWriter)Writer(key))
+            await using (var cancelled = (IColumnarDataWriter)Writer(key))
             {
                 await cancelled.InitializeAsync(Columns);
-                await cancelled.WriteBatchAsync(rows);
+                await cancelled.WriteRecordBatchAsync(rows.ToRecordBatch(Columns));
                 Assert.Equal(1, await LocalS3.PendingUploadsAsync(client, key));
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(
                     async () => await cancelled.CompleteAsync(new CancellationToken(canceled: true)));
@@ -185,13 +185,13 @@ public class S3WriterIntegrationTests
     public async Task A_Missing_Bucket_Fails_The_Commit_Naming_The_Target()
     {
         await LocalS3.EnsureAsync();
-        var writer = (IRowDataWriter)new S3WriterDescriptor().Create(
+        var writer = (IColumnarDataWriter)new S3WriterDescriptor().Create(
             "s3://dtpipe-no-such-bucket/out.csv", Options, new OptionsRegistry(), LocalS3.Services());
 
         await using (writer)
         {
             await writer.InitializeAsync(Columns);
-            await writer.WriteBatchAsync([[1, "a"]]);
+            await writer.WriteRecordBatchAsync(new[] { new object?[] { 1, "a" } }.ToRecordBatch(Columns));
 
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await writer.CompleteAsync());
 

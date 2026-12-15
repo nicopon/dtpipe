@@ -12,7 +12,7 @@ using Microsoft.IO;
 
 namespace DtPipe.Adapters.Csv;
 
-public sealed class CsvDataWriter : IEitherShapeWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class CsvDataWriter : IColumnarDataWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
@@ -190,33 +190,6 @@ public sealed class CsvDataWriter : IEitherShapeWriter, IRequiresOptions<CsvWrit
                 // Flush the memory stream to the file periodically
                 if (_rowsInBuffer >= FlushThreshold) await FlushBufferToFileAsync(ct);
             }
-        }
-    }
-
-    /// <summary>
-    /// Writes rows as text, a cell by <see cref="FormatValue"/>. The writer takes either shape, so a chain that ends
-    /// in a row step reaches it with no bridge back to Arrow; a cell is spelled alike from a row and from a batch.
-    /// </summary>
-    public async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-    {
-        if (_columns is null || _csvWriter is null)
-            throw new InvalidOperationException("Call InitializeAsync first.");
-
-        foreach (var row in rows)
-        {
-            for (var i = 0; i < row.Length; i++)
-            {
-                var formatted = FormatValue(row[i], _columns[i]);
-                _csvWriter.WriteField(formatted);
-            }
-            _csvWriter.NextRecord();
-            _rowsInBuffer++;
-        }
-
-        // Flush memory stream to file periodically
-        if (_rowsInBuffer >= FlushThreshold)
-        {
-            await FlushBufferToFileAsync(ct);
         }
     }
 
