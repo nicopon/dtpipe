@@ -402,15 +402,13 @@ public sealed class WriteConformanceTests : IDisposable
         Assert.Equal(road == "row" ? row : columnar, BulkCopyReads(reader));
     }
 
-    // The row road as the SQL Server writer builds it from the target it inspects, whose DATA_TYPE is
-    // the bare name of the column's type.
+    // The road of a column the SQL Server writer judges, its buffer type and converter built from the target it
+    // inspects, whose DATA_TYPE is the bare name of the column's type.
     private static ObjectListDataReader SqlServerRowRoad(RecordBatch batch, string column, Type source)
     {
         var dataType = column.Split('(')[0].ToLowerInvariant();
         var (bufferType, convert) = SqlServerDataWriter.BufferColumn(dataType, SqlServerTypeConverter.Instance.MapFromProviderType(dataType), source, "v");
-        var field = batch.Schema.GetFieldByIndex(0);
-        var rows = Enumerable.Range(0, batch.Length).Select(i => new[] { ArrowTypeMapper.GetValueForField(batch.Column(0), field, i) }).ToList();
-        return new ObjectListDataReader(rows, ["v"], [bufferType], [0], [convert]);
+        return new ObjectListDataReader(batch, ["v"], [bufferType], [0], [convert]);
     }
 
     // The first row's value, and the bounded copy of bytes or text: asked for its length, then read in

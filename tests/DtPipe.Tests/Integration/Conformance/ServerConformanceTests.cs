@@ -135,10 +135,9 @@ public sealed class ServerConformanceTests : IDisposable
     ];
 
     /// <summary>
-    /// What SQL Server gives back of a MAX column written on each road of its writer, into a table the
-    /// writer creates or one already there. The engine reaches the row road only from a text reader with
-    /// no step, which carries no bytes, so the cell drives the writer's two entries itself. What each
-    /// road hands the bulk copy is the unit half, in <c>WriteConformanceTests</c>.
+    /// What SQL Server gives back of a MAX column written from a batch, into a table the writer creates or
+    /// one already there; the cell drives the writer itself. What each road hands the bulk copy is the unit
+    /// half, in <c>WriteConformanceTests</c>.
     /// </summary>
     private static readonly (string Case, bool Created, string Column, string Expected, string? KnownFalse)[] SqlServerMaxColumns =
     [
@@ -151,8 +150,8 @@ public sealed class ServerConformanceTests : IDisposable
     private static readonly string[] Roads = ["row", "columnar"];
 
     /// <summary>
-    /// What a server's column already there gives back of a text, or of a double, written with no step (the row path)
-    /// and behind <c>--filter "true"</c> (the columnar path): the same on both, the value the column keeps whole or
+    /// What a server's column already there gives back of a text, or of a double, written with no step and behind
+    /// <c>--filter "true"</c>: the same on both, the value the column keeps whole or
     /// <c>named</c>, a refusal naming the column. A text reads as the column's type and is refused where the column
     /// would round or cut it; a double is read at its 15 digits.
     /// </summary>
@@ -211,8 +210,7 @@ public sealed class ServerConformanceTests : IDisposable
     {
         var cells = new TheoryData<string, bool, string>();
         foreach (var (name, created, _, _, _) in SqlServerMaxColumns)
-            foreach (var road in Roads)
-                cells.Add(name, created, road);
+            cells.Add(name, created, "columnar");
         return cells;
     }
 
@@ -409,7 +407,7 @@ public sealed class ServerConformanceTests : IDisposable
                 await command.ExecuteNonQueryAsync();
             }
 
-            var failure = await WriteSqlServerAsync(connection, table, ArrowTypeCases.Named(name), created, rows: road == "row");
+            var failure = await WriteSqlServerAsync(connection, table, ArrowTypeCases.Named(name), created);
             var actual = failure ?? await ReadAsync(endpoint, $"SELECT v FROM {table} WHERE v IS NOT NULL", row: false);
 
             Judge(expected, knownFalse, actual, actual);
@@ -420,9 +418,9 @@ public sealed class ServerConformanceTests : IDisposable
         }
     }
 
-    // The writer as the engine drives it: initialised with the case's column, handed its values on one
-    // road, completed. A failure reads `named` when it names the column, and `raw` with its type otherwise.
-    private static async Task<string?> WriteSqlServerAsync(string connection, string table, ArrowTypeCase @case, bool created, bool rows)
+    // The writer as the engine drives it: initialised with the case's column, handed its values in one
+    // batch, completed. A failure reads `named` when it names the column, and `raw` with its type otherwise.
+    private static async Task<string?> WriteSqlServerAsync(string connection, string table, ArrowTypeCase @case, bool created)
     {
         var options = new SqlServerWriterOptions { Table = table, Strategy = created ? SqlServerWriteStrategy.Recreate : SqlServerWriteStrategy.Append };
         await using var writer = new SqlServerDataWriter(connection, options, NullLogger<SqlServerDataWriter>.Instance, SqlServerTypeConverter.Instance);
@@ -431,16 +429,7 @@ public sealed class ServerConformanceTests : IDisposable
         try
         {
             await writer.InitializeAsync([new PipeColumnInfo(field.Name, ArrowTypeMap.GetClrTypeFromField(field), field.IsNullable)]);
-            if (rows)
-            {
-                var values = Enumerable.Range(0, array.Length).Select(i => new[] { ArrowTypeMapper.GetValueForField(array, field, i) }).ToList();
-                array.Dispose();
-                await writer.WriteBatchAsync(values);
-            }
-            else
-            {
-                await writer.WriteRecordBatchAsync(new RecordBatch(new Schema([field], null), [array], array.Length));
-            }
+            await writer.WriteRecordBatchAsync(new RecordBatch(new Schema([field], null), [array], array.Length));
             await writer.CompleteAsync();
             return null;
         }

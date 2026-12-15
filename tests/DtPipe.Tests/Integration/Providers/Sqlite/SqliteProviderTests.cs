@@ -94,7 +94,7 @@ public class SqliteProviderTests : IAsyncLifetime
         // Act
         var writer = new SqliteDataWriter(_outputConnectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
         await writer.InitializeAsync(columns);
-        await writer.WriteBatchAsync(rows);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns));
         await writer.CompleteAsync();
         await writer.DisposeAsync();
 
@@ -135,7 +135,7 @@ public class SqliteProviderTests : IAsyncLifetime
 
         await foreach (var batch in reader.ReadAsRowsAsync(100))
         {
-            await writer.WriteBatchAsync(batch.ToArray().ToList());
+            await writer.WriteRecordBatchAsync((batch.ToArray().ToList()).ToRecordBatch(columns));
         }
 
         await writer.CompleteAsync();
@@ -205,7 +205,7 @@ public class SqliteProviderTests : IAsyncLifetime
         // Act
         await using var writer = new SqliteDataWriter(_outputConnectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
         await writer.InitializeAsync(columns, CancellationToken.None);
-        await writer.WriteBatchAsync(batch, CancellationToken.None);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
 
         // Assert
@@ -253,7 +253,7 @@ public class SqliteProviderTests : IAsyncLifetime
         // Act
         await using var writer = new SqliteDataWriter(_outputConnectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
         await writer.InitializeAsync(columns, CancellationToken.None);
-        await writer.WriteBatchAsync(rows, CancellationToken.None);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
 
         // Assert
@@ -298,7 +298,7 @@ public class SqliteProviderTests : IAsyncLifetime
         // Act
         await using var writer = new SqliteDataWriter(_outputConnectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
         await writer.InitializeAsync(columns, CancellationToken.None);
-        await writer.WriteBatchAsync(rows, CancellationToken.None);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
 
         // Assert
@@ -366,7 +366,7 @@ public class SqliteProviderTests : IAsyncLifetime
             // Act
             await using var writer = new SqliteDataWriter(connectionString, registry.Get<SqliteWriterOptions>(), NullLogger<SqliteDataWriter>.Instance, SqliteTypeConverter.Instance);
             await writer.InitializeAsync(columns);
-            await writer.WriteBatchAsync(batch);
+            await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
             await writer.CompleteAsync();
 
             // Assert

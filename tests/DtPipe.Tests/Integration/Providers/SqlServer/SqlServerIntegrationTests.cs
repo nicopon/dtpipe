@@ -187,7 +187,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new SqlServerDataWriter(connectionString, writerOptions, NullLogger<SqlServerDataWriter>.Instance, SqlServerTypeConverter.Instance);
         await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        await writer.WriteBatchAsync(batch, TestContext.Current.CancellationToken);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns), TestContext.Current.CancellationToken);
         await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
         // Assert
@@ -233,7 +233,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new SqlServerDataWriter(connectionString, writerOptions, NullLogger<SqlServerDataWriter>.Instance, SqlServerTypeConverter.Instance);
         await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
         await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
         // Assert
@@ -301,7 +301,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         try
         {
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-            await writer.WriteBatchAsync(batch, TestContext.Current.CancellationToken);
+            await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
         }
         catch (Exception ex)
@@ -429,7 +429,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         try
         {
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-            await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+            await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
             await using (var connection = new SqlConnection(connectionString))
@@ -483,7 +483,7 @@ public class SqlServerIntegrationTests : IAsyncLifetime
         try
         {
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-            await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+            await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
             await using (var connection = new SqlConnection(connectionString))

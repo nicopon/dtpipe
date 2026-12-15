@@ -9,16 +9,14 @@ using Apache.Arrow.Serialization.Mapping;
 namespace DtPipe.Adapters.Shared.Infrastructure;
 
 /// <summary>
-/// A <see cref="DbDataReader"/> over a list of rows, or over the cells of a batch, which a bulk loader reads without
-/// a <see cref="DataTable"/> in between. <see cref="Read"/> maps each written column to its source cell and converts
-/// it through the column's converter into one array the reader reuses; a converter returns <see cref="object"/>, so a
-/// value type is boxed once per cell. A batch's cell is read as <see cref="ArrowTypeMap.CompileValueReader"/> reads
-/// it, so a writer that hands the reader its rows on one path and its batches on the other converts a cell alike.
+/// A <see cref="DbDataReader"/> over the cells of a batch, which a bulk loader reads without a <see cref="DataTable"/>
+/// in between. <see cref="Read"/> maps each written column to its source cell, read as
+/// <see cref="ArrowTypeMap.CompileValueReader"/> reads it, and converts it through the column's converter into one
+/// array the reader reuses; a converter returns <see cref="object"/>, so a value type is boxed once per cell.
 /// </summary>
 public sealed class ObjectListDataReader : DbDataReader
 {
-    private readonly IReadOnlyList<object?[]>? _rows;
-    private readonly Func<int, object?>?[]? _cells;
+    private readonly Func<int, object?>?[] _cells;
     private readonly int _rowCount;
     private readonly string[] _columnNames;
     private readonly Type[] _columnTypes;
@@ -28,23 +26,6 @@ public sealed class ObjectListDataReader : DbDataReader
     private readonly int _fieldCount;
     private int _row = -1;
     private bool _closed;
-
-    public ObjectListDataReader(
-        IReadOnlyList<object?[]> rows,
-        string[] columnNames,
-        Type[] columnTypes,
-        int[] sourceIndices,
-        Func<object?, object?>[] converters)
-    {
-        _rows = rows ?? throw new ArgumentNullException(nameof(rows));
-        _rowCount = rows.Count;
-        _columnNames = columnNames ?? throw new ArgumentNullException(nameof(columnNames));
-        _columnTypes = columnTypes ?? throw new ArgumentNullException(nameof(columnTypes));
-        _sourceIndices = sourceIndices ?? throw new ArgumentNullException(nameof(sourceIndices));
-        _converters = converters ?? throw new ArgumentNullException(nameof(converters));
-        _fieldCount = _columnNames.Length;
-        _currentRow = new object[_fieldCount];
-    }
 
     /// <summary>
     /// A reader over the cells of <paramref name="batch"/>, which stays the caller's: column <c>i</c> written is the
@@ -79,7 +60,6 @@ public sealed class ObjectListDataReader : DbDataReader
         if (_row >= _rowCount)
             return false;
 
-        var srcRow = _rows?[_row];
         for (int i = 0; i < _fieldCount; i++)
         {
             int srcIdx = _sourceIndices[i];
@@ -88,7 +68,7 @@ public sealed class ObjectListDataReader : DbDataReader
                 _currentRow[i] = DBNull.Value;
                 continue;
             }
-            var raw = srcRow is not null ? srcRow[srcIdx] : _cells![srcIdx]!(_row);
+            var raw = _cells[srcIdx]!(_row);
             _currentRow[i] = raw is null || raw == DBNull.Value
                 ? DBNull.Value
                 : _converters[i](raw) ?? DBNull.Value;

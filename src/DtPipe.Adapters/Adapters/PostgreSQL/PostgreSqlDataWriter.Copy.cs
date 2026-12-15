@@ -17,15 +17,6 @@ namespace DtPipe.Adapters.PostgreSQL;
 
 public sealed partial class PostgreSqlDataWriter
 {
-    private async Task WriteBatchDirectAsync(IReadOnlyList<object?[]> rows, CancellationToken ct)
-    {
-        var copySql = BuildCopySql(_quotedTargetTableName);
-        _logger.LogDebug("Executing PostgreSQL Binary Import: {Sql}", copySql);
-        await using var writer = await ((NpgsqlConnection)_connection!).BeginBinaryImportAsync(copySql, ct);
-        WriteRowsToCopy(writer, rows, ct);
-        await writer.CompleteAsync(ct);
-    }
-
     private async Task WriteRecordBatchDirectAsync(RecordBatch batch, CancellationToken ct)
     {
         var copySql = BuildCopySql(_quotedTargetTableName);
@@ -42,8 +33,7 @@ public sealed partial class PostgreSqlDataWriter
         // canonical reading of its column, which refuses a cell no decimal holds naming the column: the
         // array's own reading rounds it.
         // A column the converter judges value by value (a text into a typed column, a binary number into an exact one, a
-        // timestamp into a date) is read cell by cell and goes through the row path's converter, so a cell gets the
-        // same answer with or without a step before the writer.
+        // timestamp into a date) is read cell by cell and goes through the column's converter (ColumnConverterFactory).
         var opaque = new Field?[_targetToSourceMap!.Length];
         var decimals = new Func<int, object?>?[opaque.Length];
         var judged = new Func<int, object?>?[opaque.Length];
@@ -76,17 +66,6 @@ public sealed partial class PostgreSqlDataWriter
                 else
                     _arrowColumnWriters![j](array, row, writer);  // sync, zero-boxing
             }
-        }
-    }
-
-    private void WriteRowsToCopy(NpgsqlBinaryImporter writer, IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-    {
-        foreach (var row in rows)
-        {
-            ct.ThrowIfCancellationRequested();
-            writer.StartRow();
-            for (int j = 0; j < _targetToSourceMap!.Length; j++)
-                WriteConverted(writer, _converters![j](row[_targetToSourceMap[j]]), j);
         }
     }
 

@@ -14,35 +14,6 @@ namespace DtPipe.Adapters.PostgreSQL;
 
 public sealed partial class PostgreSqlDataWriter
 {
-    private async Task WriteBatchViaStagingAsync(IReadOnlyList<object?[]> rows, CancellationToken ct)
-    {
-        var stagingTable = $"tmp_batch_{Guid.NewGuid():N}";
-        await ExecuteNonQueryAsync($"CREATE TEMP TABLE {stagingTable} (LIKE {_quotedTargetTableName} INCLUDING DEFAULTS)", ct);
-
-        try
-        {
-            var copySql = BuildCopySql(stagingTable);
-            await using (var writer = await ((NpgsqlConnection)_connection!).BeginBinaryImportAsync(copySql, ct))
-            {
-                WriteRowsToCopy(writer, rows, ct);
-                await writer.CompleteAsync(ct);
-            }
-
-            await MergeStagingBatchAsync(stagingTable, ct);
-        }
-        finally
-        {
-            try
-            {
-                await ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {stagingTable}", ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Failed to drop staging table {TableName}", stagingTable);
-            }
-        }
-    }
-
     private async Task WriteRecordBatchViaStagingAsync(RecordBatch batch, CancellationToken ct)
     {
         var stagingTable = $"tmp_batch_{Guid.NewGuid():N}";

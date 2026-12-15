@@ -213,7 +213,7 @@ public class OracleIntegrationTests : IAsyncLifetime
             // Read all rows and write in batches
             await foreach (var batch in reader.ReadAsRowsAsync(100, TestContext.Current.CancellationToken))
             {
-                await writer.WriteBatchAsync(batch.ToArray(), TestContext.Current.CancellationToken);
+                await writer.WriteRecordBatchAsync((batch.ToArray()).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             }
 
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
@@ -290,7 +290,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         // Use NullLogger to avoid test output noise
         await using var writer = new OracleDataWriter(connectionString, writerOptions, Microsoft.Extensions.Logging.Abstractions.NullLogger<OracleDataWriter>.Instance, OracleTypeConverter.Instance);
         await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        await writer.WriteBatchAsync(batch, TestContext.Current.CancellationToken);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns), TestContext.Current.CancellationToken);
         await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
         // Assert
@@ -348,7 +348,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new OracleDataWriter(connectionString, writerOptions, Microsoft.Extensions.Logging.Abstractions.NullLogger<OracleDataWriter>.Instance, OracleTypeConverter.Instance);
         await writer.InitializeAsync(columns, TestContext.Current.CancellationToken); // Should Drop and Recreate
-        await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
         await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
         // Assert
@@ -425,7 +425,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         // Recreate drops the table and builds it from the source columns
         await using var writer = new OracleDataWriter(connectionString, writerOptions, Microsoft.Extensions.Logging.Abstractions.NullLogger<OracleDataWriter>.Instance, OracleTypeConverter.Instance);
         await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+        await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
         await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
         // Assert
@@ -496,7 +496,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         try
         {
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-            await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+            await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
             await using (var connection = new OracleConnection(connectionString))
@@ -554,7 +554,7 @@ public class OracleIntegrationTests : IAsyncLifetime
         try
         {
             await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-            await writer.WriteBatchAsync(rows, TestContext.Current.CancellationToken);
+            await writer.WriteRecordBatchAsync((rows).ToRecordBatch(columns), TestContext.Current.CancellationToken);
             await writer.CompleteAsync(TestContext.Current.CancellationToken);
 
             await using (var connection = new OracleConnection(connectionString))

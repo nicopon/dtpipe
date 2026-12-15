@@ -10,7 +10,7 @@ namespace DtPipe.Adapters.Shared.Abstractions;
 /// Abstract base class for SQL-based DataWriters that share common lifecycle logic:
 /// Connection management, Table resolution, Strategy handling (Recreate/Truncate/etc.), and Schema introspection.
 /// </summary>
-public abstract class BaseSqlDataWriter : IRowDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator
+public abstract class BaseSqlDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator
 {
     protected readonly string _connectionString;
     protected IDbConnection? _connection;
@@ -345,7 +345,7 @@ public abstract class BaseSqlDataWriter : IRowDataWriter, ISchemaInspector, IKey
     /// </summary>
     protected virtual ValueTask OnInitializedAsync(CancellationToken ct) => ValueTask.CompletedTask;
 
-    public abstract ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default);
+    public abstract ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default);
 
     public virtual async ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
     {

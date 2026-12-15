@@ -13,7 +13,7 @@ using MySqlConnector;
 
 namespace DtPipe.Adapters.MySql;
 
-public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// MySQL has no type for an instant: DATETIME is a wall clock, and TIMESTAMP stops at 2038. An
@@ -131,28 +131,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
 
     // ── Write paths ──────────────────────────────────────────────────────────
 
-    public override async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-    {
-        if (rows.Count == 0) return;
-
-        await EnsureConnectionOpenAsync(ct);
-        await EnsureBufferInitializedAsync(ct);
-
-        if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
-        {
-            await WriteViaStagingAsync(async (destination, token) =>
-            {
-                FillBufferRows(rows);
-                await LoadBufferAsync(destination, token);
-            }, ct);
-            return;
-        }
-
-        FillBufferRows(rows);
-        await LoadBufferAsync(_quotedTargetTableName, ct);
-    }
-
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {
@@ -187,12 +166,24 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
                 return;
             }
 
-            await WriteBatchAsync(MaterializeRows(payload.Batch), ct);
+            var rows = MaterializeRows(payload.Batch);
+            if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
+            {
+                await WriteViaStagingAsync(async (destination, token) =>
+                {
+                    FillBufferRows(rows);
+                    await InsertBufferAsync(destination, token);
+                }, ct);
+                return;
+            }
+
+            FillBufferRows(rows);
+            await InsertBufferAsync(_quotedTargetTableName, ct);
         }
     }
 
     // The cells of a batch under the written columns, in their order: a judged column's through its converter, which
-    // the row path's buffer calls too, any other's as read.
+    // the parameterized INSERT's buffer calls too, any other's as read.
     private ObjectListDataReader BatchReader(RecordBatch batch)
     {
         var types = new Type[_targetNames!.Length];
@@ -243,18 +234,6 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnarDataWr
             try { await ExecuteNonQueryAsync($"DROP TEMPORARY TABLE IF EXISTS {stagingTable}", ct); }
             catch (Exception ex) { _logger.LogWarning(ex, "Failed to drop staging table {TableName}", stagingTable); }
         }
-    }
-
-    private async Task LoadBufferAsync(string destination, CancellationToken ct)
-    {
-        if (await ResolveBulkPathAsync(ct))
-        {
-            using var reader = _bufferTable!.CreateDataReader();
-            await BulkCopyAsync(destination, reader, ct);
-            return;
-        }
-
-        await InsertBufferAsync(destination, ct);
     }
 
     /// <summary>

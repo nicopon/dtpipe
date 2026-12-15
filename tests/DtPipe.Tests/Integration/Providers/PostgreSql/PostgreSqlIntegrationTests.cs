@@ -491,7 +491,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new PostgreSqlDataWriter(connectionString, options, NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         await writer.InitializeAsync(columns);
-        await writer.WriteBatchAsync(data);
+        await writer.WriteRecordBatchAsync((data).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // Assert
@@ -542,7 +542,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new PostgreSqlDataWriter(connectionString, writerOptions, NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         await writer.InitializeAsync(columns); // Will find table and append
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // Assert
@@ -590,7 +590,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new PostgreSqlDataWriter(connectionString, options, NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         await writer.InitializeAsync(columns);
-        await writer.WriteBatchAsync(data);
+        await writer.WriteRecordBatchAsync((data).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // Assert
@@ -632,7 +632,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         // Act
         await using var writer = new PostgreSqlDataWriter(connectionString, options, NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         await writer.InitializeAsync(columns); // Should Drop and Recreate with correct schema (Name TEXT)
-        await writer.WriteBatchAsync(data);
+        await writer.WriteRecordBatchAsync((data).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // Assert
@@ -695,7 +695,7 @@ public class PostgreSqlIntegrationTests : IAsyncLifetime
         // Recreate drops the table and builds it from the source columns
         await using var writer = new PostgreSqlDataWriter(connectionString, options, NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         await writer.InitializeAsync(columns);
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // Assert

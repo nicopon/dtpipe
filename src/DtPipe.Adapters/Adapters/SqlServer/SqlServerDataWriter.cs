@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.SqlServer;
 
-public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
+public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// SQL Server's only unsigned integer is TINYINT, and it has no signed 8-bit one: the other
@@ -37,7 +37,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
 
     public override bool RequiresTargetInspection => _options.Strategy != SqlServerWriteStrategy.Recreate;
     private Type[]? _targetTypes;        // the type each written column holds: the target's, or the source's with no target
-    private Type[]? _bufferTypes;        // the type the row road hands the bulk copy (BufferColumn)
+    private Type[]? _bufferTypes;        // the type a judged column hands the bulk copy (BufferColumn)
     private string[]? _targetColumnNames;
     private int[]? _sourceIndices;       // pre-computed target-col → source-col index mapping
     private Func<object?, object?>[]? _converters; // per-column delegates
@@ -304,14 +304,12 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
     }
 
     /// <summary>
-    /// Columnar write path: SqlBulkCopy reads each cell of the batch as its Arrow reading (an
-    /// <c>arrow.uuid</c> column as a <see cref="Guid"/>). A column whose type the writers' converter
-    /// judges value by value (a text into a typed column, a binary number into an exact one, a
-    /// timestamp into a date) goes through the row path's converter, so it gets the same answer with
-    /// or without a step before the writer; the bulk copy converts any other cell to the type of the
-    /// column it goes to.
+    /// SqlBulkCopy reads each cell of the batch as its Arrow reading (an <c>arrow.uuid</c> column as a
+    /// <see cref="Guid"/>). A column whose type the writers' converter judges value by value (a text into a
+    /// typed column, a binary number into an exact one, a timestamp into a date) goes through the column's
+    /// converter; the bulk copy converts any other cell to the type of the column it goes to.
     /// </summary>
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         // The writer owns the batch (IColumnarDataWriter contract) and disposes it here.
         using (batch)
@@ -375,23 +373,6 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColu
         {
             try { await ExecuteNonQueryAsync($"DROP TABLE IF EXISTS [{stageTable}]", ct); } catch { }
         }
-    }
-
-    public override async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-    {
-        if (rows.Count == 0) return;
-
-        await EnsureBulkCopyInitializedAsync(ct);
-
-        using var reader = new ObjectListDataReader(rows, _targetColumnNames!, _bufferTypes!, _sourceIndices!, _converters!);
-
-        if (_options.Strategy == SqlServerWriteStrategy.Upsert || _options.Strategy == SqlServerWriteStrategy.Ignore)
-        {
-            await ExecuteMergeFromReaderAsync(reader, ct);
-            return;
-        }
-
-        await _bulkCopy!.WriteToServerAsync(reader, ct);
     }
 
     private async Task MergeFromStagingAsync(string stagingTable, CancellationToken ct)

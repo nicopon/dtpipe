@@ -15,7 +15,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Sqlite;
 
-public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate
+public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 {
     private long _recordsWritten;
 
@@ -155,15 +155,12 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnarDataWriter, I
         return await existsCmd.ExecuteScalarAsync(ct) != null;
     }
 
-    public override ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-        => rows.Count == 0 ? ValueTask.CompletedTask : InsertAsync(rows.Count, (row, column) => rows[row][column], ct);
-
     /// <summary>
     /// Inserts the records of a batch one by one, which is how SQLite takes them, in one transaction: a cell reads
     /// as its column's reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the
     /// batch. The writer owns the batch and disposes it.
     /// </summary>
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {

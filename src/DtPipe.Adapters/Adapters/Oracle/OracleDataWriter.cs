@@ -11,7 +11,7 @@ using DtPipe.Adapters.Oracle;
 using Microsoft.Extensions.Logging;
 using DtPipe.Core.Helpers;
 
-public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// Oracle has no type for a time of day (INTERVAL is a duration): such a column is refused.
@@ -212,15 +212,12 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnarDataWriter, I
 
     protected override string AddColumnKeyword => "ADD";
 
-    public override ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-        => WriteAsync(rows.Count, (row, column) => rows[row][column], ct);
-
     /// <summary>
     /// Binds a batch a column at a time, which is what the driver's array binding takes: a cell reads as its column's
     /// reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the batch, and goes through
     /// the column's converter. The writer owns the batch and disposes it.
     /// </summary>
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {

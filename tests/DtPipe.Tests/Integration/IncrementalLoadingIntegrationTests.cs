@@ -171,7 +171,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" },
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify
@@ -218,7 +218,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" }, // Should be ignored
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify
@@ -265,7 +265,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" },
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify
@@ -312,7 +312,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" }, // Should be ignored
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify
@@ -365,7 +365,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
                 new object[] { 1, "Alice V2" },
                 new object[] { 3, "Charlie" }
             };
-            await writer.WriteBatchAsync(batch);
+            await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
             await writer.CompleteAsync();
 
             // 3. Verify
@@ -421,7 +421,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" },
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify
@@ -505,7 +505,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
         await writer.InitializeAsync(columns);
 
         var batch = new List<object?[]> { new object[] { "EU", "Paris", 150 }, new object[] { "EU", "Madrid", 300 } };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         await using (var conn = new SqlConnection(cs))
@@ -543,7 +543,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
         await writer.InitializeAsync(columns);
 
         var batch = new List<object?[]> { new object[] { "EU", "Paris", 150 }, new object[] { "EU", "Madrid", 300 } };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         await using (var conn = new NpgsqlConnection(cs))
@@ -583,7 +583,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
         await writer.InitializeAsync(columns);
 
         var batch = new List<object?[]> { new object[] { "EU", "Paris", 150 }, new object[] { "EU", "Madrid", 300 } };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         await using (var conn = new OracleConnection(cs))
@@ -628,7 +628,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             await writer.InitializeAsync(columns);
 
             var batch = new List<object?[]> { new object[] { "EU", "Paris", 150 }, new object[] { "EU", "Madrid", 300 } };
-            await writer.WriteBatchAsync(batch);
+            await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
             await writer.CompleteAsync();
 
             await using (var conn = new SqliteConnection(cs))
@@ -680,7 +680,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
                 new object[] { 1, "Alice V2" }, // Should be ignored
                 new object[] { 3, "Charlie" }
             };
-            await writer.WriteBatchAsync(batch);
+            await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
             await writer.CompleteAsync();
 
             // 3. Verify
@@ -736,7 +736,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new object[] { 1, "Alice V2" }, // Should be ignored
             new object[] { 3, "Charlie" }
         };
-        await writer.WriteBatchAsync(batch);
+        await writer.WriteRecordBatchAsync((batch).ToRecordBatch(columns));
         await writer.CompleteAsync();
 
         // 3. Verify

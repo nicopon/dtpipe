@@ -149,11 +149,11 @@ target column with what the column keeps (`ColumnKeeps`: precision, scale, digit
 inspector). It is exact where a part can be lost: a text reads by the readers' forms and only as what the
 column keeps, a double or a float into an exact column at the digits it guarantees (15, 7) or its shortest
 spelling, a timestamp into a date at midnight; the rest is refused naming the column, never left to a
-driver or a server that rounds in code 0. A writer's columnar path hands the cells of each column
-`JudgesValues` names to the same delegate as its row path, so a step before the writer changes no answer.
+driver or a server that rounds in code 0. A writer hands the cells of each column `JudgesValues` names to
+that delegate, so a step before the writer changes no answer.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
 `[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
-`[local: validate_type_conformance.sh — ServerConformanceTests, both paths on the four servers]`
+`[local: validate_type_conformance.sh — ServerConformanceTests, with and without a step on the four servers]`
 
 **Never set `Npgsql.DisableDateTimeInfinityConversions`**: it is an `AppContext` value of the process,
 and these adapters are libraries. `PostgresTemporal` reads a temporal value off its binary form, which
@@ -164,9 +164,10 @@ is what tells `-infinity` from a real `0001-01-01`.
 ## Adding an adapter
 
 Full patterns: `EXTENDING.md`.
-- Row writers build a `ColumnConverterFactory` converter once per column at init, never per-cell
-  `ValueConverter.ConvertValue()`, and a columnar path hands it the cells of a column it judges.
-- Columnar writers implement `IColumnarDataWriter` and read with `GetValueForField`.
+- A writer implements `IColumnarDataWriter`: it receives batches, and reads a cell through its column's reading
+  (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
+- A database writer builds a `ColumnConverterFactory` converter once per column at init, never per-cell
+  `ValueConverter.ConvertValue()`, and hands it the cells of a column it judges.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`.
 
 `[unchecked]` Help attributes are a contract for models: `src/DtPipe.Adapters/CLAUDE.md`.

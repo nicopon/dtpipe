@@ -56,7 +56,7 @@ public class TypeMappingIntegrationTests
             await writer.InitializeAsync(_fullTypeSchema, CancellationToken.None);
 
             var row = GetSampleRow();
-            await writer.WriteBatchAsync(new List<object?[]> { row }, CancellationToken.None);
+            await writer.WriteRecordBatchAsync((new List<object?[]> { row }).ToRecordBatch(_fullTypeSchema), CancellationToken.None);
             await writer.CompleteAsync(CancellationToken.None);
 
             // Verify

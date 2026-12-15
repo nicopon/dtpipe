@@ -15,7 +15,7 @@ using Npgsql;
 
 namespace DtPipe.Adapters.PostgreSQL;
 
-public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnarDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
     /// PostgreSQL has no 8-bit and no unsigned integer: such a column is refused, never widened.
@@ -217,48 +217,10 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnarD
         await base.ResolveKeysAsync(_keyColumns, ct);
     }
 
-    public override async ValueTask WriteBatchAsync(IReadOnlyList<object?[]> rows, CancellationToken ct = default)
-    {
-        if (rows.Count == 0) return;
-
-        await EnsureConnectionOpenAsync(ct);
-        await EnsureMetaDataInitializedAsync(ct);
-
-        try
-        {
-            if (_options.Strategy is PostgreSqlWriteStrategy.Upsert or PostgreSqlWriteStrategy.Ignore)
-            {
-                await WriteBatchViaStagingAsync(rows, ct);
-            }
-            else
-            {
-                await WriteBatchDirectAsync(rows, ct);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (_connection != null)
-            {
-                try { _connection.Dispose(); } catch { }
-                _connection = null;
-            }
-
-            var analysis = await BatchFailureAnalyzer.AnalyzeAsync(this, rows, _columns!, ct);
-            if (!string.IsNullOrEmpty(analysis))
-            {
-                throw new InvalidOperationException($"PostgreSQL Binary Import Failed with detailed analysis:\n{analysis}", ex);
-            }
-            throw;
-        }
-    }
-
     /// <summary>
-    /// Columnar write path: receives an Arrow RecordBatch and feeds it directly into
-    /// NpgsqlBinaryImporter without materializing an intermediate object?[] row buffer.
-    /// Activated automatically by PipelineExecutor when the upstream source is columnar
-    /// (Parquet, PostgreSQL, DuckDB SQL output).
+    /// Feeds a batch into NpgsqlBinaryImporter cell by cell, without an intermediate object?[] row buffer.
     /// </summary>
-    public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
+    public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {
