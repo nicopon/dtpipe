@@ -121,7 +121,7 @@ internal static class MySqlColumns
     /// </summary>
     public static IReadOnlyList<IArrowType>? Refusal(Field field)
         => field.DataType is TimestampType { Timezone.Length: > 0 } timestamp
-           && !ByClr.ContainsKey(ArrowTypeMapper.GetClrTypeFromField(field))
+           && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
             ? [new TimestampType(timestamp.Unit, (string?)null)]
             : null;
 

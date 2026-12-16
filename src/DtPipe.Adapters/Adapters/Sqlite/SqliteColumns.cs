@@ -72,7 +72,7 @@ internal static class SqliteColumns
     /// 64-bit column is refused, never widened.
     /// </summary>
     public static IReadOnlyList<IArrowType>? Refusal(Field field)
-        => field.DataType is IntegerType && !ByClr.ContainsKey(ArrowTypeMapper.GetClrTypeFromField(field))
+        => field.DataType is IntegerType && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
             ? [StringType.Default]
             : null;
 

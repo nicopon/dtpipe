@@ -146,7 +146,7 @@ internal static partial class OracleColumns
 
     /// <summary>The way out of a time of day, which the table has no row for: Oracle has no such type, and INTERVAL is a duration.</summary>
     public static IReadOnlyList<IArrowType>? Refusal(Field field)
-        => field.DataType is Time32Type or Time64Type && !ByClr.ContainsKey(ArrowTypeMapper.GetClrTypeFromField(field))
+        => field.DataType is Time32Type or Time64Type && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
             ? [StringType.Default]
             : null;
 

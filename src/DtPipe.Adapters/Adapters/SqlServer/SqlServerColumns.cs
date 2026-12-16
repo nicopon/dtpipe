@@ -99,7 +99,7 @@ internal static class SqlServerColumns
     /// signed 8-bit one, so the column is refused, never widened. A canonical bool8 is an int8 that stands for a boolean.
     /// </summary>
     public static IReadOnlyList<IArrowType>? Refusal(Field field)
-        => field.DataType is IntegerType type && !IsBool8(field) && !ByClr.ContainsKey(ArrowTypeMapper.GetClrTypeFromField(field))
+        => field.DataType is IntegerType type && !IsBool8(field) && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
             ? ColumnTypeRefusals.SignedHolding(type)
             : null;
 
