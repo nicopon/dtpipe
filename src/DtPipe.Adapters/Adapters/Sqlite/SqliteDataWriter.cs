@@ -20,13 +20,11 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     private long _recordsWritten;
 
     /// <summary>
-    /// SQLite's INTEGER is a signed 64-bit value, so an unsigned 64-bit column is refused. A date and a
-    /// time of day are written as the ISO text SQLite's date functions read.
+    /// A column the type table has no row for is refused (<see cref="SqliteColumns.Refusal"/>). A date and a time of day are
+    /// written as the ISO text SQLite's date functions read.
     /// </summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => ColumnTypeRefusals.Collect(schema, f =>
-            ColumnTypeRefusals.WideInteger(f)
-            ?? (f.DataType is Apache.Arrow.Types.UInt64Type ? [Apache.Arrow.Types.StringType.Default] : null));
+        => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? SqliteColumns.Refusal(f));
 
     // Whether a decimal bound to this column lands as a double. Under REAL affinity SQLite turns the text
     // of a decimal into one whatever it rounds; INTEGER and NUMERIC keep a text they would round, TEXT any.
