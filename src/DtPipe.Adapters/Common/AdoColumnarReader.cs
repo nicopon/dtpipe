@@ -30,6 +30,8 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
     protected DbDataReader? Reader;
     protected AdoToArrowConfig? Config;
 
+    private bool _readToEnd;
+
     public int BatchSize { get; set; } = PipelineOptions.DefaultBatchSize;
     public long MaxBatchBytes { get; set; }
 
@@ -98,16 +100,55 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
                 throw AdoValueRefusal.Of(Schema.GetFieldByIndex(ordinal), Reader.GetDataTypeName(ordinal), fault.Record, fault);
             }
 
-            if (!hasBatch) yield break;
+            if (!hasBatch)
+            {
+                _readToEnd = true;
+                yield break;
+            }
+
             yield return batches.Current;
         }
     }
 
     protected virtual Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => null;
 
+    /// <summary>
+    /// Releases <see cref="Reader"/>. A reader that did not reach the end of its result cancels
+    /// <see cref="Command"/> first: closing it unread makes the driver read the rest of the result to the end, which
+    /// the run, stopped by a bound or a fault, no longer wants. The cancellation of a release is never a fault of the run.
+    /// </summary>
+    protected async ValueTask ReleaseReaderAsync()
+    {
+        if (Reader is not { } reader) return;
+        Reader = null;
+
+        var cancelled = false;
+        if (!_readToEnd)
+        {
+            try
+            {
+                Command?.Cancel();
+                cancelled = true;
+            }
+            catch (Exception)
+            {
+                // The release below still frees the reader, whatever the driver does with a cancel.
+            }
+        }
+
+        try
+        {
+            await reader.DisposeAsync();
+        }
+        catch (Exception) when (cancelled)
+        {
+            // The driver reports the cancellation this release asked for.
+        }
+    }
+
     public virtual async ValueTask DisposeAsync()
     {
-        if (Reader is not null) { await Reader.DisposeAsync(); Reader = null; }
+        await ReleaseReaderAsync();
         if (Command is not null) { await Command.DisposeAsync(); Command = null; }
         if (Connection is not null) { await Connection.DisposeAsync(); Connection = null; }
     }

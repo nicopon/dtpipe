@@ -57,6 +57,15 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
+## A reader stopped before its end cancels its command
+
+- **A reader stopped before its end cancels its command before releasing it.** A driver that closes a reader
+  unread reads the rest of the result to the end, so a `--limit`, a fault downstream or a reader never read ran
+  as long as a whole read. `AdoColumnarReader.ReleaseReaderAsync` is the one place the ADO readers release their
+  `DbDataReader`, whatever the engine. The cancellation a release asks for is never a fault of the run, and
+  nothing already yielded is lost.
+  `[local: validate_type_conformance.sh — ServerScanPushdownTests]`
+
 ## The DuckDB writer runs a run in one transaction
 
 `DuckDbDataWriter` opens it in `InitializeAsync`, after the init SQL, and commits it at the end of

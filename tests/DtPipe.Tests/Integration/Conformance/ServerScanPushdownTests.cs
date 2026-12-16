@@ -92,6 +92,41 @@ public sealed class ServerScanPushdownTests : IDisposable
         }
     }
 
+    // A query the server generates, which the dialect cannot bound (it opens with WITH, or ends with a row limit
+    // of its own), so a --limit stops the read short of its end. Twenty million rows: the read to the end must
+    // outlast the cost of a run by a wide margin.
+    private static string Generated(string server) => server switch
+    {
+        "mysql" => "WITH d AS (SELECT 0 AS x UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9) SELECT 1 AS i FROM d a, d b, d c, d e, d f, d g, d h, d j LIMIT 20000000",
+        "mssql" => "WITH n AS (SELECT TOP (20000000) ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS i FROM sys.all_objects a CROSS JOIN sys.all_objects b CROSS JOIN sys.all_objects c) SELECT i FROM n",
+        _ => throw new ArgumentOutOfRangeException(nameof(server)),
+    };
+
+    [Theory]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    public async Task A_Read_Stopped_At_Its_Bound_Leaves_The_Rest_Unread(string server)
+    {
+        var endpoint = Endpoint(server);
+        var query = Generated(server);
+
+        var (_, entire) = await TimedCsvAsync(endpoint, query, limit: null);
+        var (head, stopped) = await TimedCsvAsync(endpoint, query, limit: 1);
+
+        Assert.Equal(["i", "1"], head);
+        Assert.True(stopped < entire / 4, $"{server}: entire {entire.TotalMilliseconds:F0} ms, stopped {stopped.TotalMilliseconds:F0} ms.");
+    }
+
+    private async Task<(string[] Lines, TimeSpan Elapsed)> TimedCsvAsync(string endpoint, string query, int? limit)
+    {
+        var target = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".csv");
+        string[] bound = limit is { } n ? ["--limit", n.ToString()] : [];
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(0, await RunAsync(["-i", endpoint, "-q", query, .. bound, "-o", $"csv:{target}", "--no-stats"]));
+        clock.Stop();
+        return (limit is null ? [] : File.ReadAllLines(target), clock.Elapsed);
+    }
+
     private static (IStatementReaderDescriptor Descriptor, IQueryAwareOptions Options) Reader(string server) => server switch
     {
         "pg" => (new PostgreSqlReaderDescriptor(), new PostgreSqlReaderOptions()),

@@ -131,11 +131,7 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
 
     public override async ValueTask DisposeAsync()
     {
-        if (Reader is not null)
-        {
-            await Reader.DisposeAsync();
-            Reader = null;
-        }
+        await ReleaseReaderAsync();
 
         if (_transaction is not null)
         {
