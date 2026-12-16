@@ -56,7 +56,23 @@ none. One node per process, which is one replica of its node's identity; a secon
   directory, which concurrent runs share). `CheckSourceAsync` is a binding's verdict on a source: that sample's contract against the
   pinned one, by hash for `contract`, by `dtpipe contract diff --json` for `compatible`, read from the JSON and never from the exit
   code (a command that fails exits as one that finds a break); a sample or a comparison that fails is `unread`, never `breaking`.
-  `[CI: Hosting.Tests BrickPreviewTests, BrickCheckTests, BrickReadReleaseTests; PipelineNode.Tests NodeCommandTests] [local: the lab's smoke.py bricks — a library save's check, a brick's preview]`
+  **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
+  `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
+  `ReadWorkers`, `MaxBrickReads` of them (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`); `_command` and `DelegatedJobs` keep fresh
+  children, since a runner's check runs under `--edges-only`. A worker starts with the first read that finds none free (its cold start
+  is part of that read's bound), serves one request at a time and is retired by closing its stdin (5 s, then killed) after 10 minutes
+  without a read, after 200 requests, or when its working set has grown by 100 MiB since its first answer. A read that outlives its bound
+  kills its worker and the next one starts another; a worker that stops fails the read it held, naming its exit code and the last 20 lines
+  of its error output, unless it had gone before the request was written, which starts another; the host's stop ends them before it
+  removes the state directory they work in. A dtpipe that starts no worker (an older one) is said once, naming
+  `DtPipeNode__BrickReads`, and every read after it goes to a child. `WorkerRequest.Compose` makes the request: a standard stream of the
+  command line or of any branch of its job becomes a file of the request's directory (`arrow:-` and `csv:-` out, `arrow:-` in; any other
+  is refused by name), and the values of a read, which a child takes as `DTPIPE_PARAMETERS`, become that request's `--params`, and
+  nothing else of the environment is carried. **A read never meets the values of the one before**: no value, no `--params`, and a
+  worker is started without `DTPIPE_PARAMETERS` and `DTPIPE_CURSOR_OVERRIDE`; a value `--params` would change (a comma, a line end,
+  a margin of white space) is refused, never read as another.
+  `[CI: Hosting.Tests BrickPreviewTests, BrickCheckTests, BrickReadReleaseTests, ReadWorkerPoolTests, WorkerRequestTests; PipelineNode.Tests NodeCommandTests] [local: the lab's smoke.py bricks — a library save's check, a brick's preview, served by a worker]`
+  `[unchecked: the idle and wear retirements]`
 - **A node announces its dtpipe's version**, what `dtpipe --version` says once at start
   (`DtPipeCommand.VersionAsync`), or none when the binary does not answer: a version is shown beside
   a studio's, never a reason to stop the host. `[CI: Hosting.Tests DtPipeVersionTests] [local: the lab's

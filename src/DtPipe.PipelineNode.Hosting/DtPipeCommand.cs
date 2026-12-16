@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using DtPipe.Jobs;
 
 namespace DtPipe.PipelineNode.Hosting;
 
@@ -21,9 +22,12 @@ internal sealed record DtPipeCommandResult(int ExitCode, byte[] Output, string S
 /// and preview, the coordinator's checks of a brick or a job), with the environment its fragments
 /// inherit, so a command names a database through <c>${{VARIABLE}}</c> and its value never enters
 /// an argument. A command under <c>--edges-only</c> (a runner's check of a designer's job) gets what
-/// <see cref="EdgesOnlyEnvironment"/> keeps instead.
+/// <see cref="EdgesOnlyEnvironment"/> keeps instead. With <see cref="ReadWorkers"/> a command goes to a resident worker as a request of
+/// a directory of its own (<see cref="WorkerRequest"/>) and answers what a child would; without them, or once they are unavailable,
+/// it is a child.
 /// </summary>
-internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IReadOnlyDictionary<string, string> environment)
+internal sealed class DtPipeCommand(
+    string dtpipe, string workingDirectory, IReadOnlyDictionary<string, string> environment, ReadWorkers? workers = null)
 {
     private static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
@@ -54,6 +58,40 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
     public async Task<DtPipeCommandResult> RunAsync(IEnumerable<string> args, CancellationToken ct, TimeSpan? timeout = null, string? inDirectory = null,
         IReadOnlyDictionary<string, string>? childEnvironment = null)
     {
+        var arguments = args.ToList();
+        // A command under --edges-only is a runner's check of a designer's job: it keeps the child that gets the restricted environment.
+        if (workers is null || workers.Unavailable || arguments.Contains(EdgesOnlyEnvironment.Flag))
+            return await RunChildAsync(arguments, ct, timeout, inDirectory, childEnvironment);
+        if (inDirectory is not null) throw new ArgumentException("A command a read worker serves has no directory of its own.", nameof(inDirectory));
+        var bound = timeout ?? DefaultTimeout;
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        var directory = Path.GetFullPath(Path.Combine(workingDirectory, "requests", Guid.NewGuid().ToString("N")));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            var (request, stdoutFile) = WorkerRequest.Compose(Interlocked.Increment(ref _requests), arguments, childEnvironment, directory);
+            var response = await workers.RunAsync(request, bound, ct);
+            var file = stdoutFile is not null && File.Exists(stdoutFile) ? stdoutFile : Path.Combine(directory, ReadWorkerProtocol.ConsoleOutFile);
+            return new DtPipeCommandResult(response.ExitCode, File.Exists(file) ? await File.ReadAllBytesAsync(file, ct) : [], response.Stderr);
+        }
+        catch (ReadWorkersUnavailableException)
+        {
+            // The dtpipe starts no worker: this command and every later one run as children, within what is left of the bound.
+            var left = bound - started.Elapsed;
+            if (left <= TimeSpan.Zero) throw new TimeoutException($"dtpipe did not answer within {bound.TotalSeconds:F0}s.");
+            return await RunChildAsync(arguments, ct, left, null, childEnvironment);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private long _requests;
+
+    private async Task<DtPipeCommandResult> RunChildAsync(List<string> arguments, CancellationToken ct, TimeSpan? timeout, string? inDirectory,
+        IReadOnlyDictionary<string, string>? childEnvironment)
+    {
         var bound = timeout ?? DefaultTimeout;
         var psi = new ProcessStartInfo
         {
@@ -63,7 +101,6 @@ internal sealed class DtPipeCommand(string dtpipe, string workingDirectory, IRea
             WorkingDirectory = inDirectory ?? workingDirectory,
         };
         DtPipeProgram.Apply(psi, dtpipe);
-        var arguments = args.ToList();
         // A job checked for the coordinator is a designer's text: it gets neither the node's variables nor the host's.
         if (arguments.Contains(EdgesOnlyEnvironment.Flag)) EdgesOnlyEnvironment.Restrict(psi.Environment);
         else foreach (var (name, value) in environment) psi.Environment[name] = value;

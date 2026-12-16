@@ -12,6 +12,15 @@ public enum FragmentPolicy
     AnyFragment,
 }
 
+/// <summary>How a node host serves the reads of its bricks (previews, samples, binding checks).</summary>
+public enum BrickReadMode
+{
+    /// <summary>Resident <c>dtpipe read-worker</c> processes, at most <see cref="DtPipeNodeOptions.MaxBrickReads"/>, started by the first read and kept between reads.</summary>
+    Worker,
+    /// <summary>A new <c>dtpipe</c> child for every command of a read.</summary>
+    Children,
+}
+
 /// <summary>How the node obtains its tokens: the client-credentials flow against an OpenID Connect provider.</summary>
 public sealed class NodeOidcOptions
 {
@@ -151,6 +160,14 @@ public sealed class DtPipeNodeOptions
     /// meets this one only from an older coordinator or a bound set above it.
     /// </summary>
     public int MaxBrickReads { get; set; } = DefaultMaxBrickReads;
+
+    /// <summary>
+    /// How this host runs the reads of its bricks: by resident <c>dtpipe read-worker</c> processes (<see cref="BrickReadMode.Worker"/>,
+    /// the default; <see cref="MaxBrickReads"/> of them, started by the first read) or by a new child per command
+    /// (<see cref="BrickReadMode.Children"/>). A host whose <see cref="DtPipe"/> starts no worker reads by children from then on and
+    /// says so once. Fragments and a runner's job checks always run in children.
+    /// </summary>
+    public BrickReadMode BrickReads { get; set; } = BrickReadMode.Worker;
 
     public NodeOidcOptions Oidc { get; set; } = new();
 

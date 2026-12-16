@@ -31,6 +31,7 @@ internal sealed class NodeAgent : BackgroundService
     private readonly DelegatedJobs _jobs;
     private readonly FragmentGate? _gate;
     private readonly DtPipeCommand _command;
+    private readonly ReadWorkers? _readWorkers;
     private string? _dtpipeVersion;
     private readonly OidcTokenClient _tokens;
     // Resolved once, at start, like the client secret: a client made later takes the same key. The client and the announcement are
@@ -82,7 +83,12 @@ internal sealed class NodeAgent : BackgroundService
         _logger = _forwarder.For(loggers, _options.Name, fragment: null, runId: null).CreateLogger(typeof(NodeAgent).FullName!);
         _dtpipePath = DtPipeLocation.Resolve(_options.DtPipe);
         var dtpipe = new DtPipeCommand(_dtpipePath, _stateDir, _environment);
-        _bricks = new BrickHost(_options.Name, definition.Bricks, dtpipe, _logger, _options.ServeBrickText, _options.MaxBrickReads);
+        // Only the reads of the node's bricks go to workers: the version announcement and a runner's job checks keep fresh children.
+        _readWorkers = _options.BrickReads == BrickReadMode.Worker
+            ? new ReadWorkers(_dtpipePath, _stateDir, _environment, _options.MaxBrickReads, _logger)
+            : null;
+        var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
+        _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);
         _gate = definition.Gate;
         _command = dtpipe;
         _jobs = new DelegatedJobs(_options.Name, _policy == FragmentPolicy.AnyFragment, dtpipe);
@@ -485,6 +491,8 @@ internal sealed class NodeAgent : BackgroundService
         if (_runs is not null) await _runs.DisposeAsync();
         if (_node is not null) await _node.DisposeAsync();
         if (_hub is not null) await _hub.DisposeAsync();
+        // The workers' current directory is the state directory: they end before it goes.
+        if (_readWorkers is not null) await _readWorkers.DisposeAsync();
         // The directory belongs to this process alone, and nothing runs from it any more.
         try { Directory.Delete(_stateDir, recursive: true); } catch (Exception) { /* shutting down */ }
     }
