@@ -13,15 +13,9 @@ using DtPipe.Core.Helpers;
 
 public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
-    /// <summary>
-    /// Oracle has no type for a time of day (INTERVAL is a duration): such a column is refused.
-    /// </summary>
+    /// <summary>A column the type table has no row for is refused (<see cref="OracleColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => ColumnTypeRefusals.Collect(schema, f =>
-            ColumnTypeRefusals.WideInteger(f)
-            ?? (f.DataType is Apache.Arrow.Types.Time32Type or Apache.Arrow.Types.Time64Type
-                ? [Apache.Arrow.Types.StringType.Default]
-                : null));
+        => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? OracleColumns.Refusal(f));
 
     private readonly OracleWriterOptions _options;
     private readonly ILogger<OracleDataWriter> _logger;
@@ -178,7 +172,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                 foreach (var col in schemaInfo.Columns)
                 {
                     if (col.NativeType.Contains("TIME ZONE", StringComparison.OrdinalIgnoreCase)) _instantColumns.Add(col.Name);
-                    var dbType = OracleTypeConverter.MapNativeTypeToOracleDbType(col.NativeType);
+                    var dbType = OracleColumns.BindTypeOfNative(col.NativeType);
                     if (dbType.HasValue)
                     {
                         _targetColumnTypes[col.Name] = dbType.Value;
