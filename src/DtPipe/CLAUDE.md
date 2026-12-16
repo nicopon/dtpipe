@@ -68,6 +68,28 @@ a host: a `[` in a path, a value or an exception message is then read as a tag a
 the branch. `validate_engine_boundary.sh` greps `Engine/` for the three libraries; it does not see
 one of their types reached through another assembly's signature.
 
+### The read worker
+
+- **`dtpipe read-worker` is a resident process that runs the reads of a brick, one at a time.** Hidden: it is not a registered
+  subcommand, so neither help nor completion lists it, and it has no page in `REFERENCE.md`; a host (the node's) starts it, no
+  person does. `Program.Main` takes it before any service is built; `ReadWorker` (`Cli/Worker/`) and `ReadWorkerProtocol`
+  (`DtPipe.Jobs`, shared with the host that speaks it) are the whole of it. It writes `{"protocol":1}`, then answers one JSON line per
+  request line on stdout, which carries nothing else: a request is `{id, args, directory}` and its answer `{id, exitCode, stderr,
+  workingSet}`, `stderr` the last 64 Ki characters the run wrote on the error output. What the run writes on `Console.Out` goes to
+  `console.out` in the request's directory; a binary end of a run (`arrow:-`, `csv:-`) is refused, since it writes to the raw
+  descriptor the protocol owns, as are `--edges-only`, `node`, `mcp`, `studio` and the worker itself (`ReadWorker.Refusal`: a
+  pipeline, `inspect` and `contract` only). A request is exactly `Program.Main(args)` under `SetOut` and `SetError`, set before it:
+  `Main`'s encoding setting leaves a writer set by `SetOut`, and `Console.CursorVisible` writes nothing to a pipe. Between requests the
+  output goes to the error stream and the input is `TextReader.Null`; stdin's end ends the worker with 0, a line it cannot read with 2.
+  **Nothing of a request reaches the next**: parameters travel as `--params`, never the process environment
+  (`DTPIPE_PARAMETERS` is read once per process); the logger and the services are rebuilt and closed by each `Main`;
+  `CancelKeyPress` is subscribed once per process. Connection pools outlive a request. SqlClient, Npgsql and MySqlConnector reset
+  the session when a connection leaves the pool (documented, default on; no adapter turns it off); ODP.NET does not unless the
+  service sets `RESET_STATE`, so it holds only because a read poses no session state: `ReadOnlySessionSql` is a `SET TRANSACTION`,
+  scoped to its transaction, and nothing under `Adapters/` or `Processors/` issues `ALTER SESSION` or `SET SESSION`. **A read that
+  poses session state, or a pool setting that skips the reset, breaks this.**
+  `[CI: ReadWorkerTests]` `[unchecked: a driver's reset, read in its documentation]`
+
 ## Options
 
 Provider wiring: `ComponentCatalog.Discover` finds every descriptor and factory of the four

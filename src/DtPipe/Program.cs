@@ -7,6 +7,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Abstractions.Dag;
 using DtPipe.Core.Options;
 using DtPipe.Core.Pipelines.Dag;
+using DtPipe.Jobs;
 using DtPipe.Transformers.Services;
 using DtPipe.Observers;
 using DtPipe.Transformers.Arrow.Fake;
@@ -33,6 +34,8 @@ namespace DtPipe;
 
 class Program
 {
+    private static int _cancelKeyHooked;
+
     internal static async Task<int> Main(string[] args)
     {
         System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
@@ -50,9 +53,19 @@ class Program
             return 0;
         }
 
+        // The resident read worker: before any service is built, and outside the subcommands, which help and completion list.
+        if (args.Length == 1 && args[0] == ReadWorkerProtocol.Command)
+        {
+            await using var protocol = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
+            using var requests = new StreamReader(Console.OpenStandardInput(), new System.Text.UTF8Encoding(false));
+            return await DtPipe.Cli.Worker.ReadWorker.ServeAsync(requests, protocol, CancellationToken.None);
+        }
+
         // Ctrl+C can stop a display that hid the cursor. Output redirected to a file has no cursor, and on Windows setting
-        // it there throws, which would turn every Ctrl+C of a logged run into an unhandled exception.
-        Console.CancelKeyPress += (_, _) => { if (!Console.IsOutputRedirected) Console.CursorVisible = true; };
+        // it there throws, which would turn every Ctrl+C of a logged run into an unhandled exception. Subscribed once per
+        // process: a worker enters here once per request, and each subscription would stay.
+        if (Interlocked.Exchange(ref _cancelKeyHooked, 1) == 0)
+            Console.CancelKeyPress += (_, _) => { if (!Console.IsOutputRedirected) Console.CursorVisible = true; };
 
         var isSuggest = args.Length > 0 && args[0] == "[suggest]";
         var isSubcommand = args.Length > 0 && JobService.IsSubcommandName(args[0]);
