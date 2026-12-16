@@ -143,32 +143,16 @@ internal sealed class DuckDbCellForm
         return _arrayLength is { } length && converted.Count != length ? throw new OverflowException() : converted;
     }
 
-    private static ArrowTypeResult? ArrowForm(DuckDBLogicalType type) => DuckTypes.DuckDBGetTypeId(type) switch
+    private static ArrowTypeResult? ArrowForm(DuckDBLogicalType type)
     {
-        DuckDBType.Boolean => ArrowTypeMap.GetLogicalType(typeof(bool)),
-        DuckDBType.TinyInt => ArrowTypeMap.GetLogicalType(typeof(sbyte)),
-        DuckDBType.SmallInt => ArrowTypeMap.GetLogicalType(typeof(short)),
-        DuckDBType.Integer => ArrowTypeMap.GetLogicalType(typeof(int)),
-        DuckDBType.BigInt => ArrowTypeMap.GetLogicalType(typeof(long)),
-        DuckDBType.HugeInt => ArrowTypeMap.GetLogicalType(typeof(Int128)),
-        DuckDBType.UnsignedTinyInt => ArrowTypeMap.GetLogicalType(typeof(byte)),
-        DuckDBType.UnsignedSmallInt => ArrowTypeMap.GetLogicalType(typeof(ushort)),
-        DuckDBType.UnsignedInteger => ArrowTypeMap.GetLogicalType(typeof(uint)),
-        DuckDBType.UnsignedBigInt => ArrowTypeMap.GetLogicalType(typeof(ulong)),
-        DuckDBType.UnsignedHugeInt => ArrowTypeMap.GetLogicalType(typeof(UInt128)),
-        DuckDBType.Float => ArrowTypeMap.GetLogicalType(typeof(float)),
-        DuckDBType.Double => ArrowTypeMap.GetLogicalType(typeof(double)),
-        DuckDBType.Decimal => new ArrowTypeResult(new Decimal128Type(DuckTypes.DuckDBDecimalWidth(type), DuckTypes.DuckDBDecimalScale(type))),
-        DuckDBType.Varchar or DuckDBType.Enum => ArrowTypeMap.GetLogicalType(typeof(string)),
-        DuckDBType.Blob => ArrowTypeMap.GetLogicalType(typeof(byte[])),
-        DuckDBType.Uuid => ArrowTypeMap.GetLogicalType(typeof(Guid)),
-        DuckDBType.Date => ArrowTypeMap.GetLogicalType(typeof(DateOnly)),
-        DuckDBType.Time => ArrowTypeMap.GetLogicalType(typeof(TimeOnly)),
-        DuckDBType.Timestamp => ArrowTypeMap.GetLogicalType(typeof(DateTime)),
-        DuckDBType.TimestampTz => ArrowTypeMap.GetLogicalType(typeof(DateTimeOffset)),
-        DuckDBType.List or DuckDBType.Array => ListForm(type),
-        _ => null
-    };
+        var id = DuckTypes.DuckDBGetTypeId(type);
+        return id switch
+        {
+            DuckDBType.Decimal => new ArrowTypeResult(new Decimal128Type(DuckTypes.DuckDBDecimalWidth(type), DuckTypes.DuckDBDecimalScale(type))),
+            DuckDBType.List or DuckDBType.Array => ListForm(type),
+            _ => DuckDbColumns.ReadAs(id) is { } clr ? ArrowTypeMap.GetLogicalType(clr) : null
+        };
+    }
 
     // A list of scalars, as the gate takes one from a source: not of lists, nor of bytes.
     private static ArrowTypeResult? ListForm(DuckDBLogicalType list)

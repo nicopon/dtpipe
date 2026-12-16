@@ -27,19 +27,9 @@ namespace DtPipe.Adapters.DuckDB;
 /// </summary>
 public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, IHoldsDeclaredColumns
 {
-    /// <summary>
-    /// What the type mapper has no column type for is refused before the target is touched, never converted:
-    /// a STRUCT and a MAP, a list of anything but a scalar, a duration, an unsigned 128-bit integer. Each would
-    /// be created as a VARCHAR column.
-    /// </summary>
+    /// <summary>What the type table has no column type for is refused before the target is touched (<see cref="DuckDbColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
-        => ColumnTypeRefusals.Collect(schema, f => f.DataType switch
-        {
-            StructType or MapType => [StringType.Default],
-            ListType or FixedSizeListType when DuckDbTypeConverter.ListElementOf(ArrowTypeMapper.GetClrTypeFromField(f)) is null => [StringType.Default],
-            DurationType => [Int64Type.Default, StringType.Default],
-            _ => ArrowTypeMapper.GetClrTypeFromField(f) == typeof(UInt128) ? ColumnTypeRefusals.WideInteger(f) : null
-        });
+        => ColumnTypeRefusals.Collect(schema, DuckDbColumns.Refusal);
 
     private readonly string _connectionString;
     private readonly DuckDbWriterOptions _options;

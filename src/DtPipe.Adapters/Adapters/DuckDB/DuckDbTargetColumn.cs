@@ -243,7 +243,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
     }
 
     // A composite, and a list of composites, of lists or of bytes: no source column is taken for one
-    // (DuckDbTypeConverter.ListElementOf), so the run ends before it reads a row.
+    // (DuckDbColumns.ListElementOf), so the run ends before it reads a row.
     private static bool IsUnwritable(DuckDBLogicalType type)
     {
         if (DuckTypes.DuckDBGetTypeId(type) is not (DuckDBType.List or DuckDBType.Array)) return IsComposite(type);
