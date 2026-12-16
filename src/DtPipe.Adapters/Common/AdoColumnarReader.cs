@@ -75,14 +75,6 @@ public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchS
         return ArrowTypeMapper.GetLogicalType(clrType, declared?.Precision, declared?.Scale);
     };
 
-    /// <summary>
-    /// A driver reports a time of day as a <see cref="TimeSpan"/>, which carries no clock meaning of its own.
-    /// A reader announces the column as <see cref="TimeOnly"/> (Time64, microseconds) when the driver's declared
-    /// type name is <c>time</c>.
-    /// </summary>
-    protected static bool IsTimeOfDay(Type? driverType, string? dataTypeName)
-        => driverType == typeof(TimeSpan) && string.Equals(dataTypeName, "time", StringComparison.OrdinalIgnoreCase);
-
     public virtual async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
     {

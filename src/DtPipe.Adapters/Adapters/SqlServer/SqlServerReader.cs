@@ -116,26 +116,18 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
 
     protected override Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => _consumerFactory;
 
-    // The two money types fix their scale in their name, which is not a width the driver reports.
-    private static (int? Precision, int? Scale) DeclaredWidth(System.Data.Common.DbColumn col) => col.DataTypeName?.ToLowerInvariant() switch
-    {
-        "money" => (19, 4),
-        "smallmoney" => (10, 4),
-        _ => ((int?)col.NumericPrecision, (int?)col.NumericScale)
-    };
+    private static (int? Precision, int? Scale) DeclaredWidth(System.Data.Common.DbColumn col)
+        => SqlServerColumns.FixedWidthOf(col.DataTypeName) is { } width
+            ? (width.Precision, width.Scale)
+            : ((int?)col.NumericPrecision, (int?)col.NumericScale);
 
     /// <summary>
-    /// SqlClient reports a date column as <see cref="DateTime"/>; the column holds a date, and is
-    /// announced as one so a date copied to a date column matches its type. Its batch reads
-    /// it through the Date32 consumer. A time column is announced as a <see cref="TimeOnly"/> likewise.
-    /// Any other driver type is announced as the driver reports it.
+    /// SqlClient reports a date column as <see cref="DateTime"/> and a time column as a <see cref="TimeSpan"/>; the
+    /// column holds a date or a time of day, and is announced as one, so a date copied to a date column matches its
+    /// type. Any other driver type is announced as the driver reports it.
     /// </summary>
     internal static Type AnnouncedClrType(Type? driverType, string? dataTypeName)
-        => driverType == typeof(DateTime) && string.Equals(dataTypeName, "date", StringComparison.OrdinalIgnoreCase)
-            ? typeof(DateOnly)
-            : IsTimeOfDay(driverType, dataTypeName)
-                ? typeof(TimeOnly)
-                : driverType ?? typeof(object);
+        => SqlServerColumns.Announced(driverType, dataTypeName);
 
     public override async ValueTask DisposeAsync()
     {
