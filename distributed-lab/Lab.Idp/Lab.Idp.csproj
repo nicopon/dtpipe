@@ -9,8 +9,8 @@
 
   <ItemGroup>
     <!-- A stand-alone test identity provider: it knows nothing of dtpipe, TransportR or the coordinator. -->
-    <PackageReference Include="OpenIddict.AspNetCore" Version="7.8.0" />
-    <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.8.0" />
+    <PackageReference Include="OpenIddict.AspNetCore" Version="7.10.1" />
+    <PackageReference Include="OpenIddict.EntityFrameworkCore" Version="7.10.1" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.14" />
     <!-- Pinned: OpenIddict brings it through IdentityModel at a version with a known advisory. -->
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
