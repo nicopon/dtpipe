@@ -320,4 +320,38 @@ public class ReplicaRegistryTests
         Assert.True(registry.DataPlaneClientHeldByOther(client, other));
         Assert.False(registry.DataPlaneClientHeldByOther(client, owner));
     }
+
+    [Fact]
+    public async Task Reads_In_Flight_Spread_Over_The_Replicas_And_Those_Without_A_Place_Are_Served_In_Their_Order()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var registry = new ReplicaRegistry();
+        Announce(registry, "c1", "n", Instance(1));
+        Announce(registry, "c2", "n", Instance(2));
+
+        var first = await registry.TakeReadAsync("n", 1, ct);
+        var second = await registry.TakeReadAsync("n", 1, ct);
+        var third = registry.TakeReadAsync("n", 1, ct);
+        var fourth = registry.TakeReadAsync("n", 1, ct);
+
+        Assert.NotEqual(first!.Key, second!.Key);
+        Assert.False(third.IsCompleted);
+        Assert.False(fourth.IsCompleted);
+        registry.ReleaseRead(first.Key);
+        Assert.Equal(first.Key, (await third)!.Key);
+        Assert.False(fourth.IsCompleted);
+        registry.ReleaseRead(second.Key);
+        Assert.Equal(second.Key, (await fourth)!.Key);
+
+        // A wait its caller ends leaves the line, and the place that comes back goes to no one.
+        using var left = new CancellationTokenSource();
+        var cancelled = registry.TakeReadAsync("n", 1, left.Token);
+        left.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled);
+        registry.ReleaseRead(first.Key);
+        Assert.Equal(first.Key, (await registry.TakeReadAsync("n", 1, ct))!.Key);
+
+        // Without a connected replica there is no place.
+        Assert.Null(await registry.TakeReadAsync("absent", 1, ct));
+    }
 }

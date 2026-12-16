@@ -6,10 +6,14 @@ namespace DtPipe.Coordinator.Server.Nodes;
 
 /// <summary>
 /// Asks a node, over the node channel, to read its own data: a brick preview, a sample, a check. The
-/// server never opens a node's database; a replica of the node that hosts it answers (the one with the fewest runs), or
-/// says why it will not. A read is not tried on a second replica when the first fails: the answer says which was asked.
+/// server never opens a node's database; a replica of the node that hosts it answers (the one with the fewest runs and reads
+/// in flight), or says why it will not. A read is not tried on a second replica when the first fails: the answer says which was asked.
+/// A replica is sent at most <paramref name="readsPerReplica"/> reads at a time: the others wait here, in their order of arrival,
+/// and a read's bound starts when it is sent, never while it waits.
 /// </summary>
-public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChannelHub> hub, ILogger<NodeRequests>? log = null)
+public sealed class NodeRequests(
+    NodeInventory inventory, IHubContext<NodeChannelHub> hub, ILogger<NodeRequests>? log = null,
+    int readsPerReplica = CoordinatorServerOptions.DefaultReadsPerReplica)
 {
     /// <summary>The node announcing <paramref name="variable"/>, or <c>null</c> when none does.</summary>
     public string? HostOf(string variable) =>
@@ -24,18 +28,27 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
         var runner = inventory.PreferredRunner();
         if (runner is not { Online: true })
             throw new ConflictException("No runner is online: the coordinator runs no dtpipe itself, and a runner does it for it.");
-        return await AskAsync<T>(runner.Name, method, args, bound, ct);
+        var replica = inventory.ReplicaForRead(runner.Name) ?? throw new ConflictException($"{runner.Name} is offline.");
+        return await AskAsync<T>(runner.Name, replica, method, args, bound, ct);
+    }
+
+    /// <summary>
+    /// Takes a place for one read of <paramref name="node"/> (the wait ends with <paramref name="ct"/>), runs <paramref name="read"/> on
+    /// the replica it names and gives the place back. Throws <see cref="ConflictException"/> when the node is offline.
+    /// </summary>
+    private async Task<T> ReadAsync<T>(string node, Func<ReplicaView, Task<T>> read, CancellationToken ct)
+    {
+        var replica = await inventory.TakeReadAsync(node, readsPerReplica, ct) ?? throw new ConflictException($"{node} is offline.");
+        try { return await read(replica); }
+        finally { inventory.ReleaseRead(replica.Key); }
     }
 
     /// <summary>
     /// <paramref name="method"/>'s answer from <paramref name="node"/>, within <paramref name="bound"/>.
     /// Throws <see cref="ConflictException"/> when the node is offline.
     /// </summary>
-    public async Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct)
-    {
-        var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
-        return await AskAsync<T>(node, replica, method, args, bound, ct);
-    }
+    public Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct) =>
+        ReadAsync(node, replica => AskAsync<T>(node, replica, method, args, bound, ct), ct);
 
     /// <summary>
     /// The read <paramref name="read"/> of the brick <paramref name="id"/> on <paramref name="node"/>, up to <paramref name="rows"/> rows:
@@ -45,19 +58,19 @@ public sealed class NodeRequests(NodeInventory inventory, IHubContext<NodeChanne
     /// in place of the values chosen would show other rows than the ones asked for. Throws <see cref="ConflictException"/> as
     /// <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken)"/> does.
     /// </summary>
-    public async Task<T> ReadBrickAsync<T>(
-        string node, string read, string id, int rows, IReadOnlyDictionary<string, string>? values, TimeSpan bound, CancellationToken ct)
-    {
-        var replica = inventory.ReplicaForRead(node) ?? throw new ConflictException($"{node} is offline.");
-        if (values is not { Count: > 0 }) return await AskAsync<T>(node, replica, read, [id, rows], bound, ct);
-        var withValues = NodeChannel.WithValues(read);
-        if (!replica.Announcement.Offers(withValues))
-            throw new ConflictException(
-                $"{node} cannot read the brick '{id}' with the values chosen for its parameters: the replica {replica.Key.Short} runs "
-                + $"{(replica.Announcement.DtpipeVersion is { } version ? $"dtpipe {version}" : "a dtpipe that names no version")}, "
-                + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
-        return await AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
-    }
+    public Task<T> ReadBrickAsync<T>(
+        string node, string read, string id, int rows, IReadOnlyDictionary<string, string>? values, TimeSpan bound, CancellationToken ct) =>
+        ReadAsync(node, replica =>
+        {
+            if (values is not { Count: > 0 }) return AskAsync<T>(node, replica, read, [id, rows], bound, ct);
+            var withValues = NodeChannel.WithValues(read);
+            if (!replica.Announcement.Offers(withValues))
+                throw new ConflictException(
+                    $"{node} cannot read the brick '{id}' with the values chosen for its parameters: the replica {replica.Key.Short} runs "
+                    + $"{(replica.Announcement.DtpipeVersion is { } version ? $"dtpipe {version}" : "a dtpipe that names no version")}, "
+                    + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
+            return AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
+        }, ct);
 
     /// <summary>
     /// The text of the brick <paramref name="id"/> as <paramref name="node"/> declared it, asked only of a replica that names

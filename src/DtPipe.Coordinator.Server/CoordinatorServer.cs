@@ -88,7 +88,11 @@ public static class CoordinatorServer
         builder.Services.TryAddSingleton(EventStreamOptions.Default);
         builder.Services.AddSingleton<NodeInventory>();
         builder.Services.AddSingleton<EnrollmentQueue>();
-        builder.Services.AddSingleton<NodeRequests>();
+        builder.Services.AddSingleton(services => new NodeRequests(
+            services.GetRequiredService<NodeInventory>(),
+            services.GetRequiredService<Microsoft.AspNetCore.SignalR.IHubContext<NodeChannelHub>>(),
+            services.GetService<ILogger<NodeRequests>>(),
+            services.GetRequiredService<CoordinatorServerOptions>().ReadsPerReplica));
         builder.Services.AddSingleton<BrickCatalog>();
         builder.Services.AddSingleton<CursorKeeper>();
         builder.Services.AddSingleton<PlanBuilder>();

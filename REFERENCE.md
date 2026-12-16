@@ -1700,6 +1700,7 @@ in environment variables or `@path` files.
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
 | `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
 | `Health__MonitorRunsPerMinute` | Requests to `/health/runs` and `/health/runs/{id}` that one monitor identity is admitted per minute; the next one is refused 429 with `Retry-After`. Whole number from 1 to 6000, otherwise the start stops. Default: `30` |
+| `Nodes__ReadsPerReplica` | Brick reads (previews, samples, binding checks) the coordinator has in flight on one replica of a node; the others wait their turn at the coordinator, and a read's time limit starts when it is sent. Whole number from 1 to 64, otherwise the start stops. Keep it no higher than the node's `MaxBrickReads`. Default: `2` |
 | `DataPlane__RequiredProtection` | Minimum node data-plane level (`none`, `encrypted`, `encrypted-psk`). Replicas below it are marked and never scheduled |
 
 - Storage, backups, and standby setup:

@@ -65,12 +65,21 @@ public sealed class ReplicaRegistry
         public required IReadOnlyList<string> Groups;
         public DateTimeOffset FirstAnnouncedAt = DateTimeOffset.UtcNow;
         public readonly HashSet<(string RunId, string Fragment)> Leases = [];
+        /// <summary>Reads in flight on this replica, counted in memory alone: no store keeps them.</summary>
+        public int Reads;
         public long LastChosen;
         public CancellationTokenSource? Grace;
         public DateTimeOffset? AwaySince;
     }
 
+    private sealed class ReadWaiter(int perReplica)
+    {
+        public int PerReplica { get; } = perReplica;
+        public TaskCompletionSource<ReplicaView?> Source { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
     private readonly object _lock = new();
+    private readonly Dictionary<string, LinkedList<ReadWaiter>> _readQueues = new(StringComparer.Ordinal);
     private readonly Dictionary<ReplicaKey, Replica> _replicas = [];
     private readonly Dictionary<string, ReplicaKey> _byConnection = new(StringComparer.Ordinal);
     private readonly ReplicaRegistryOptions _options;
@@ -122,6 +131,7 @@ public sealed class ReplicaRegistry
                 _replicas[key] = new Replica { Key = key, ConnectionId = connectionId, Abort = abort, Announcement = announcement, Groups = groups };
             }
             _byConnection[connectionId] = key;
+            ServeReads(node);
         }
         Close(replaced);
         return key;
@@ -161,15 +171,94 @@ public sealed class ReplicaRegistry
     }
 
     /// <summary>
-    /// The replica a read of <paramref name="node"/> goes to: of its connected replicas, the one with the fewest runs,
-    /// then the most recent. Null when none is connected. Its announcement says which requests it answers, since two
-    /// replicas of one node may run different releases during a rolling update.
+    /// The replica a read of <paramref name="node"/> goes to: of its connected replicas, the one with the fewest runs and
+    /// reads in flight, then the most recent. Null when none is connected. Its announcement says which requests it answers,
+    /// since two replicas of one node may run different releases during a rolling update. This one takes no place: a read
+    /// that must be counted goes through <see cref="TakeReadAsync"/>.
     /// </summary>
     public ReplicaView? ReplicaForRead(string node)
     {
         lock (_lock)
-            return _replicas.Values.Where(r => r.Key.Node == node && r.ConnectionId is not null)
-                .OrderBy(r => r.Leases.Count).ThenByDescending(r => r.FirstAnnouncedAt).Select(ViewOf).FirstOrDefault();
+            return Least(_replicas.Values.Where(r => r.Key.Node == node && r.ConnectionId is not null)) is { } replica ? ViewOf(replica) : null;
+    }
+
+    private static Replica? Least(IEnumerable<Replica> connected) =>
+        connected.OrderBy(r => r.Leases.Count + r.Reads).ThenByDescending(r => r.FirstAnnouncedAt).FirstOrDefault();
+
+    /// <summary>
+    /// A place for one read of <paramref name="node"/>: the connected replica with the fewest runs and reads in flight among those
+    /// holding fewer than <paramref name="perReplica"/> reads, which counts the read at once, so a burst is spread by the counts it
+    /// leaves and not by the ones it found. The reads of a node are served in their order of arrival, first come first served: one
+    /// arriving while others wait waits behind them, and a place given back goes to the head of the line, never to a latecomer. Null
+    /// when the node has no connected replica, at the call or while it waits. A caller whose <paramref name="ct"/> ends the wait
+    /// leaves the line; one whose place was given as it ended keeps it, and gives it back with <see cref="ReleaseRead"/> like any other.
+    /// </summary>
+    public async Task<ReplicaView?> TakeReadAsync(string node, int perReplica, CancellationToken ct)
+    {
+        ReadWaiter waiter;
+        lock (_lock)
+        {
+            var queue = _readQueues.TryGetValue(node, out var line) ? line : null;
+            var connected = _replicas.Values.Where(r => r.Key.Node == node && r.ConnectionId is not null).ToList();
+            if (connected.Count == 0) return null;
+            if (queue is not { Count: > 0 } && Least(connected.Where(r => r.Reads < perReplica)) is { } free)
+            {
+                free.Reads++;
+                return ViewOf(free);
+            }
+            waiter = new ReadWaiter(perReplica);
+            if (queue is null) _readQueues[node] = queue = new LinkedList<ReadWaiter>();
+            queue.AddLast(waiter);
+        }
+        using var registration = ct.Register(() =>
+        {
+            lock (_lock)
+            {
+                if (_readQueues.TryGetValue(node, out var line) && line.Remove(waiter))
+                {
+                    if (line.Count == 0) _readQueues.Remove(node);
+                    waiter.Source.TrySetCanceled(ct);
+                }
+            }
+        });
+        return await waiter.Source.Task;
+    }
+
+    /// <summary>
+    /// Gives back the place <see cref="TakeReadAsync"/> counted on <paramref name="replica"/>, and passes it to the head of the line
+    /// of its node. A replica already lost holds none.
+    /// </summary>
+    public void ReleaseRead(ReplicaKey replica)
+    {
+        lock (_lock)
+        {
+            if (_replicas.TryGetValue(replica, out var r) && r.Reads > 0) r.Reads--;
+            ServeReads(replica.Node);
+        }
+    }
+
+    /// <summary>
+    /// Gives the places that are free to the reads waiting for <paramref name="node"/>, in order, and ends every wait with null when
+    /// no replica of the node is connected. Called under the lock by whatever frees a place or changes who is connected.
+    /// </summary>
+    private void ServeReads(string node)
+    {
+        if (!_readQueues.TryGetValue(node, out var queue)) return;
+        var connected = _replicas.Values.Where(r => r.Key.Node == node && r.ConnectionId is not null).ToList();
+        while (queue.First is { } head)
+        {
+            if (connected.Count == 0)
+            {
+                head.Value.Source.TrySetResult(null);
+                queue.RemoveFirst();
+                continue;
+            }
+            if (Least(connected.Where(r => r.Reads < head.Value.PerReplica)) is not { } free) break;
+            free.Reads++;
+            queue.RemoveFirst();
+            head.Value.Source.TrySetResult(ViewOf(free));
+        }
+        if (queue.Count == 0) _readQueues.Remove(node);
     }
 
     /// <summary>The connection of every connected replica of <paramref name="node"/>, oldest first: what a message to the whole node goes to.</summary>
@@ -214,6 +303,7 @@ public sealed class ReplicaRegistry
             immediately = _options.DisconnectGracePeriod <= TimeSpan.Zero;
             if (immediately) _replicas.Remove(key);
             else replica.Grace = grace = new CancellationTokenSource();
+            ServeReads(key.Node);
         }
         if (immediately) ReplicaLost?.Invoke(key);
         else _ = LoseAfterGraceAsync(key, grace!);
@@ -230,6 +320,7 @@ public sealed class ReplicaRegistry
             replica.Grace?.Cancel();
             replica.Grace?.Dispose();
             _replicas.Remove(key);
+            ServeReads(key.Node);
         }
         ReplicaLost?.Invoke(key);
     }
@@ -263,6 +354,7 @@ public sealed class ReplicaRegistry
         {
             if (!_replicas.TryGetValue(key, out var replica) || !ReferenceEquals(replica.Grace, grace)) return;
             _replicas.Remove(key);
+            ServeReads(key.Node);
         }
         grace.Dispose();
         ReplicaLost?.Invoke(key);
