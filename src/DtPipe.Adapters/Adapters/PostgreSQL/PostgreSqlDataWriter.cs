@@ -18,17 +18,11 @@ namespace DtPipe.Adapters.PostgreSQL;
 public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>
-    /// PostgreSQL has no 8-bit and no unsigned integer: such a column is refused, never widened.
+    /// A column the type table has no row for is refused before the target exists: PostgreSQL has no 8-bit and no
+    /// unsigned integer, so such a column is never widened.
     /// </summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? (f.DataType is Apache.Arrow.Types.Int8Type or Apache.Arrow.Types.UInt8Type
-                or Apache.Arrow.Types.UInt16Type or Apache.Arrow.Types.UInt32Type or Apache.Arrow.Types.UInt64Type
-            && !IsBool8(f)
-            ? ColumnTypeRefusals.SignedHolding(f.DataType)
-            : null));
-
-    private static bool IsBool8(Apache.Arrow.Field f)
-        => f.HasMetadata && f.Metadata.TryGetValue("ARROW:extension:name", out var ext) && ext == "arrow.bool8";
+        => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? PostgreSqlColumns.Refusal(f));
 
     private readonly PostgreSqlWriterOptions _options;
     private readonly List<string> _keyColumns = new();

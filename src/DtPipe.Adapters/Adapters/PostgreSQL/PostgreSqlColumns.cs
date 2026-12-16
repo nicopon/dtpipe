@@ -56,7 +56,7 @@ internal static class PostgreSqlColumns
         new("TIMESTAMPTZ", NpgsqlDbType.TimestampTz, typeof(DateTimeOffset), "timestamptz", "timestamp with time zone") { InArray = true },
         new("DATE", NpgsqlDbType.Date, typeof(DateOnly), "date") { InArray = true },
         new("TIME", NpgsqlDbType.Time, typeof(TimeOnly), "time", "time without time zone"),
-        // Spelled and written, never read: the binary form of an interval has no value of its own to read it into.
+        // Spelled and written, never read: the reader has no form for it, so a column of it is refused with its cast.
         new("INTERVAL", NpgsqlDbType.Interval, typeof(TimeSpan), "interval") { Reads = [] },
         new("UUID", NpgsqlDbType.Uuid, typeof(Guid), "uuid"),
         new("BYTEA", NpgsqlDbType.Bytea, typeof(byte[]), "bytea"),
