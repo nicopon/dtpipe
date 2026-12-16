@@ -142,7 +142,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 map.Add(i);
                 tTypes.Add(_columns[i].ClrType);
                 tNames.Add(_columns[i].Name);
-                cTypes.Add(PostgreSqlTypeConverter.Instance.MapToNpgsqlDbType(_columns[i].ClrType));
+                cTypes.Add(PostgreSqlColumns.WriteTypeOf(_columns[i].ClrType));
                 keeps.Add(default);
             }
         }
@@ -162,7 +162,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 map.Add(i);
                 tTypes.Add(targetCol.InferredClrType ?? sourceCol.ClrType);
                 tNames.Add(targetCol.Name);
-                cTypes.Add(PostgreSqlTypeConverter.Instance.MapToNpgsqlDbType(targetCol.InferredClrType ?? sourceCol.ClrType));
+                cTypes.Add(PostgreSqlColumns.WriteTypeOf(targetCol.InferredClrType ?? sourceCol.ClrType));
                 keeps.Add(ColumnKeeps.Of(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.Precision, targetCol.Scale));
             }
         }
