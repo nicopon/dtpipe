@@ -166,6 +166,10 @@ public sealed class ParquetDataWriter : IColumnarDataWriter, IRequiresOptions<Pa
             {
                 var arrowArray = payload.Batch.Column(i);
                 var arrowField = payload.Batch.Schema.GetFieldByIndex(i);
+                // The INT96 column keeps no more than the microsecond.
+                if (arrowArray is TimestampArray moments)
+                    TimestampMicroseconds.Require(moments, arrowField.Name,
+                        "Truncate it to the microsecond in the source query or a SQL step (CAST(… AS TIMESTAMP)), or write it as text (--format).");
                 try
                 {
                     await ArrowToParquetConverter.WriteColumnAsync(rowGroup, arrowArray, arrowField, _dataFields[i], ct);

@@ -5,6 +5,7 @@ using Apache.Arrow.Types;
 using AwesomeAssertions;
 using DtPipe.Adapters.DuckDB;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Tests.Unit.Conformance;
 using DuckDB.NET.Data;
@@ -302,17 +303,16 @@ public sealed class DuckDbWriterColumnTests : IDisposable
     }
 
     /// <summary>
-    /// A TIMESTAMP and a TIMESTAMPTZ count microseconds: what lies below one is dropped toward zero, as in every
-    /// conversion of a time, and the greatest count of nanoseconds is the date it stands for, not an infinity.
+    /// A TIMESTAMP and a TIMESTAMPTZ count microseconds: a count of another unit that is a whole number of them is
+    /// written as it is, and the greatest such count of nanoseconds is the date it stands for, not an infinity.
     /// </summary>
     [Theory]
     [InlineData(TimeUnit.Second, 1_700_000_000, "2023-11-14 22:13:20")]
     [InlineData(TimeUnit.Millisecond, 1_700_000_000_123, "2023-11-14 22:13:20.123")]
-    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_123_456_789, "2023-11-14 22:13:20.123456")]
-    [InlineData(TimeUnit.Nanosecond, -1_001, "1969-12-31 23:59:59.999999")]
-    [InlineData(TimeUnit.Nanosecond, -999, "1970-01-01 00:00:00")]
-    [InlineData(TimeUnit.Nanosecond, long.MaxValue, "2262-04-11 23:47:16.854775")]
-    [InlineData(TimeUnit.Nanosecond, long.MinValue, "1677-09-21 00:12:43.145225")]
+    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_123_456_000, "2023-11-14 22:13:20.123456")]
+    [InlineData(TimeUnit.Nanosecond, -1_000, "1969-12-31 23:59:59.999999")]
+    [InlineData(TimeUnit.Nanosecond, 9_223_372_036_854_775_000, "2262-04-11 23:47:16.854775")]
+    [InlineData(TimeUnit.Nanosecond, -9_223_372_036_854_775_000, "1677-09-21 00:12:43.145225")]
     [InlineData(TimeUnit.Second, 253_402_300_800, "10000-01-01 00:00:00")]
     public async Task A_Timestamp_Of_Another_Unit_Is_Counted_In_Microseconds(TimeUnit unit, long count, string expected)
     {
@@ -328,6 +328,33 @@ public sealed class DuckDbWriterColumnTests : IDisposable
         }
 
         Query("SELECT naive::VARCHAR, (instant AT TIME ZONE 'UTC')::VARCHAR FROM t").Should().Equal($"{expected}|{expected}");
+    }
+
+    /// <summary>
+    /// A nanosecond count with digits below the microsecond is refused naming the column, never cut: the column of
+    /// DuckDB's TIMESTAMP and TIMESTAMPTZ keeps no more, and none of the batch is written.
+    /// </summary>
+    [Theory]
+    [InlineData(1_700_000_000_123_456_789)]
+    [InlineData(-1_001)]
+    [InlineData(-999)]
+    [InlineData(long.MaxValue)]
+    [InlineData(long.MinValue)]
+    public async Task A_Nanosecond_Timestamp_With_Digits_Below_The_Microsecond_Is_Refused_Naming_The_Column(long count)
+    {
+        Execute("CREATE TABLE t (naive TIMESTAMP, instant TIMESTAMPTZ)");
+        var (naive, instant) = (new TimestampType(TimeUnit.Nanosecond, (string?)null), new TimestampType(TimeUnit.Nanosecond, "UTC"));
+        var schema = new Schema([new("naive", naive, true), new("instant", instant, true)], null);
+
+        await using (var writer = Writer(DuckDbWriteStrategy.Append))
+        {
+            await writer.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(schema));
+            var write = () => writer.WriteRecordBatchAsync(new RecordBatch(schema, [Stored(naive, [count]), Stored(instant, [count])], 1)).AsTask();
+
+            await write.Should().ThrowAsync<ColumnValueRefusedException>().WithMessage("*column 'naive'*");
+        }
+
+        Query("SELECT count(*) FROM t").Should().Equal("0");
     }
 
     /// <summary>A step may announce a column as another type than the array it passes on, whose buffers DuckDB would read by it.</summary>

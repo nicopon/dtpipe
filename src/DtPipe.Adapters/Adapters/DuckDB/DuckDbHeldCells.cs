@@ -6,6 +6,8 @@ using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.Shared.Infrastructure;
+using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.DuckDB;
 
@@ -48,14 +50,17 @@ internal static class DuckDbHeldCells
     public static void Require(IArrowArray cells, string column) => RequireRun(cells, 0, cells.Length, column);
 
     /// <summary>
-    /// <paramref name="moments"/> counted in microseconds, as a TIMESTAMP and a TIMESTAMPTZ are, what lies below
-    /// one dropped toward zero. No cast of DuckDB's does it: it reads the greatest count of a unit as an infinity,
+    /// <paramref name="moments"/> counted in microseconds, as a TIMESTAMP and a TIMESTAMPTZ are. A nanosecond count with
+    /// digits below the microsecond is refused, so the division drops nothing. No cast of DuckDB's does it: it reads the greatest count of a unit as an infinity,
     /// where nanoseconds end on a date of 2262.
     /// </summary>
     /// <exception cref="ArrowValueException">DuckDB has no such date. It names <paramref name="column"/>, never the value.</exception>
+    /// <exception cref="ColumnValueRefusedException">A nanosecond count has digits below the microsecond. It names <paramref name="column"/>, never the value.</exception>
     public static IArrowArray InMicroseconds(TimestampArray moments, string column)
     {
         var type = (TimestampType)moments.Data.DataType;
+        TimestampMicroseconds.Require(moments, column,
+            "Truncate it to the microsecond in the source query or a SQL step (CAST(… AS TIMESTAMP)), write it as text (--format), or write to an existing table whose column holds nanoseconds.");
         var (first, last) = type.Unit == TimeUnit.Nanosecond ? (long.MinValue, long.MaxValue) : MomentsOf(type.Unit);
         if (FirstOutside(moments, 0, moments.Length, first, last) is not null) throw PastTheRange(moments, column);
 
