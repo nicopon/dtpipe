@@ -13,7 +13,6 @@ public class CsvReaderDescriptor : IProviderDescriptor<IStreamReader>
     public bool CanHandle(string connectionString) => CsvMetadata.CanHandle(connectionString);
     public bool SupportsStdio => CsvMetadata.SupportsStdio;
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
     {

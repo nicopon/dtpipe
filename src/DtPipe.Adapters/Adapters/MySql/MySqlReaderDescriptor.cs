@@ -10,7 +10,6 @@ public class MySqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IStatem
     public bool CanHandle(string connectionString) => MySqlMetadata.CanHandle(connectionString);
     public bool SupportsStdio => MySqlMetadata.SupportsStdio;
     public bool RequiresQuery => true;
-    public bool YieldsColumnarOutput => true;
 
     public ISqlDialect Dialect => new MySqlDialect();
 

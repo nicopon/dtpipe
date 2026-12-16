@@ -31,12 +31,12 @@ internal static class SampleRunHarness
         var schema = reader.Columns ?? throw new InvalidOperationException("Reader columns must be initialized before analysis.");
         // sampleCount bounds the source below, through Limit; the tap only holds a ceiling.
         var tap = new SampleTapRecorder();
-        tap.OnStageSchema(0, "reader", schema, reader is IColumnarStreamReader);
+        tap.OnStageSchema(0, "reader", schema);
 
         for (var i = 0; i < pipeline.Count; i++)
         {
             schema = await pipeline[i].InitializeAsync(schema, ct);
-            tap.OnStageSchema(i + 1, pipeline[i].GetType().Name.Replace("DataTransformer", ""), schema, isColumnar: false);
+            tap.OnStageSchema(i + 1, pipeline[i].GetType().Name.Replace("DataTransformer", ""), schema);
         }
 
         var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(pipeline);

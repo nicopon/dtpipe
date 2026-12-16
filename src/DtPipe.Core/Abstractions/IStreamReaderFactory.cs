@@ -22,14 +22,6 @@ public interface IStreamReaderFactory : IDataFactory
     bool RequiresQuery { get; }
 
     /// <summary>
-    /// If true, the reader created by this factory implements IColumnarStreamReader
-    /// and can produce Apache Arrow RecordBatches natively.
-    /// The topology view (<c>DagRenderer</c>) draws such a branch as columnar.
-    /// Default is false.
-    /// </summary>
-    bool YieldsColumnarOutput => false;
-
-    /// <summary>
     /// Whether this reader opens an external source of its own. False for a reader fed by what
     /// another stage produced: an internal channel (<see cref="IDataFactory.CapabilityKind"/>), a
     /// stream processor or a stored checkpoint. A sample bound (<c>--dry-run N</c>) and a checkpoint

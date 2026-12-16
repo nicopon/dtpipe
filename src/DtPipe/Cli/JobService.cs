@@ -150,17 +150,15 @@ public class JobService : IRunHost
 
     void IRunHost.ShowTopology(JobDagDefinition dag)
     {
-        var readerFactories = _serviceProvider.GetRequiredService<IEnumerable<IStreamReaderFactory>>();
         _console.WriteLine();
-        _console.Write(DagRenderer.BuildTopologyPanel(dag, readerFactories));
+        _console.Write(DagRenderer.BuildTopologyPanel(dag));
         _console.WriteLine();
     }
 
     void IRunHost.ShowTopology(JobDefinition job)
     {
         _console.WriteLine();
-        var readerFactories = _serviceProvider.GetRequiredService<IEnumerable<IStreamReaderFactory>>();
-        _console.Write(DagRenderer.BuildLinearTopologyPanel(job, readerFactories));
+        _console.Write(DagRenderer.BuildLinearTopologyPanel(job));
         _console.WriteLine();
     }
 

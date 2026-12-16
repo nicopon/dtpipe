@@ -10,24 +10,14 @@ internal static class DagRenderer
 {
     // ─── Linear Topology Renderer ────────────────────────────────────────────
 
-    internal static Panel BuildLinearTopologyPanel(JobDefinition? job, IEnumerable<IStreamReaderFactory> readerFactories)
+    internal static Panel BuildLinearTopologyPanel(JobDefinition? job)
     {
         var sb = new System.Text.StringBuilder();
         string input = job?.Input ?? "";
 
-        bool isColumnar = false;
-        if (!string.IsNullOrEmpty(input))
-        {
-            var factory = readerFactories.FirstOrDefault(f =>
-                ComponentSelector.Matches(input, f.ComponentName) ||
-                f.CanHandle(input));
-            isColumnar = factory?.YieldsColumnarOutput == true;
-        }
-
-        string modeLabel = isColumnar ? "  [cyan]◈ Arrow[/]" : "  [yellow]● row[/]";
         string inputLabel = !string.IsNullOrEmpty(input) ? $"  [grey]{Safe(input)}[/]" : string.Empty;
 
-        sb.AppendLine($"  [green]◉[/]{inputLabel}{modeLabel}");
+        sb.AppendLine($"  [green]◉[/]{inputLabel}");
 
         if (job?.Transformers != null)
             foreach (var t in job.Transformers)
@@ -63,7 +53,6 @@ internal static class DagRenderer
                 .ToList();
         }
 
-        bool hasMode = results.Any(r => r.TransformerModes.Count > 0 || r.ReaderIsColumnar);
         bool hasBranch = isDag && (results.Count > 1 || exitCode != 0);
 
         var table = new Table().Border(TableBorder.Rounded);
@@ -73,16 +62,14 @@ internal static class DagRenderer
         table.AddColumn(new TableColumn("[grey]Stage[/]"));
         table.AddColumn(new TableColumn("[grey]Rows[/]").RightAligned());
         table.AddColumn(new TableColumn("[grey]Speed[/]").RightAligned());
-        if (hasMode) table.AddColumn(new TableColumn("[grey]Mode[/]"));
 
-        void AddRow(string branch, string stage, string rows, string speed, string mode)
+        void AddRow(string branch, string stage, string rows, string speed)
         {
             var cols = new List<string>();
             if (hasBranch) cols.Add(branch);
             cols.Add(stage);
             cols.Add(rows);
             cols.Add(speed);
-            if (hasMode) cols.Add(mode);
             table.AddRow(cols.ToArray());
         }
 
@@ -94,28 +81,26 @@ internal static class DagRenderer
         foreach (var summary in results)
         {
             if (!firstBranch)
-                AddRow("", "", "", "", "");
+                AddRow("", "", "", "");
             firstBranch = false;
 
             var m = summary.Metrics;
             double elapsed = m.Duration.TotalSeconds;
             string branchLabel = summary.Alias != null ? $"[white][[{Markup.Escape(summary.Alias)}]][/]" : "";
-            string readMode = summary.ReaderIsColumnar ? "[cyan]◈ Arrow[/]" : "[yellow]● row[/]";
 
-            AddRow(branchLabel, "[grey]▸ Reading[/]", $"[white]{m.ReadCount:N0}[/]", $"[grey]{FormatSpeed(m.ReadCount, elapsed)}[/]", readMode);
+            AddRow(branchLabel, "[grey]▸ Reading[/]", $"[white]{m.ReadCount:N0}[/]", $"[grey]{FormatSpeed(m.ReadCount, elapsed)}[/]");
 
             var indexedCounts = m.TransformerCountsByIndex;
-            for (int ti = 0; ti < summary.TransformerModes.Count; ti++)
+            for (int ti = 0; ti < summary.TransformerNames.Count; ti++)
             {
-                var (name, isColumnar) = summary.TransformerModes[ti];
+                var name = summary.TransformerNames[ti];
                 long count = indexedCounts != null && ti < indexedCounts.Count
                     ? indexedCounts[ti]
                     : (m.TransformerStats.TryGetValue(name, out var c) ? c : 0);
-                string modeLbl = isColumnar ? "[cyan]◈ columnar[/]" : "[yellow]● row[/]";
-                AddRow("", $"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(count, elapsed)}[/]", modeLbl);
+                AddRow("", $"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(count, elapsed)}[/]");
             }
 
-            AddRow("", "[grey]▸ Writing[/]", $"[white]{m.WriteCount:N0}[/]", $"[grey]{FormatSpeed(m.WriteCount, elapsed)}[/]", "");
+            AddRow("", "[grey]▸ Writing[/]", $"[white]{m.WriteCount:N0}[/]", $"[grey]{FormatSpeed(m.WriteCount, elapsed)}[/]");
 
             totalRows += m.WriteCount;
             if (m.PeakMemoryWorkingSetMb > peakMemory) peakMemory = m.PeakMemoryWorkingSetMb;
@@ -148,9 +133,8 @@ internal static class DagRenderer
 
     // ─── DAG Topology Renderer ───────────────────────────────────────────────
 
-    internal static Panel BuildTopologyPanel(JobDagDefinition dag, IEnumerable<IStreamReaderFactory> readerFactories)
+    internal static Panel BuildTopologyPanel(JobDagDefinition dag)
     {
-        var readerFactoryList = readerFactories.ToList();
         var lines = new System.Text.StringBuilder();
         bool first = true;
 
@@ -199,7 +183,6 @@ internal static class DagRenderer
             }
             else
             {
-                bool isArrow = TopologyIsArrowChannel(dag, branch.Alias, readerFactoryList);
                 bool feedsChannel = string.IsNullOrEmpty(branch.Output);
 
                 var consumers = dag.Branches
@@ -217,10 +200,7 @@ internal static class DagRenderer
 
                 if (!string.IsNullOrEmpty(branch.Input))
                 {
-                    string modeLabel = feedsChannel
-                        ? (isArrow ? "  [cyan]◈ Arrow[/]" : "  [yellow]● row[/]")
-                        : string.Empty;
-                    lines.AppendLine($"      [grey]← {Safe(branch.Input)}[/]{modeLabel}");
+                    lines.AppendLine($"      [grey]← {Safe(branch.Input)}[/]");
                 }
 
                 AppendTransformers(lines, branch, "      ");
@@ -235,25 +215,6 @@ internal static class DagRenderer
             .Header("[yellow] Pipeline [/]")
             .Border(BoxBorder.Rounded)
             .Padding(1, 0);
-    }
-
-    internal static bool TopologyIsArrowChannel(JobDagDefinition dag, string alias, List<IStreamReaderFactory> readerFactories)
-    {
-        if (dag.Branches.Any(b => b.HasStreamTransformer && (
-            b.RefAliases.Contains(alias, StringComparer.OrdinalIgnoreCase) ||
-            b.StreamingAliases.Contains(alias, StringComparer.OrdinalIgnoreCase))))
-            return true;
-
-        var producer = dag.Branches.FirstOrDefault(b =>
-            b.Alias.Equals(alias, StringComparison.OrdinalIgnoreCase) && !b.HasStreamTransformer);
-        if (producer != null && !string.IsNullOrEmpty(producer.Input))
-        {
-            var factory = readerFactories.FirstOrDefault(f =>
-                ComponentSelector.Matches(producer.Input, f.ComponentName) ||
-                f.CanHandle(producer.Input));
-            if (factory?.YieldsColumnarOutput == true) return true;
-        }
-        return false;
     }
 
     internal static void AppendTransformers(System.Text.StringBuilder sb, BranchDefinition branch, string indent)

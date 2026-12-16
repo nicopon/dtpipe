@@ -26,7 +26,7 @@ public class ProgressReporterTests
 
             try
             {
-                using var reporter = new ProgressReporter(new Mock<IAnsiConsole>().Object, enabled: true, transformerModes: null);
+                using var reporter = new ProgressReporter(new Mock<IAnsiConsole>().Object, enabled: true, transformerNames: null);
                 // perform some activity reports
                 reporter.ReportRead(1);
                 reporter.ReportWrite(1);
@@ -51,7 +51,7 @@ public class ProgressReporterTests
     public void GetMetrics_ReturnsCorrectData()
     {
         var console = new Mock<IAnsiConsole>();
-        var reporter = new ProgressReporter(console.Object, enabled: true, transformerModes: new[] { (Name: "TestTr", IsColumnar: false) });
+        var reporter = new ProgressReporter(console.Object, enabled: true, transformerNames: new[] { "TestTr" });
 
         reporter.ReportRead(10);
         reporter.ReportTransform(1, 5);
@@ -87,10 +87,10 @@ public class ProgressReporterTests
             new KeepDataTransformer(v => v % 3 != 0),
             new KeepDataTransformer(v => v % 2 == 0)
         };
-        var modes = transformers
-            .Select(t => (Name: t.GetType().Name.Replace("DataTransformer", ""), IsColumnar: false))
+        var names = transformers
+            .Select(t => t.GetType().Name.Replace("DataTransformer", ""))
             .ToArray();
-        using var reporter = new ProgressReporter(new Mock<IAnsiConsole>().Object, enabled: false, transformerModes: modes);
+        using var reporter = new ProgressReporter(new Mock<IAnsiConsole>().Object, enabled: false, transformerNames: names);
 
         var schema = new Apache.Arrow.Schema([new Apache.Arrow.Field("v", Apache.Arrow.Types.Int32Type.Default, false)], null);
         var values = new Apache.Arrow.Int32Array.Builder().AppendRange(Enumerable.Range(0, 10)).Build();

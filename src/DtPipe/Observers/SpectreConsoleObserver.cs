@@ -95,9 +95,9 @@ public class SpectreConsoleObserver : IExportObserver
         _console.MarkupLine($"   [yellow]Executing {hookName}: {Markup.Escape(command)}[/]");
     }
 
-    public IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<(string Name, bool IsColumnar)> transformerModes, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false)
+    public IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<string> transformerNames, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false)
     {
-        var reporter = new ProgressReporter(_console, isInteractive, transformerModes, suppressLiveTui, branchName, suppressCompletionOutput);
+        var reporter = new ProgressReporter(_console, isInteractive, transformerNames, suppressLiveTui, branchName, suppressCompletionOutput);
         if (branchName != null)
         {
             _activeReporters.TryAdd(branchName, reporter);
@@ -105,7 +105,7 @@ public class SpectreConsoleObserver : IExportObserver
         return reporter;
     }
 
-    public async Task RenderSampleReportAsync(object report, PipelineExecutionPlan? executionPlan, bool isInteractive, CancellationToken ct = default)
+    public async Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default)
     {
         if (report is not DtPipe.DryRun.SampleReport sampleReport) return;
 
@@ -115,7 +115,7 @@ public class SpectreConsoleObserver : IExportObserver
         _sampleReports?.Publish(sampleReport.BranchAlias, sampleReport);
 
         var controller = new DtPipe.Cli.DryRun.DryRunCliController(_console);
-        await controller.RenderAsync(sampleReport, executionPlan, isInteractive, ct);
+        await controller.RenderAsync(sampleReport, isInteractive, ct);
     }
 
     public void ShowColumnTypeInferenceSuggestion(IReadOnlyDictionary<string, string> suggestions, int sampleCount, bool applied = false)
@@ -195,44 +195,35 @@ public class SpectreConsoleObserver : IExportObserver
         table.AddColumn(new TableColumn("[grey]Rows[/]").RightAligned());
         table.AddColumn(new TableColumn("[grey]Speed[/]").RightAligned());
 
-        bool hasMode = reporters.Any(r => r.TransformerModes.Count > 0);
-        if (hasMode) table.AddColumn(new TableColumn("[grey]Mode[/]"));
-
-        void AddRow(string branch, string stage, string rows, string speed, string mode)
-        {
-            var cols = new List<string> { branch, stage, rows, speed };
-            if (hasMode) cols.Add(mode);
-            table.AddRow(cols.ToArray());
-        }
+        void AddRow(string branch, string stage, string rows, string speed) => table.AddRow(branch, stage, rows, speed);
 
         bool firstBranch = true;
         foreach (var r in reporters)
         {
-            if (!firstBranch) AddRow("", "", "", "", "");
+            if (!firstBranch) AddRow("", "", "", "");
             firstBranch = false;
 
             double elapsed = r.Elapsed.TotalSeconds;
             string branchLabel = r.BranchName != null ? $"[white][[{Markup.Escape(r.BranchName)}]][/]" : "";
 
-            AddRow(branchLabel, "[grey]▸ Reading[/]", $"[white]{r.ReadCount:N0}[/]", $"[grey]{FormatSpeed(r.ReadCount, elapsed)}[/]", "");
+            AddRow(branchLabel, "[grey]▸ Reading[/]", $"[white]{r.ReadCount:N0}[/]", $"[grey]{FormatSpeed(r.ReadCount, elapsed)}[/]");
 
             var indexedCounts = r.TransformerCountsByIndex;
-            for (int ti = 0; ti < r.TransformerModes.Count; ti++)
+            for (int ti = 0; ti < r.TransformerNames.Count; ti++)
             {
-                var (name, isColumnar) = r.TransformerModes[ti];
+                var name = r.TransformerNames[ti];
                 long count = indexedCounts != null && ti < indexedCounts.Length
                     ? indexedCounts[ti]
                     : (r.TransformerStats.TryGetValue(name, out var c) ? c : 0);
-                string modeLbl = isColumnar ? "[cyan]◈ columnar[/]" : "[yellow]● row[/]";
-                AddRow("", $"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(count, elapsed)}[/]", modeLbl);
+                AddRow("", $"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(count, elapsed)}[/]");
             }
 
-            AddRow("", "[grey]▸ Writing[/]", $"[white]{r.WriteCount:N0}[/]", $"[grey]{FormatSpeed(r.WriteCount, elapsed)}[/]", "");
+            AddRow("", "[grey]▸ Writing[/]", $"[white]{r.WriteCount:N0}[/]", $"[grey]{FormatSpeed(r.WriteCount, elapsed)}[/]");
         }
 
         if (reporters.Count == 0)
         {
-            AddRow("[grey]Waiting for branches to initialize...[/]", "", "", "", "");
+            AddRow("[grey]Waiting for branches to initialize...[/]", "", "", "");
         }
 
         return table;

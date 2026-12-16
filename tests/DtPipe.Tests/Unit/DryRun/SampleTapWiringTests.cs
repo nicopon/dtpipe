@@ -58,12 +58,12 @@ public class SampleTapWiringTests
 
         var schema = reader.Columns!;
         var tap = new SampleTapRecorder(quota);
-        tap.OnStageSchema(0, "reader", schema, reader is IColumnarStreamReader);
+        tap.OnStageSchema(0, "reader", schema);
 
         for (var i = 0; i < pipeline.Count; i++)
         {
             schema = await pipeline[i].InitializeAsync(schema, CancellationToken.None);
-            tap.OnStageSchema(i + 1, pipeline[i].GetType().Name, schema, isColumnar: false);
+            tap.OnStageSchema(i + 1, pipeline[i].GetType().Name, schema);
         }
 
         var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(pipeline);

@@ -21,7 +21,7 @@ public class SampleTapRecorderTests
     public void Quota_Reached_Sets_WantsMore_False()
     {
         var tap = new SampleTapRecorder(quota: 3);
-        tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
+        tap.OnStageSchema(0, "reader", IdSchema);
 
         tap.WantsMore.Should().BeTrue("no row has been offered yet");
 
@@ -34,8 +34,8 @@ public class SampleTapRecorderTests
     public void WantsMore_Stays_True_While_Any_Stage_Is_Short()
     {
         var tap = new SampleTapRecorder(quota: 2);
-        tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
-        tap.OnStageSchema(1, "filter", IdSchema, isColumnar: false);
+        tap.OnStageSchema(0, "reader", IdSchema);
+        tap.OnStageSchema(1, "filter", IdSchema);
 
         Offer(tap, 0, 1);
         Offer(tap, 0, 2);
@@ -47,7 +47,7 @@ public class SampleTapRecorderTests
     public void TotalSeen_Counts_Beyond_Quota()
     {
         var tap = new SampleTapRecorder(quota: 5);
-        tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
+        tap.OnStageSchema(0, "reader", IdSchema);
 
         for (var i = 0; i < 100; i++) Offer(tap, 0, i);
 
@@ -60,7 +60,7 @@ public class SampleTapRecorderTests
     public void OnBatch_Does_Not_Dispose_Or_Retain_The_Input()
     {
         var tap = new SampleTapRecorder(quota: 2);
-        tap.OnStageSchema(0, "reader", IdSchema, isColumnar: true);
+        tap.OnStageSchema(0, "reader", IdSchema);
 
         var schema = new Schema.Builder().Field(f => f.Name("Id").DataType(Int32Type.Default).Nullable(false)).Build();
         var array = new Int32Array.Builder().AppendRange([10, 20, 30]).Build();
@@ -86,7 +86,7 @@ public class SampleTapRecorderTests
         using var batch = new RecordBatch(schema, new IArrowArray[] { builder.Build() }, 1);
 
         var tap = new SampleTapRecorder(quota: 1);
-        tap.OnStageSchema(0, "reader", new List<PipeColumnInfo> { new("Ref", typeof(Guid), false) }, isColumnar: true);
+        tap.OnStageSchema(0, "reader", new List<PipeColumnInfo> { new("Ref", typeof(Guid), false) });
         tap.OnBatch(0, batch);
 
         var value = tap.Build(1, 1).Stages.Single().Rows.Single()[0];
@@ -110,7 +110,7 @@ public class SampleTapRecorderTests
     public void Quota_Is_Clamped_To_MaxQuota()
     {
         var tap = new SampleTapRecorder(quota: 10_000);
-        tap.OnStageSchema(0, "reader", IdSchema, isColumnar: false);
+        tap.OnStageSchema(0, "reader", IdSchema);
 
         for (var i = 0; i < SampleTapRecorder.MaxQuota + 50; i++) Offer(tap, 0, i);
 

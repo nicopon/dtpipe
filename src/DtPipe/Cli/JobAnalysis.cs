@@ -234,7 +234,6 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
         {
             index = s.Index,
             name = s.Name,
-            columnar = s.IsColumnar,
             rowsSeen = s.TotalSeen,
             columns = s.Schema.Select(c => new { c.Name, type = c.ClrType?.Name ?? "unknown", c.IsNullable }).ToList(),
             sample = s.Rows.Take(shownRows).Select(r => r.Select(v => v?.ToString()).ToList()).ToList()

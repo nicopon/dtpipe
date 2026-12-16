@@ -11,18 +11,9 @@ dtpipe -i people.csv --compute "domain:row.email.split('@')[1]" \
   -o duck:analytics.duckdb --table people --dry-run 3
 ```
 
-It prints the execution plan, whether the target accepts each column, and what each step does to
-a row:
+It prints whether the target accepts each column and what each step does to a row:
 
 ```
-╭─Pipeline Execution Plan──────────────────────╮
-│  Reader  csv                  ▲ columnar     │
-│  Step    Compute              ▲ columnar     │
-│  Sink    duck                 ▲ columnar sink│
-│                                              │
-│  Strategy: Columnar · 0 bridges              │
-╰──────────────────────────────────────────────╯
-
 ╭─Target Schema Info──────────────────╮
 │ Target: Will be created (new table) │
 │ Status: ✅ Schema is compatible     │

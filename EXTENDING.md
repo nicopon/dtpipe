@@ -324,8 +324,8 @@ DtPipe uses the **Arrow C Data Interface** for zero-copy data exchange between p
 
 ### Batches from the reader to the writer
 Every reader implements `IColumnarStreamReader` and every transformer `IColumnarTransformer`: the
-rows travel in Arrow batches from the reader to the writer. A writer that takes rows receives
-them through a bridge at its own boundary.
+rows travel in Arrow batches from the reader to the writer, which receives every one of them as
+a `RecordBatch`.
 
 ### Driving the pieces from your own code
 

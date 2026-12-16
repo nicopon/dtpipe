@@ -14,7 +14,6 @@ public class DuckDbReaderDescriptor : IProviderDescriptor<IStreamReader>, IState
     public bool CanHandle(string connectionString) => DuckDbMetadata.CanHandle(connectionString);
     public bool SupportsStdio => DuckDbMetadata.SupportsStdio;
     public bool RequiresQuery => true;
-    public bool YieldsColumnarOutput => true;
 
     public ISqlDialect Dialect => new DuckDbDialect();
 

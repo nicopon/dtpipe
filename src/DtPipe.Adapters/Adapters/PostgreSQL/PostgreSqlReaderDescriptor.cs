@@ -15,7 +15,6 @@ public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IS
     public bool CanHandle(string connectionString) => PostgreSqlMetadata.CanHandle(connectionString);
     public bool SupportsStdio => PostgreSqlMetadata.SupportsStdio;
     public bool RequiresQuery => true;
-    public bool YieldsColumnarOutput => true;
 
     public ISqlDialect Dialect => new PostgreSqlDialect();
 

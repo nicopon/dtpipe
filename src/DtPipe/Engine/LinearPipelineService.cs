@@ -432,7 +432,6 @@ internal class StreamTransformerReaderAdapter : IStreamReaderFactory, IStreamPro
     public Type OptionsType => typeof(PipelineOptions);
     public IEnumerable<string?> SqlBearingValues => (_transformer as ISqlBearing)?.SqlBearingValues ?? [];
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
     public bool IsSource => false;
 
     public IStreamReader Create(OptionsRegistry registry) => new WrappedStreamReader(_transformer);

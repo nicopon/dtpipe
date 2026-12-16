@@ -17,7 +17,7 @@ public class DagRendererVerdictTests
     {
         var now = DateTime.UtcNow;
         var metrics = new ExportMetrics(now, now.AddSeconds(1), 5, 5, 5, 10, new Dictionary<string, long>());
-        var results = new List<BranchSummary> { new("g", metrics, false, new List<(string, bool)>()) };
+        var results = new List<BranchSummary> { new("g", metrics, new List<string>()) };
         var dag = new JobDagDefinition { Branches = new[] { new BranchDefinition { Alias = "g" } } };
 
         var writer = new StringWriter();

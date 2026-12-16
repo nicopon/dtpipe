@@ -105,8 +105,8 @@ public class OptInNoticeTests : IDisposable
         public void LogWarning(string message) { lock (_gate) Warnings.Add(message); }
         public void LogError(Exception ex) { }
         public void OnHookExecuting(string hookName, string command) { }
-        public IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<(string Name, bool IsColumnar)> transformerModes, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false) => null!;
-        public Task RenderSampleReportAsync(object report, PipelineExecutionPlan? executionPlan, bool isInteractive, CancellationToken ct = default) => Task.CompletedTask;
+        public IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<string> transformerNames, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false) => null!;
+        public Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default) => Task.CompletedTask;
         public void ShowColumnTypeInferenceSuggestion(IReadOnlyDictionary<string, string> suggestions, int sampleCount, bool applied = false) { }
     }
 }

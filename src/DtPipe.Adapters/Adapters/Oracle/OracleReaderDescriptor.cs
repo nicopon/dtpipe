@@ -15,7 +15,6 @@ public class OracleReaderDescriptor : IProviderDescriptor<IStreamReader>, IState
     public bool CanHandle(string connectionString) => OracleMetadata.CanHandle(connectionString);
     public bool SupportsStdio => OracleMetadata.SupportsStdio;
     public bool RequiresQuery => true;
-    public bool YieldsColumnarOutput => true;
 
     public ISqlDialect Dialect => new OracleDialect();
 

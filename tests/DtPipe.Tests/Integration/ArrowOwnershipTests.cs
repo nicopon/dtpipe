@@ -122,7 +122,7 @@ public class ArrowOwnershipTests
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), true), new("val", typeof(double), true) };
         using var linkedCts = new CancellationTokenSource();
         await executor.ExecuteSegmentedPipelineAsync(
-            reader.Object, (IDataWriter)writer.Object, new List<PipelineSegment> { new(true, new List<IDataTransformer>()) },
+            reader.Object, (IDataWriter)writer.Object, new List<PipelineSegment> { new(new List<IDataTransformer>()) },
             columns, new PipelineOptions { Limit = 40 }, Mock.Of<IExportProgress>(), linkedCts, default);
 
         heldWhileWriting.Select(h => h.Rows).Should().Equal(32, 8);

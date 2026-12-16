@@ -39,8 +39,7 @@ public class DagRendererSecretTests
     public void LinearPanel_MasksThePasswordInTheInput()
     {
         var text = Render(DagRenderer.BuildLinearTopologyPanel(
-            new JobDefinition { Input = Resolved, Output = "out.csv" },
-            Array.Empty<IStreamReaderFactory>()));
+            new JobDefinition { Input = Resolved, Output = "out.csv" }));
 
         Assert.DoesNotContain(Secret, text);
         Assert.Contains("Password=***", text);
@@ -51,8 +50,7 @@ public class DagRendererSecretTests
     public void LinearPanel_MasksThePasswordInTheOutput()
     {
         var text = Render(DagRenderer.BuildLinearTopologyPanel(
-            new JobDefinition { Input = "in.csv", Output = Resolved },
-            Array.Empty<IStreamReaderFactory>()));
+            new JobDefinition { Input = "in.csv", Output = Resolved }));
 
         Assert.DoesNotContain(Secret, text);
         Assert.Contains("Password=***", text);
@@ -78,7 +76,7 @@ public class DagRendererSecretTests
             }
         };
 
-        var text = Render(DagRenderer.BuildTopologyPanel(dag, Array.Empty<IStreamReaderFactory>()));
+        var text = Render(DagRenderer.BuildTopologyPanel(dag));
 
         Assert.DoesNotContain(Secret, text);
         Assert.Equal(3, text.Split("Password=***").Length - 1);
@@ -89,8 +87,7 @@ public class DagRendererSecretTests
     public void AnUnresolvedKeyringReference_IsShownAsIs()
     {
         var text = Render(DagRenderer.BuildLinearTopologyPanel(
-            new JobDefinition { Input = "keyring://VOLTS", Output = "out.csv" },
-            Array.Empty<IStreamReaderFactory>()));
+            new JobDefinition { Input = "keyring://VOLTS", Output = "out.csv" }));
 
         Assert.Contains("keyring://VOLTS", text);
     }

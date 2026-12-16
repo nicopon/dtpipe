@@ -93,7 +93,6 @@ public sealed class ScanPushdownEngineTests : IDisposable
         public Type OptionsType => typeof(StubOptions);
         public bool CanHandle(string connectionString) => false;
         public bool RequiresQuery => false;
-        public bool YieldsColumnarOutput => true;
 
         public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
         {
@@ -144,7 +143,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         var observer = new Mock<IExportObserver>();
         var progress = new Mock<IExportProgress>();
         progress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
-        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<(string Name, bool IsColumnar)>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
+        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
             .Returns(progress.Object);
 
         return new ExportRunServices(

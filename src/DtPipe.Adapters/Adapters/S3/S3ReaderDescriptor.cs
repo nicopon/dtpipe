@@ -17,7 +17,6 @@ public class S3ReaderDescriptor : IProviderDescriptor<IStreamReader>
     public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleS3(connectionString);
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
 
     public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(S3ReaderOptions), .. ObjectFormats.AllReaderOptionTypes];
 

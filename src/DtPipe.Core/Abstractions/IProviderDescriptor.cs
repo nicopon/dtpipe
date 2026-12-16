@@ -29,11 +29,4 @@ public interface IProviderDescriptor<out TService> : IDataFactory
     /// </summary>
     TService Create(string connectionString, object options, OptionsRegistry registry, IServiceProvider serviceProvider)
         => Create(connectionString, options, serviceProvider);
-
-    /// <summary>
-    /// Must return true if the TService created is an IColumnarStreamReader.
-    /// Used by CliStreamReaderFactory to forward YieldsColumnarOutput.
-    /// Default is false.
-    /// </summary>
-    bool YieldsColumnarOutput => false;
 }

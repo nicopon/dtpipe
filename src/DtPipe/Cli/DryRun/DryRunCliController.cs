@@ -29,7 +29,6 @@ public class DryRunCliController
     /// </summary>
     public async Task RenderAsync(
         SampleReport result,
-        PipelineExecutionPlan? executionPlan = null,
         bool isInteractive = true,
         CancellationToken ct = default)
     {
@@ -45,12 +44,6 @@ public class DryRunCliController
 
         var renderer = new DryRunRenderer();
         var stageTotals = result.Run.Stages.Select(s => s.TotalSeen).ToList();
-
-        // 3. Render Execution Plan
-        if (executionPlan != null)
-        {
-            renderer.RenderExecutionPlan(executionPlan, _console);
-        }
 
         // 3.5. Render Compatibility Report if exists
         if (result.CompatibilityReport != null)

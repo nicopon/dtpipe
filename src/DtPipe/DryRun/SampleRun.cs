@@ -14,7 +14,6 @@ public sealed record StageCapture(
     int Index,
     string Name,
     IReadOnlyList<PipeColumnInfo> Schema,
-    bool IsColumnar,
     IReadOnlyList<object?[]> Rows,
     long TotalSeen);
 

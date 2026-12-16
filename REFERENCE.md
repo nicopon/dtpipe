@@ -1387,7 +1387,7 @@ pipeline execution will fail immediately.
 ### `--dry-run N` runs the pipeline
 
 `--dry-run N` runs the real pipeline over the first N **source** rows with the writer neutralised:
-same reader, same steps, same row/Arrow bridges. A step that expands or aggregates shows a
+same reader, same steps. A step that expands or aggregates shows a
 different row count from its neighbour (`10 → 3 rows`). A column type the writer refuses fails the
 preview with the same message as the run; what only writing finds (a constraint, a value too wide,
 a row past N) is not seen.

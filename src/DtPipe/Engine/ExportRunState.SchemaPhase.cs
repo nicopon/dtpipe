@@ -158,11 +158,9 @@ internal sealed partial class ExportRunState
             CheckpointKey,
             ContractPath);
 
-        var executionPlan = ExportService.BuildExecutionPlan(ProviderName, Reader, WriterFactory.ComponentName, Writer, Pipeline, Segments);
-
         bool isInteractive = string.IsNullOrEmpty(Options.DryRunInteractiveBranch)
             || string.Equals(Alias, Options.DryRunInteractiveBranch, StringComparison.OrdinalIgnoreCase);
 
-        await Observer.RenderSampleReportAsync(report, executionPlan, isInteractive && !SilenceInternal, ct);
+        await Observer.RenderSampleReportAsync(report, isInteractive && !SilenceInternal, ct);
     }
 }

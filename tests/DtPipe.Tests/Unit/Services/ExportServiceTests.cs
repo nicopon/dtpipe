@@ -37,7 +37,7 @@ public class ExportServiceTests
         var readerFactoryList = new List<IStreamReaderFactory> { _mockReaderFactory.Object };
         var writerFactoryList = new List<IDataWriterFactory> { _mockWriterFactory.Object };
 
-        _mockObserver.Setup(x => x.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<(string Name, bool IsColumnar)>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
+        _mockObserver.Setup(x => x.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
                      .Returns(_mockProgress.Object);
 
         _mockProgress.Setup(p => p.GetMetrics())
@@ -102,7 +102,7 @@ public class ExportServiceTests
         await _service.RunExportAsync(new PipelineOptions { NoStats = options.NoStats }, "test-source", "target-path", cts.Token, pipeline, _mockReaderFactory.Object, _mockWriterFactory.Object, new OptionsRegistry());
 
         // Assert
-        _mockObserver.Verify(o => o.CreateProgressReporter(false, It.IsAny<IReadOnlyList<(string Name, bool IsColumnar)>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()), Times.Once);
+        _mockObserver.Verify(o => o.CreateProgressReporter(false, It.IsAny<IReadOnlyList<string>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()), Times.Once);
 
         _mockProgress.Verify(p => p.ReportRead(1), Times.AtLeastOnce);
         _mockProgress.Verify(p => p.ReportWrite(1), Times.AtLeastOnce);
@@ -331,7 +331,7 @@ public class PipelinePhaseOrderTests
         IDataWriterFactory writerFactory)
     {
         var observer = new Moq.Mock<IExportObserver>();
-        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<System.Collections.Generic.IReadOnlyList<(string Name, bool IsColumnar)>>(),
+        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<System.Collections.Generic.IReadOnlyList<string>>(),
                         It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
                 .Returns(new StubExportProgress());
         return new ExportService(

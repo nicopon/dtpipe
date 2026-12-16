@@ -18,7 +18,7 @@ public class SampleReplacementTests
     private static StageCapture Stage(int index, string name, string[] columns, params object?[][] rows)
         => new(index, name,
             columns.Select(c => new PipeColumnInfo(c, typeof(string), true)).ToList(),
-            IsColumnar: true, rows, rows.Length);
+            rows, rows.Length);
 
     private static SampleRun Run(params StageCapture[] stages) => new(stages, stages[0].Rows.Count, 0);
 

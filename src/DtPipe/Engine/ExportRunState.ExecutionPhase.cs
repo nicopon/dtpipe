@@ -272,39 +272,23 @@ internal sealed partial class ExportRunState
     {
         if (SampleTap is null) return;
 
-        SampleTap.OnStageSchema(0, ProviderName,
-            Reader.Columns ?? System.Array.Empty<PipeColumnInfo>(),
-            Reader is IColumnarStreamReader);
-
-        var columnarByTransformer = Segments
-            .SelectMany(seg => seg.Transformers.Select(t => (t, seg.IsColumnar)))
-            .ToDictionary(x => x.t, x => x.IsColumnar);
+        SampleTap.OnStageSchema(0, ProviderName, Reader.Columns ?? System.Array.Empty<PipeColumnInfo>());
 
         for (var i = 0; i < Pipeline.Count; i++)
         {
             var t = Pipeline[i];
             var outSchema = TransformerSchemas.TryGetValue(t, out var s) ? s.Out : CurrentSchema;
-            SampleTap.OnStageSchema(
-                i + 1,
-                t.GetType().Name.Replace("DataTransformer", ""),
-                outSchema,
-                columnarByTransformer.TryGetValue(t, out var isCol) && isCol);
+            SampleTap.OnStageSchema(i + 1, t.GetType().Name.Replace("DataTransformer", ""), outSchema);
         }
     }
 
     private IExportProgress CreateProgress()
     {
-        var transformerModes = Segments
-            .SelectMany(s => s.Transformers.Select(t => (
-                Name: t.GetType().Name.Replace("DataTransformer", ""),
-                IsColumnar: s.IsColumnar)))
-            .ToList();
-
         return (SilenceInternal && ResultsCollector == null)
             ? (IExportProgress)new DtPipe.Feedback.NullExportProgress()
             : Observer.CreateProgressReporter(
                 !Options.NoStats && !SilenceInternal,
-                transformerModes,
+                TransformerNames(),
                 suppressLiveTui: OutputIsStdio || SilenceInternal,
                 branchName: Alias,
                 suppressCompletionOutput: ResultsCollector != null);
@@ -398,8 +382,7 @@ internal sealed partial class ExportRunState
             ResultsCollector?.Enqueue(new DtPipe.Feedback.BranchSummary(
                 Alias,
                 Progress.GetMetrics(),
-                Reader is DtPipe.Core.Abstractions.IColumnarStreamReader,
-                GetTransformerModes()));
+                TransformerNames()));
 
             var elapsed = DateTime.UtcNow - startTime;
             var rowsPerSecond = elapsed.TotalSeconds > 0 ? Progress.GetMetrics().ReadCount / elapsed.TotalSeconds : 0;
@@ -530,10 +513,6 @@ internal sealed partial class ExportRunState
                 $"   Contract saved: {contract.Hash[..12]} → {Options.ContractSave}", MessageTone.Detail);
     }
 
-    private List<(string Name, bool IsColumnar)> GetTransformerModes()
-        => Segments
-            .SelectMany(s => s.Transformers.Select(t => (
-                Name: t.GetType().Name.Replace("DataTransformer", ""),
-                IsColumnar: s.IsColumnar)))
-            .ToList();
+    private List<string> TransformerNames()
+        => Segments.SelectMany(s => s.Transformers.Select(t => t.GetType().Name.Replace("DataTransformer", ""))).ToList();
 }

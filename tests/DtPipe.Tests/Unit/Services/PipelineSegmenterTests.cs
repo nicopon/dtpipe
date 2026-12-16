@@ -32,7 +32,6 @@ public class PipelineSegmenterTests
 
         // Assert
         Assert.Single(segments);
-        Assert.True(segments[0].IsColumnar);
         Assert.Equal(pipeline, segments[0].Transformers);
     }
 
@@ -45,7 +44,6 @@ public class PipelineSegmenterTests
         var segments = PipelineSegmenter.GetSegments(pipeline);
 
         var segment = Assert.Single(segments);
-        Assert.True(segment.IsColumnar);
         Assert.Equal(pipeline, segment.Transformers);
     }
 

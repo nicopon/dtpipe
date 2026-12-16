@@ -95,7 +95,7 @@ public sealed class SchemaPersistenceTests : IDisposable
         var observer = new Mock<IExportObserver>();
         var progress = new Mock<IExportProgress>();
         progress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
-        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<(string Name, bool IsColumnar)>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
+        observer.Setup(o => o.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
             .Returns(progress.Object);
 
         return new ExportService(

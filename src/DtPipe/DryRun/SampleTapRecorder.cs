@@ -24,7 +24,6 @@ public sealed class SampleTapRecorder : ISampleTap
         public required int Index;
         public required string Name;
         public required IReadOnlyList<PipeColumnInfo> Schema;
-        public required bool IsColumnar;
         public readonly List<object?[]> Rows = new();
         public long TotalSeen;
     }
@@ -41,7 +40,7 @@ public sealed class SampleTapRecorder : ISampleTap
 
     public bool WantsMore => _wantsMore;
 
-    public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar)
+    public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema)
     {
         if (_stages.TryGetValue(stageIndex, out var existing))
         {
@@ -54,8 +53,7 @@ public sealed class SampleTapRecorder : ISampleTap
         {
             Index = stageIndex,
             Name = stageName,
-            Schema = schema,
-            IsColumnar = isColumnar
+            Schema = schema
         };
         _wantsMore = true;
     }
@@ -98,7 +96,7 @@ public sealed class SampleTapRecorder : ISampleTap
     {
         var stages = _stages.Values
             .OrderBy(s => s.Index)
-            .Select(s => new StageCapture(s.Index, s.Name, s.Schema, s.IsColumnar, s.Rows, s.TotalSeen))
+            .Select(s => new StageCapture(s.Index, s.Name, s.Schema, s.Rows, s.TotalSeen))
             .ToList();
 
         return new SampleRun(stages, rowsRead, rowsWritten);

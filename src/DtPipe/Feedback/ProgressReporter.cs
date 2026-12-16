@@ -28,7 +28,7 @@ public sealed class ProgressReporter : IExportProgress
     public double PeakMemoryMb => _peakMemoryMb;
     public TimeSpan Elapsed => _stopwatch.Elapsed;
     public DateTime StartTime => _startTime;
-    public IReadOnlyList<(string Name, bool IsColumnar)> TransformerModes => _transformerModes;
+    public IReadOnlyList<string> TransformerNames => _transformerNames;
     public long[] TransformerCountsByIndex => _transformerCountsByIndex;
 
     /// <summary>The counts summed by transformer name, built when asked for: a stage owns its count, a name is a label.</summary>
@@ -37,9 +37,9 @@ public sealed class ProgressReporter : IExportProgress
         get
         {
             var stats = new Dictionary<string, long>();
-            for (int i = 0; i < _transformerModes.Count; i++)
+            for (int i = 0; i < _transformerNames.Count; i++)
             {
-                var name = _transformerModes[i].Name;
+                var name = _transformerNames[i];
                 stats[name] = stats.GetValueOrDefault(name) + Volatile.Read(ref _transformerCountsByIndex[i]);
             }
             return stats;
@@ -47,13 +47,13 @@ public sealed class ProgressReporter : IExportProgress
     }
 
     // Transformers stats: one counter per stage, fixed at construction.
-    private readonly List<(string Name, bool IsColumnar)> _transformerModes = new();
+    private readonly List<string> _transformerNames = new();
     private readonly long[] _transformerCountsByIndex = System.Array.Empty<long>();
 
     // UI Task
     private Task? _uiTask;
 
-    public ProgressReporter(IAnsiConsole console, bool enabled = true, IReadOnlyList<(string Name, bool IsColumnar)>? transformerModes = null, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false)
+    public ProgressReporter(IAnsiConsole console, bool enabled = true, IReadOnlyList<string>? transformerNames = null, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false)
     {
         _console = console;
         _enabled = enabled;
@@ -63,10 +63,10 @@ public sealed class ProgressReporter : IExportProgress
         _stopwatch = Stopwatch.StartNew();
         _startTime = DateTime.UtcNow;
 
-        if (transformerModes != null)
+        if (transformerNames != null)
         {
-            _transformerModes.AddRange(transformerModes);
-            _transformerCountsByIndex = new long[_transformerModes.Count];
+            _transformerNames.AddRange(transformerNames);
+            _transformerCountsByIndex = new long[_transformerNames.Count];
         }
 
         // Compute whether a live TUI should be started. Disable when output is
@@ -129,7 +129,6 @@ public sealed class ProgressReporter : IExportProgress
     private Table CreateLayout()
     {
         var elapsed = _stopwatch.Elapsed.TotalSeconds;
-        bool hasMode = _transformerModes.Count > 0;
 
         var table = new Table().Border(TableBorder.Rounded);
         if (_branchName != null)
@@ -138,32 +137,23 @@ public sealed class ProgressReporter : IExportProgress
         table.AddColumn(new TableColumn("Stage"));
         table.AddColumn(new TableColumn("Rows").RightAligned());
         table.AddColumn(new TableColumn("Speed").RightAligned());
-        if (hasMode)
-            table.AddColumn(new TableColumn("Mode"));
 
         // Reading
         var readSpeed = elapsed > 0 ? _readCount / elapsed : 0;
-        if (hasMode)
-            table.AddRow("[grey]▸ Reading[/]", $"[white]{_readCount:N0}[/]", $"[grey]{FormatSpeed(readSpeed)}[/]", "");
-        else
-            table.AddRow("[grey]▸ Reading[/]", $"[white]{_readCount:N0}[/]", $"[grey]{FormatSpeed(readSpeed)}[/]");
+        table.AddRow("[grey]▸ Reading[/]", $"[white]{_readCount:N0}[/]", $"[grey]{FormatSpeed(readSpeed)}[/]");
 
         // Transformers
-        for (int i = 0; i < _transformerModes.Count; i++)
+        for (int i = 0; i < _transformerNames.Count; i++)
         {
-            var (name, isColumnar) = _transformerModes[i];
+            var name = _transformerNames[i];
             var count = Volatile.Read(ref _transformerCountsByIndex[i]);
             var speed = elapsed > 0 ? count / elapsed : 0;
-            var modeLabel = isColumnar ? "[cyan]◈ columnar[/]" : "[yellow]● row[/]";
-            table.AddRow($"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(speed)}[/]", modeLabel);
+            table.AddRow($"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(speed)}[/]");
         }
 
         // Writing
         var writeSpeed = elapsed > 0 ? _writeCount / elapsed : 0;
-        if (hasMode)
-            table.AddRow("[grey]▸ Writing[/]", $"[white]{_writeCount:N0}[/]", $"[grey]{FormatSpeed(writeSpeed)}[/]", "");
-        else
-            table.AddRow("[grey]▸ Writing[/]", $"[white]{_writeCount:N0}[/]", $"[grey]{FormatSpeed(writeSpeed)}[/]");
+        table.AddRow("[grey]▸ Writing[/]", $"[white]{_writeCount:N0}[/]", $"[grey]{FormatSpeed(writeSpeed)}[/]");
 
         return table;
     }

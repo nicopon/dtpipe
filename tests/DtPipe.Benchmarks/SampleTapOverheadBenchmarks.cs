@@ -39,7 +39,7 @@ public class SampleTapOverheadBenchmarks
     {
         public bool WantsMore => true;
         public long Rows;
-        public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar) { }
+        public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema) { }
         public void OnBatch(int stageIndex, RecordBatch batch) => Rows += batch.Length;
     }
 
@@ -47,7 +47,7 @@ public class SampleTapOverheadBenchmarks
     private sealed class SatedTap : ISampleTap
     {
         public bool WantsMore => false;
-        public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar) { }
+        public void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema) { }
         public void OnBatch(int stageIndex, RecordBatch batch) => throw new InvalidOperationException("offered while sated");
     }
 

@@ -13,7 +13,6 @@ public sealed class DeltaReaderDescriptor : IProviderDescriptor<IStreamReader>
     public Type OptionsType => typeof(DeltaReaderOptions);
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
 
     /// <summary>
     /// A local directory that holds a <c>_delta_log</c> directory is a Delta table, whatever its name; any other

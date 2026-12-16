@@ -17,7 +17,6 @@ public class AzureReaderDescriptor : IProviderDescriptor<IStreamReader>
     public bool CanHandle(string connectionString) => ObjectStorageMetadata.CanHandleAzure(connectionString);
     public bool SupportsStdio => false;
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
 
     public IReadOnlyList<Type> AllOptionTypes { get; } = [typeof(AzureReaderOptions), .. ObjectFormats.AllReaderOptionTypes];
 

@@ -142,7 +142,7 @@ public class PipelineExecutorTests
                   .Callback<RecordBatch, CancellationToken>((b, _) => writtenBatch = b)
                   .Returns(new ValueTask());
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(true, new List<IDataTransformer>()) };
+        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer>()) };
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Value", typeof(int), true, false) };
         var options = new PipelineOptions { Limit = 3 };
         var mockProgress = new Mock<IExportProgress>();
@@ -201,7 +201,7 @@ public class PipelineExecutorTests
                   })
                   .Returns(new ValueTask());
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(true, new List<IDataTransformer>()) };
+        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer>()) };
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Tag", typeof(string), true, false) };
         using var linkedCts = new CancellationTokenSource();
 

@@ -13,7 +13,6 @@ public class XmlReaderDescriptor : IProviderDescriptor<IStreamReader>
     public bool CanHandle(string connectionString) => XmlMetadata.CanHandle(connectionString);
     public bool SupportsStdio => XmlMetadata.SupportsStdio;
     public bool RequiresQuery => false;
-    public bool YieldsColumnarOutput => true;
 
     public IStreamReader Create(string connectionString, object options, IServiceProvider serviceProvider)
     {

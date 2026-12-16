@@ -15,7 +15,6 @@ public class SqliteReaderDescriptor : IProviderDescriptor<IStreamReader>, IState
     public bool CanHandle(string connectionString) => SqliteMetadata.CanHandle(connectionString);
     public bool SupportsStdio => SqliteMetadata.SupportsStdio;
     public bool RequiresQuery => true;
-    public bool YieldsColumnarOutput => true;
 
     public ISqlDialect Dialect => new SqliteDialect();
 

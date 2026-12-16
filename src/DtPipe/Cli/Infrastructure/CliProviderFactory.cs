@@ -207,6 +207,4 @@ public class CliStreamReaderFactory : CliProviderFactory<IStreamReader>, IStream
     }
 
     public bool RequiresQuery => _descriptor.RequiresQuery;
-
-    public bool YieldsColumnarOutput => _descriptor.YieldsColumnarOutput;
 }

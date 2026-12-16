@@ -29,7 +29,7 @@ public interface ISampleTap
     bool WantsMore { get; }
 
     /// <summary>Declares a stage before any row is offered for it.</summary>
-    void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema, bool isColumnar);
+    void OnStageSchema(int stageIndex, string stageName, IReadOnlyList<PipeColumnInfo> schema);
 
     /// <summary>Offers one batch leaving <paramref name="stageIndex"/>. Read-only, not owned.</summary>
     void OnBatch(int stageIndex, RecordBatch batch);
