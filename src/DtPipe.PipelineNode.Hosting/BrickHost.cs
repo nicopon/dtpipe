@@ -15,9 +15,58 @@ namespace DtPipe.PipelineNode.Hosting;
 /// The coordinator never opens a brick's database for this. <paramref name="servesText"/> is the host's own setting
 /// (<see cref="DtPipeNodeOptions.ServeBrickText"/>): only with it does a brick's text leave the node (<see cref="TextOf"/>).
 /// </summary>
-internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> declared, DtPipeCommand dtpipe, ILogger logger, bool servesText = false)
+internal sealed class BrickHost(
+    string node, IReadOnlyList<BrickDeclaration> declared, DtPipeCommand dtpipe, ILogger logger, bool servesText = false,
+    int maxReads = DtPipeNodeOptions.DefaultMaxBrickReads, TimeSpan? readBound = null)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// How long a read has, from the moment it arrives, to wait for a place and to run: under the 40 s the coordinator gives a
+    /// question, so the coordinator hears this node's refusal rather than its own silence.
+    /// </summary>
+    internal static readonly TimeSpan ReadBound = TimeSpan.FromSeconds(35);
+
+    private readonly SemaphoreSlim _reads = new(maxReads);
+    private readonly TimeSpan _readBound = readBound ?? ReadBound;
+
+    /// <summary>
+    /// Runs <paramref name="read"/> once one of the <see cref="DtPipeNodeOptions.MaxBrickReads"/> places is free, with the deadline
+    /// its caller's arrival fixed: the wait for a place is part of the bound, never added to it. A read with no place, or too little
+    /// time left to start a child, is <paramref name="refused"/> by this node's name. Only the public reads pass here: one that
+    /// calls another (a source's preview or check reads its sample) takes its place once, or a bound of 1 would wait on itself.
+    /// </summary>
+    private async Task<T> GateAsync<T>(Func<DateTimeOffset, Task<T>> read, Func<string, T> refused)
+    {
+        var deadline = DateTimeOffset.UtcNow + _readBound;
+        var worth = TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(1).Ticks, _readBound.Ticks / 4));
+        var wait = deadline - DateTimeOffset.UtcNow;
+        var taken = await _reads.WaitAsync(wait > TimeSpan.Zero ? wait : TimeSpan.Zero);
+        if (taken && deadline - DateTimeOffset.UtcNow < worth)
+        {
+            _reads.Release();
+            taken = false;
+        }
+        if (!taken)
+        {
+            logger.LogWarning("A brick read was refused: {Reads} are in progress, the most MaxBrickReads allows", maxReads);
+            return refused($"{node}: {maxReads} brick read(s) in progress, the most MaxBrickReads allows.");
+        }
+        try
+        {
+            return await read(deadline);
+        }
+        finally
+        {
+            _reads.Release();
+        }
+    }
+
+    /// <summary>The time a child may take before <paramref name="deadline"/>; a deadline that has passed is a timeout, and starts none.</summary>
+    private static TimeSpan Left(DateTimeOffset deadline) =>
+        deadline - DateTimeOffset.UtcNow is { } left && left > TimeSpan.Zero
+            ? left
+            : throw new TimeoutException("The read ran out of its bound before dtpipe could be started.");
 
     /// <summary>
     /// A brick the node offers: what the owner declared, text included, which leaves the node only through <see cref="TextOf"/>, and
@@ -101,11 +150,14 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// (<see cref="FragmentParameters.Refusal(string, IReadOnlyList{ParameterDeclaration}, IReadOnlyDictionary{string, string}?)"/>) and
     /// reads nothing when one is refused.
     /// </summary>
-    public async Task<BrickPreview> PreviewAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null)
+    public Task<BrickPreview> PreviewAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null) =>
+        GateAsync(deadline => PreviewCoreAsync(id, rows, values, deadline), error => new BrickPreview(null, error));
+
+    private async Task<BrickPreview> PreviewCoreAsync(string id, int rows, IReadOnlyDictionary<string, string>? values, DateTimeOffset deadline)
     {
         var brick = declared.FirstOrDefault(b => b.Id == id);
         if (brick is null) return new BrickPreview(null, $"{node} offers no brick '{id}'.");
-        if (brick.Kind == BrickKind.Source) return await PreviewSourceAsync(id, rows, values);
+        if (brick.Kind == BrickKind.Source) return await PreviewSourceAsync(id, rows, values, deadline);
         try
         {
             var input = JobYaml.Scalar(brick.Branch, JobKeys.Output) ?? throw new InvalidOperationException("The sink names no output.");
@@ -123,7 +175,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             if (refusal is not null) return new BrickPreview(null, $"{node}: the table of '{id}': {refusal}");
             var result = await dtpipe.RunAsync(
                 ["--input", input, "--query", $"SELECT * FROM {table}", "--limit", rows.ToString(), "--output", "csv:-", "--no-stats"],
-                CancellationToken.None);
+                CancellationToken.None, Left(deadline));
             return result.Succeeded ? new BrickPreview(result.Stdout, null) : new BrickPreview(null, result.Diagnostic);
         }
         catch (Exception ex)
@@ -137,9 +189,9 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// options, bounded like a sample. The types and the values are then read from those same bytes, the
     /// types by <c>dtpipe inspect</c> and the values as CSV, so a column's type is the Arrow's own.
     /// </summary>
-    private async Task<BrickPreview> PreviewSourceAsync(string id, int rows, IReadOnlyDictionary<string, string>? values)
+    private async Task<BrickPreview> PreviewSourceAsync(string id, int rows, IReadOnlyDictionary<string, string>? values, DateTimeOffset deadline)
     {
-        var sample = await SampleAsync(id, rows, values);
+        var sample = await SampleCoreAsync(id, rows, values, deadline);
         if (sample.Arrow is not { } arrow) return new BrickPreview(null, sample.Error);
         var dir = Path.Combine(dtpipe.WorkingDirectory, "bricks", Guid.NewGuid().ToString("N"));
         try
@@ -147,9 +199,9 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "preview.arrows");
             await File.WriteAllBytesAsync(file, arrow);
-            var types = await dtpipe.RunAsync(["inspect", "--input", "arrow:" + file, "--format", "json"], CancellationToken.None);
+            var types = await dtpipe.RunAsync(["inspect", "--input", "arrow:" + file, "--format", "json"], CancellationToken.None, Left(deadline));
             if (!types.Succeeded) return new BrickPreview(null, types.Diagnostic);
-            var read = await dtpipe.RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], CancellationToken.None);
+            var read = await dtpipe.RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], CancellationToken.None, Left(deadline));
             return read.Succeeded
                 ? new BrickPreview(read.Stdout, null, JsonSerializer.Deserialize<List<BrickColumn>>(types.Stdout, Json))
                 : new BrickPreview(null, read.Diagnostic);
@@ -173,7 +225,10 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// <see cref="ParameterValues.Variable"/>, after the node has judged them against its own declaration of the brick; one it
     /// refuses starts no child. Without values the child reads the defaults.
     /// </summary>
-    public async Task<BrickSample> SampleAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null)
+    public Task<BrickSample> SampleAsync(string id, int rows, IReadOnlyDictionary<string, string>? values = null) =>
+        GateAsync(deadline => SampleCoreAsync(id, rows, values, deadline), error => new BrickSample(null, error));
+
+    private async Task<BrickSample> SampleCoreAsync(string id, int rows, IReadOnlyDictionary<string, string>? values, DateTimeOffset deadline)
     {
         var brick = _offered.FirstOrDefault(o => o.Announced.Id == id && o.Announced.Kind == BrickKind.Source)?.Declaration;
         if (brick is null) return new BrickSample(null, $"{node} offers no source brick '{id}'.");
@@ -185,7 +240,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
                 ? new Dictionary<string, string> { [ParameterValues.Variable] = FragmentParameters.Text(values) }
                 : null;
             var (result, contract) = await RunBranchAsync(brick, JobKeys.Output, new Dictionary<string, string>(),
-                job => ["--job", job, "--limit", rows.ToString(), "--no-stats"], saveContract: true, childEnvironment);
+                job => ["--job", job, "--limit", rows.ToString(), "--no-stats"], deadline, saveContract: true, childEnvironment);
             if (!result.Succeeded) return new BrickSample(null, result.Diagnostic);
             return result.Output.Length > NodeChannel.MaxSampleBytes
                 ? new BrickSample(null, $"{node}: the first {rows} row(s) of '{id}' take {result.Output.Length:N0} bytes, over the {NodeChannel.MaxSampleBytes:N0} a sample may.")
@@ -203,20 +258,23 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// same schema (the hash); <c>compatible</c> also a different one that still satisfies the pinned one's consumers
     /// (<c>dtpipe contract diff</c>). A sample or a comparison that fails is <see cref="SourceVerdicts.Unread"/>, never a verdict.
     /// </summary>
-    public async Task<SourceCheck> CheckSourceAsync(string id, string pinnedContract, string mode)
+    public Task<SourceCheck> CheckSourceAsync(string id, string pinnedContract, string mode) =>
+        GateAsync(deadline => CheckSourceCoreAsync(id, pinnedContract, mode, deadline), error => new SourceCheck(SourceVerdicts.Unread, error));
+
+    private async Task<SourceCheck> CheckSourceCoreAsync(string id, string pinnedContract, string mode, DateTimeOffset deadline)
     {
         if (mode is not (BindingModes.Contract or BindingModes.Compatible))
             return new SourceCheck(SourceVerdicts.Unread, $"A source is checked in mode '{BindingModes.Contract}' or '{BindingModes.Compatible}', not '{mode}'.");
         try
         {
-            var sample = await SampleAsync(id, 1);
+            var sample = await SampleCoreAsync(id, 1, null, deadline);
             if (sample.Arrow is null) return new SourceCheck(SourceVerdicts.Unread, sample.Error ?? $"{node} sent no sample of '{id}'.");
             if (sample.Contract is null) return new SourceCheck(SourceVerdicts.Unread, $"{node} captured no contract of '{id}'.");
             var (pinned, now) = (HashOf(pinnedContract), HashOf(sample.Contract));
             if (pinned is null || now is null) return new SourceCheck(SourceVerdicts.Unread, "A contract has no hash.");
             if (pinned == now) return new SourceCheck(SourceVerdicts.Same, "");
 
-            var (compatible, report) = await DiffAsync(pinnedContract, sample.Contract);
+            var (compatible, report) = await DiffAsync(pinnedContract, sample.Contract, deadline);
             if (mode == BindingModes.Contract)
                 return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).{(report.Length > 0 ? "\n" + report : "")}");
             return compatible switch
@@ -251,7 +309,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// and the changes that say why, or <c>null</c> when dtpipe answered nothing readable. Its exit code is not read: a command that
     /// fails exits as one that finds a break.
     /// </summary>
-    private async Task<(bool? Compatible, string Report)> DiffAsync(string pinned, string now)
+    private async Task<(bool? Compatible, string Report)> DiffAsync(string pinned, string now, DateTimeOffset deadline)
     {
         var dir = Path.Combine(dtpipe.WorkingDirectory, "bricks", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
@@ -260,7 +318,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             var (old, current) = (Path.Combine(dir, "pinned.contract.json"), Path.Combine(dir, "now.contract.json"));
             await File.WriteAllTextAsync(old, pinned);
             await File.WriteAllTextAsync(current, now);
-            var result = await dtpipe.RunAsync(["contract", "diff", "--json", old, current], CancellationToken.None);
+            var result = await dtpipe.RunAsync(["contract", "diff", "--json", old, current], CancellationToken.None, Left(deadline));
             try
             {
                 using var document = JsonDocument.Parse(result.Stdout);
@@ -289,14 +347,17 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// Whether a sink brick's target accepts a contract: <c>dtpipe contract check</c> on the brick fed
     /// from <c>arrow:-</c>, which inspects the target and writes nothing.
     /// </summary>
-    public async Task<SinkCheck> CheckSinkAsync(string id, string contractJson)
+    public Task<SinkCheck> CheckSinkAsync(string id, string contractJson) =>
+        GateAsync(deadline => CheckSinkCoreAsync(id, contractJson, deadline), error => new SinkCheck(false, error));
+
+    private async Task<SinkCheck> CheckSinkCoreAsync(string id, string contractJson, DateTimeOffset deadline)
     {
         var brick = _offered.FirstOrDefault(o => o.Announced.Id == id && o.Announced.Kind == BrickKind.Sink)?.Declaration;
         if (brick is null) return new SinkCheck(false, $"{node} offers no sink brick '{id}'.");
         try
         {
             var (result, _) = await RunBranchAsync(brick, JobKeys.Input, new Dictionary<string, string> { ["contract.json"] = contractJson },
-                job => ["contract", "check", "--job", job, "--contract", Path.Combine(Path.GetDirectoryName(job)!, "contract.json")]);
+                job => ["contract", "check", "--job", job, "--contract", Path.Combine(Path.GetDirectoryName(job)!, "contract.json")], deadline);
             return new SinkCheck(result.Succeeded, Findings(result.Stderr) ?? result.Tail(12));
         }
         catch (Exception ex)
@@ -320,7 +381,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
     /// directory, which a concurrent run shares), and it is read back before the directory goes.
     /// </summary>
     private async Task<(DtPipeCommandResult Result, string? Contract)> RunBranchAsync(
-        BrickDeclaration brick, string endpoint, IReadOnlyDictionary<string, string> files, Func<string, string[]> args, bool saveContract = false,
+        BrickDeclaration brick, string endpoint, IReadOnlyDictionary<string, string> files, Func<string, string[]> args, DateTimeOffset deadline, bool saveContract = false,
         IReadOnlyDictionary<string, string>? childEnvironment = null)
     {
         var dir = Path.GetFullPath(Path.Combine(dtpipe.WorkingDirectory, "bricks", Guid.NewGuid().ToString("N")));
@@ -336,7 +397,7 @@ internal sealed class BrickHost(string node, IReadOnlyList<BrickDeclaration> dec
             var job = Path.Combine(dir, "job.yaml");
             await File.WriteAllTextAsync(job, JobYaml.Serialize(new YamlMappingNode { { "brick", branch } }));
             foreach (var (name, content) in files) await File.WriteAllTextAsync(Path.Combine(dir, name), content);
-            var result = await dtpipe.RunAsync(args(job), CancellationToken.None, childEnvironment: childEnvironment);
+            var result = await dtpipe.RunAsync(args(job), CancellationToken.None, Left(deadline), childEnvironment: childEnvironment);
             return (result, saveContract && File.Exists(saved) ? await File.ReadAllTextAsync(saved) : null);
         }
         finally

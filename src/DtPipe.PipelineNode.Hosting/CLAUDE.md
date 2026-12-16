@@ -219,6 +219,14 @@ none. One node per process, which is one replica of its node's identity; a secon
   lock before its child starts, refuses one beyond the bound by name, and gives the place back when the launch fails or the run
   leaves its table. `Check` never counts, since a deployment is armed long before its runs. The product's runner sets it: the steps
   of every flow share its host. `[CI: PipelineNode.Tests ReplicaRunsTests]`
+- **A host serves at most `DtPipeNodeOptions.MaxBrickReads` brick reads at once** (default 2, at least 1; `Validate` refuses less).
+  Each public read of `BrickHost` (a preview, a sample, `CheckSourceAsync`, `CheckSinkAsync`) passes `GateAsync` once: its deadline
+  is its arrival plus `BrickHost.ReadBound` (35 s, under the coordinator's 40), the wait for a place is inside it, and every child
+  the read starts gets what is left of it (`timeout` of `DtPipeCommand.RunAsync`), so a source's preview pays its three children
+  on one bound. A read with no place at the deadline, or with under a second left, is refused by the node's name (it names
+  `MaxBrickReads`) in the type of its answer, a `CheckSink` as a refused `SinkCheck`. A read that calls another (a source's preview
+  and check read its sample) goes by `SampleCoreAsync`, never by the public `SampleAsync`: a bound of 1 would wait on itself. The
+  limit takes no part in the node channel and bounds neither runs nor fragments. `[CI: Hosting.Tests BrickReadLimitTests]`
 - **A run the coordinator never wires is abandoned.** `DtPipeNodeOptions.UnwiredRunTimeout` bounds the wait
   from `Launch` to the last `Wire` asked for, so a coordinator that vanished does not leave a child until the
   host stops. `[CI: PipelineNode.Tests ReplicaRunsTests]`

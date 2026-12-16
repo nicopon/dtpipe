@@ -1728,6 +1728,7 @@ in environment variables or `@path` files.
 | `FaultInjection` | `true` enables coordinator-triggered fragment kills for testing. Default: `false` |
 | `ServeBrickText` | `true` lets a designer read the text of this node's bricks, `GET /api/bricks/{node}/{id}/text`, logged under their name; a node without it refuses the read by name. Only the host's configuration sets it. Default: `false` |
 | `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited) |
+| `MaxBrickReads` | Maximum concurrent brick reads (previews, samples, binding checks) on this host, at least 1. A read beyond it waits for a place; one still without a place 35 s after it arrived is refused by the node's name. Default: `2` |
 | `ArrowCompression` / `ArrowCompressionLevel` | Arrow IPC codec (`none`, `lz4`, `zstd`; default `lz4`) and optional level |
 | `BatchBytes` | TransportR batch target size in bytes. Default: `262144` (256 KB; 256–512 KB recommended for WAN) |
 | `MaxInFlightBatches` | Max unacknowledged batches before backpressure. Default: `16` (32 recommended for high-latency WAN) |

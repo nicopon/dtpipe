@@ -60,7 +60,8 @@ Pitfalls:
 A runner hosts no data and runs pipeline steps (`--sql`, JavaScript, transformers) from any allowed
 flow in isolated per-run directories under `/state`, with no access to disk endpoints or host
 environment variables. Bound concurrent work with `DtPipeNode__MaxRuns` (default `8` in
-`deploy/compose.yaml`) and container memory limits.
+`deploy/compose.yaml`; a host that offers bricks also bounds its reads with
+`DtPipeNode__MaxBrickReads`) and container memory limits.
 
 By default, the runner entrypoint installs `iptables`/`ip6tables` egress rules as `root`, reads
 `@path` secrets, and drops privileges to `1654:1654` with no capabilities:

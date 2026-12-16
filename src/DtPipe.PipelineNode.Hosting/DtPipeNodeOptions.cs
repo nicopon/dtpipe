@@ -141,6 +141,17 @@ public sealed class DtPipeNodeOptions
     /// </summary>
     public int MaxRuns { get; set; }
 
+    /// <summary>The default of <see cref="MaxBrickReads"/>.</summary>
+    public const int DefaultMaxBrickReads = 2;
+
+    /// <summary>
+    /// The most brick reads (a preview, a sample, a binding's check) this host serves at once, each a <c>dtpipe</c> child or
+    /// several in a row. A read beyond it waits for a place, and one still waiting 35 s after it arrived is refused by this node's
+    /// name. At least 1; the coordinator sends a replica no more than its own bound of reads at a time, so a host
+    /// meets this one only from an older coordinator or a bound set above it.
+    /// </summary>
+    public int MaxBrickReads { get; set; } = DefaultMaxBrickReads;
+
     public NodeOidcOptions Oidc { get; set; } = new();
 
     /// <summary>End-to-end encryption of the data plane (<c>DtPipeNode__EndToEndEncryption__Enabled</c>, …). Off by default.</summary>
@@ -175,6 +186,7 @@ public sealed class DtPipeNodeOptions
         if (MaxInFlightBatches <= 0) yield return "MaxInFlightBatches must be positive.";
         if (ReadChunkBytes <= 0) yield return "ReadChunkBytes must be positive.";
         if (MaxRuns < 0) yield return "MaxRuns must be 0 (no bound) or positive.";
+        if (MaxBrickReads < 1) yield return "MaxBrickReads must be at least 1.";
 
         // The key is read here, at start: NodeAgent connects the data plane later, under a catch that only logs, so a key it
         // could not read there would leave a node announced without a data plane instead of a start that fails.

@@ -82,7 +82,7 @@ internal sealed class NodeAgent : BackgroundService
         _logger = _forwarder.For(loggers, _options.Name, fragment: null, runId: null).CreateLogger(typeof(NodeAgent).FullName!);
         _dtpipePath = DtPipeLocation.Resolve(_options.DtPipe);
         var dtpipe = new DtPipeCommand(_dtpipePath, _stateDir, _environment);
-        _bricks = new BrickHost(_options.Name, definition.Bricks, dtpipe, _logger, _options.ServeBrickText);
+        _bricks = new BrickHost(_options.Name, definition.Bricks, dtpipe, _logger, _options.ServeBrickText, _options.MaxBrickReads);
         _gate = definition.Gate;
         _command = dtpipe;
         _jobs = new DelegatedJobs(_options.Name, _policy == FragmentPolicy.AnyFragment, dtpipe);
