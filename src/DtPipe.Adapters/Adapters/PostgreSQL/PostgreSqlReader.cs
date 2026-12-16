@@ -119,46 +119,6 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
     private ColumnPlan[] _plans = [];
     private string[] _sourceTypes = [];
 
-    // The scalar types read natively, by the type Npgsql reports. Closed: a type absent here is
-    // refused, never read through a fallback that turns its binary form into text.
-    private static readonly Dictionary<NpgsqlTypes.NpgsqlDbType, Type> NativeScalars = new()
-    {
-        [NpgsqlTypes.NpgsqlDbType.Boolean] = typeof(bool),
-        [NpgsqlTypes.NpgsqlDbType.Smallint] = typeof(short),
-        [NpgsqlTypes.NpgsqlDbType.Integer] = typeof(int),
-        [NpgsqlTypes.NpgsqlDbType.Bigint] = typeof(long),
-        [NpgsqlTypes.NpgsqlDbType.Real] = typeof(float),
-        [NpgsqlTypes.NpgsqlDbType.Double] = typeof(double),
-        [NpgsqlTypes.NpgsqlDbType.Numeric] = typeof(decimal),
-        [NpgsqlTypes.NpgsqlDbType.Bytea] = typeof(byte[]),
-        [NpgsqlTypes.NpgsqlDbType.Uuid] = typeof(Guid),
-        [NpgsqlTypes.NpgsqlDbType.Date] = typeof(DateOnly),
-        [NpgsqlTypes.NpgsqlDbType.Timestamp] = typeof(DateTime),
-        // Npgsql reports timestamptz as DateTime, which would make the column a zone-less Arrow
-        // timestamp: the instant would then be written and read back as a wall clock, which the
-        // server resolves against the session's zone.
-        [NpgsqlTypes.NpgsqlDbType.TimestampTz] = typeof(DateTimeOffset),
-        [NpgsqlTypes.NpgsqlDbType.Time] = typeof(TimeOnly),
-    };
-
-    // The types whose text Npgsql decodes itself, read as strings under their own type: read as
-    // Text, a jsonb keeps the format-version byte of its binary form.
-    private static readonly HashSet<NpgsqlTypes.NpgsqlDbType> TextScalars =
-    [
-        NpgsqlTypes.NpgsqlDbType.Text, NpgsqlTypes.NpgsqlDbType.Varchar, NpgsqlTypes.NpgsqlDbType.Char,
-        NpgsqlTypes.NpgsqlDbType.Name, NpgsqlTypes.NpgsqlDbType.Citext, NpgsqlTypes.NpgsqlDbType.Xml,
-        NpgsqlTypes.NpgsqlDbType.Json, NpgsqlTypes.NpgsqlDbType.Jsonb, NpgsqlTypes.NpgsqlDbType.JsonPath,
-        NpgsqlTypes.NpgsqlDbType.LTree, NpgsqlTypes.NpgsqlDbType.LQuery, NpgsqlTypes.NpgsqlDbType.LTxtQuery,
-        NpgsqlTypes.NpgsqlDbType.Bit, NpgsqlTypes.NpgsqlDbType.Varbit,
-    ];
-
-    // The element types BuildBinaryListReader has an array read for.
-    private static readonly HashSet<Type> ListElements =
-    [
-        typeof(bool), typeof(short), typeof(int), typeof(long), typeof(float), typeof(double),
-        typeof(decimal), typeof(string), typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly),
-    ];
-
     /// <summary>
     /// The plan for a column, or null when the reader does not read its type. A domain arrives as its
     /// base type; an array is judged by its element, never by the spelling of its name.
@@ -168,7 +128,7 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
         if (column.PostgresType is Npgsql.PostgresTypes.PostgresArrayType array)
         {
             var elementType = column.NpgsqlDbType is { } t ? t & ~NpgsqlTypes.NpgsqlDbType.Array : (NpgsqlTypes.NpgsqlDbType?)null;
-            return Scalar(array.Element, elementType) is { } element && ListElements.Contains(element.ClrType)
+            return Scalar(array.Element, elementType) is { } element && PostgreSqlColumns.ReadsInArray(element.ClrType)
                 ? new ColumnPlan(element.ClrType.MakeArrayType(), NpgsqlTypes.NpgsqlDbType.Array, column.NpgsqlDbType)
                 : null;
         }
@@ -182,9 +142,11 @@ public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSize
             return new ColumnPlan(typeof(string), NpgsqlTypes.NpgsqlDbType.Text, NpgsqlTypes.NpgsqlDbType.Text);
         if (type is not Npgsql.PostgresTypes.PostgresBaseType || reported is not { } r)
             return null;
-        if (TextScalars.Contains(r))
-            return new ColumnPlan(typeof(string), NpgsqlTypes.NpgsqlDbType.Text, r);
-        return NativeScalars.TryGetValue(r, out var clr) ? new ColumnPlan(clr, r, r) : null;
+        // The table names what the reader reads and how: a type Npgsql decodes to text itself is read as a string under its
+        // own type (read as Text, a jsonb keeps the format-version byte of its binary form), any other under its own.
+        return PostgreSqlColumns.Reading(r) is { } row
+            ? row.AsText ? new ColumnPlan(typeof(string), NpgsqlTypes.NpgsqlDbType.Text, r) : new ColumnPlan(row.Clr, r, r)
+            : null;
     }
 
     /// <summary>
