@@ -7,33 +7,9 @@ public class PostgreSqlTypeConverter : ITypeMapper
 {
     public static readonly PostgreSqlTypeConverter Instance = new();
 
-    public DecimalSpelling DecimalType { get; } = new("NUMERIC", 1000, 1000, BareIsExact: true);
+    public DecimalSpelling DecimalType => PostgreSqlColumns.Numeric;
 
-    public string MapToProviderType(Type clrType)
-    {
-        var type = Nullable.GetUnderlyingType(clrType) ?? clrType;
-
-        return type switch
-        {
-            Type t when t == typeof(string) => "TEXT",
-            Type t when t == typeof(char) => "CHAR(1)",
-            Type t when t == typeof(bool) => "BOOLEAN",
-            Type t when t == typeof(short) => "SMALLINT",
-            Type t when t == typeof(int) => "INTEGER",
-            Type t when t == typeof(long) => "BIGINT",
-            Type t when t == typeof(float) => "REAL",
-            Type t when t == typeof(double) => "DOUBLE PRECISION",
-            Type t when t == typeof(decimal) => DecimalType.Undeclared,
-            Type t when t == typeof(DateTime) => "TIMESTAMP",
-            Type t when t == typeof(DateTimeOffset) => "TIMESTAMPTZ",
-            Type t when t == typeof(DateOnly) => "DATE",
-            Type t when t == typeof(TimeOnly) => "TIME",
-            Type t when t == typeof(TimeSpan) => "INTERVAL",
-            Type t when t == typeof(Guid) => "UUID",
-            Type t when t == typeof(byte[]) => "BYTEA",
-            _ => "TEXT"
-        };
-    }
+    public string MapToProviderType(Type clrType) => PostgreSqlColumns.KeywordOf(clrType);
 
     public Type MapFromProviderType(string providerType)
     {
