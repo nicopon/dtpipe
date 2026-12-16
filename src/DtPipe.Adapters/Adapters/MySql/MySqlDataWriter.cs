@@ -15,16 +15,10 @@ namespace DtPipe.Adapters.MySql;
 
 public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {
-    /// <summary>
-    /// MySQL has no type for an instant: DATETIME is a wall clock, and TIMESTAMP stops at 2038. An
-    /// instant is refused; the wall clock of its choice is the person's to make.
-    /// </summary>
+    /// <summary>A column the type table has no row for is refused (<see cref="MySqlColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
         => DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.Collect(schema, f =>
-            DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.WideInteger(f)
-            ?? (f.DataType is Apache.Arrow.Types.TimestampType { Timezone.Length: > 0 } ts
-                ? [new Apache.Arrow.Types.TimestampType(ts.Unit, (string?)null)]
-                : null));
+            DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.WideInteger(f) ?? MySqlColumns.Refusal(f));
 
     private readonly MySqlWriterOptions _options;
     private readonly ILogger<MySqlDataWriter> _logger;

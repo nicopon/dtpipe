@@ -17,79 +17,11 @@ public class MySqlTypeConverter : ITypeMapper
     /// </summary>
     public const string KeyStringType = "VARCHAR(255)";
 
-    public DecimalSpelling DecimalType { get; } = new("DECIMAL", 65, 30);
+    public DecimalSpelling DecimalType => MySqlColumns.Decimal;
 
-    public string MapToProviderType(Type clrType)
-    {
-        var type = Nullable.GetUnderlyingType(clrType) ?? clrType;
+    public string MapToProviderType(Type clrType) => MySqlColumns.KeywordOf(clrType);
 
-        return type switch
-        {
-            Type t when t == typeof(string) => "LONGTEXT",
-            Type t when t == typeof(char) => "CHAR(1)",
-            // TINYINT(1) is the shape MySqlConnector reads back as bool; a plain TINYINT would
-            // round-trip as sbyte and quietly change the column's CLR type across a copy.
-            Type t when t == typeof(bool) => "TINYINT(1)",
-            Type t when t == typeof(byte) => "TINYINT UNSIGNED",
-            Type t when t == typeof(sbyte) => "TINYINT",
-            Type t when t == typeof(short) => "SMALLINT",
-            Type t when t == typeof(ushort) => "SMALLINT UNSIGNED",
-            Type t when t == typeof(int) => "INT",
-            Type t when t == typeof(uint) => "INT UNSIGNED",
-            Type t when t == typeof(long) => "BIGINT",
-            Type t when t == typeof(ulong) => "BIGINT UNSIGNED",
-            Type t when t == typeof(float) => "FLOAT",
-            Type t when t == typeof(double) => "DOUBLE",
-            Type t when t == typeof(decimal) => DecimalType.Undeclared,
-            Type t when t == typeof(DateTime) => "DATETIME(6)",
-            Type t when t == typeof(DateOnly) => "DATE",
-            Type t when t == typeof(TimeSpan) => "TIME(6)",
-            Type t when t == typeof(TimeOnly) => "TIME(6)",
-            // MySQL has no UUID type. CHAR(36) is the form MySqlConnector reads back as Guid
-            // under its default GuidFormat, which keeps the round trip lossless.
-            Type t when t == typeof(Guid) => "CHAR(36)",
-            Type t when t == typeof(byte[]) => "LONGBLOB",
-            _ => "LONGTEXT"
-        };
-    }
-
-    public Type MapFromProviderType(string providerType)
-    {
-        var normalized = providerType.Trim().ToLowerInvariant();
-
-        // Two widths carry meaning rather than capacity, and both must be matched before the
-        // parenthesised part is discarded: TINYINT(1) is how MySQL spells a boolean, and CHAR(36)
-        // is how it spells a UUID. Callers pass COLUMN_TYPE (not DATA_TYPE) so the width survives.
-        if (normalized.StartsWith("tinyint(1)", StringComparison.Ordinal)) return typeof(bool);
-        if (normalized.StartsWith("char(36)", StringComparison.Ordinal)) return typeof(Guid);
-
-        var isUnsigned = normalized.Contains("unsigned", StringComparison.Ordinal);
-        // The attributes trail the type name and may arrive without a width ("int unsigned"),
-        // so stripping them has to happen independently of the parenthesised part.
-        var baseType = normalized.Split('(')[0]
-            .Replace("unsigned", string.Empty, StringComparison.Ordinal)
-            .Replace("zerofill", string.Empty, StringComparison.Ordinal)
-            .Trim();
-
-        return baseType switch
-        {
-            "bool" or "boolean" => typeof(bool),
-            "bit" => typeof(bool),
-            "tinyint" => isUnsigned ? typeof(byte) : typeof(sbyte),
-            "smallint" => isUnsigned ? typeof(ushort) : typeof(short),
-            "mediumint" or "int" or "integer" => isUnsigned ? typeof(uint) : typeof(int),
-            "bigint" => isUnsigned ? typeof(ulong) : typeof(long),
-            "float" => typeof(float),
-            "double" or "double precision" or "real" => typeof(double),
-            "decimal" or "numeric" => typeof(decimal),
-            "datetime" or "timestamp" => typeof(DateTime),
-            "date" => typeof(DateOnly),
-            "time" => typeof(TimeSpan),
-            "year" => typeof(short),
-            "binary" or "varbinary" or "tinyblob" or "blob" or "mediumblob" or "longblob" => typeof(byte[]),
-            _ => typeof(string)
-        };
-    }
+    public Type MapFromProviderType(string providerType) => MySqlColumns.ClrOf(providerType);
 
     public string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength)
     {

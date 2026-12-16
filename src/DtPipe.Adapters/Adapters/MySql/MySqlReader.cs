@@ -92,9 +92,5 @@ public sealed class MySqlReader : AdoColumnarReader
     /// likewise. Any other driver type is announced as the driver reports it.
     /// </summary>
     internal static Type AnnouncedClrType(Type? driverType, MySqlDbType providerType)
-        => driverType == typeof(DateTime) && providerType is MySqlDbType.Date or MySqlDbType.Newdate
-            ? typeof(DateOnly)
-            : driverType == typeof(TimeSpan) && providerType == MySqlDbType.Time
-                ? typeof(TimeOnly)
-                : driverType ?? typeof(object);
+        => MySqlColumns.Announced(driverType, providerType);
 }
