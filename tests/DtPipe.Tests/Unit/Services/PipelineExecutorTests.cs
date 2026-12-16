@@ -167,6 +167,45 @@ public class PipelineExecutorTests
     }
 
     /// <summary>
+    /// --limit counts rows READ, so a filter downstream of it yields fewer, never a topped-up N.
+    /// Applying the bound a second time at the writer would answer the other question, and the two
+    /// disagree exactly here.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteSegmentedPipelineAsync_LimitBoundsRowsRead_NotRowsWritten()
+    {
+        var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
+        var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 100)).Build();
+        var batch = new RecordBatch(schema, new[] { array }, 100);
+
+        var mockReader = new Mock<IColumnarStreamReader>();
+        mockReader.As<IStreamReader>();
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(new[] { batch }.ToAsyncEnumerable());
+        mockReader.SetupGet(r => r.Schema).Returns(schema);
+
+        var mockWriter = new Mock<IColumnarDataWriter>();
+        mockWriter.As<IDataWriter>();
+        long writtenRows = 0;
+        mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
+                  .Callback<RecordBatch, CancellationToken>((b, _) => writtenRows += b.Length)
+                  .Returns(new ValueTask());
+
+        // Keeps only even values: of the first 10 rows read, 5 survive.
+        var dropOdds = new Int32Step(v => v % 2 == 0 ? v : null);
+
+        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer> { dropOdds }) };
+        var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Value", typeof(int), true, false) };
+        using var linkedCts = new CancellationTokenSource();
+
+        await _executor.ExecuteSegmentedPipelineAsync(
+            mockReader.Object, (IDataWriter)mockWriter.Object, segments, columns,
+            new PipelineOptions { Limit = 10 }, new Mock<IExportProgress>().Object, linkedCts, default);
+
+        Assert.Equal(5, writtenRows);
+    }
+
+    /// <summary>
     /// --limit cuts a batch whatever the type of its columns. A dictionary column (dtpipe's readers decode
     /// one, a host's reader may not) has no builder, so a cut that rebuilds the batch cannot carry it;
     /// the cut is a view, and it keeps the dictionary alive after the batch it came from is disposed.
