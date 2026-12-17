@@ -148,7 +148,10 @@ internal static class ReadWorker
         return new ReadWorkerResponse(request.Id, exit, tail.ToString(), Environment.WorkingSet);
     }
 
-    /// <summary>A writer that keeps the last <c>capacity</c> characters written to it.</summary>
+    /// <summary>
+    /// A writer that keeps the last <c>capacity</c> characters written to it. It holds up to twice that and trims back to the
+    /// capacity when it overflows, so a write costs its own length and a trim is paid once per <c>capacity</c> characters.
+    /// </summary>
     private sealed class TailWriter(int capacity) : TextWriter
     {
         private readonly StringBuilder _text = new();
@@ -170,13 +173,13 @@ internal static class ReadWorker
             lock (_gate)
             {
                 _text.Append(value);
-                if (_text.Length > capacity) _text.Remove(0, _text.Length - capacity);
+                if (_text.Length > 2 * capacity) _text.Remove(0, _text.Length - capacity);
             }
         }
 
         public override string ToString()
         {
-            lock (_gate) return _text.ToString();
+            lock (_gate) return _text.Length > capacity ? _text.ToString(_text.Length - capacity, capacity) : _text.ToString();
         }
     }
 }
