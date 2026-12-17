@@ -51,7 +51,7 @@ internal sealed partial class ExportRunState
         EffectiveWriter = Writer;
         if (!IsSampleMode && !string.IsNullOrEmpty(Options.Cursor) && !string.IsNullOrEmpty(Options.State))
         {
-            var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(Writer, Options.Cursor);
+            var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(Writer, Options.Cursor);
             CursorTracker = decorator;
             EffectiveWriter = decorator;
         }

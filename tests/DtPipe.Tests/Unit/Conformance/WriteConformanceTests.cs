@@ -642,8 +642,8 @@ public sealed class WriteConformanceTests : IDisposable
     }
 
     /// <summary>
-    /// A checksum does not depend on the road the reader took: one row step reads the reader's rows and
-    /// takes no batch, and the columnar step behind it pulls the same pipeline through Arrow from the start.
+    /// A checksum does not depend on the road the reader took: one run projects the columns behind the reader and
+    /// the other leaves them as read.
     /// The added column is what both hash beside the column under test, which no script writes.
     /// </summary>
     [Theory]

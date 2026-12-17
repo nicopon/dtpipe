@@ -26,12 +26,12 @@ internal interface ISampleModeSink
 internal static class SampleModeSink
 {
     /// <summary>Wraps <paramref name="inner"/> in the sink.</summary>
-    public static IDataWriter Wrap(IDataWriter inner) => new SampleModeColumnarSink(inner);
+    public static IDataWriter Wrap(IDataWriter inner) => new SampleModeSinkWriter(inner);
 }
 
-internal sealed class SampleModeColumnarSink : IDataWriter, ISampleModeSink
+internal sealed class SampleModeSinkWriter : IDataWriter, ISampleModeSink
 {
-    public SampleModeColumnarSink(IDataWriter inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    public SampleModeSinkWriter(IDataWriter inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
 
     public IDataWriter Inner { get; }
     public long RowsWritten { get; private set; }
@@ -40,7 +40,7 @@ internal sealed class SampleModeColumnarSink : IDataWriter, ISampleModeSink
         => ValueTask.CompletedTask;
 
     /// <summary>
-    /// Takes ownership like any columnar writer (.claude/rules/engine-invariants.md › "RecordBatch ownership") and
+    /// Takes ownership like any writer (.claude/rules/engine-invariants.md › "RecordBatch ownership") and
     /// disposes. Arrow buffers are off-heap: a sink that only dropped the reference would leak
     /// native memory the GC never reports.
     /// </summary>

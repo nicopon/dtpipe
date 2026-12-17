@@ -775,7 +775,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new("updated_at", typeof(DateTime), false)
         };
 
-        var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(writer, "updated_at");
+        var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(writer, "updated_at");
         await decorator.InitializeAsync(columns);
 
         var baseTime = new DateTime(2026, 6, 16, 12, 0, 0, DateTimeKind.Utc);
@@ -813,7 +813,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new("name", typeof(string), true)
         };
 
-        var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(writer, "id");
+        var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(writer, "id");
         await decorator.InitializeAsync(columns);
 
         var batch = new List<object?[]> {
@@ -873,7 +873,7 @@ public class IncrementalLoadingIntegrationTests : IAsyncLifetime
             new("name", typeof(string), true)
         };
 
-        var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(writer, "user_id");
+        var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(writer, "user_id");
         await decorator.InitializeAsync(targetColumns);
 
         var batch = new List<object?[]> {
