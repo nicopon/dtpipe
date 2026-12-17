@@ -45,87 +45,72 @@ public sealed class ChecksumDataWriter : IDataWriter, IRequiresOptions<ChecksumW
     {
         using (batch)
         {
-            // For now, convert to rows for reuse of UpdateHash.
-            // Optimization: iterate columns directly.
-            var rows = ConvertRecordBatchToRows(batch);
-            UpdateHash(rows);
+            // One reader per column of the batch, as GetValueForField reads a cell: uuid and bool8 included.
+            var readers = ArrowTypeMapper.CompileValueReaders(batch);
+            for (int r = 0; r < batch.Length; r++)
+            {
+                // Canonicalize the record to a string: "val1|val2|val3"
+                _buffer.Clear();
+                for (int c = 0; c < readers.Length; c++)
+                {
+                    if (c > 0) _buffer.Append('|');
+                    AppendValue(readers[c](r));
+                }
+                HashRecord();
+            }
         }
         return ValueTask.CompletedTask;
     }
 
-    private void UpdateHash(IReadOnlyList<object?[]> rows)
+    private void AppendValue(object? val)
     {
-        foreach (var row in rows)
+        if (val == null || val == DBNull.Value)
         {
-            // Canonicalize row to string: "val1|val2|val3"
-            _buffer.Clear();
-            for (int i = 0; i < row.Length; i++)
-            {
-                if (i > 0) _buffer.Append('|');
-
-                var val = row[i];
-                if (val == null || val == DBNull.Value)
-                {
-                    _buffer.Append("NULL");
-                }
-                else if (val is DateTime dt)
-                {
-                    // Use fixed format for consistency across providers
-                    _buffer.Append(dt.ToString("yyyy-MM-dd HH:mm:ss.fff"));
-                }
-                else if (val is double d)
-                {
-                    // Use fixed culture
-                    _buffer.Append(d.ToString("G", System.Globalization.CultureInfo.InvariantCulture));
-                }
-                else if (val is byte[] bytes)
-                {
-                    _buffer.Append(Convert.ToBase64String(bytes));
-                }
-                else if (val is System.Collections.IDictionary dictionary)
-                {
-                    _buffer.Append(JsonSerializer.Serialize(dictionary));
-                }
-                else if (val is System.Collections.IEnumerable sequence and not string)
-                {
-                    // Under its runtime type, as against IEnumerable the serializer emits an empty object.
-                    // ToString() here would hash the name of the type, the same for every value of a column.
-                    _buffer.Append(JsonSerializer.Serialize(sequence, sequence.GetType()));
-                }
-                else
-                {
-                    _buffer.Append(val.ToString());
-                }
-            }
-
-            var rowString = _buffer.ToString();
-            var rowBytes = Encoding.UTF8.GetBytes(rowString);
-
-            // Hash current row
-            var rowHash = SHA256.HashData(rowBytes);
-
-            // Update running hash: running = Hash(running + rowHash)
-            var combined = new byte[_currentHash.Length + rowHash.Length];
-            Buffer.BlockCopy(_currentHash, 0, combined, 0, _currentHash.Length);
-            Buffer.BlockCopy(rowHash, 0, combined, _currentHash.Length, rowHash.Length);
-
-            _currentHash = SHA256.HashData(combined);
+            _buffer.Append("NULL");
+        }
+        else if (val is DateTime dt)
+        {
+            // Use fixed format for consistency across providers
+            _buffer.Append(dt.ToString("yyyy-MM-dd HH:mm:ss.fff"));
+        }
+        else if (val is double d)
+        {
+            // Use fixed culture
+            _buffer.Append(d.ToString("G", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        else if (val is byte[] bytes)
+        {
+            _buffer.Append(Convert.ToBase64String(bytes));
+        }
+        else if (val is System.Collections.IDictionary dictionary)
+        {
+            _buffer.Append(JsonSerializer.Serialize(dictionary));
+        }
+        else if (val is System.Collections.IEnumerable sequence and not string)
+        {
+            // Under its runtime type, as against IEnumerable the serializer emits an empty object.
+            // ToString() here would hash the name of the type, the same for every value of a column.
+            _buffer.Append(JsonSerializer.Serialize(sequence, sequence.GetType()));
+        }
+        else
+        {
+            _buffer.Append(val.ToString());
         }
     }
 
-    private static object?[][] ConvertRecordBatchToRows(RecordBatch batch)
+    private void HashRecord()
     {
-        var rows = new object?[batch.Length][];
-        for (int r = 0; r < batch.Length; r++)
-        {
-            var row = new object?[batch.ColumnCount];
-            for (int c = 0; c < batch.ColumnCount; c++)
-            {
-                row[c] = ArrowTypeMapper.GetValueForField(batch.Column(c), batch.Schema.GetFieldByIndex(c), r);
-            }
-            rows[r] = row;
-        }
-        return rows;
+        var rowBytes = Encoding.UTF8.GetBytes(_buffer.ToString());
+
+        // Hash current record
+        var rowHash = SHA256.HashData(rowBytes);
+
+        // Update running hash: running = Hash(running + rowHash)
+        var combined = new byte[_currentHash.Length + rowHash.Length];
+        Buffer.BlockCopy(_currentHash, 0, combined, 0, _currentHash.Length);
+        Buffer.BlockCopy(rowHash, 0, combined, _currentHash.Length, rowHash.Length);
+
+        _currentHash = SHA256.HashData(combined);
     }
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
