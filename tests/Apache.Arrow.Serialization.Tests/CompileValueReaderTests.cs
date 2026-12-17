@@ -254,6 +254,16 @@ public class CompileValueReaderTests
         AssertSameReading(build(), field);
     }
 
+    [Theory]
+    [InlineData("bool8 of zero and a negative", typeof(bool))]
+    [InlineData("bool8 over int16", typeof(short))]
+    public void A_Bool8_Tag_Names_The_Type_Its_Cells_Read_As(string name, Type expected)
+    {
+        var (field, build) = Metadata[name];
+        Assert.Equal(expected, ArrowTypeMap.GetClrTypeFromField(field));
+        Assert.IsType(expected, ArrowTypeMap.GetValue(build(), 0, field));
+    }
+
     private static void AssertSameReading(IArrowArray array, Field field)
     {
         var reader = ArrowTypeMap.CompileValueReader(array, field);

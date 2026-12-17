@@ -167,10 +167,10 @@ internal static class DeltaColumns
 
     private static DeltaType DeltaTypeOf(string column, Field field, bool inArray)
     {
-        // An extension's storage says nothing of its meaning, so it is read first.
+        // An extension's storage says nothing of its meaning, so it is read first; a bool8 tag means a boolean over int8 alone.
+        if (ArrowTypeMap.IsBool8(field)) return new DeltaPrimitiveType("boolean");
         if (ArrowExtensionInfo.TryRead(field, out var extension))
         {
-            if (extension.Is("arrow.bool8")) return new DeltaPrimitiveType("boolean");
             if (extension.Is("arrow.uuid"))
                 throw Refused(column, "a UUID", "Delta has no UUID type: cast it to text, CAST(… AS VARCHAR)");
             throw Refused(column, $"the Arrow extension type {extension.Name}", "Delta has no type for it: cast it to one it has");

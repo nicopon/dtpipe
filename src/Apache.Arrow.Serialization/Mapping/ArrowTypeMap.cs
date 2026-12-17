@@ -259,15 +259,22 @@ public static class ArrowTypeMap
     /// </summary>
     public static Type GetClrTypeFromField(Field field)
     {
+        if (IsBool8(field)) return typeof(bool);
         if (ArrowExtensionInfo.TryRead(field, out var ext))
         {
             if (ext.Is("arrow.uuid")) return typeof(Guid);
-            if (ext.Is("arrow.bool8")) return typeof(bool);
             if (ext.Is("arrow.opaque") && ArrowOpaqueCodec.DecodedType(ext.VendorName, ext.TypeName) is { } decoded)
                 return decoded;
         }
         return GetClrType(field.DataType);
     }
+
+    /// <summary>
+    /// True for a canonical bool8: a field tagged <c>arrow.bool8</c> over int8 storage, the only one a cell reader and the appender
+    /// read as a boolean. A tag over any other storage is read as that storage, never as a boolean.
+    /// </summary>
+    public static bool IsBool8(Field field) =>
+        field.DataType is Int8Type && ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.bool8");
 
     /// <summary>
     /// Extracts the CLR value from an Arrow array at the specified index, respecting logical type

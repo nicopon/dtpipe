@@ -56,11 +56,12 @@ public static class ColumnTypeRefusals
     /// <summary>
     /// What an integer column is accepted as by a writer whose type table <paramref name="holds"/> no row for its storage's
     /// CLR type: the narrowest signed type that holds every value (<see cref="SignedHolding"/>); null for any other field.
-    /// The column is refused, never widened. A field tagged <c>arrow.bool8</c> stands for a boolean and is never refused here.
+    /// The column is refused, never widened. A canonical bool8 (<see cref="ArrowTypeMap.IsBool8"/>) stands for a boolean and is never
+    /// refused here; a bool8 tag over other storage is judged as that storage.
     /// </summary>
     public static IReadOnlyList<IArrowType>? UnheldInteger(Field field, Func<Type, bool> holds)
         => field.DataType is IntegerType type
-           && !(ArrowExtensionInfo.TryRead(field, out var extension) && extension.Is("arrow.bool8"))
+           && !ArrowTypeMap.IsBool8(field)
            && !holds(ArrowTypeMapper.GetClrType(type))
             ? SignedHolding(type)
             : null;

@@ -120,7 +120,7 @@ public sealed class ArrowAppender : IArrowArrayBuilder
             if (ext.Is("arrow.uuid") && field.DataType is FixedSizeBinaryType { ByteWidth: 16 })
                 return FixedWidth(field, 16, v => v is Guid g ? ArrowTypeMap.ToArrowUuidBytes(g) : null);
 
-            if (ext.Is("arrow.bool8") && field.DataType is Int8Type)
+            if (ArrowTypeMap.IsBool8(field))
             {
                 var bool8 = new Int8Array.Builder();
                 return Of(field, bool8, v => bool8.Append(v is bool b ? (sbyte)(b ? 1 : 0) : Refuse<sbyte>(field, v)),
