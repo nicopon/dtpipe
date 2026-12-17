@@ -9,7 +9,7 @@ namespace DtPipe.Coordinator.Server.Nodes;
 /// server never opens a node's database; a replica of the node that hosts it answers (the one with the fewest runs and reads
 /// in flight), or says why it will not. A read is not tried on a second replica when the first fails: the answer says which was asked.
 /// A replica is sent at most <paramref name="readsPerReplica"/> reads at a time: the others wait here, in their order of arrival,
-/// and a read's bound starts when it is sent, never while it waits.
+/// and a read's bound starts when it is sent, never while it waits. A caller may bound the wait itself, apart from the read.
 /// </summary>
 public sealed class NodeRequests(
     NodeInventory inventory, IHubContext<NodeChannelHub> hub, ILogger<NodeRequests>? log = null,
@@ -33,22 +33,38 @@ public sealed class NodeRequests(
     }
 
     /// <summary>
-    /// Takes a place for one read of <paramref name="node"/> (the wait ends with <paramref name="ct"/>), runs <paramref name="read"/> on
-    /// the replica it names and gives the place back. Throws <see cref="ConflictException"/> when the node is offline.
+    /// Takes a place for one read of <paramref name="node"/>, runs <paramref name="read"/> on the replica it names and gives the place
+    /// back. The wait ends with <paramref name="ct"/>, or past <paramref name="wait"/> with a <see cref="TimeoutException"/>; a place
+    /// given as it ends is kept. Throws <see cref="ConflictException"/> when the node is offline.
     /// </summary>
-    private async Task<T> ReadAsync<T>(string node, Func<ReplicaView, Task<T>> read, CancellationToken ct)
+    private async Task<T> ReadAsync<T>(string node, Func<ReplicaView, Task<T>> read, TimeSpan? wait, CancellationToken ct)
     {
-        var replica = await inventory.TakeReadAsync(node, readsPerReplica, ct) ?? throw new ConflictException($"{node} is offline.");
+        ReplicaView? replica;
+        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            if (wait is { } limit) waiting.CancelAfter(limit);
+            try
+            {
+                replica = await inventory.TakeReadAsync(node, readsPerReplica, waiting.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                throw new TimeoutException(
+                    $"{node} had no place for the read within {wait!.Value.TotalSeconds:F0}s: each of its replicas takes {readsPerReplica} at a time, and the reads before it were still running.");
+            }
+        }
+        if (replica is null) throw new ConflictException($"{node} is offline.");
         try { return await read(replica); }
         finally { inventory.ReleaseRead(replica.Key); }
     }
 
     /// <summary>
-    /// <paramref name="method"/>'s answer from <paramref name="node"/>, within <paramref name="bound"/>.
-    /// Throws <see cref="ConflictException"/> when the node is offline.
+    /// <paramref name="method"/>'s answer from <paramref name="node"/>, within <paramref name="bound"/> once sent. A read that waits
+    /// longer than <paramref name="wait"/> for its place is a <see cref="TimeoutException"/>; without it, the wait ends with
+    /// <paramref name="ct"/> alone. Throws <see cref="ConflictException"/> when the node is offline.
     /// </summary>
-    public Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct) =>
-        ReadAsync(node, replica => AskAsync<T>(node, replica, method, args, bound, ct), ct);
+    public Task<T> AskAsync<T>(string node, string method, object?[] args, TimeSpan bound, CancellationToken ct, TimeSpan? wait = null) =>
+        ReadAsync(node, replica => AskAsync<T>(node, replica, method, args, bound, ct), wait, ct);
 
     /// <summary>
     /// The read <paramref name="read"/> of the brick <paramref name="id"/> on <paramref name="node"/>, up to <paramref name="rows"/> rows:
@@ -70,7 +86,7 @@ public sealed class NodeRequests(
                     + $"{(replica.Announcement.DtpipeVersion is { } version ? $"dtpipe {version}" : "a dtpipe that names no version")}, "
                     + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
             return AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
-        }, ct);
+        }, null, ct);
 
     /// <summary>
     /// The text of the brick <paramref name="id"/> as <paramref name="node"/> declared it, asked only of a replica that names

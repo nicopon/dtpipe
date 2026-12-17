@@ -69,4 +69,27 @@ public sealed class NodeReadQueueTests
         Assert.Equal(2, reads.Length);
         Assert.Equal(1, replica.Peak);
     }
+
+    [Fact]
+    public async Task A_Read_That_Bounds_Its_Wait_Is_A_Timeout_Past_It()
+    {
+        var registry = new ReplicaRegistry();
+        var inventory = new NodeInventory(registry);
+        var announcement = new NodeAnnouncement("node-a", "", [], NodeRole.Data, [], InstanceId: Guid.NewGuid());
+        registry.Announce("c-a", "node-a", announcement, ["crm"], () => { });
+        inventory.Announced("node-a", "node-a", announcement, ["crm"]);
+        var replica = new SlowReplica(TimeSpan.FromMilliseconds(500));
+        var requests = new NodeRequests(inventory, new SlowHub(replica), readsPerReplica: 1);
+        var ct = TestContext.Current.CancellationToken;
+        var bound = TimeSpan.FromSeconds(5);
+
+        // The first read holds the only place for 500 ms; the second waits 100 ms at most for it.
+        var first = requests.AskAsync<BrickSample?>("node-a", NodeChannel.SampleBrick, ["id", 1], bound, ct);
+        var refused = await Assert.ThrowsAsync<TimeoutException>(() =>
+            requests.AskAsync<BrickSample?>("node-a", NodeChannel.SampleBrick, ["id", 1], bound, ct, wait: TimeSpan.FromMilliseconds(100)));
+        await first;
+
+        Assert.Contains("node-a had no place for the read", refused.Message);
+        Assert.Equal(1, replica.Peak);
+    }
 }

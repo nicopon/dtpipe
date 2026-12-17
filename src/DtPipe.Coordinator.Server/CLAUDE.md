@@ -574,7 +574,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `Coordinator:Nodes:ReadsPerReplica` reads at a time** (default 2, from 1 to 64; the node's own bound is `MaxBrickReads`):
   `NodeRequests` takes a place with `ReplicaRegistry.TakeReadAsync`, which picks the replica and counts the read in one step, serves
   the reads of a node first come first served, and ends a wait with null when no replica is connected; the read's bound starts
-  when `AskAsync` sends it, never while it waits, and the place goes back in a `finally`. The count is in memory: no store keeps it. `Disconnect` interrupts
+  when `AskAsync` sends it, never while it waits, and the place goes back in a `finally`. A caller may bound the wait apart from the
+  read (`wait`, past which the read is a `TimeoutException` and nothing is sent): `BindingVerifier`, which no request's token ends, waits
+  at most its node bound, so a check that finds no place is `unread`. The count is in memory: no store keeps it. `Disconnect` interrupts
   the connections of every replica of an identity, and `PUT /api/rights/identities/{id}` does it when the
   name or the **groups** change, or when the identity goes from enabled to disabled: a replica's data plane
   client holds the groups it registered with, and until it registers again admission places no run on it; a

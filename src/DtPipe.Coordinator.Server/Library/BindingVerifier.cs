@@ -34,6 +34,7 @@ public enum VerdictState { Absent, InFlight, Known }
 /// </summary>
 public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
 {
+    /// <summary>How long a check waits for a place among a node's reads, and then how long the node has to answer it.</summary>
     private static readonly TimeSpan NodeBound = TimeSpan.FromSeconds(40);
 
     private readonly ConcurrentDictionary<(string Pipeline, string Commit, string Alias, string Version, string Binding), Lazy<Task<BindingVerdict>>> _kept = new();
@@ -83,7 +84,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
         }
         catch (Exception ex)
         {
-            // An offline node, a timeout, a node too old to know the request: none of them says what the brick is.
+            // An offline node, no place for the read, a timeout, a node too old to know the request: none of them says what the brick is.
             return new BindingVerdict(BindingVerdicts.Unread, ex is OperationCanceledException
                 ? $"{brick.Node} did not answer within {NodeBound.TotalSeconds:F0}s." : $"{brick.Node}: {ex.Message}");
         }
@@ -95,10 +96,12 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
         if (pin.Contract is null) return new BindingVerdict(BindingVerdicts.Unread, "The pin holds no contract.");
         if (brick.Kind == BrickKind.Sink)
         {
-            var sink = await nodes.AskAsync<SinkCheck>(brick.Node, NodeChannel.CheckSink, [brick.Id, pin.Contract], NodeBound, CancellationToken.None);
+            var sink = await nodes.AskAsync<SinkCheck>(
+                brick.Node, NodeChannel.CheckSink, [brick.Id, pin.Contract], NodeBound, CancellationToken.None, wait: NodeBound);
             return new BindingVerdict(sink.Accepted ? BindingVerdicts.Accepted : BindingVerdicts.Breaking, sink.Report);
         }
-        var source = await nodes.AskAsync<SourceCheck>(brick.Node, NodeChannel.CheckSource, [brick.Id, pin.Contract, mode], NodeBound, CancellationToken.None);
+        var source = await nodes.AskAsync<SourceCheck>(
+            brick.Node, NodeChannel.CheckSource, [brick.Id, pin.Contract, mode], NodeBound, CancellationToken.None, wait: NodeBound);
         return new BindingVerdict(source.Verdict switch
         {
             SourceVerdicts.Same => BindingVerdicts.Same,
