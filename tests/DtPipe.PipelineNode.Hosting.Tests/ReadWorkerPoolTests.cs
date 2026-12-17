@@ -45,7 +45,7 @@ public sealed class ReadWorkerPoolTests : IAsyncDisposable
             esac
             """);
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        _workers = new ReadWorkers(path, _dir, new Dictionary<string, string>(), 2, NullLogger.Instance);
+        _workers = new ReadWorkers(path, _dir, new Dictionary<string, string>(), NullLogger.Instance);
         var command = new DtPipeCommand(path, _dir, new Dictionary<string, string>(), _workers);
         return new BrickHost("n1", [new BrickDeclaration("orders-out", BrickKind.Sink, "Orders", null, JobYaml.ParseBranch(Sink))], command, NullLogger.Instance);
     }

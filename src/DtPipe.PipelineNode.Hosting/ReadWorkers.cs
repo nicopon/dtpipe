@@ -11,8 +11,9 @@ namespace DtPipe.PipelineNode.Hosting;
 internal sealed class ReadWorkerNotStartedException(string message) : Exception(message);
 
 /// <summary>
-/// The resident <c>dtpipe read-worker</c> processes a host serves its brick reads with: at most <c>count</c>, one request at a time
-/// each. A worker starts with the first read that needs one, stays between reads, and is retired after
+/// The resident <c>dtpipe read-worker</c> processes a host serves its brick reads with, one request at a time each. The caller
+/// bounds the concurrent requests (<see cref="BrickHost"/>'s gate), so the pool holds as many workers as requests that overlap and
+/// waits for no place. A worker starts with the first read that needs one, stays between reads, and is retired after
 /// <see cref="IdleStop"/> without one, after <see cref="RecycleRequests"/> requests, or when its working set has grown by
 /// <see cref="RecycleGrowth"/> since its first answer. A read that outlives its bound kills its worker, and the next read starts
 /// another; a worker that dies fails the read it held with what it wrote on its error output. A dtpipe that ran and did not speak
@@ -22,7 +23,7 @@ internal sealed class ReadWorkerNotStartedException(string message) : Exception(
 /// stdin, which ends it (<see cref="Retirement"/>), and only then kills it; so does disposing, in <see cref="Shutdown"/>.
 /// </summary>
 internal sealed class ReadWorkers(
-    string dtpipe, string workingDirectory, IReadOnlyDictionary<string, string> environment, int count, ILogger logger) : IAsyncDisposable
+    string dtpipe, string workingDirectory, IReadOnlyDictionary<string, string> environment, ILogger logger) : IAsyncDisposable
 {
     internal const int RecycleRequests = 200;
     internal const long RecycleGrowth = 100L * 1024 * 1024;
@@ -32,7 +33,6 @@ internal sealed class ReadWorkers(
     internal static readonly TimeSpan Shutdown = TimeSpan.FromSeconds(2);
     private const int StderrLines = 20;
 
-    private readonly SemaphoreSlim _places = new(count);
     private readonly object _gate = new();
     private readonly List<Worker> _free = [];
     private readonly HashSet<Worker> _alive = [];
@@ -45,8 +45,8 @@ internal sealed class ReadWorkers(
     public bool Unavailable => Volatile.Read(ref _unavailable) != 0;
 
     /// <summary>
-    /// Runs <paramref name="request"/> on a free worker, starting one when there is none, within <paramref name="bound"/>, which the
-    /// wait for a place and a cold start are part of. Throws <see cref="TimeoutException"/> past it and
+    /// Runs <paramref name="request"/> on a free worker, starting one when there is none, within <paramref name="bound"/>, which a cold start
+    /// is part of. Throws <see cref="TimeoutException"/> past it and
     /// <see cref="ReadWorkerNotStartedException"/> when no worker could take the read, which the caller runs as a child.
     /// </summary>
     public async Task<ReadWorkerResponse> RunAsync(ReadWorkerRequest request, TimeSpan bound, CancellationToken ct)
@@ -56,40 +56,32 @@ internal sealed class ReadWorkers(
         var clock = Stopwatch.StartNew();
         TimeSpan Left() => bound - clock.Elapsed is { } left && left > TimeSpan.Zero ? left : TimeSpan.Zero;
         var timeout = new TimeoutException($"dtpipe did not answer within {bound.TotalSeconds:F0}s.");
-        if (!await _places.WaitAsync(Left(), ct)) throw timeout;
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            for (var attempt = 0; ; attempt++)
+            var worker = TakeFree();
+            var reused = worker is not null;
+            worker ??= await StartAsync(Left(), ct, timeout);
+            try
             {
-                var worker = TakeFree();
-                var reused = worker is not null;
-                worker ??= await StartAsync(Left(), ct, timeout);
-                try
-                {
-                    var response = await worker.ExchangeAsync(request, Left(), ct);
-                    Release(worker, response);
-                    return response;
-                }
-                catch (WorkerStoppedException e) when (reused && e.BeforeRequest && attempt == 0)
-                {
-                    // The worker died between two reads, before it took this one: another starts, and the read does not fail.
-                    Discard(worker);
-                }
-                catch (TimeoutException)
-                {
-                    Discard(worker);
-                    throw timeout;
-                }
-                catch (Exception)
-                {
-                    Discard(worker);
-                    throw;
-                }
+                var response = await worker.ExchangeAsync(request, Left(), ct);
+                Release(worker, response);
+                return response;
             }
-        }
-        finally
-        {
-            _places.Release();
+            catch (WorkerStoppedException e) when (reused && e.BeforeRequest && attempt == 0)
+            {
+                // The worker died between two reads, before it took this one: another starts, and the read does not fail.
+                Discard(worker);
+            }
+            catch (TimeoutException)
+            {
+                Discard(worker);
+                throw timeout;
+            }
+            catch (Exception)
+            {
+                Discard(worker);
+                throw;
+            }
         }
     }
 

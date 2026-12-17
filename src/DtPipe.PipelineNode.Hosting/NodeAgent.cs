@@ -85,7 +85,7 @@ internal sealed class NodeAgent : BackgroundService
         var dtpipe = new DtPipeCommand(_dtpipePath, _stateDir, _environment);
         // Only the reads of the node's bricks go to workers: the version announcement and a runner's job checks keep fresh children.
         _readWorkers = _options.BrickReads == BrickReadMode.Worker
-            ? new ReadWorkers(_dtpipePath, _stateDir, _environment, _options.MaxBrickReads, _logger)
+            ? new ReadWorkers(_dtpipePath, _stateDir, _environment, _logger)
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);
