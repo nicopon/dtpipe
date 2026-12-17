@@ -71,8 +71,6 @@ public static class ArrowToParquetConverter
             TimestampArray a => writer.WriteAsync<DateTime>(dataField, ExtractTimestampAsUtcValues(a).AsMemory(), cancellationToken: ct),
             // FixedSizeBinaryArray(16) with arrow.uuid → DtPipe internal UUID format
             FixedSizeBinaryArray a when isGuidField => writer.WriteAsync<Guid>(dataField, ExtractGuidValuesFromFixed(a).AsMemory(), cancellationToken: ct),
-            // BinaryArray legacy: kept for sources that still emit BinaryType for UUID
-            BinaryArray a when isGuidField => writer.WriteAsync<Guid>(dataField, ExtractGuidValues(a).AsMemory(), cancellationToken: ct),
             BinaryArray a => writer.WriteAsync(dataField, (IReadOnlyCollection<byte[]?>)ExtractBinaryValues(a)),
             // FixedSizeBinaryArray without Guid field → generic binary bytes
             FixedSizeBinaryArray a => writer.WriteAsync(dataField, (IReadOnlyCollection<byte[]?>)ExtractFixedBinaryValues(a)),
@@ -229,18 +227,6 @@ public static class ArrowToParquetConverter
         {
             if (array.IsNull(i)) { result[i] = null; continue; }
             result[i] = ArrowTypeMapper.FromArrowUuidBytes(array.GetBytes(i));
-        }
-        return result;
-    }
-
-    private static Guid?[] ExtractGuidValues(BinaryArray array)
-    {
-        var result = new Guid?[array.Length];
-        for (int i = 0; i < array.Length; i++)
-        {
-            if (array.IsNull(i)) { result[i] = null; continue; }
-            var bytes = array.GetBytes(i).ToArray();
-            result[i] = bytes.Length == 16 ? new Guid(bytes) : null;
         }
         return result;
     }
