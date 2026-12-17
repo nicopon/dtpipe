@@ -31,7 +31,7 @@ public static class ArrowToParquetConverter
 
         // An extension type (bool8, a vendor's opaque type) is read as the CLR value its field names:
         // the declared column, fixed from that field, is what the storage type is written under.
-        if (arrowField.HasMetadata && arrowField.Metadata.ContainsKey("ARROW:extension:name") && !IsUuid(arrowField))
+        if (arrowField.HasMetadata && arrowField.Metadata.ContainsKey("ARROW:extension:name") && !ArrowTypeMap.IsUuid(arrowField))
         {
             var clr = ArrowTypeMapper.GetClrTypeFromField(arrowField);
             if (clr == typeof(bool))
@@ -180,9 +180,6 @@ public static class ArrowToParquetConverter
         for (int i = 0; i < indices.Count; i++) result[i] = (decimal)read(indices[i])!;
         return result;
     }
-
-    private static bool IsUuid(Apache.Arrow.Field field)
-        => field.Metadata.TryGetValue("ARROW:extension:name", out var name) && name == "arrow.uuid";
 
     private static bool?[] ReadBools(IArrowArray array, Apache.Arrow.Field field)
     {

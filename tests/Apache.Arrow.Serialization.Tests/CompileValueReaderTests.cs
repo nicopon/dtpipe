@@ -216,6 +216,9 @@ public class CompileValueReaderTests
         ["uuid over variable binary"] = (
             F(BinaryType.Default, (Extension, "arrow.uuid")),
             () => new BinaryArray.Builder().Append(ArrowTypeMap.ToArrowUuidBytes(Uuid)).AppendNull().Build()),
+        ["uuid over sixteen bytes"] = (
+            F(new FixedSizeBinaryType(16), (Extension, "arrow.uuid")),
+            () => Fixed(16, ArrowTypeMap.ToArrowUuidBytes(Uuid))),
         ["uuid over eight bytes"] = (
             F(new FixedSizeBinaryType(8), (Extension, "arrow.uuid")),
             () => Fixed(8, [1, 2, 3, 4, 5, 6, 7, 8])),
@@ -257,7 +260,10 @@ public class CompileValueReaderTests
     [Theory]
     [InlineData("bool8 of zero and a negative", typeof(bool))]
     [InlineData("bool8 over int16", typeof(short))]
-    public void A_Bool8_Tag_Names_The_Type_Its_Cells_Read_As(string name, Type expected)
+    [InlineData("uuid over sixteen bytes", typeof(Guid))]
+    [InlineData("uuid over eight bytes", typeof(byte[]))]
+    [InlineData("uuid over variable binary", typeof(byte[]))]
+    public void An_Extension_Tag_Names_The_Type_Its_Cells_Read_As(string name, Type expected)
     {
         var (field, build) = Metadata[name];
         Assert.Equal(expected, ArrowTypeMap.GetClrTypeFromField(field));

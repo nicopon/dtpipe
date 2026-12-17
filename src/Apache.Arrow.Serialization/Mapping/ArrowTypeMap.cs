@@ -260,9 +260,9 @@ public static class ArrowTypeMap
     public static Type GetClrTypeFromField(Field field)
     {
         if (IsBool8(field)) return typeof(bool);
+        if (IsUuid(field)) return typeof(Guid);
         if (ArrowExtensionInfo.TryRead(field, out var ext))
         {
-            if (ext.Is("arrow.uuid")) return typeof(Guid);
             if (ext.Is("arrow.opaque") && ArrowOpaqueCodec.DecodedType(ext.VendorName, ext.TypeName) is { } decoded)
                 return decoded;
         }
@@ -275,6 +275,13 @@ public static class ArrowTypeMap
     /// </summary>
     public static bool IsBool8(Field field) =>
         field.DataType is Int8Type && ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.bool8");
+
+    /// <summary>
+    /// True for a canonical UUID: a field tagged <c>arrow.uuid</c> over a fixed width of 16 bytes, the only one a cell reader and
+    /// the appender read as a <see cref="Guid"/>. A tag over any other storage is read as that storage, never as a UUID.
+    /// </summary>
+    public static bool IsUuid(Field? field) =>
+        field?.DataType is FixedSizeBinaryType { ByteWidth: 16 } && ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.uuid");
 
     /// <summary>
     /// Extracts the CLR value from an Arrow array at the specified index, respecting logical type
@@ -299,7 +306,7 @@ public static class ArrowTypeMap
             array is FixedSizeBinaryArray or BinaryArray or Int8Array &&
             ArrowExtensionInfo.TryRead(field, out var ext))
         {
-            if (ext.Is("arrow.uuid") && array is FixedSizeBinaryArray uuidArray)
+            if (IsUuid(field) && array is FixedSizeBinaryArray uuidArray)
                 return FromArrowUuidBytes(uuidArray.GetBytes(index));
 
             // A canonical bool8 is an int8 whose non-zero values mean true.
@@ -441,7 +448,7 @@ public static class ArrowTypeMap
             array is FixedSizeBinaryArray or BinaryArray or Int8Array &&
             ArrowExtensionInfo.TryRead(field, out var ext))
         {
-            if (ext.Is("arrow.uuid") && array is FixedSizeBinaryArray uuidArray)
+            if (IsUuid(field) && array is FixedSizeBinaryArray uuidArray)
                 return i => uuidArray.IsNull(i) ? null : FromArrowUuidBytes(uuidArray.GetBytes(i));
 
             if (ext.Is("arrow.bool8") && array is Int8Array boolArray)

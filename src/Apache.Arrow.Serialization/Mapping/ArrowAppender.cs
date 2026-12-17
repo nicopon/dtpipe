@@ -117,7 +117,7 @@ public sealed class ArrowAppender : IArrowArrayBuilder
 
         if (field.HasMetadata && ArrowExtensionInfo.TryRead(field, out var ext))
         {
-            if (ext.Is("arrow.uuid") && field.DataType is FixedSizeBinaryType { ByteWidth: 16 })
+            if (ArrowTypeMap.IsUuid(field))
                 return FixedWidth(field, 16, v => v is Guid g ? ArrowTypeMap.ToArrowUuidBytes(g) : null);
 
             if (ArrowTypeMap.IsBool8(field))
