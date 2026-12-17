@@ -105,6 +105,10 @@ Coordinator__Standby=passive
 - **Probes and Kubernetes:** Point readiness probes at `/healthz` and liveness probes at `/livez`.
   For active+standby pairs, `Recreate` remains simplest; for a single replica, `maxSurge: 1` and
   `maxUnavailable: 1` pre-warms the replacement pod.
+- **Azure Container Apps:** In single revision mode, keep the readiness probe on TCP or `/livez`.
+  A new revision then turns ready while it waits as a standby, the platform stops the old one, and
+  the standby takes the lock. With readiness on `/healthz`, the new revision never turns ready and
+  the old one keeps serving.
 
 ---
 
