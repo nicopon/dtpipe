@@ -1,6 +1,5 @@
 using System.IO;
 using Apache.Arrow;
-using Apache.Arrow.Serialization;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
@@ -8,27 +7,29 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
-using Parquet;
-using Parquet.Data;
-using Parquet.Schema;
-using ParquetField = Parquet.Schema.Field;
+using EngineeredWood.Parquet;
 
 namespace DtPipe.Adapters.Parquet;
 
 /// <summary>
-/// Writes data to Parquet format with row group streaming.
+/// Writes Arrow batches to a Parquet file. A batch is encoded into the open row group's pages as it comes, so the size of
+/// a row group does not depend on that of the batches, and nothing of a batch is kept once it is written.
 /// Supports safe dry-run inspection.
 /// </summary>
 public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate, IHoldsDeclaredColumns
 {
+    /// <summary>The estimated encoded size at which a row group closes, unless the caller asks for another.</summary>
+    internal const long RowGroupMaxBytes = 128L * 1024 * 1024;
+
     private readonly WriterOutput _output;
-    private readonly Func<PipeColumnInfo, DataField?>? _dataFieldOverride;
+    private readonly long _rowGroupMaxBytes;
     private Stream? _outputStream;
 
-    private ParquetSchema? _schema;
-    private ParquetWriter? _writer;
+    private ParquetFileWriter? _writer;
     private IReadOnlyList<PipeColumnInfo>? _columns;
-    private ParquetField[]? _dataFields;
+    private Schema? _schema;
+    private ParquetColumnWriting[]? _writings;
+    private Schema? _writtenFrom;
     private bool _firstBatchChecked;
 
     public ParquetDataWriter(string outputPath)
@@ -43,15 +44,11 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
     }
 
     /// <param name="output">Where the file goes.</param>
-    /// <param name="dataFieldOverride">
-    /// The field of a column whose encoding the caller's format fixes, or null to keep this writer's own: a table
-    /// format that stores its timestamps as INT64 microseconds, for one. A list's element is asked as a column named
-    /// <c>element</c>.
-    /// </param>
-    internal ParquetDataWriter(WriterOutput output, Func<PipeColumnInfo, DataField?>? dataFieldOverride = null)
+    /// <param name="rowGroupMaxBytes">The estimated encoded size at which a row group closes.</param>
+    internal ParquetDataWriter(WriterOutput output, long rowGroupMaxBytes = RowGroupMaxBytes)
     {
         _output = output;
-        _dataFieldOverride = dataFieldOverride;
+        _rowGroupMaxBytes = rowGroupMaxBytes;
     }
 
     public bool RequiresTargetInspection => false;
@@ -82,37 +79,23 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
         try
         {
-            using var fileStream = new FileStream(outputPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            await using var reader = await ParquetReader.CreateAsync(fileStream, cancellationToken: ct);
+            await using var reader = new ParquetStreamReader(ReaderInput.ForLocalFile(outputPath, validateAccess: true, missingErrorPrefix: "Parquet file"));
+            await reader.OpenAsync(ct);
 
-            var schema = reader.Schema;
-            var columns = new List<TargetColumnInfo>();
-
-            foreach (var field in schema.DataFields)
-            {
-                Type clrType = NormalizeClrType(field.ClrNullableIfHasNullsType);
-
-                columns.Add(new TargetColumnInfo(
-                    field.Name,
-                    clrType.Name,
-                    clrType,
-                    field.IsNullable,
+            var columns = reader.Columns!
+                .Select(c => new TargetColumnInfo(
+                    c.Name,
+                    c.ClrType.Name,
+                    c.ClrType,
+                    c.IsNullable,
                     IsPrimaryKey: false,
                     IsUnique: false,
                     MaxLength: null,
                     Precision: null,
-                    Scale: null
-                ));
-            }
+                    Scale: null))
+                .ToList();
 
-            long rowCount = 0;
-            for (int i = 0; i < reader.RowGroupCount; i++)
-            {
-                using var groupReader = reader.OpenRowGroupReader(i);
-                rowCount += groupReader.RowCount;
-            }
-
-            return new TargetSchemaInfo(columns, true, rowCount, fileStream.Length, null);
+            return new TargetSchemaInfo(columns, true, await reader.CountRowsAsync(ct), new FileInfo(outputPath).Length, null);
         }
         catch
         {
@@ -121,20 +104,34 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
         }
     }
 
-    public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        _outputStream = _output.Open();
-
         _columns = columns;
-        _dataFields = BuildDataFields(columns, _dataFieldOverride);
-        _schema = new ParquetSchema(_dataFields);
-        _writer = await ParquetWriter.CreateAsync(_schema, _outputStream, cancellationToken: ct);
-        // _writer.CompressionMethod = CompressionMethod.Snappy;
+
+        // The file's schema is judged before the target exists: a column the file has no form for creates no file.
+        var refusals = RefuseColumns(new Schema(columns.Where(c => c.ClrType != typeof(object)).Select(c => c.Field).ToList(), null));
+        if (refusals.Count > 0)
+            throw Refused(refusals);
+
+        _schema = new Schema(columns.Select(ParquetColumnWriting.FileField).ToList(), null);
+        _outputStream = _output.Open();
+        _writer = new ParquetFileWriter(new StreamSequentialFile(_outputStream), ownsFile: false, new ParquetWriteOptions
+        {
+            // The file carries no schema of ours: another reader reads the Parquet one.
+            WriteArrowSchema = false,
+            RowGroupMaxBytes = _rowGroupMaxBytes,
+            // The plain pages and encodings a reader of any age takes, the types a column holds left aside.
+            DataPageVersion = DataPageVersion.V1,
+            IntegerEncoding = IntegerEncoding.Plain,
+            BooleanEncoding = BooleanEncoding.Plain,
+        });
+        _writer.DeclareSchema(_schema);
+        return default;
     }
 
     public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_writer is null || _dataFields is null)
+        if (_writer is null || _schema is null || _columns is null)
             throw new InvalidOperationException("Call InitializeAsync first.");
 
         using (batch)
@@ -148,67 +145,79 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
                 if (refusals.Count > 0)
                 {
                     await DiscardFileAsync();
-                    throw new ColumnTypeRefusedException("parquet", refusals,
-                        "Parquet cannot write: " + string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
+                    throw Refused(refusals);
                 }
             }
 
-            // Parquet carries a LIST natively, so a column declared as one keeps its shape. A
-            // composite the schema declared as text — a struct, or a list whose source gave no
-            // element type — becomes JSON rather than failing the write: the declared field is
-            // what decides, and it was fixed at InitializeAsync.
+            // Parquet carries a LIST, a STRUCT and a MAP natively, so a column declared as one keeps its shape. A
+            // composite the schema declared as text, because its source named no shape for it, becomes JSON rather than
+            // failing the write: the declared field is what decides, and it was fixed at InitializeAsync.
             using var payload = CompositeCellJson.RenderComposites(
-                batch, (index, _) => _dataFields[index] is ListField);
+                batch, (index, _) => _schema.GetFieldByIndex(index).DataType is NestedType);
 
-            using var rowGroup = _writer.CreateRowGroup();
-
-            for (int i = 0; i < payload.Batch.ColumnCount; i++)
+            if (!ReferenceEquals(payload.Batch.Schema, _writtenFrom))
             {
-                var arrowArray = payload.Batch.Column(i);
-                var arrowField = payload.Batch.Schema.GetFieldByIndex(i);
-                // The INT96 column keeps no more than the microsecond.
-                if (arrowArray is TimestampArray moments)
-                    TimestampMicroseconds.Require(moments, arrowField.Name,
-                        "Truncate it to the microsecond in the source query or a SQL step (CAST(… AS TIMESTAMP)), or write it as text (--format).");
-                try
-                {
-                    await ArrowToParquetConverter.WriteColumnAsync(rowGroup, arrowArray, arrowField, _dataFields[i], ct);
-                }
-                catch (Exception fault) when (fault is OverflowException or ArrowValueException
-                                              && arrowField.DataType is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type
-                                                  or ListType { ValueDataType: Decimal128Type })
-                {
-                    // A decimal no System.Decimal holds, read from the batch (an element of a list included, whose
-                    // fault names the element's field), or one the encoder cannot scale to the column's decimals:
-                    // neither fault names the column or a way out.
-                    throw new ColumnValueRefusedException(
-                        "A record", arrowField.Name, ColumnValueRefusedException.TypeOf(arrowField), "holds a value that does not fit",
-                        "Cast it in the source query or in a SQL step, to a float (approximate) or to text (exact).");
-                }
+                var fields = payload.Batch.Schema.FieldsList;
+                _writings = new ParquetColumnWriting[fields.Count];
+                for (var i = 0; i < _writings.Length; i++)
+                    _writings[i] = ParquetColumnWriting.Of(fields[i], _columns[i]);
+                _writtenFrom = payload.Batch.Schema;
+            }
+
+            var arrays = new IArrowArray[payload.Batch.ColumnCount];
+            var built = new List<IDisposable>();
+            try
+            {
+                for (var i = 0; i < arrays.Length; i++)
+                    arrays[i] = _writings![i].Write(payload.Batch.Column(i), built);
+
+                // Not disposed: its arrays share their buffers with the batch's, or are those built here.
+                await _writer.WriteBatchAsync(new RecordBatch(_schema, arrays, payload.Batch.Length), ct);
+            }
+            finally
+            {
+                foreach (var array in built) array.Dispose();
             }
         }
     }
 
+    /// <summary>Closes the row group the file has open, so that what comes next opens another.</summary>
+    internal async ValueTask FlushRowGroupAsync(CancellationToken ct)
+    {
+        if (_writer is not null) await _writer.FlushRowGroupAsync(ct);
+    }
+
     /// <summary>
-    /// Parquet carries every integer width, signed or not, a date, a time of day and an instant under
-    /// their own logical type. It has no duration type, so a duration column is refused. The writer has no
-    /// form for a column of nulls, a struct, a map, a fixed-size list or a dictionary, and writes a LIST
-    /// only of the element types <see cref="ArrowToParquetConverter"/> gives definition levels to.
+    /// Parquet carries every integer width, signed or not, a date, a time of day and an instant under their own logical
+    /// type, and a list, a struct and a map of them. It has no duration type, so a duration column is refused. The writer
+    /// has no form for a column of nulls, a struct with no field or a dictionary, nor, under a parent, for a decimal of
+    /// another width or a type that is not its storage. Two columns of one name have no place in a file.
     /// </summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
-        => ColumnTypeRefusals.Collect(schema, f => f.DataType switch
+    {
+        var refusals = ColumnTypeRefusals.Collect(schema, f => f.DataType switch
         {
             DurationType => [Int64Type.Default, StringType.Default],
-            NullType or StructType or MapType or FixedSizeListType or DictionaryType => [StringType.Default],
-            ListType { ValueDataType: not (Int16Type or Int32Type or Int64Type or FloatType or DoubleType or BooleanType or Decimal128Type) }
-                => [StringType.Default],
+            _ when !ParquetColumnWriting.Writes(f) => [StringType.Default],
             _ => ColumnTypeRefusals.WideInteger(f)
-        });
+        }).ToList();
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var field in schema.FieldsList)
+            if (!seen.Add(field.Name))
+                refusals.Add(new ColumnTypeRefusal(field, [], "two columns have this name, which a Parquet file cannot tell apart: rename one of them at the source"));
+
+        return refusals;
+    }
 
     // What the format receives, for the first batch's check: a column the writer declared as text, because
     // its source named no shape for it, is rendered as JSON whatever its Arrow type.
     private Schema FormatSchema(Schema batch)
         => new(batch.FieldsList.Where((_, i) => _columns![i].ClrType != typeof(object)), null);
+
+    private static ColumnTypeRefusedException Refused(IReadOnlyList<ColumnTypeRefusal> refusals)
+        => new("parquet", refusals,
+            "Parquet cannot write: " + string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
 
     private async ValueTask DiscardFileAsync()
     {
@@ -218,102 +227,12 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
         _output.Discard();
     }
 
-    private static ParquetField[] BuildDataFields(IReadOnlyList<PipeColumnInfo> columns, Func<PipeColumnInfo, DataField?>? dataFieldOverride)
-    {
-        var fields = new ParquetField[columns.Count];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            fields[i] = MapToField(columns[i], dataFieldOverride);
-        }
-
-        return fields;
-    }
-
-    /// <summary>
-    /// Parquet field for a column. A collection becomes a real Parquet LIST rather than text:
-    /// the format carries lists natively, and writing them as strings would misreport the schema
-    /// to every reader. "list"/"element" are the names the Parquet spec uses for the container and
-    /// its items — the same ones DuckDB emits.
-    /// </summary>
-    private static ParquetField MapToField(PipeColumnInfo col, Func<PipeColumnInfo, DataField?>? dataFieldOverride)
-    {
-        var baseType = Nullable.GetUnderlyingType(col.ClrType) ?? col.ClrType;
-
-        if (baseType != typeof(byte[]) && baseType != typeof(string) &&
-            TryGetElementType(baseType, out var elementType))
-        {
-            var element = new PipeColumnInfo("element", elementType, true, Precision: col.Precision, Scale: col.Scale);
-            return new ListField(col.Name, dataFieldOverride?.Invoke(element) ?? MapToDataField(element), "list");
-        }
-
-        return dataFieldOverride?.Invoke(col) ?? MapToDataField(col);
-    }
-
-    private static bool TryGetElementType(Type type, out Type elementType)
-    {
-        elementType = typeof(object);
-        if (type.IsArray) { elementType = type.GetElementType()!; return true; }
-        var enumerable = type.GetInterfaces().FirstOrDefault(
-            i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>));
-        if (enumerable is null) return false;
-        elementType = enumerable.GetGenericArguments()[0];
-        return true;
-    }
-
-    private static DataField MapToDataField(PipeColumnInfo col)
-    {
-        var baseType = Nullable.GetUnderlyingType(col.ClrType) ?? col.ClrType;
-
-        return baseType switch
-        {
-            Type t when t == typeof(bool) => new DataField<bool?>(col.Name),
-            Type t when t == typeof(byte) => new DataField<byte?>(col.Name),
-            Type t when t == typeof(sbyte) => new DataField<sbyte?>(col.Name),
-            Type t when t == typeof(short) => new DataField<short?>(col.Name),
-            Type t when t == typeof(ushort) => new DataField<ushort?>(col.Name),
-            Type t when t == typeof(uint) => new DataField<uint?>(col.Name),
-            Type t when t == typeof(ulong) => new DataField<ulong?>(col.Name),
-            Type t when t == typeof(int) => new DataField<int?>(col.Name),
-            Type t when t == typeof(long) => new DataField<long?>(col.Name),
-            Type t when t == typeof(float) => new DataField<float?>(col.Name),
-            Type t when t == typeof(double) => new DataField<double?>(col.Name),
-            // A decimal the source declared a width for keeps it: DataField<decimal?> would write
-            // Parquet.Net's default (38, 18), turning a DECIMAL(10,2) column into one the target
-            // no longer describes.
-            Type t when t == typeof(decimal) => col is { Precision: int p, Scale: int s } && p >= 1 && p <= 38 && s >= 0 && s <= p
-                ? new DecimalDataField(col.Name, p, s, isNullable: true)
-                : new DataField<decimal?>(col.Name),
-            Type t when t == typeof(DateTime) => new DataField<DateTime?>(col.Name),
-            // An instant: a UTC timestamp, which Parquet marks isAdjustedToUTC.
-            Type t when t == typeof(DateTimeOffset) => new DateTimeDataField(col.Name, DateTimeFormat.Timestamp, isAdjustedToUTC: true, unit: DateTimeTimeUnit.Micros, isNullable: true),
-            Type t when t == typeof(DateOnly) => new DataField<DateOnly?>(col.Name),
-            // A time of day, in microseconds since midnight: TIME(MICROS), not adjusted to UTC, which
-            // Parquet.Net otherwise marks it and a reader then takes for a time with a zone.
-            Type t when t == typeof(TimeOnly) => new TimeDataField(col.Name, TimeUnitPrecision.Micros, isNullable: true) { IsAdjustedToUtc = false },
-            Type t when t == typeof(Guid) => new DataField<Guid?>(col.Name),
-            Type t when t == typeof(byte[]) => new DataField<byte[]>(col.Name),
-            _ => new DataField<string?>(col.Name)
-        };
-    }
-
-    // Parquet.Net reports a string column as ReadOnlyMemory<char> and a binary column as ReadOnlyMemory<byte> in
-    // DataField.ClrType: this maps them back to the CLR types the writer dispatches on.
-    private static Type NormalizeClrType(Type clrType)
-    {
-        var type = Nullable.GetUnderlyingType(clrType) ?? clrType;
-        if (type == typeof(ReadOnlyMemory<char>))
-            return typeof(string);
-        if (type == typeof(ReadOnlyMemory<byte>))
-            return typeof(byte[]);
-        return type;
-    }
-
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        // Parquet.Net writes the footer on dispose, so close it before committing and disposing the stream.
+        // The footer is written by closing the writer, before the output is committed and the stream disposed.
         if (_writer != null)
         {
+            await _writer.CloseAsync(ct);
             await _writer.DisposeAsync();
             _writer = null;
         }
@@ -334,8 +253,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
     public async ValueTask DisposeAsync()
     {
-        // An output nothing committed is abandoned before the Parquet writer is torn down, so the footer it
-        // writes then is sent nowhere.
+        // An output nothing committed is abandoned before the encoder is torn down, which writes no footer.
         await _output.AbandonAsync();
         try
         {

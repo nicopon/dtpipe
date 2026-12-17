@@ -72,3 +72,26 @@ internal sealed class StreamRandomAccessFile(Stream stream) : IRandomAccessFile
     public void Dispose() => _gate.Dispose();
     public ValueTask DisposeAsync() { _gate.Dispose(); return default; }
 }
+
+/// <summary>
+/// The stream a <c>WriterOutput</c> opened, written in order. Completing it only flushes: the file is published by
+/// <c>WriterOutput.CommitAsync</c> alone, and the stream is the caller's to dispose.
+/// </summary>
+internal sealed class StreamSequentialFile(Stream stream) : ISequentialFile
+{
+    public long Position { get; private set; }
+
+    public async ValueTask WriteAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default)
+    {
+        await stream.WriteAsync(data, cancellationToken).ConfigureAwait(false);
+        Position += data.Length;
+    }
+
+    public ValueTask FlushAsync(CancellationToken cancellationToken = default) => default;
+
+    public async ValueTask CompleteAsync(CancellationToken cancellationToken = default)
+        => await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+
+    public void Dispose() { }
+    public ValueTask DisposeAsync() => default;
+}

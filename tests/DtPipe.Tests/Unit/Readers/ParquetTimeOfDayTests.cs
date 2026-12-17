@@ -52,7 +52,7 @@ public class ParquetTimeOfDayTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_Time_Of_Day_At_The_Edges_Of_A_Day_Is_Written_In_Microseconds()
+    public async Task A_Time_Of_Day_At_The_Edges_Of_A_Day_Is_Written_In_The_Unit_Of_Its_Column()
     {
         var type = new Time64Type(TimeUnit.Nanosecond);
         var values = new ArrowBuffer.Builder<long>().Append(0).Append(86_399_999_999_999L).Build();
@@ -65,7 +65,7 @@ public class ParquetTimeOfDayTests : IAsyncLifetime
         using var rowGroup = parquet.OpenRowGroupReader(0);
         var read = new long?[2];
         await rowGroup.ReadAsync<long>(parquet.Schema.DataFields[0], read);
-        Assert.Equal([0L, 86_399_999_999L], read);
+        Assert.Equal([0L, 86_399_999_999_999L], read);
     }
 
     public static TheoryData<string> FileCases() => new() { "-1 ns", "a day in us", "a day in ms" };
@@ -101,7 +101,7 @@ public class ParquetTimeOfDayTests : IAsyncLifetime
     private async Task WriteAsync(Field field, IArrowArray column)
     {
         await using var writer = new ParquetDataWriter(_path);
-        await writer.InitializeAsync([new PipeColumnInfo("v", typeof(TimeOnly), true)]);
+        await writer.InitializeAsync([new PipeColumnInfo(field)]);
         await writer.WriteRecordBatchAsync(new RecordBatch(new Schema([field], null), [column], column.Length));
         await writer.CompleteAsync();
     }

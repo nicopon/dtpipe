@@ -54,7 +54,7 @@ def first_rows() -> list[dict]:
         },
         {
             "flag": None, "tiny": None, "small": None, "id": 2, "big": None, "ratio": None, "measure": None,
-            "amount": None, "precise": None, "label": None, "payload": b"", "day": None, "instant": None, "local_at": None,
+            "amount": None, "precise": None, "label": None, "payload": None, "day": None, "instant": None, "local_at": None,
             "scores": None, "prices": None,
         },
     ]

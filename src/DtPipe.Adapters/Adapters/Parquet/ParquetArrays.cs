@@ -73,12 +73,21 @@ internal static class ParquetArrays
     /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
     public static IArrowArray Rebuilt(IArrowArray array, Field from, Field to)
     {
+        var rebuilt = Rebuild(array, from, to);
+        array.Dispose();
+        return rebuilt;
+    }
+
+    /// <summary>
+    /// <see cref="Rebuilt"/> without disposing <paramref name="array"/>, for a caller that does not own it.
+    /// </summary>
+    /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
+    public static IArrowArray Rebuild(IArrowArray array, Field from, Field to)
+    {
         var read = ArrowTypeMap.CompileValueReader(array, from);
         var appender = ArrowTypeMap.CompileAppender(to);
         appender.Reserve(array.Length);
         for (var row = 0; row < array.Length; row++) appender.Append(read(row));
-        var rebuilt = appender.Build();
-        array.Dispose();
-        return rebuilt;
+        return appender.Build();
     }
 }

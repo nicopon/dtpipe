@@ -181,9 +181,9 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   the column holds instants, or the reverse, is refused naming the column. `[CI: DeltaDataWriterTests]`
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
   disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
-  rules are in the class's comment. The data files go through `ParquetDataWriter` with a field override for what Delta
-  fixes (a wall clock as INT64 microseconds, never INT96), never through a copy of its mapping, and their statistics
-  through `DeltaFileStats`; a null in a binary column is refused, since that encoder writes it as an empty value.
+  rules are in the class's comment. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
+  the columns it is given are the table's (`DeltaColumns.ToPipeColumns`), so a wall clock is INT64 microseconds and
+  never INT96. Their statistics go through `DeltaFileStats`.
 - **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into a
   `DeltaKeySet` bounded by `DeltaDataWriter.KeyBudgetBytes`, never spilled; a null key, a repeated key and the bound
   stop the run. The table's files are read through `ParquetStreamReader` as it is (`DeltaDataFiles`), mapped to the
@@ -223,6 +223,28 @@ run's source and its target.
   `Offset`. A consumer reads a buffer from its offset, never from its start.
 
 `[CI: ReadConformanceTests, ParquetNestedReadTests, ParquetSlicedBatchTests, ParquetInt96FileTests]`
+`[unchecked: an EngineeredWood type outside the folder]`
+
+`ParquetDataWriter` writes through EngineeredWood too, one batch at a time (`ParquetFileWriter.WriteBatchAsync`), and
+publishes only through `WriterOutput.CommitAsync`: the file's stream is the output's, and completing it never
+publishes.
+
+- **The file's schema is built from the columns announced and judged before the target exists**
+  (`ParquetColumnWriting.FileField`, `Writes`): a column with no file form, or two of one name, is refused by the gate
+  with nothing created. The announced field becomes the file's (a UUID as the library's, a bool8 as a boolean, a
+  `Date64` as milliseconds, an empty zone as none, a list's element named `element`, a map's key required) and
+  **every array goes to the file under the file's type**, unchanged ones included: the library reads the type of
+  every column off a batch as soon as one is in seconds.
+- **A batch whose field differs from the one announced is rebuilt through `CompileValueReader` and `CompileAppender`**,
+  never converted another way; a rebuild with no appender form, with other field names, or into a finer unit under
+  a parent is refused by its type, and a count a coarser unit does not keep is refused by its value.
+- **A cell the file would store as given is judged first** (`HeldCells`: a time outside a day, a decimal past its
+  precision, a text that is not UTF-8, a count of seconds the millisecond cannot hold, a null map key), naming the
+  column.
+- **Pages are version 1 with plain integers and booleans**, the encodings an older reader takes; the types it has no
+  form for (nested columns) or reads at the microsecond (nanoseconds) are a matter of the types, not of the pages. A row group closes at `RowGroupMaxBytes` of estimated encoded size or at the library's row limit.
+
+`[CI: WriteConformanceTests, ParquetNestedWriteTests, ParquetHeldCellsTests, ParquetFileShapeTests, ParquetMergedBranchTests]`
 `[unchecked: an EngineeredWood type outside the folder]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)

@@ -11,7 +11,6 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
-using Parquet.Schema;
 
 namespace DtPipe.Adapters.Delta;
 
@@ -349,8 +348,8 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     }
 
     /// <summary>
-    /// A null the file would not hold as one: in a column the table declares not nullable, in a list whose elements
-    /// it declares not nullable, and in a binary column, which the Parquet encoder writes as an empty binary.
+    /// A null the file would not hold as one: in a column the table declares not nullable, and in a list whose elements
+    /// it declares not nullable.
     /// </summary>
     private void RefuseNulls(RecordBatch batch)
     {
@@ -367,9 +366,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             else if (column.Type is DeltaArrayType { ContainsNull: false } && array is ListArray { Values.NullCount: > 0 })
                 (problem, remedy) = ("holds a list with a null element, which the table's column does not take",
                     "Remove the null elements in --sql before the writer.");
-            else if (column.Type is DeltaPrimitiveType { Name: "binary" } && array.NullCount > 0)
-                (problem, remedy) = ("holds a null, which dtpipe's Parquet encoder would write as an empty binary",
-                    "Replace the nulls in --sql before the writer, as in COALESCE(col, ''::BLOB), or filter them out.");
             if (problem is null) continue;
 
             var row = Enumerable.Range(0, array.Length).First(i => problem.Contains("element")
@@ -510,33 +506,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
                 throw;
             }
             if (DeltaDataFiles.Keep(batch, drop) is not { } kept) continue;
-            try
-            {
-                RefuseNullBinaries(kept, file.Path);
-            }
-            catch
-            {
-                kept.Dispose();
-                throw;
-            }
             await sink.AddAsync(kept, ct).ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>
-    /// A null in a binary column of a rewritten row: dtpipe's Parquet encoder would write it as an empty binary, so the
-    /// row would not keep its value.
-    /// </summary>
-    private void RefuseNullBinaries(RecordBatch batch, string path)
-    {
-        for (var c = 0; c < _plan!.Schema.Fields.Count; c++)
-        {
-            var column = _plan.Schema.Fields[c];
-            if (column.Type is not DeltaPrimitiveType { Name: "binary" } || batch.Column(c).NullCount == 0) continue;
-            throw new ColumnValueRefusedException($"Data file '{path}' of the table", column.Name,
-                ColumnValueRefusedException.TypeOf(batch.Schema.GetFieldByIndex(c)),
-                $"holds a null in a row {Article} {_strategy} would rewrite, which dtpipe's Parquet encoder writes as an empty binary",
-                "This run committed nothing. Replace the table's rows with --strategy Truncate, or rewrite those rows with the engine that wrote them.");
         }
     }
 
@@ -638,6 +608,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
 
             // The Parquet writer takes the batch and disposes it.
             await file.Writer.WriteRecordBatchAsync(rowGroup, ct).ConfigureAwait(false);
+            await file.Writer.FlushRowGroupAsync(ct).ConfigureAwait(false);
             if (file.Output.Written >= writer._targetFileBytes)
                 await CloseFileAsync(ct).ConfigureAwait(false);
         }
@@ -647,7 +618,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             var key = $"part-{writer._written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
             writer._written.Add(key);
             var output = new CountingOutput(writer._store.OpenWrite(key));
-            var parquet = new ParquetDataWriter(output.AsWriterOutput(), DeltaDataField);
+            var parquet = new ParquetDataWriter(output.AsWriterOutput());
             var file = new DataFile(key, output, parquet, new DeltaFileStats(writer._plan!.Schema));
             try
             {
@@ -679,16 +650,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             });
         }
     }
-
-    /// <summary>
-    /// The Parquet field of a column whose encoding Delta fixes: a wall clock is INT64 microseconds not adjusted to
-    /// UTC, where the Parquet writer's own choice would be INT96. Every other column keeps the Parquet writer's field,
-    /// which an instant already gets as INT64 microseconds adjusted to UTC.
-    /// </summary>
-    private static DataField? DeltaDataField(PipeColumnInfo column)
-        => (Nullable.GetUnderlyingType(column.ClrType) ?? column.ClrType) == typeof(DateTime)
-            ? new DateTimeDataField(column.Name, DateTimeFormat.Timestamp, isAdjustedToUTC: false, unit: DateTimeTimeUnit.Micros, isNullable: true)
-            : null;
 
     private async ValueTask<long> CommitAsync(IReadOnlyList<DeltaAddFile> added, CancellationToken ct)
     {

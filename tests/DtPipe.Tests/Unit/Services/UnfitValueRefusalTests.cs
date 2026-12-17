@@ -27,7 +27,6 @@ public sealed class UnfitValueRefusalTests : IDisposable
     [Theory]
     [InlineData("csv:out.csv")]
     [InlineData("jsonl:out.jsonl")]
-    [InlineData("parquet:out.parquet")]
     public async Task A_Decimal_Past_A_Decimal_Is_Refused_Naming_The_Column_By_Every_Writer_That_Reads_It(string target)
     {
         var (writer, file) = (target[..target.IndexOf(':')], target[(target.IndexOf(':') + 1)..]);
@@ -78,15 +77,17 @@ public sealed class UnfitValueRefusalTests : IDisposable
         Assert.Contains(Refusal, output);
     }
 
-    /// <summary>The Parquet encoder scales a value to its column's decimals in a decimal, which has 28.</summary>
+    /// <summary>The Parquet encoder takes the decimal as the source gave it: no <see cref="decimal"/> is in the way.</summary>
     [Fact]
-    public async Task A_Decimal_The_Parquet_Encoder_Cannot_Scale_Is_Refused_Naming_The_Column()
+    public async Task A_Decimal_Of_30_Decimals_Is_Written_To_Parquet_As_It_Is()
     {
-        var (code, output) = await RunAsync(
-            "-i", "duck::memory:", "-q", "select '0.5'::decimal(38,30) as v", "-o", $"parquet:{Path.Combine(_dir, "half.parquet")}", "--no-stats");
+        var target = Path.Combine(_dir, "half.parquet");
 
-        Assert.Equal(1, code);
-        Assert.Contains("A record: column 'v' (declared decimal(38, 30)) holds a value that does not fit.", output);
+        var (code, _) = await RunAsync(
+            "-i", "duck::memory:", "-q", "select '0.5'::decimal(38,30) as v", "-o", $"parquet:{target}", "--no-stats");
+
+        Assert.Equal(0, code);
+        Assert.Equal("DECIMAL(38,30) | 0.500000000000000000000000000000", DtPipe.Tests.Unit.Conformance.WriteOutcome.ReadBack("parquet", target));
     }
 
     [Fact]

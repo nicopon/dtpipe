@@ -128,7 +128,8 @@ public class ObjectWriterDisposalTests
         await writer.WriteRecordBatchAsync(Batch());
         stream.Failing = true;
 
-        await Assert.ThrowsAnyAsync<IOException>(async () => await writer.DisposeAsync());
+        await Assert.ThrowsAnyAsync<IOException>(async () => await writer.CompleteAsync());
+        await writer.DisposeAsync();
 
         Assert.True(stream.Disposed);
     }

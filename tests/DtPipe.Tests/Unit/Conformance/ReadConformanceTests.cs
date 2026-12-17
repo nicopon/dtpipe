@@ -723,10 +723,9 @@ public sealed class ReadConformanceTests : IDisposable
                 ArrowTypeCases.Named(row.Type).WriteIpc(path);
                 return () => new ArrowAdapterStreamReader(path, new ArrowReaderOptions());
             case "delta":
-                // The writer refuses a null in a binary column, so a binary cell holds its value alone.
                 var table = row.Mode == "log"
                     ? DeltaLog(row.Source, path)
-                    : DeltaTable(row.Type == "binary" ? $"SELECT 1 AS id, {row.Source} AS v" : query, path);
+                    : DeltaTable(query, path);
                 return () => new DeltaStreamReader(new LocalDeltaStore(table), null);
             case "sqlite":
                 using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))

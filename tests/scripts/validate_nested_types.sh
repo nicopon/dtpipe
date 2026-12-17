@@ -132,17 +132,33 @@ rm -f "$RT"
 "$DTPIPE" -i "duck::memory:" -q "SELECT 1 AS id, [10,20,30]::INTEGER[] AS vals" -o "$RT" --no-stats > /dev/null 2>&1
 expect_eq "a LIST stays a list"         "$(sed -n '2p' "$RT")" '1,"[10,20,30]"'
 
-# ── 5. Unsupported combinations must fail, not corrupt ──────────────────────────
+# ── 5. A list of text, a struct and a map into Parquet ──────────────────────────
 echo ""
-echo "--- [5] Unsupported combinations fail closed ---"
-if "$DTPIPE" -i "$PG" -q "SELECT id, words FROM nested_t ORDER BY id" \
-        -o "$ARTIFACTS_DIR/nested_text.parquet" --no-stats > /dev/null 2>&1; then
-    fail "a Parquet list of text should be refused while definition levels are unavailable for it"
-else
-    pass "Parquet list of text refused with a non-zero exit"
-fi
+echo "--- [5] Lists of text, structs and maps into Parquet ---"
+# A list of text, a struct and a map are written as such, and read back by DuckDB with the NULL list, the empty list and
+# the NULL element each in its own state.
+TEXT_PQ="$ARTIFACTS_DIR/nested_text.parquet"
+TEXT_RT="$ARTIFACTS_DIR/nested_text_rt.csv"
+rm -f "$TEXT_PQ" "$TEXT_RT"
+"$DTPIPE" -i "$PG" -q "SELECT id, words FROM nested_t ORDER BY id" -o "$TEXT_PQ" --no-stats > /dev/null 2>&1
+"$DTPIPE" -i "duck::memory:" \
+    --duck-init "CREATE TABLE r AS SELECT id, to_json(words)::VARCHAR AS j, words IS NULL AS isnull, len(words) AS n FROM read_parquet('$TEXT_PQ');" \
+    -q "SELECT * FROM r ORDER BY id" -o "$TEXT_RT" --no-stats > /dev/null 2>&1
+expect_eq "a list of text is written"          "$(sed -n '2p' "$TEXT_RT")" '1,"[""a"",""b""]",false,2'
+expect_eq "its NULL list stays NULL"           "$(sed -n '3p' "$TEXT_RT")" '2,,true,'
+expect_eq "its empty list stays empty"         "$(sed -n '4p' "$TEXT_RT")" '3,[],false,0'
 
-# text[] has no such limitation on the CSV side.
+NESTED_PQ="$ARTIFACTS_DIR/nested_struct_map.parquet"
+NESTED_RT="$ARTIFACTS_DIR/nested_struct_map_rt.csv"
+rm -f "$NESTED_PQ" "$NESTED_RT"
+"$DTPIPE" -i "duck::memory:" -q "SELECT 1 AS id, {'sev':'info','n':2} AS s, MAP{'a':1} AS m, ['x', NULL, ''] AS t" -o "$NESTED_PQ" --no-stats > /dev/null 2>&1
+"$DTPIPE" -i "duck::memory:" \
+    --duck-init "CREATE TABLE r AS SELECT to_json(s)::VARCHAR AS s, to_json(m)::VARCHAR AS m, to_json(t)::VARCHAR AS t FROM read_parquet('$NESTED_PQ');" \
+    -q "SELECT * FROM r" -o "$NESTED_RT" --no-stats > /dev/null 2>&1
+expect_eq "a struct, a map and a list with a NULL element are written" "$(sed -n '2p' "$NESTED_RT")" \
+    '"{""sev"":""info"",""n"":2}","{""a"":1}","[""x"",null,""""]"'
+
+# text[] renders to CSV as JSON.
 OUT="$ARTIFACTS_DIR/nested_text.csv"
 rm -f "$OUT"
 "$DTPIPE" -i "$PG" -q "SELECT id, words FROM nested_t ORDER BY id" -o "$OUT" --no-stats > /dev/null 2>&1

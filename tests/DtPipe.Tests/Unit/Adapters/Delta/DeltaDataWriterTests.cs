@@ -662,16 +662,14 @@ public sealed class DeltaDataWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Null_In_A_Binary_Column_Is_Refused_Naming_The_Column()
+    public async Task A_Null_In_A_Binary_Column_Is_Written_As_A_Null_Not_As_An_Empty_Binary()
     {
         var table = Table();
         PipeColumnInfo[] columns = [new("id", typeof(int), true), new("payload", typeof(byte[]), true)];
 
-        var run = () => WriteAsync(table, columns, [[1, new byte[] { 1 }], [2, null]]);
+        await WriteAsync(table, columns, [[1, new byte[] { 1 }], [2, null], [3, System.Array.Empty<byte>()]]);
 
-        var refusal = (await run.Should().ThrowAsync<ColumnValueRefusedException>()).Which;
-        refusal.Message.Should().Contain("'payload'").And.Contain("Record 2");
-        Log(table).Should().BeEmpty();
+        (await Rows(table, "id, (payload is null)::VARCHAR, octet_length(payload)::VARCHAR")).Should().Equal("1 | false | 1", "2 | true | null", "3 | false | 0");
     }
 
     [Fact]

@@ -111,7 +111,7 @@ internal abstract class PartedUploadStream : Stream
 
     public override void Flush()
     {
-        // Format encoders flush as they go (Parquet.Net per row group): nothing is staged or committed here.
+        // Format encoders flush as they go (the Parquet encoder per row group): nothing is staged or committed here.
     }
 
     public override Task FlushAsync(CancellationToken cancellationToken)

@@ -11,7 +11,7 @@ dtpipe -i csv:sales.data -o parquet:sales.out      # a prefix, when the extensio
 |:---|:---:|:---:|:---|
 | CSV | ✅ | ✅ | `.csv`, and `.tsv` read and written tab-separated; `--csv-separator`, `--csv-has-header` (reader), `--csv-header` (writer), `--encoding` |
 | JSONL | ✅ | ✅ | One JSON object per line; `--path` selects a sub-document |
-| Parquet | ✅ | ✅ | Columnar; reads list, struct and map columns |
+| Parquet | ✅ | ✅ | Columnar; reads and writes list, struct and map columns |
 | Arrow IPC | ✅ | ✅ | `--arrow-compression` |
 | XML | ✅ | — | `--path "//Product"` selects the record element |
 
@@ -42,6 +42,12 @@ A Parquet file whose columns are all flat is read in small batches whatever the 
 a nested column (a struct, a map, a list of lists) is decoded one row group at a time, since its levels cannot be cut
 anywhere else, so what it holds in memory follows the size of its row groups.
 
+A Parquet file is written a row group at a time, closed at one million rows or about 128 MB of encoded data. A
+timestamp is stored as a 64-bit integer, never INT96, in the unit of its column, and a NULL binary stays NULL. The
+pages and encodings are the plain ones, which a reader of any age takes; an older dtpipe still reads a nanosecond
+timestamp or time at the microsecond and refuses a struct, a map or a list of text. Two columns of one name, a duration, a
+column of nulls and a 128-bit integer are refused before the file exists.
+
 ## Text columns are text until you say otherwise
 
 A CSV has no types: every column is a string. Summing one fails.
@@ -68,7 +74,7 @@ The type names and the rules: [REFERENCE.md](../../REFERENCE.md#type-hints).
 
 ## Nested values
 
-A list or a nested object keeps its shape where the target has one (a Parquet list, a PostgreSQL
+A list or a nested object keeps its shape where the target has one (a Parquet list, struct or map, a PostgreSQL
 array), and is written as JSON text elsewhere. To turn a nested field into its own column:
 
 ```bash

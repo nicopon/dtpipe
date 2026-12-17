@@ -103,10 +103,10 @@ public sealed class WriteConformanceTests : IDisposable
         new("string", "héllo", @"""h\u00E9llo""", "VARCHAR | héllo", "utf8 | String:héllo", "VARCHAR | héllo", "text | héllo", "ok", "string | VARCHAR | héllo"),
         new("largestring", "refused", "refused", "refused", "large_utf8 | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("stringview", "refused", "refused", "refused", "utf8view | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("binary", "YWJj", @"""YWJj""", "BLOB | abc", "binary | Bytes:616263", "BLOB | abc", "blob | 616263", "ok", "named"),
+        new("binary", "YWJj", @"""YWJj""", "BLOB | abc", "binary | Bytes:616263", "BLOB | abc", "blob | 616263", "ok", "binary | BLOB | abc"),
         new("largebinary", "refused", "refused", "refused", "large_binary | 2 rows", "refused", "refused", "refused", "refused: binary"),
         new("binaryview", "refused", "refused", "refused", "binaryview | 2 rows", "refused", "refused", "refused", "refused: binary"),
-        new("fixedbinary(8)", "YWJjZGVmZ2g=", @"""YWJjZGVmZ2g=""", "BLOB | abcdefgh", "fixed_size_binary | Bytes:6162636465666768", "BLOB | abcdefgh", "blob | 6162636465666768", "ok", "named"),
+        new("fixedbinary(8)", "YWJjZGVmZ2g=", @"""YWJjZGVmZ2g=""", "BLOB | abcdefgh", "fixed_size_binary | Bytes:6162636465666768", "BLOB | abcdefgh", "blob | 6162636465666768", "ok", "binary | BLOB | abcdefgh"),
         new("uuid", "6f9619ff-8b86-d011-b42d-00c04fc964ff", @"""6f9619ff-8b86-d011-b42d-00c04fc964ff""", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "fixed_size_binary | Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "text | 6F9619FF-8B86-D011-B42D-00C04FC964FF", "ok", "refused: utf8"),
         new("date32", "2024-01-02", @"""2024-01-02""", "DATE | 2024-01-02", "date32 | DateOnly:2024-01-02", "DATE | 2024-01-02", "text | 2024-01-02", "ok", "date | DATE | 2024-01-02"),
         new("date64", "2024-01-02 00:00:00.000000", @"""2024-01-02T00:00:00.0000000""", "TIMESTAMP | 2024-01-02 00:00:00", "date64 | DateTime:2024-01-02T00:00:00.0000000", "TIMESTAMP | 2024-01-02 00:00:00", "text | 2024-01-02 00:00:00", "ok", "refused"),
@@ -114,7 +114,7 @@ public sealed class WriteConformanceTests : IDisposable
         new("time64(us)", "10:11:12.123456", @"""10:11:12.123456""", "TIME | 10:11:12.123456", "time64 | TimeOnly:10:11:12.1234560", "TIME | 10:11:12.123456", "text | 10:11:12.123456", "ok", "refused: utf8"),
         new("timestamp(s)", "2024-01-02 03:04:05.000000", @"""2024-01-02T03:04:05.0000000""", "TIMESTAMP | 2024-01-02 03:04:05", "timestamp | DateTime:2024-01-02T03:04:05.0000000", "TIMESTAMP | 2024-01-02 03:04:05", "text | 2024-01-02 03:04:05", "ok", "refused"),
         new("timestamp(us)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused"),
-        new("timestamp(ns)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused: timestamp[us]"),
+        new("timestamp(ns)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP_NS | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused: timestamp[us]"),
         new("timestamp(us,UTC)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
         new("timestamp(us,Asia/Tokyo)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
         new("duration(us)", "00:01:30", @"""00:01:30""", "refused: int64, utf8", "duration | TimeSpan:00:01:30", "refused", "text | 00:01:30", "ok", "refused: utf8"),
@@ -123,15 +123,15 @@ public sealed class WriteConformanceTests : IDisposable
         new("interval(mdn)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("list<int32>", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "array<integer> | INTEGER[] | [1, 2]"),
         new("list<decimal(10,2)>", "[4.29]", "[4.29]", "DECIMAL(10,2)[] | [4.29]", "list | [Decimal:4.29]", "DECIMAL(10,2)[] | [4.29]", "text | [4.29]", "ok", "array<decimal(10,2)> | DECIMAL(10,2)[] | [4.29]"),
-        new("list<timestamp>", @"""[""""2024-01-02T03:04:05.123456""""]""", """["2024-01-02T03:04:05.1234560"]""", "refused", "list | [DateTime:2024-01-02T03:04:05.1234560]", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", """text | ["2024-01-02T03:04:05.123456"]""", "ok", "refused: utf8"),
-        new("list<uuid>", @"""[""""6f9619ff-8b86-d011-b42d-00c04fc964ff""""]""", """["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "refused", "list | [Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", """text | ["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "ok", "refused: utf8"),
-        new("list<struct>", @"""[{""""a"""":1}]""", """[{"a":1}]""", "refused", "list | [{a=Int32:1}]", "refused", """text | [{"a":1}]""", "ok", "refused: utf8"),
+        new("list<timestamp>", @"""[""""2024-01-02T03:04:05.123456""""]""", """["2024-01-02T03:04:05.1234560"]""", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", "list | [DateTime:2024-01-02T03:04:05.1234560]", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", """text | ["2024-01-02T03:04:05.123456"]""", "ok", "refused: utf8"),
+        new("list<uuid>", @"""[""""6f9619ff-8b86-d011-b42d-00c04fc964ff""""]""", """["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", "list | [Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", """text | ["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "ok", "refused: utf8"),
+        new("list<struct>", @"""[{""""a"""":1}]""", """[{"a":1}]""", "STRUCT(a INTEGER)[] | [{'a': 1}]", "list | [{a=Int32:1}]", "refused", """text | [{"a":1}]""", "ok", "refused: utf8"),
         new("largelist", "refused", "refused", "refused", "large_list | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("fixedlist", @"""[1,2]""", "[1,2]", "refused", "fixed_size_list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "refused: utf8"),
+        new("fixedlist", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "fixed_size_list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "refused: utf8"),
         new("listview", "refused", "refused", "refused", "listview | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("largelistview", "refused", "refused", "refused", "large_listview | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("struct", @"""{""""a"""":1,""""b"""":""""x""""}""", """{"a":1,"b":"x"}""", "refused", "struct | {a=Int32:1,b=String:x}", "refused", """text | {"a":1,"b":"x"}""", "ok", "refused: utf8"),
-        new("map", @"""{""""a"""":1}""", """{"a":1}""", "refused", "map | {a=Int32:1}", "refused", """text | {"a":1}""", "ok", "refused: utf8"),
+        new("struct", @"""{""""a"""":1,""""b"""":""""x""""}""", """{"a":1,"b":"x"}""", "STRUCT(a INTEGER, b VARCHAR) | {'a': 1, 'b': x}", "struct | {a=Int32:1,b=String:x}", "refused", """text | {"a":1,"b":"x"}""", "ok", "refused: utf8"),
+        new("map", @"""{""""a"""":1}""", """{"a":1}""", "MAP(VARCHAR, INTEGER) | {a=1}", "map | {a=Int32:1}", "refused", """text | {"a":1}""", "ok", "refused: utf8"),
         new("union(sparse)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("union(dense)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("dictionary", "a", @"""a""", "VARCHAR | a", "utf8 | String:a", "VARCHAR | a", "text | a", "ok", "string | VARCHAR | a"),
@@ -730,30 +730,20 @@ public sealed class WriteConformanceTests : IDisposable
     }
 
     /// <summary>
-    /// An element of a list the Parquet writer reads is read as a column's cell is: one no decimal holds without loss
-    /// is refused naming the column, never written rounded, and one it holds is written as the source gave it.
+    /// An element of a list is written as the source gave it, whatever its digits: the file keeps the list's own decimal
+    /// width, which no <see cref="decimal"/> has to hold.
     /// </summary>
     [Theory]
-    [InlineData("'123456789012.123456789012345678'::DECIMAL(38,18)", "named")]
-    [InlineData("'0.000000000000000000000000000001'::DECIMAL(38,30)", "named")]
+    [InlineData("'123456789012.123456789012345678'::DECIMAL(38,18)", "DECIMAL(38,18)[] | [123456789012.123456789012345678, NULL]")]
+    [InlineData("'0.000000000000000000000000000001'::DECIMAL(38,30)", "DECIMAL(38,30)[] | [0.000000000000000000000000000001, NULL]")]
     [InlineData("'12345678901234567.891'::DECIMAL(38,18)", "DECIMAL(38,18)[] | [12345678901234567.891000000000000000, NULL]")]
     [InlineData("4.29::DECIMAL(10,2)", "DECIMAL(10,2)[] | [4.29, NULL]")]
-    public async Task A_Parquet_List_Element_No_Decimal_Holds_Is_Refused_Naming_The_Column(string element, string expected)
+    public async Task A_Parquet_List_Element_Of_Any_Decimal_Is_Written_Exact(string element, string expected)
     {
         var target = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".parquet");
 
-        var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() =>
+        var (exit, _) = await ConsoleSerialLock.CaptureAsync(() =>
             Program.Main(["-i", "duck::memory:", "-q", $"select [{element}, NULL] as v", "-o", $"parquet:{target}", "--no-stats"]));
-
-        var text = Regex.Replace(captured, @"\s+", " ");
-        if (expected == "named")
-        {
-            Assert.Equal(1, exit);
-            Assert.Contains("column 'v'", text);
-            Assert.Contains("holds a value that does not fit", text);
-            Assert.DoesNotContain("123456789012", text);
-            return;
-        }
 
         Assert.Equal(0, exit);
         Assert.Equal(expected, WriteOutcome.ReadBack("parquet", target));

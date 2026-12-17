@@ -436,7 +436,7 @@ list, an empty list and a NULL element inside a list stay distinct end to end.
 
 | Target | Result |
 |:---|:---|
-| Parquet | a native Parquet `LIST` |
+| Parquet | a native Parquet `LIST`, `STRUCT` or `MAP` |
 | Arrow | an Arrow `ListType` column |
 | CSV, and any text target | the list rendered as JSON — `[10,20,30]` |
 | A database column that is not itself a collection | the same JSON text |
@@ -444,8 +444,8 @@ list, an empty list and a NULL element inside a list stay distinct end to end.
 A nested object — a JSONL record with an object in one of its fields, an Arrow struct — follows the
 same rule wherever the target has no composite type of its own: it is written as JSON text
 (`{"severity":"info"}`), in the target's own text column. The declared schema decides, and the
-rendering never changes it: Parquet still writes a real `LIST` for a column typed as one, and only
-falls back to JSON text for a shape it was given no element type for.
+rendering never changes it: Parquet still writes a real `LIST`, `STRUCT` or `MAP` for a column typed as one,
+and only falls back to JSON text for a shape it was given no element type for.
 
 To land a nested object as something other than text — a PostgreSQL `jsonb`, a typed column per
 field — name it in the pipeline rather than relying on the target:
@@ -456,9 +456,11 @@ dtpipe -i events.jsonl \
   -o "pg:Host=…" --table events
 ```
 
-**A list of text into Parquet is refused rather than approximated.** Writing it would need
-definition levels, which the Parquet library exposes for value types only; without them a NULL list
-and an empty one cannot be told apart. Project the column instead: `array_to_json(col)::text`.
+**Parquet writes a timestamp as a 64-bit integer, never as INT96**, and a time of day as it is, each in the
+unit of its column (seconds, which Parquet has no unit for, go as milliseconds). A timestamp with a
+time zone is an instant (`isAdjustedToUTC`); one without is a wall clock. A NULL binary stays NULL,
+and the pages and encodings are the plain ones every Parquet reader takes. An older dtpipe reads such a file but for
+a nanosecond timestamp or time, which it reads at the microsecond, and a struct, a map or a list of text, which it refuses.
 
 A **source** column whose type the reader cannot map at all — a PostgreSQL `point` — is refused
 when the schema is built, rather than read as something else. Cast it in your query: `col::json`,
@@ -467,8 +469,8 @@ when the schema is built, rather than read as something else. Cast it in your qu
 A DuckDB `STRUCT`, `MAP` or `LIST` read through `duck:` arrives as a real composite, like any other
 source: the reader takes DuckDB's own Arrow columns. So a field is addressable in the query
 (`SELECT payload.severity AS sev`), and the JSON rendering above applies only where it applies to
-everything else — at a target with no composite type of its own. `duck:` and `parquet:` have one
-that dtpipe does not write, so they refuse the column instead of writing it as something else: see
+everything else — at a target with no composite type of its own. `duck:` has one that dtpipe does
+not write, so it refuses the column instead of writing it as something else: see
 [Types a writer cannot write](#types-a-writer-cannot-write). A `LIST` of scalars stays a `LIST` in
 DuckDB.
 
@@ -546,8 +548,9 @@ encodings of Arrow, along with a half-precision float. Only `arrow:` writes them
 value. Each of them refuses a struct two of whose fields share a name, case ignored (`a` and `A`),
 rows or none, naming both: no cast keeps both, so rename one at the source. Beyond that list,
 `duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but a scalar, which its
-driver cannot append. `parquet:` refuses a column of nulls, a struct, a map, a
-fixed-size list, a duration and a list of anything but a number or a boolean. `delta:` refuses what
+driver cannot append. `parquet:` refuses a column of nulls, a duration, a 128-bit integer, two columns
+of one name and a struct with no field; under a list, a struct or a map it also refuses a decimal of
+another width than 128 bits, a bit string, a time with a zone and a 128-bit integer. `delta:` refuses what
 a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the cast that brings the
 column to a type the writer accepts.
 
@@ -616,14 +619,13 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `infinity` or `-infinity` under `date`, `timestamp`, `timestamptz`, in an array too; a year outside 1 to 9999 | `pg:` reader | `col::text` |
 | `NaN` or more digits than a `decimal` holds under `numeric`; a `text[]` of two dimensions | `pg:` reader | `col::text` |
 | A decimal past the width it reads under | The database readers | A cast in the source query |
-| A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:`, `parquet:` and `pg:`, and `duck:` into a column of another type, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
+| A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:` and `pg:`, and `duck:` into a column of another type, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
 | A value past the width of its Arrow type | Any reader | A cast in the source query, or a `string` column |
 | A text that does not read as the declared or inferred type: `1,5` under `decimal`, more digits than a `decimal` holds, or more decimals than its column's width | `csv:`, `jsonl:`, `xml:` | Correct the cell, or a `string` column |
 | A value of another kind than its `list` or `struct` column | `jsonl:` | A `string` column, which keeps its JSON text |
 | `NaN`, `Infinity`, `-Infinity`: JSON has no number for them | `jsonl:` writer | Filter it out, or read the column as text |
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
-| A decimal other than zero in a column of more than 28 decimals | `parquet:` writer | A cast to a narrower scale or to text |
 | A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
 | A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
@@ -719,7 +721,7 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
   `.jsonl`/`.json`, both on the CLI and under `provider-options` → `s3` / `s3-reader` /
   `s3-writer`, or `azure` / `azure-reader` / `azure-writer`). `.tsv` defaults to tab-separated
   values. A CSV column is text unless `--auto-column-types` or `--column-types` says otherwise,
-  and Parquet refuses what the local Parquet writer refuses (all-null columns, structs and maps).
+  and Parquet refuses what the local Parquet writer refuses (all-null columns and durations).
 - **Credentials** accept the usual value forms (`${{keyring://alias}}`, `${{ENV_VAR}}`, `@file`).
   Secrets are scoped per stage, so a read and a write in the same pipeline can use different
   credentials.
@@ -1183,7 +1185,7 @@ anything is written, and `--dry-run` gives them in the same words.
 | float, double | `float`, `double` |
 | decimal of 38 digits or fewer | `decimal(p,s)` at the width it arrives with, `decimal(38,18)` when it declares none |
 | text | `string` |
-| binary | `binary`; a null in it is refused, naming the column |
+| binary | `binary` |
 | date | `date` |
 | timestamp with a time zone (an instant) | `timestamp`, stored in UTC |
 | timestamp without a time zone (a wall clock) | as `--delta-wall-clock` says, below |

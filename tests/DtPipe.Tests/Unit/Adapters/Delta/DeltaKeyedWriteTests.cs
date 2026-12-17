@@ -323,7 +323,7 @@ public sealed class DeltaKeyedWriteTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Null_In_A_Binary_Column_Of_A_Row_An_Upsert_Would_Rewrite_Is_Refused_And_Nothing_Is_Committed()
+    public async Task A_Null_In_A_Binary_Column_Of_A_Row_An_Upsert_Rewrites_Is_Kept_As_A_Null()
     {
         var table = DeltaFixtures.CopyTo("simple", _dir);
         var snapshot = (await Replay(table))!;
@@ -333,13 +333,12 @@ public sealed class DeltaKeyedWriteTests : IDisposable
             true, (sbyte)1, (short)1, 2, 1L, 1f, 1d, 1.00m, "x", new byte[] { 1 }, new DateOnly(2024, 1, 2),
             new DateTimeOffset(2024, 1, 2, 3, 4, 5, TimeSpan.Zero), new List<int> { 1 },
         ];
+        var nullsBefore = await DeltaDataWriterTests.Rows(table, "count(*) filter (where payload is null)::VARCHAR");
 
-        var run = () => RunAsync(table, DeltaWriteStrategy.Upsert, columns, [row]);
+        await RunAsync(table, DeltaWriteStrategy.Upsert, columns, [row]);
 
-        var refusal = (await run.Should().ThrowAsync<ColumnValueRefusedException>()).Which;
-        refusal.Message.Should().Contain("'payload'").And.Contain("Data file").And.Contain("--strategy Truncate");
-        (await Replay(table))!.Version.Should().Be(snapshot.Version);
-        DataFiles(table).Should().HaveCount(snapshot.Files.Count);
+        (await Replay(table))!.Version.Should().Be(snapshot.Version + 1);
+        (await DeltaDataWriterTests.Rows(table, "count(*) filter (where payload is null)::VARCHAR")).Should().Equal(nullsBefore);
     }
 
     [Fact]

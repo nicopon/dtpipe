@@ -203,8 +203,6 @@ Add `SET azure_transport_option_type='curl'` to the `--duck-init` when the files
 - A read of a table with a feature dtpipe does not honour fails at `--dry-run` as at the run.
 - A partition of timestamps written without a zone stops a read at its first file.
 - `--dry-run` judges the key, the table and its features; the run alone judges the key's values.
-- A binary column that holds a null is refused, naming the column.
-- An `Upsert` that would rewrite a row whose binary is null, written by another engine, is refused.
 - Hooks (`--pre-exec` and the others) are refused: a Delta table runs no command.
 - A failed checkpoint is only a warning: read the run's output if a long log slows readers.
 - dtpipe neither compacts nor vacuums: a run with rows adds files, and removed files stay in the

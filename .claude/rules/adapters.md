@@ -123,7 +123,7 @@ that fixes them from its first batch and refuses any other, does not declare it.
 its own, so it reads each cell as `GetValue` does: `RecordBatchDataReader` compiles one per column, a
 writer that walks a batch's records one per column of each batch. **A writer that reads a decimal cell of a batch reads it so
 too**, never through `Decimal128Array.GetValue`, which rounds what a `decimal` cannot hold: the
-PostgreSQL COPY and the Parquet converter compile one per column.
+PostgreSQL COPY compiles one per column.
 `[CI: CompileValueReaderTests, WriteConformanceTests]` `[local: validate_type_conformance.sh]`
 
 **A `DbDataReader` handed to a bulk loader serves every accessor**, since the driver picks the one it

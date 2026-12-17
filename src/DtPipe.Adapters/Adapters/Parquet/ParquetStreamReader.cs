@@ -94,6 +94,21 @@ public class ParquetStreamReader : IStreamReader
         }
     }
 
+    /// <summary>The rows the file holds, as its footer counts them. The file must be open.</summary>
+    internal async Task<long> CountRowsAsync(CancellationToken ct)
+    {
+        if (_reader is null)
+            throw new InvalidOperationException("Call OpenAsync first.");
+        try
+        {
+            return (await _reader.ReadMetadataAsync(ct)).NumRows;
+        }
+        catch (ParquetFormatException fault)
+        {
+            throw NotParquet(fault);
+        }
+    }
+
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
         if (_reader is null || Schema is null)
