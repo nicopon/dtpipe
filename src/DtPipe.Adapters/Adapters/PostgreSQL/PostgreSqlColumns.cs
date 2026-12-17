@@ -102,16 +102,10 @@ internal static class PostgreSqlColumns
         => ByName.GetValueOrDefault(providerType.Split('(')[0].Trim().ToLowerInvariant(), Default).Clr;
 
     /// <summary>
-    /// The way out of an integer column the table has no row for: PostgreSQL has no 8-bit and no unsigned integer, so the
-    /// column is refused, never widened. A canonical bool8 is an int8 that stands for a boolean.
+    /// The way out of an integer column the table has no row for: PostgreSQL has no 8-bit and no unsigned integer
+    /// (<see cref="ColumnTypeRefusals.UnheldInteger"/>).
     /// </summary>
-    public static IReadOnlyList<IArrowType>? Refusal(Field field)
-        => field.DataType is IntegerType type && !IsBool8(field) && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
-            ? ColumnTypeRefusals.SignedHolding(type)
-            : null;
-
-    private static bool IsBool8(Field field)
-        => field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var extension) && extension == "arrow.bool8";
+    public static IReadOnlyList<IArrowType>? Refusal(Field field) => ColumnTypeRefusals.UnheldInteger(field, ByClr.ContainsKey);
 
     private static Row RowOf(Type clrType) => ByClr.GetValueOrDefault(Nullable.GetUnderlyingType(clrType) ?? clrType, Default);
 }

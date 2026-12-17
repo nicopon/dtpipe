@@ -96,15 +96,9 @@ internal static class SqlServerColumns
 
     /// <summary>
     /// The way out of an integer column the table has no row for: SQL Server's only unsigned integer is TINYINT and it has no
-    /// signed 8-bit one, so the column is refused, never widened. A canonical bool8 is an int8 that stands for a boolean.
+    /// signed 8-bit one (<see cref="ColumnTypeRefusals.UnheldInteger"/>).
     /// </summary>
-    public static IReadOnlyList<IArrowType>? Refusal(Field field)
-        => field.DataType is IntegerType type && !IsBool8(field) && !ByClr.ContainsKey(ArrowTypeMapper.GetClrType(field.DataType))
-            ? ColumnTypeRefusals.SignedHolding(type)
-            : null;
-
-    private static bool IsBool8(Field field)
-        => field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var extension) && extension == "arrow.bool8";
+    public static IReadOnlyList<IArrowType>? Refusal(Field field) => ColumnTypeRefusals.UnheldInteger(field, ByClr.ContainsKey);
 
     private static Row RowOf(Type clrType) => ByClr.GetValueOrDefault(Nullable.GetUnderlyingType(clrType) ?? clrType, Default);
 }

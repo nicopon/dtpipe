@@ -54,6 +54,18 @@ public static class ColumnTypeRefusals
             : null;
 
     /// <summary>
+    /// What an integer column is accepted as by a writer whose type table <paramref name="holds"/> no row for its storage's
+    /// CLR type: the narrowest signed type that holds every value (<see cref="SignedHolding"/>); null for any other field.
+    /// The column is refused, never widened. A field tagged <c>arrow.bool8</c> stands for a boolean and is never refused here.
+    /// </summary>
+    public static IReadOnlyList<IArrowType>? UnheldInteger(Field field, Func<Type, bool> holds)
+        => field.DataType is IntegerType type
+           && !(ArrowExtensionInfo.TryRead(field, out var extension) && extension.Is("arrow.bool8"))
+           && !holds(ArrowTypeMapper.GetClrType(type))
+            ? SignedHolding(type)
+            : null;
+
+    /// <summary>
     /// The narrowest signed type that holds every value of an integer width a format lacks, for the
     /// person who chooses to cast to it. The writer never casts: it names the type.
     /// </summary>
