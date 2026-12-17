@@ -89,25 +89,42 @@ internal sealed class DtPipeCommand(
 
     private long _requests;
 
+    /// <summary>
+    /// The start of a dtpipe process of this host, a child or a read worker: output and error redirected (and input for a worker),
+    /// the program located (<see cref="DtPipeProgram.Apply"/>), the environment <paramref name="shapeEnvironment"/> makes, then what
+    /// every process of dtpipe's own gets last, so nothing shaped before it can undo it.
+    /// </summary>
+    internal static ProcessStartInfo StartInfo(
+        string dtpipe, string workingDirectory, bool redirectInput, Action<IDictionary<string, string?>> shapeEnvironment)
+    {
+        var psi = new ProcessStartInfo
+        {
+            RedirectStandardInput = redirectInput,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = workingDirectory,
+        };
+        DtPipeProgram.Apply(psi, dtpipe);
+        shapeEnvironment(psi.Environment);
+        psi.Environment["NO_COLOR"] = "1";
+        psi.Environment["DTPIPE_NO_TUI"] = "1";
+        return psi;
+    }
+
     private async Task<DtPipeCommandResult> RunChildAsync(List<string> arguments, CancellationToken ct, TimeSpan? timeout, string? inDirectory,
         IReadOnlyDictionary<string, string>? childEnvironment)
     {
         var bound = timeout ?? DefaultTimeout;
-        var psi = new ProcessStartInfo
+        var edgesOnly = arguments.Contains(EdgesOnlyEnvironment.Flag);
+        var psi = StartInfo(dtpipe, inDirectory ?? workingDirectory, redirectInput: false, env =>
         {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = inDirectory ?? workingDirectory,
-        };
-        DtPipeProgram.Apply(psi, dtpipe);
-        // A job checked for the coordinator is a designer's text: it gets neither the node's variables nor the host's.
-        if (arguments.Contains(EdgesOnlyEnvironment.Flag)) EdgesOnlyEnvironment.Restrict(psi.Environment);
-        else foreach (var (name, value) in environment) psi.Environment[name] = value;
-        foreach (var (name, value) in childEnvironment ?? new Dictionary<string, string>()) psi.Environment[name] = value;
+            // A job checked for the coordinator is a designer's text: it gets neither the node's variables nor the host's.
+            if (edgesOnly) EdgesOnlyEnvironment.Restrict(env);
+            else foreach (var (name, value) in environment) env[name] = value;
+            foreach (var (name, value) in childEnvironment ?? new Dictionary<string, string>()) env[name] = value;
+        });
         foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-        psi.Environment["NO_COLOR"] = "1";
-        psi.Environment["DTPIPE_NO_TUI"] = "1";
 
         using var process = new Process { StartInfo = psi };
         DtPipeProgram.Start(process);

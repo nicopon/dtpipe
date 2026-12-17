@@ -258,22 +258,14 @@ internal sealed class ReadWorkers(
 
         public static Worker Start(string dtpipe, string workingDirectory, IReadOnlyDictionary<string, string> environment)
         {
-            var start = new ProcessStartInfo
+            var start = DtPipeCommand.StartInfo(dtpipe, workingDirectory, redirectInput: true, env =>
             {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                WorkingDirectory = workingDirectory,
-            };
-            DtPipeProgram.Apply(start, dtpipe);
+                foreach (var (name, value) in environment) env[name] = value;
+                // A request carries its own values (--params): a worker takes none from its environment, which it reads once.
+                env.Remove(ParameterValues.Variable);
+                env.Remove(FragmentCursors.OverrideVariable);
+            });
             start.ArgumentList.Add(Command);
-            foreach (var (name, value) in environment) start.Environment[name] = value;
-            // A request carries its own values (--params): a worker takes none from its environment, which it reads once.
-            start.Environment.Remove(ParameterValues.Variable);
-            start.Environment.Remove(FragmentCursors.OverrideVariable);
-            start.Environment["NO_COLOR"] = "1";
-            start.Environment["DTPIPE_NO_TUI"] = "1";
             var process = new Process { StartInfo = start };
             try
             {
