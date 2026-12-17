@@ -164,8 +164,8 @@ public sealed class DtPipeNodeOptions
     /// <summary>
     /// How this host runs the reads of its bricks: by resident <c>dtpipe read-worker</c> processes (<see cref="BrickReadMode.Worker"/>,
     /// the default; <see cref="MaxBrickReads"/> of them, started by the first read) or by a new child per command
-    /// (<see cref="BrickReadMode.Children"/>). A host whose <see cref="DtPipe"/> starts no worker reads by children from then on and
-    /// says so once. Fragments and a runner's job checks always run in children.
+    /// (<see cref="BrickReadMode.Children"/>). A host whose <see cref="DtPipe"/> does not speak the worker protocol (an older one) reads
+    /// by children from then on and says so once. Fragments and a runner's job checks always run in children.
     /// </summary>
     public BrickReadMode BrickReads { get; set; } = BrickReadMode.Worker;
 

@@ -7,16 +7,18 @@ using static DtPipe.Jobs.ReadWorkerProtocol;
 
 namespace DtPipe.PipelineNode.Hosting;
 
-/// <summary>The dtpipe of a host starts no read worker: its reads go to children from now on.</summary>
-internal sealed class ReadWorkersUnavailableException(string message) : Exception(message);
+/// <summary>No worker took the read: it runs as a child.</summary>
+internal sealed class ReadWorkerNotStartedException(string message) : Exception(message);
 
 /// <summary>
 /// The resident <c>dtpipe read-worker</c> processes a host serves its brick reads with: at most <c>count</c>, one request at a time
 /// each. A worker starts with the first read that needs one, stays between reads, and is retired after
 /// <see cref="IdleStop"/> without one, after <see cref="RecycleRequests"/> requests, or when its working set has grown by
 /// <see cref="RecycleGrowth"/> since its first answer. A read that outlives its bound kills its worker, and the next read starts
-/// another; a worker that dies fails the read it held with what it wrote on its error output. A worker that does not start
-/// (the dtpipe is older, or is no dtpipe) ends the use of workers for the life of the host, said once. Retiring closes the worker's
+/// another; a worker that dies fails the read it held with what it wrote on its error output. A dtpipe that ran and did not speak
+/// the protocol (it is older, or is no dtpipe) ends the use of workers for the life of the host, said once. A start that fails
+/// otherwise (the program cannot start) sends that read to a child with a warning, and the next read tries again; a start past the
+/// read's bound fails that read alone. Retiring closes the worker's
 /// stdin, which ends it (<see cref="Retirement"/>), and only then kills it; so does disposing, in <see cref="Shutdown"/>.
 /// </summary>
 internal sealed class ReadWorkers(
@@ -39,18 +41,18 @@ internal sealed class ReadWorkers(
     private bool _disposed;
     private int _unavailable;
 
-    /// <summary>True once a worker failed to start: every read after it goes to a child.</summary>
+    /// <summary>True once a dtpipe ran and did not speak the protocol: every read after it goes to a child.</summary>
     public bool Unavailable => Volatile.Read(ref _unavailable) != 0;
 
     /// <summary>
     /// Runs <paramref name="request"/> on a free worker, starting one when there is none, within <paramref name="bound"/>, which the
     /// wait for a place and a cold start are part of. Throws <see cref="TimeoutException"/> past it and
-    /// <see cref="ReadWorkersUnavailableException"/> when no worker can be started.
+    /// <see cref="ReadWorkerNotStartedException"/> when no worker could take the read, which the caller runs as a child.
     /// </summary>
     public async Task<ReadWorkerResponse> RunAsync(ReadWorkerRequest request, TimeSpan bound, CancellationToken ct)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (Unavailable) throw new ReadWorkersUnavailableException("The read workers are not available.");
+        if (Unavailable) throw new ReadWorkerNotStartedException("The read workers are not available.");
         var clock = Stopwatch.StartNew();
         TimeSpan Left() => bound - clock.Elapsed is { } left && left > TimeSpan.Zero ? left : TimeSpan.Zero;
         var timeout = new TimeoutException($"dtpipe did not answer within {bound.TotalSeconds:F0}s.");
@@ -109,12 +111,19 @@ internal sealed class ReadWorkers(
         catch (Exception e) when (e is not OperationCanceledException and not ObjectDisposedException)
         {
             if (worker is not null) Discard(worker);
-            var cause = e is WorkerStoppedException stopped ? stopped.Message : e is TimeoutException ? "it did not say it was ready in time" : e.Message;
-            if (Interlocked.Exchange(ref _unavailable, 1) == 0)
-                logger.LogWarning(
-                    "the dtpipe at {DtPipe} did not start a read worker; reads use child processes (DtPipeNode__BrickReads): {Cause}", dtpipe, cause);
+            // A cold start past the bound fails this read alone: a slow host is no reason to give workers up.
             if (e is TimeoutException) throw timeout;
-            throw new ReadWorkersUnavailableException(cause);
+            if (e is WorkerStoppedException stopped)
+            {
+                // The dtpipe ran and did not speak the protocol: no later start will.
+                if (Interlocked.Exchange(ref _unavailable, 1) == 0)
+                    logger.LogWarning(
+                        "the dtpipe at {DtPipe} did not start a read worker; reads use child processes (DtPipeNode__BrickReads): {Cause}",
+                        dtpipe, stopped.Message);
+                throw new ReadWorkerNotStartedException(stopped.Message);
+            }
+            logger.LogWarning("the dtpipe at {DtPipe} did not start a read worker; this read uses a child process: {Cause}", dtpipe, e.Message);
+            throw new ReadWorkerNotStartedException(e.Message);
         }
         catch (Exception)
         {

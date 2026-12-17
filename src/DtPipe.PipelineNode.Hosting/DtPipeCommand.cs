@@ -74,9 +74,9 @@ internal sealed class DtPipeCommand(
             var file = stdoutFile is not null && File.Exists(stdoutFile) ? stdoutFile : Path.Combine(directory, ReadWorkerProtocol.ConsoleOutFile);
             return new DtPipeCommandResult(response.ExitCode, File.Exists(file) ? await File.ReadAllBytesAsync(file, ct) : [], response.Stderr);
         }
-        catch (ReadWorkersUnavailableException)
+        catch (ReadWorkerNotStartedException)
         {
-            // The dtpipe starts no worker: this command and every later one run as children, within what is left of the bound.
+            // No worker took this command: it runs as a child, within what is left of the bound.
             var left = bound - started.Elapsed;
             if (left <= TimeSpan.Zero) throw new TimeoutException($"dtpipe did not answer within {bound.TotalSeconds:F0}s.");
             return await RunChildAsync(arguments, ct, left, null, childEnvironment);

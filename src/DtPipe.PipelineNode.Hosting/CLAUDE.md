@@ -64,8 +64,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   without a read, after 200 requests, or when its working set has grown by 100 MiB since its first answer. A read that outlives its bound
   kills its worker and the next one starts another; a worker that stops fails the read it held, naming its exit code and the last 20 lines
   of its error output, unless it had gone before the request was written, which starts another; the host's stop ends them before it
-  removes the state directory they work in. A dtpipe that starts no worker (an older one) is said once, naming
-  `DtPipeNode__BrickReads`, and every read after it goes to a child. `WorkerRequest.Compose` makes the request: a standard stream of the
+  removes the state directory they work in. A dtpipe that runs and does not speak the protocol (an older one) is said once, naming
+  `DtPipeNode__BrickReads`, and every read after it goes to a child; a worker that cannot be started at all sends that read to a child
+  with a warning, and a cold start past the bound fails that read alone, neither turning workers off. `WorkerRequest.Compose` makes the request: a standard stream of the
   command line or of any branch of its job becomes a file of the request's directory (`arrow:-` and `csv:-` out, `arrow:-` in; any other
   is refused by name), and the values of a read, which a child takes as `DTPIPE_PARAMETERS`, become that request's `--params`, and
   nothing else of the environment is carried. **A read never meets the values of the one before**: no value, no `--params`, and a
