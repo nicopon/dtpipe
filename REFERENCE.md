@@ -593,6 +593,12 @@ column decoded: a DuckDB `ENUM` is text from there on, and a table recreated fro
 `VARCHAR`. It refuses no other type when it opens, since `arrow: → arrow:` carries any type
 untouched. A step that has to read a value of a type with no reading stops there, naming the column.
 
+`parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any element as the composite
+it is, a UUID as one at every depth, and a timestamp or a time of day in its unit. It refuses when it opens, naming the
+column: an interval, a union, a variant, a half-precision float and a decimal of more than 76 digits. A decimal of more
+than 38 digits is read at the default width, `decimal(38,18)`, and a cell that does not fit is refused naming the
+column. Parquet is read from its end, so `parquet:-` is refused: write the stream to a file first, or pass `arrow:-`.
+
 `--dry-run` refuses in the same words.
 
 ### Values a type cannot hold

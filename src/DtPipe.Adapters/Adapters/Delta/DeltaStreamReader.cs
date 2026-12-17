@@ -50,7 +50,7 @@ public sealed class DeltaStreamReader : IStreamReader
             snapshot.EnsureSupported(DeltaAccess.Read);
             foreach (var column in snapshot.Schema.Fields)
             {
-                if (DeltaColumns.ListElementOf(column) is { } element && !ParquetStreamReader.ReadsListOf(element))
+                if (DeltaColumns.ListElementOf(column) is { } element && !DeltaColumns.ReadsListOf(element))
                     throw new NotSupportedException(
                         $"Delta column '{column.Name}' is of type {column.Type.Spell()}, whose data files dtpipe does not read: " +
                         "it reads a list of numbers, booleans, dates and timestamps only.");

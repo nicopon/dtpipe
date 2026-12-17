@@ -90,7 +90,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
             foreach (var field in schema.DataFields)
             {
-                Type clrType = ParquetStreamReader.NormalizeClrType(field.ClrNullableIfHasNullsType);
+                Type clrType = NormalizeClrType(field.ClrNullableIfHasNullsType);
 
                 columns.Add(new TargetColumnInfo(
                     field.Name,
@@ -295,6 +295,18 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
             Type t when t == typeof(byte[]) => new DataField<byte[]>(col.Name),
             _ => new DataField<string?>(col.Name)
         };
+    }
+
+    // Parquet.Net reports a string column as ReadOnlyMemory<char> and a binary column as ReadOnlyMemory<byte> in
+    // DataField.ClrType: this maps them back to the CLR types the writer dispatches on.
+    private static Type NormalizeClrType(Type clrType)
+    {
+        var type = Nullable.GetUnderlyingType(clrType) ?? clrType;
+        if (type == typeof(ReadOnlyMemory<char>))
+            return typeof(string);
+        if (type == typeof(ReadOnlyMemory<byte>))
+            return typeof(byte[]);
+        return type;
     }
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)

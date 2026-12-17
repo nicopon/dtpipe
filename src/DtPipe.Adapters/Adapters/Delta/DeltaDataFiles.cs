@@ -6,6 +6,7 @@ using DeltaLake;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 
 namespace DtPipe.Adapters.Delta;
 
@@ -172,9 +173,14 @@ internal static class DeltaDataFiles
         try { type = DeltaColumns.TypeOf(stored); }
         catch (NotSupportedException) { }
 
-        if (type is not null && SameType(type, column.Type)) return ArrowOwnership.RetainArray(array);
-
         var expected = DeltaColumns.ToArrowField(column);
+        // The same Delta type is kept as the file stores it only when the table's field describes the buffers too: a
+        // file in milliseconds or a fixed-width binary is rebuilt into the table's own column.
+        if (type is not null && SameType(type, column.Type))
+            return DeclaredTypeGuard.Describes(expected.DataType, array.Data.DataType)
+                ? ArrowOwnership.RetainArray(array)
+                : Rebuild(array, expected, ArrowTypeMap.CompileValueReader(array, stored));
+
         return (type, column.Type) switch
         {
             // The wall clock's digits are the instant's in UTC: the same count from the epoch, under the instant's type.

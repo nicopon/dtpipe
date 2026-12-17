@@ -164,9 +164,9 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   its store through `DeltaStores`, and bind the `azure` options beside their own for an Azure location
   (`OptionTypesFor` strips the `delta:` prefix first); `AzureBlobClientFactory` resolves them as for `azure:`.
 - **The reader judges the table in `OpenAsync`, before a row is read** (`DeltaStreamReader`): the features for a read,
-  then each list column `ParquetStreamReader.ReadsListOf` refuses, so `--dry-run` refuses as the run does; each
+  then each list column `DeltaColumns.ReadsListOf` refuses, so `--dry-run` refuses as the run does; each
   refusal names the way out through DuckDB's `delta_scan`. `--delta-version` replays up to that version, and a version
-  the log no longer reaches is refused, naming it. The table's schema decides each column's type, never a file. Each
+  the log no longer reaches is refused, naming it. The table's schema decides each column's type, never a file: a data file's column of the table's Delta type under another unit or width (milliseconds, a fixed-width binary) is rebuilt into the table's field, and one of another type is refused naming the file. Each
   active file is read through `DeltaDataFiles`, as the keyed writer reads one, with the physical names of column
   mapping, the partition values (`DeltaPartitionValues`, the protocol's serialization, refused through
   `ColumnValueRefusedException` without the value) and the rows its deletion vector deletes (the library's
@@ -203,6 +203,27 @@ DeltaSampleTests, DeltaReaderTests, DeltaReaderDescriptorTests, DeltaReadSampleT
 ReadConformanceTests, WriteConformanceTests, validate_cancellation.sh]`
 `[local: readback_delta.sh, maintenance_delta.sh, AzureDeltaIntegrationTests (Azurite)]` `[unchecked: a path that
 reads or writes a table without judging its features]`
+
+## Parquet goes through EngineeredWood
+
+`ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/`**: a column
+is the field `ParquetColumnReading` announces, never one of its types (a UUID is a `FixedSizeBinary(16)` tagged
+`arrow.uuid`, a list's element is `item`). The file arrives as the stream `ReaderInput` opens, read by range
+(`StreamRandomAccessFile`): never open a path of your own, since the lock that stream took is the exclusion between a
+run's source and its target.
+
+- **A column is refused when the file opens, naming it**: an interval, a union, a variant, a half-precision float, a
+  decimal past 76 digits. `HeldCells` judges the cells a type cannot hold, a time outside a day and a decimal past its
+  precision, once per batch and only on the columns that have some (`HeldCells.Judges`); a refusal is
+  `ColumnValueRefusedException`, never EngineeredWood's own fault.
+- **The reader gives away its batch's arrays, not the batch**: it takes the arrays of EngineeredWood's batch into the
+  batch it yields. A retyped array shares its handles with the original, so only one of them is disposed; a rebuilt one
+  disposes the old. A refusal in a batch disposes what was taken and what remains.
+- **A file with a nested column is decoded a row group at a time and handed on in slices**: every array has an
+  `Offset`. A consumer reads a buffer from its offset, never from its start.
+
+`[CI: ReadConformanceTests, ParquetNestedReadTests, ParquetSlicedBatchTests, ParquetInt96FileTests]`
+`[unchecked: an EngineeredWood type outside the folder]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

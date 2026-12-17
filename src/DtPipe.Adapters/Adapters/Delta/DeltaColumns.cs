@@ -41,6 +41,16 @@ internal static class DeltaColumns
     public static Type? ListElementOf(DeltaStructField column)
         => column.Type is DeltaArrayType ? ClrShape(column.Name, column.Type, inArray: false).ClrType.GetGenericArguments()[0] : null;
 
+    // The element types of a list column the reader of a Delta table takes: numbers, booleans, dates and timestamps.
+    private static readonly HashSet<Type> ReadableListItems =
+    [
+        typeof(bool), typeof(short), typeof(int), typeof(long), typeof(float), typeof(double), typeof(decimal),
+        typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly),
+    ];
+
+    /// <summary>Whether a list column of <paramref name="element"/> values is one the reader of a Delta table takes.</summary>
+    internal static bool ReadsListOf(Type element) => ReadableListItems.Contains(Nullable.GetUnderlyingType(element) ?? element);
+
     private static (Type ClrType, int? Precision, int? Scale) ClrShape(string column, DeltaType type, bool inArray)
     {
         switch (type)

@@ -5,10 +5,11 @@ using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
+using Apache.Arrow.Serialization.Mapping;
 using Parquet;
 using Parquet.Schema;
 using Xunit;
-using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
@@ -17,6 +18,7 @@ namespace DtPipe.Tests.Unit.Readers;
 /// belong to the source. These cover the two ends of that — what the reader declares from a file,
 /// and what the writer puts in one.
 /// </summary>
+[Collection("console-serial")]
 public class ParquetDecimalWidthTests : IAsyncLifetime
 {
     private string _path = null!;
@@ -132,11 +134,49 @@ public class ParquetDecimalWidthTests : IAsyncLifetime
 
         await using var batches = new ParquetStreamReader(_path);
         await batches.OpenAsync();
-        var byBatch = await Assert.ThrowsAsync<Apache.Arrow.Serialization.ArrowValueException>(async () =>
+        var byBatch = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () =>
         {
             await foreach (var batch in batches.ReadRecordBatchesAsync()) batch.Dispose();
         });
         Assert.Equal("Amount", byBatch.Column);
+    }
+
+    /// <summary>A decimal of more than 38 digits travels at the default width, marked with the width the file declares.</summary>
+    [Fact]
+    public async Task A_Decimal_Past_38_Digits_Reads_Under_The_Default_Width_And_Keeps_The_Files_In_Its_Mark()
+    {
+        var type = new Decimal256Type(50, 2);
+        using var written = new RecordBatch(
+            new Apache.Arrow.Schema([new Apache.Arrow.Field("Amount", type, true)], null),
+            [new Decimal256Array.Builder(type).Append(123.45m).AppendNull().Build()], 2);
+        await ParquetFixtures.FromEngineeredWoodAsync(_path, written);
+
+        await using (var reader = new ParquetStreamReader(_path))
+        {
+            await reader.OpenAsync();
+            var field = reader.Schema!.GetFieldByIndex(0);
+            Assert.Equal(ArrowTypeMap.DefaultDecimalType.Precision, ((Decimal128Type)field.DataType).Precision);
+            Assert.Equal(ArrowTypeMap.DefaultDecimalType.Scale, ((Decimal128Type)field.DataType).Scale);
+            Assert.True(ArrowTypeMap.TryReadDeclaredBeyond(field, out var precision, out var scale));
+            Assert.Equal((50, 2), (precision, scale));
+
+            await foreach (var batch in reader.ReadRecordBatchesAsync())
+            {
+                using (batch)
+                {
+                    Assert.Equal(123.45m, ((Decimal128Array)batch.Column(0)).GetValue(0));
+                    Assert.True(batch.Column(0).IsNull(1));
+                }
+            }
+        }
+
+        var target = $"{_path}.csv";
+        var (code, output) = await PipeRun.RunAsync(
+            "-i", _path, "--alias", "a", "--from", "a", "--sql", "select Amount from a where Amount is not null", "-o", $"csv:{target}", "--no-stats");
+        var lines = File.ReadAllLines(target);
+        File.Delete(target);
+        Assert.True(code == 0, output);
+        Assert.Equal(["Amount", "123.450000000000000000"], lines);
     }
 
     private async Task WriteFileAsync(DataField field, decimal?[] values)

@@ -3,6 +3,9 @@ using System.Text;
 using AwesomeAssertions;
 using DeltaLake;
 using DeltaLake.Tests;
+using Apache.Arrow;
+using Apache.Arrow.Arrays;
+using Apache.Arrow.Types;
 using DtPipe.Adapters.Delta;
 using Xunit;
 using DtPipe.Tests.Helpers;
@@ -167,6 +170,107 @@ public sealed class DeltaReaderTests
         => (await RowsAsync("v2_checkpoint")).Should().BeEquivalentTo("1", "2");
 
     /// <summary>A log no engine leaves behind: a protocol that names a feature, over a table with one column.</summary>
+    /// <summary>A table of columns <c>ts</c>, <c>moments</c> and <c>b</c> whose one data file is the batch, written as it is.</summary>
+    private static async Task<string> TableOfAFileAsync(string parent, RecordBatch file)
+    {
+        var table = Path.Combine(parent, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(table, "_delta_log"));
+        string[] fields =
+        [
+            """{"name":"ts","type":"timestamp","nullable":true,"metadata":{}}""",
+            """{"name":"moments","type":{"type":"array","elementType":"timestamp","containsNull":true},"nullable":true,"metadata":{}}""",
+            """{"name":"b","type":"binary","nullable":true,"metadata":{}}""",
+        ];
+        var schema = System.Text.Json.JsonSerializer.Serialize("""{"type":"struct","fields":[""" + string.Join(",", fields) + "]}");
+        var data = Path.Combine(table, "part-0.parquet");
+        await ParquetFixtures.FromEngineeredWoodAsync(data, file);
+        File.WriteAllText(Path.Combine(table, "_delta_log", "00000000000000000000.json"),
+            """{"protocol":{"minReaderVersion":1,"minWriterVersion":2}}""" + "\n"
+            + """{"metaData":{"id":"t","format":{"provider":"parquet","options":{}},"schemaString":""" + schema + ""","partitionColumns":[],"configuration":{}}}""" + "\n"
+            + """{"add":{"path":"part-0.parquet","partitionValues":{},"size":""" + new FileInfo(data).Length + ""","modificationTime":0,"dataChange":true}}""" + "\n");
+        return table;
+    }
+
+    private static RecordBatch FileOf(TimeUnit unit)
+    {
+        var moment = new TimestampType(unit, "UTC");
+        var instant = DateTimeOffset.Parse("2024-01-02T03:04:05.123Z", CultureInfo.InvariantCulture);
+        var elements = new TimestampArray.Builder(moment).Append(instant).AppendNull().Build();
+        var list = new ListArray(new ListType(moment), 2, new ArrowBuffer.Builder<int>().Append(0).Append(2).Append(2).Build(), elements,
+            new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Build(), nullCount: 1);
+        var schema = new Schema(
+        [
+            new Field("ts", moment, true),
+            new Field("moments", new ListType(moment), true),
+            new Field("b", new FixedSizeBinaryType(4), true),
+        ], null);
+        return new RecordBatch(schema,
+        [
+            new TimestampArray.Builder(moment).Append(instant).AppendNull().Build(),
+            list,
+            new FixedSizeBinaryArray(new ArrayData(new FixedSizeBinaryType(4), 2, 1, 0,
+                [new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Build(), new ArrowBuffer(new byte[] { 1, 2, 3, 4, 0, 0, 0, 0 })])),
+        ], 2);
+    }
+
+    /// <summary>The table's column is the field of the batch, whatever unit or width the file stores it in.</summary>
+    [Fact]
+    public async Task A_Data_File_In_Another_Unit_Or_Width_Reads_As_The_Tables_Column()
+    {
+        var root = Directory.CreateTempSubdirectory("dtpipe-delta-read-").FullName;
+        try
+        {
+            using var file = FileOf(TimeUnit.Millisecond);
+            var table = await TableOfAFileAsync(root, file);
+            await using var reader = new DeltaStreamReader(new LocalDeltaStore(table), null);
+            await reader.OpenAsync(TestContext.Current.CancellationToken);
+
+            var rows = new List<string>();
+            await foreach (var batch in reader.ReadRecordBatchesAsync(TestContext.Current.CancellationToken))
+            {
+                using (batch)
+                {
+                    batch.Column(0).Data.DataType.Should().BeEquivalentTo(new TimestampType(TimeUnit.Microsecond, "UTC"));
+                    batch.Column(1).Data.DataType.Should().BeOfType<ListType>().Which.ValueDataType.Should().BeEquivalentTo(new TimestampType(TimeUnit.Microsecond, "UTC"));
+                    batch.Column(2).Data.DataType.Should().BeOfType<BinaryType>();
+                    for (var row = 0; row < batch.Length; row++)
+                        rows.Add(string.Join("|", Enumerable.Range(0, batch.ColumnCount).Select(c =>
+                            Spell(DtPipe.Core.Infrastructure.Arrow.ArrowTypeMapper.GetValueForField(batch.Column(c), batch.Schema.GetFieldByIndex(c), row)))));
+                }
+            }
+
+            rows.Should().Equal("2024-01-02T03:04:05.123000Z|[2024-01-02T03:04:05.123000Z,null]|01020304", "null|null|null");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_Data_File_In_Nanoseconds_Is_Refused_Naming_The_File()
+    {
+        var root = Directory.CreateTempSubdirectory("dtpipe-delta-read-").FullName;
+        try
+        {
+            using var file = FileOf(TimeUnit.Nanosecond);
+            var table = await TableOfAFileAsync(root, file);
+            await using var reader = new DeltaStreamReader(new LocalDeltaStore(table), null);
+            await reader.OpenAsync(TestContext.Current.CancellationToken);
+
+            var read = async () =>
+            {
+                await foreach (var batch in reader.ReadRecordBatchesAsync(TestContext.Current.CancellationToken)) batch.Dispose();
+            };
+
+            (await read.Should().ThrowAsync<NotSupportedException>()).Which.Message.Should().Contain("part-0.parquet").And.Contain("'ts'");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     internal static string TableWithProtocol(string parent, string protocol, string configuration = "{}", string metadataExtra = "")
     {
         var table = Path.Combine(parent, Guid.NewGuid().ToString("N"));

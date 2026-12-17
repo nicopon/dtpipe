@@ -1,3 +1,4 @@
+using DtPipe.Adapters.Common;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
@@ -22,7 +23,7 @@ internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotCo
 /// <list type="bullet">
 /// <item>as they are, their buffers handed over, when DuckDB reads that type as the column's own or as one
 /// it casts to it with no value changed (<see cref="Carries"/>), each cell within what the type holds
-/// (<see cref="DuckDbHeldCells.Require"/>);</item>
+/// (<see cref="HeldCells.Require"/>);</item>
 /// <item>counted in microseconds, for a timestamp of another unit into a column that counts in them
 /// (<see cref="DuckDbHeldCells.InMicroseconds"/>);</item>
 /// <item>rebuilt one by one in the column's type otherwise (<see cref="DuckDbCellForm"/>).</item>
@@ -153,7 +154,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
             case Road.InMicroseconds:
                 return DuckDbHeldCells.InMicroseconds((TimestampArray)cells, _source.Name);
             default:
-                DuckDbHeldCells.Require(cells, _source.Name);
+                HeldCells.Require(cells, _source.Name, DuckDbHeldCells.Leaf);
                 RequireArrayLength(cells);
                 return ArrowOwnership.RetainArray(cells);
         }

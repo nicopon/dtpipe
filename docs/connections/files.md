@@ -11,7 +11,7 @@ dtpipe -i csv:sales.data -o parquet:sales.out      # a prefix, when the extensio
 |:---|:---:|:---:|:---|
 | CSV | ✅ | ✅ | `.csv`, and `.tsv` read and written tab-separated; `--csv-separator`, `--csv-has-header` (reader), `--csv-header` (writer), `--encoding` |
 | JSONL | ✅ | ✅ | One JSON object per line; `--path` selects a sub-document |
-| Parquet | ✅ | ✅ | Columnar, with list columns |
+| Parquet | ✅ | ✅ | Columnar; reads list, struct and map columns |
 | Arrow IPC | ✅ | ✅ | `--arrow-compression` |
 | XML | ✅ | — | `--path "//Product"` selects the record element |
 
@@ -35,6 +35,12 @@ dtpipe -i "daily/*.csv" -o events.parquet
 The first file sets the schema; a file with other columns stops the run. Matching nothing is an
 error. Locally, the wildcard must be in the file name, not in a folder name; object storage allows
 both (see [Object storage](object-storage.md)).
+
+## Parquet row groups
+
+A Parquet file whose columns are all flat is read in small batches whatever the size of its row groups. A file that has
+a nested column (a struct, a map, a list of lists) is decoded one row group at a time, since its levels cannot be cut
+anywhere else, so what it holds in memory follows the size of its row groups.
 
 ## Text columns are text until you say otherwise
 

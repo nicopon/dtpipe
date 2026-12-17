@@ -81,7 +81,7 @@ fails the table. A cell replaces a unit test of the same case, it does not add t
 
 **A temporal value leaving a reader is never `DateTimeKind.Local`.** It would let the host's zone into
 the data path, which the cell's spelling shows even on a host in UTC. A driver's kind is the adapter's
-to correct (`ParquetStreamReader.WallClock`), and a text is read through
+to correct, and a text is read through
 `TemporalNormalization.TryParseWallClock` or `TryParseInstant`.
 `[CI: ReadConformanceTests]` `[local: validate_temporal.sh]`
 

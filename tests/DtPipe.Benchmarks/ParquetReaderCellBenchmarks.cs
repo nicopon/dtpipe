@@ -26,10 +26,8 @@ namespace DtPipe.Benchmarks;
 ///   P0  open        — ParquetReader.CreateAsync: footer, schema, no rows. Per file, not per cell.
 ///   P1  whole stage — OpenAsync + ReadRecordBatchesAsync to exhaustion. P1 − P0 is what a cell
 ///                     costs to reach the first transformer.
-///   P2  decode      — the same read stopping at Parquet.Net's CLR arrays, no Arrow. The half
-///                     that is not dtpipe code.
-///   P3  convert     — ArrowColumnFactory.Create over already-decoded columns. The half that is.
-///                     P2 + P3 ≈ P1 is the cross-check that the split is real and not arithmetic.
+///   P3  convert     — ArrowColumnFactory.Create over already-decoded columns: the conversion a
+///                     reader that decoded into CLR arrays pays, kept here as the control.
 ///   P4  convert, typed — the same conversion written against the concrete builders. P3 − P4 is
 ///                     what the object?-shaped appender costs, and therefore what is available.
 ///   P5..P7          — P3 per column type, so the total can be attributed to a type.
@@ -128,27 +126,6 @@ public class ParquetReaderCellBenchmarks
             using (batch) rows += batch.Length;
         }
         return rows;
-    }
-
-    // ── P2 — Parquet.Net's half ──────────────────────────────────────────────
-
-    /// <summary>
-    /// The same file, stopping at the CLR arrays Parquet.Net produces: page decompression,
-    /// dictionary and definition levels, the T?[] each column lands in. No Arrow at all.
-    /// </summary>
-    [Benchmark(Description = "P2 Reader — decode only (Parquet.Net → CLR arrays)")]
-    public async Task<int> P2_DecodeOnly()
-    {
-        await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        await using var parquet = await ParquetReader.CreateAsync(stream, leaveStreamOpen: true);
-        int cells = 0;
-        for (int g = 0; g < parquet.RowGroupCount; g++)
-        {
-            using var group = parquet.OpenRowGroupReader(g);
-            for (int c = 0; c < ColumnCount; c++)
-                cells += (await DecodeColumnAsync(group, parquet.Schema.DataFields[c], (int)group.RowCount)).Length;
-        }
-        return cells;
     }
 
     // ── P3 / P4 — dtpipe's half, and its counterfactual ──────────────────────
@@ -297,9 +274,8 @@ public class ParquetReaderCellBenchmarks
     }
 
     /// <summary>
-    /// Mirrors ParquetStreamReader.ReadColumnDataAsArrayAsync for the three types this schema
-    /// uses. That method is private, and reading through it would drag the Arrow conversion in —
-    /// which is the thing P2 exists to leave out. Keep the call shapes identical to the reader's:
+    /// Decodes the three types this schema uses into Parquet.Net's CLR arrays, with no Arrow
+    /// conversion in it: the input P3 to P10 convert. Keep the call shapes of a reader built on them:
     /// the destination being T?[] rather than T[] is part of what is being measured.
     /// </summary>
     private static async Task<System.Array> DecodeColumnAsync(ParquetRowGroupReader group, DataField field, int rowCount)
@@ -422,5 +398,16 @@ public class ParquetReaderCellBenchmarks
             schema,
             [ids.Build(), names.Build(), emails.Build(), amounts.Build(), countries.Build()],
             RowsPerGroup);
+    }
+}
+
+/// <summary>Builds one Arrow array from a decoded CLR column, the control P3 to P10 measure.</summary>
+file static class ArrowColumnFactory
+{
+    public static IArrowArray Create(string name, System.Array data, Type clrType, bool isNullable, int? precision = null, int? scale = null)
+    {
+        var appender = ArrowTypeMapper.CreateAppender(ArrowTypeMapper.GetField(name, clrType, isNullable, precision, scale));
+        foreach (var value in data) appender.Append(value);
+        return appender.Build();
     }
 }

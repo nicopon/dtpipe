@@ -90,7 +90,7 @@ public sealed class ReadConformanceTests : IDisposable
     }
 
     /// <param name="Reader">The reader under test.</param>
-    /// <param name="Mode">How the type reaches a text reader: declared, inferred, schema, sampled (inferred from the first row alone) or mixed (inferred from both rows).</param>
+    /// <param name="Mode">How the type reaches a text reader: declared, inferred, schema, sampled (inferred from the first row alone), mixed (inferred from both rows) or no-null (a file of the first row alone).</param>
     /// <param name="Type">The type's name for the reader: the hint or schema field of a text reader, the first row of a sampled or mixed cell.</param>
     /// <param name="Source">The first row: an SQL expression, a SQLite literal, a text, a JSON value. The second row of a sampled or mixed cell, whose first is <paramref name="Type"/>.</param>
     /// <param name="Expected">What the reader reads from the first row, the other rows being null unless it says so.</param>
@@ -172,23 +172,29 @@ public sealed class ReadConformanceTests : IDisposable
         new("parquet", "", "timestamp", "TIMESTAMP '2024-01-02 03:04:05.123456'", "DateTime:2024-01-02T03:04:05.1234560"),
         new("parquet", "", "timestamp_s", "TIMESTAMP_S '2024-01-02 03:04:05'", "DateTime:2024-01-02T03:04:05.0000000"),
         new("parquet", "", "timestamp_ms", "TIMESTAMP_MS '2024-01-02 03:04:05.123'", "DateTime:2024-01-02T03:04:05.1230000"),
-        new("parquet", "", "timestamp_ns", "TIMESTAMP_NS '2024-01-02 03:04:05.123456789'", "DateTime:2024-01-02T03:04:05.1234560"),
+        new("parquet", "", "timestamp_ns", "TIMESTAMP_NS '2024-01-02 03:04:05.123456789'", "DateTime:2024-01-02T03:04:05.1234567"),
         new("parquet", "", "timestamptz", "TIMESTAMPTZ '2024-01-02 03:04:05.123456+02'", "DateTimeOffset:2024-01-02T01:04:05.1234560+00:00"),
         new("parquet", "", "interval", "INTERVAL 1 DAY", "named"),
         new("parquet", "", "uuid", "UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff'", "Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff"),
         new("parquet", "", "bit", "'101'::BIT", "String:101"),
         new("parquet", "", "list", "[1,2,3]", "[Int32:1,Int32:2,Int32:3]"),
-        new("parquet", "", "array", "[1,2,3]::INTEGER[3]", "[Int32:1,Int32:2,Int32:3]"),
-        new("parquet", "", "struct", "{'a':1,'b':'x'}", "named"),
-        new("parquet", "", "map", "MAP{'a':1}", "named"),
+        new("parquet", "", "array", "[1,2,3]::INTEGER[3]", "named"),
+ new("parquet", "no-null", "array", "[1,2,3]::INTEGER[3]", "[Int32:1,Int32:2,Int32:3]"),
+        new("parquet", "", "struct", "{'a':1,'b':'x'}", "{a=Int32:1,b=String:x}"),
+        new("parquet", "", "map", "MAP{'a':1}", "{a=Int32:1}"),
         new("parquet", "", "union", "union_value(a := 1)::UNION(a INTEGER, b VARCHAR)", "named"),
         new("parquet", "", "enum", "'a'::ENUM('a','b')", "String:a"),
-        new("parquet", "", "list<struct>", "[{'a':1}]", "named"),
+        new("parquet", "", "list<struct>", "[{'a':1}]", "[{a=Int32:1}]"),
         new("parquet", "", "list<decimal>", "[4.29::DECIMAL(10,2)]", "[Decimal:4.29]"),
         new("parquet", "", "list<decimal>", "[4.2::DECIMAL(10,2)]", "[Decimal:4.20]"),
         new("parquet", "", "list<timestamp>", "[TIMESTAMP '2024-01-02 03:04:05']", "[DateTime:2024-01-02T03:04:05.0000000]"),
-        new("parquet", "", "list<uuid>", "[UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff']", "named"),
-        new("parquet", "", "struct<uuid>", "{'u':UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff'}", "named"),
+        new("parquet", "", "list<uuid>", "[UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff']", "[Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]"),
+        new("parquet", "", "struct<uuid>", "{'u':UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff'}", "{u=Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff}"),
+ new("parquet", "", "map<uuid>", "MAP{'a':UUID '6f9619ff-8b86-d011-b42d-00c04fc964ff'}", "{a=Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff}"),
+ new("parquet", "", "list<string>", "['a', NULL, '']", "[String:a,null,String:]"),
+ new("parquet", "", "list<list<int32>>", "[[1,2],[],NULL]", "[[Int32:1,Int32:2],[],null]"),
+ new("parquet", "", "list<interval>", "[INTERVAL 1 DAY]", "named"),
+ new("parquet", "", "struct<union>", "{'u':union_value(a := 1)::UNION(a INTEGER, b VARCHAR)}", "named"),
         // delta: a table the delta writer creates from the rows DuckDB writes, a wall clock as one (ntz); a "log" cell is
         // a table whose log alone declares column v of the type the source spells, which no data file is read for.
         new("delta", "", "bool", "true", "Boolean:true"),
@@ -695,7 +701,10 @@ public sealed class ReadConformanceTests : IDisposable
     private Func<IStreamReader> Open(Row row)
     {
         var path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + "." + row.Reader);
-        var query = $"SELECT 1 AS id, {row.Source} AS v UNION ALL SELECT 2, NULL ORDER BY id";
+        // A fixed-size list is the one cell a parquet file cannot hold beside a null of its column.
+        var query = row.Mode == "no-null"
+            ? $"SELECT 1 AS id, {row.Source} AS v"
+            : $"SELECT 1 AS id, {row.Source} AS v UNION ALL SELECT 2, NULL ORDER BY id";
 
         switch (row.Reader)
         {

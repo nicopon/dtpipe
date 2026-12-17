@@ -6,10 +6,14 @@ using Parquet;
 using Parquet.Data;
 using Parquet.Schema;
 using Xunit;
+using Apache.Arrow;
+using Apache.Arrow.Types;
+using DtPipe.Adapters.Common;
 using DtPipe.Tests.Helpers;
 
 namespace DtPipe.Tests.Unit.Readers;
 
+[Collection("console-serial")]
 public class ParquetReaderTests : IAsyncLifetime
 {
     private string _testParquetPath = null!;
@@ -131,5 +135,120 @@ public class ParquetReaderTests : IAsyncLifetime
         factory.CanHandle("path/to/file.PARQUET").Should().BeTrue();
         factory.CanHandle("data.csv").Should().BeFalse();
         factory.CanHandle("sqlite:test.db").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_Row_Group_Past_The_Batch_Size_Comes_In_Batches_Of_One_Schema()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"batches_{Guid.NewGuid():N}.parquet");
+        try
+        {
+            ParquetFixtures.FromDuck(path, "SELECT i AS id, 'row ' || i AS name FROM range(70000) t(i)", "ROW_GROUP_SIZE 122880");
+
+            await using var reader = new ParquetStreamReader(path);
+            await reader.OpenAsync();
+            var lengths = new List<int>();
+            var schemas = new List<Apache.Arrow.Schema?>();
+            await foreach (var batch in reader.ReadRecordBatchesAsync())
+            {
+                using (batch)
+                {
+                    lengths.Add(batch.Length);
+                    schemas.Add(batch.Schema);
+                }
+            }
+
+            Assert.Equal([32_768, 32_768, 4_464], lengths);
+            Assert.All(schemas, schema => Assert.Same(reader.Schema, schema));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>The fixture's second column is annotated UNKNOWN over an INT32, as a pandas column with no value is.</summary>
+    [Fact]
+    public async Task A_Column_Of_The_Unknown_Type_Reads_As_The_Nulls_Of_Its_Physical_Type()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Data", "parquet", "unknown-column.parquet");
+        var copy = Path.Combine(Path.GetTempPath(), $"unknown_copy_{Guid.NewGuid():N}.parquet");
+        try
+        {
+            await using (var reader = new ParquetStreamReader(path))
+            {
+                await reader.OpenAsync();
+                Assert.Equal(["id", "nothing"], reader.Columns!.Select(c => c.Name));
+                Assert.Equal(Int32Type.Default, reader.Schema!.GetFieldByIndex(1).DataType);
+
+                await foreach (var batch in reader.ReadRecordBatchesAsync())
+                {
+                    using (batch)
+                    {
+                        Assert.Equal(2, batch.Length);
+                        Assert.Equal(2, batch.Column(1).NullCount);
+                    }
+                }
+            }
+
+            var (code, output) = await PipeRun.RunAsync("-i", path, "-o", $"parquet:{copy}", "--no-stats");
+            Assert.True(code == 0, output);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    [Fact]
+    public async Task What_Is_Not_A_Parquet_File_Is_Refused_Naming_It()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"notparquet_{Guid.NewGuid():N}.parquet");
+        try
+        {
+            File.WriteAllText(path, "id,name\n1,Alice\n2,Bob\n3,Charlie\n");
+
+            await using var reader = new ParquetStreamReader(path);
+            var refusal = await Assert.ThrowsAsync<InvalidDataException>(() => reader.OpenAsync());
+
+            Assert.Contains(path, refusal.Message);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task A_Stream_Without_Seeking_Is_Refused_With_The_Way_Out()
+    {
+        await using var reader = new ParquetStreamReader(new PipeInput(new MemoryStream([1, 2, 3]), "-"));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => reader.OpenAsync());
+
+        Assert.Contains("write it to a file first, or pass arrow:-", refusal.Message);
+    }
+
+    private sealed class PipeInput(Stream stream, string name) : ReaderInput
+    {
+        public override bool IsLocal => false;
+        public override bool IsStdio => true;
+        public override bool CanReopen => false;
+        public override string DisplayName => name;
+        public override Task<Stream> OpenReadAsync(CancellationToken ct = default) => Task.FromResult<Stream>(new Unseekable(stream));
+    }
+
+    private sealed class Unseekable(Stream inner) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }
