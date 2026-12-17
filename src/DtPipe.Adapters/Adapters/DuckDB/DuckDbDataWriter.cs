@@ -25,7 +25,7 @@ namespace DtPipe.Adapters.DuckDB;
 /// the hooks run outside it.
 /// </para>
 /// </summary>
-public sealed class DuckDbDataWriter : IColumnarDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>What the type table has no column type for is refused before the target is touched (<see cref="DuckDbColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)

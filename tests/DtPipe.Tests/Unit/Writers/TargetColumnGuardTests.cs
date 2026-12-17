@@ -131,7 +131,7 @@ public class TargetColumnGuardTests
     {
         var writer = new TypedWriter();
         var columns = new[] { new PipeColumnInfo(Cents) };
-        var guarded = (IColumnarDataWriter)TargetColumnGuard.Wrap(writer, writer, Existing(columns, 3), columns);
+        var guarded = (IDataWriter)TargetColumnGuard.Wrap(writer, writer, Existing(columns, 3), columns);
         await guarded.InitializeAsync(columns);
 
         await guarded.WriteRecordBatchAsync(Decimals(new Decimal128Type(10, 2), 1.25m));
@@ -149,7 +149,7 @@ public class TargetColumnGuardTests
         var wide = new Field("v", new Decimal128Type(38, 18), true);
         var columns = new[] { new PipeColumnInfo(wide) };
         var writer = new TypedWriter();
-        var guarded = (IColumnarDataWriter)TargetColumnGuard.Wrap(writer, writer, Existing(columns, 3), columns);
+        var guarded = (IDataWriter)TargetColumnGuard.Wrap(writer, writer, Existing(columns, 3), columns);
         await guarded.InitializeAsync(columns);
 
         var array = new Decimal128Array.Builder((Decimal128Type)wide.DataType).Append(System.Data.SqlTypes.SqlDecimal.Parse("123456789012.123456789012345678")).Build();
@@ -159,11 +159,11 @@ public class TargetColumnGuardTests
         Assert.Equal("v", refusal.Column);
     }
 
-    private static IColumnarDataWriter Guard(TypedWriter writer, Field column)
+    private static IDataWriter Guard(TypedWriter writer, Field column)
     {
         var guarded = TargetColumnGuard.Wrap(writer, writer, null, [new PipeColumnInfo(column)]);
         Assert.NotSame(writer, guarded);
-        return (IColumnarDataWriter)guarded;
+        return (IDataWriter)guarded;
     }
 
     private static SchemaCompatibilityReport Existing(IReadOnlyList<PipeColumnInfo> columns, int scale)
@@ -184,7 +184,7 @@ public class TargetColumnGuardTests
         return new RecordBatch(new Schema([new Field("t", type, true)], null), [array], 1);
     }
 
-    private class TypedWriter : IColumnarDataWriter, IHoldsDeclaredColumns
+    private class TypedWriter : IDataWriter, IHoldsDeclaredColumns
     {
         public int Rows { get; private set; }
 
@@ -201,7 +201,7 @@ public class TargetColumnGuardTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class UntypedWriter : IColumnarDataWriter
+    private sealed class UntypedWriter : IDataWriter
     {
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;

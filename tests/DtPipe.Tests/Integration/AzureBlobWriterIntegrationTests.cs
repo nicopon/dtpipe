@@ -90,7 +90,7 @@ public class AzureBlobWriterIntegrationTests
 
         try
         {
-            var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
+            var writer = (IDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (writer)
             {
                 await writer.InitializeAsync(columns);
@@ -156,7 +156,7 @@ public class AzureBlobWriterIntegrationTests
         try
         {
             // Seed initial valid Parquet blob.
-            var initialWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
+            var initialWriter = (IDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (initialWriter)
             {
                 await initialWriter.InitializeAsync(columns);
@@ -171,7 +171,7 @@ public class AzureBlobWriterIntegrationTests
                 .ToArray();
 
             // 1. Mid-stream failure: write a batch and dispose without CompleteAsync.
-            var failingWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
+            var failingWriter = (IDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (failingWriter)
             {
                 await failingWriter.InitializeAsync(columns);
@@ -182,7 +182,7 @@ public class AzureBlobWriterIntegrationTests
             Assert.Equal(initialBytes, afterFailureBytes);
 
             // 2. Cancelled CompleteAsync: must throw OperationCanceledException and leave existing blob intact.
-            var cancelledWriter = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
+            var cancelledWriter = (IDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (cancelledWriter)
             {
                 await cancelledWriter.InitializeAsync(columns);
@@ -240,7 +240,7 @@ public class AzureBlobWriterIntegrationTests
             var writer = new AzureWriterDescriptor().Create(uri, writerOptions, new OptionsRegistry(), sp);
             await using (writer)
             {
-                var colWriter = (IColumnarDataWriter)writer;
+                var colWriter = (IDataWriter)writer;
                 await colWriter.InitializeAsync(columns);
                 var idBuilder = new StringArray.Builder();
                 var nameBuilder = new StringArray.Builder();
@@ -327,7 +327,7 @@ public class AzureBlobWriterIntegrationTests
         {
             foreach (var (key, startId) in new[] { (key2, 3), (key1, 1) })
             {
-                var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create($"az://{ContainerName}/{key}", writerOptions, new OptionsRegistry(), sp);
+                var writer = (IDataWriter)new AzureWriterDescriptor().Create($"az://{ContainerName}/{key}", writerOptions, new OptionsRegistry(), sp);
                 await using (writer)
                 {
                     await writer.InitializeAsync(columns);
@@ -402,7 +402,7 @@ public class AzureBlobWriterIntegrationTests
 
         try
         {
-            var writer = (IColumnarDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, registry, sp);
+            var writer = (IDataWriter)new AzureWriterDescriptor().Create(uri, writerOptions, registry, sp);
             await using (writer)
             {
                 await writer.InitializeAsync(columns);

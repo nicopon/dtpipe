@@ -107,7 +107,7 @@ public class SampleTapWiringTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class ColumnarSink : IColumnarDataWriter
+    private sealed class ColumnarSink : IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> c, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }

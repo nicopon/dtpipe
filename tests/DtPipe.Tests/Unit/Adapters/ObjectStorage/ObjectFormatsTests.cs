@@ -78,7 +78,7 @@ public class ObjectFormatsTests : IDisposable
             var columns = new List<PipeColumnInfo> { new("id", typeof(string), true), new("name", typeof(string), true) };
             await writer.InitializeAsync(columns);
             var written = new List<object?[]> { new object?[] { "1", "Alice" } };
-            await ((IColumnarDataWriter)writer).WriteRecordBatchAsync(
+            await ((IDataWriter)writer).WriteRecordBatchAsync(
                 DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.ToRecordBatch(
                     DtPipe.Core.Infrastructure.Arrow.ArrowSchemaFactory.Create(columns), written, written.Count));
             await writer.CompleteAsync();

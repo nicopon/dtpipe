@@ -104,7 +104,7 @@ public class PipelineExecutorTests
         var batch = new RecordBatch(schema, new[] { array }, 10);
         var batches = new List<RecordBatch> { batch }.ToAsyncEnumerable();
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         RecordBatch? writtenBatch = null;
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, _) => writtenBatch = b)
@@ -135,8 +135,7 @@ public class PipelineExecutorTests
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
-        mockWriter.As<IDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         RecordBatch? writtenBatch = null;
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, _) => writtenBatch = b)
@@ -150,7 +149,7 @@ public class PipelineExecutorTests
 
         await _executor.ExecuteSegmentedPipelineAsync(
             mockReader.Object,
-            (IDataWriter)mockWriter.Object,
+            mockWriter.Object,
             segments,
             columns,
             options,
@@ -184,8 +183,7 @@ public class PipelineExecutorTests
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
-        mockWriter.As<IDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         long writtenRows = 0;
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, _) => writtenRows += b.Length)
@@ -199,7 +197,7 @@ public class PipelineExecutorTests
         using var linkedCts = new CancellationTokenSource();
 
         await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, (IDataWriter)mockWriter.Object, segments, columns,
+            mockReader.Object, mockWriter.Object, segments, columns,
             new PipelineOptions { Limit = 10 }, new Mock<IExportProgress>().Object, linkedCts, default);
 
         Assert.Equal(5, writtenRows);
@@ -226,8 +224,7 @@ public class PipelineExecutorTests
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
-        mockWriter.As<IDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         var tags = new List<string?>();
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, _) =>
@@ -245,7 +242,7 @@ public class PipelineExecutorTests
         using var linkedCts = new CancellationTokenSource();
 
         await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, (IDataWriter)mockWriter.Object, segments, columns,
+            mockReader.Object, mockWriter.Object, segments, columns,
             new PipelineOptions { Limit = 3 }, new Mock<IExportProgress>().Object, linkedCts, default);
 
         Assert.Equal(new[] { "a", "b", "a" }, tags);
@@ -276,8 +273,7 @@ public class PipelineExecutorTests
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
-        mockWriter.As<IDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         var written = new List<(int Id, string Stored)>();
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, _) =>
@@ -293,53 +289,11 @@ public class PipelineExecutorTests
         using var linkedCts = new CancellationTokenSource();
 
         await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, (IDataWriter)mockWriter.Object, new List<PipelineSegment>(), columns,
+            mockReader.Object, mockWriter.Object, new List<PipelineSegment>(), columns,
             new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 7 }, new Mock<IExportProgress>().Object, linkedCts, default);
 
         Assert.InRange(written.Count, 1, rows - 1); // the sample keeps some rows and drops others
         Assert.All(written, row => Assert.Equal(expected[row.Id], row.Stored));
-    }
-
-    /// <summary>A writer takes batches: one that does not is refused, naming it, before the reader is read.</summary>
-    [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_WriterWithoutBatches_IsRefusedNamingIt()
-    {
-        var (reader, read) = ReaderOfOneBatch();
-        var writer = new Mock<IDataWriter>().Object;
-
-        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => RunThroughAsync(reader, writer));
-
-        Assert.Contains(writer.GetType().Name, refusal.Message);
-        Assert.Equal("nothing", read());
-    }
-
-    private static (IColumnarStreamReader Reader, Func<string> Read) ReaderOfOneBatch()
-    {
-        var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
-        var path = "nothing";
-        var reader = new Mock<IColumnarStreamReader>();
-        reader.As<IStreamReader>();
-        reader.SetupGet(r => r.Schema).Returns(schema);
-        reader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
-              .Returns(() =>
-              {
-                  path = "batches";
-                  var array = new Int32Array.Builder().AppendRange([1, 2, 3]).Build();
-                  return new[] { new RecordBatch(schema, new[] { array }, 3) }.ToAsyncEnumerable();
-              });
-        return (reader.Object, () => path);
-    }
-
-    private static async Task RunThroughAsync(IStreamReader reader, IDataWriter writer, params PipelineSegment[] segments)
-    {
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
-
-        var columns = new List<PipeColumnInfo> { new("Value", typeof(int), true, false) };
-        foreach (var segment in segments) { segment.InputSchema = columns; segment.OutputSchema = columns; }
-        using var linkedCts = new CancellationTokenSource();
-
-        await executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, segments.ToList(), columns, new PipelineOptions(), new Mock<IExportProgress>().Object, linkedCts, default);
     }
 
 }

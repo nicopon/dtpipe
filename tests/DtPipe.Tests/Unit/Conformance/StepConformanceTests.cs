@@ -322,7 +322,7 @@ public sealed class StepConformanceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class KeepingWriter : IColumnarDataWriter
+    private sealed class KeepingWriter : IDataWriter
     {
         public List<RecordBatch> Batches { get; } = [];
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;

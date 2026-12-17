@@ -175,7 +175,7 @@ public sealed class TargetGateTests : IDisposable
     /// stands, and a <c>locked</c> file refuses any run. <see cref="InitializeAsync"/> creates the directory and writes
     /// the rows to its <c>rows</c> file.
     /// </summary>
-    private sealed class JudgedTargetWriter(string directory) : IColumnarDataWriter, ITargetGate
+    private sealed class JudgedTargetWriter(string directory) : IDataWriter, ITargetGate
     {
         public int Judgments { get; private set; }
         public bool Initialized { get; private set; }

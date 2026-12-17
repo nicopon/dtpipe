@@ -13,9 +13,9 @@ using DtPipe.Core.Models;
 /// Stands in front of a writer under <c>--cursor</c>: it reads the cursor column of each batch on its way to the writer
 /// and keeps the greatest value, which the run writes to its state once the writer completes.
 /// </summary>
-public class CursorTrackingColumnarDecorator : IColumnarDataWriter, ICursorTracker
+public class CursorTrackingColumnarDecorator : IDataWriter, ICursorTracker
 {
-    private readonly IColumnarDataWriter _inner;
+    private readonly IDataWriter _inner;
     private readonly string _cursorColumn;
     private PipeColumnInfo? _cursorColumnInfo;
     private CursorType _cursorType;
@@ -23,7 +23,7 @@ public class CursorTrackingColumnarDecorator : IColumnarDataWriter, ICursorTrack
 
     private int CursorColumnIndex { get; set; } = -1;
 
-    public CursorTrackingColumnarDecorator(IColumnarDataWriter inner, string cursorColumn)
+    public CursorTrackingColumnarDecorator(IDataWriter inner, string cursorColumn)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _cursorColumn = cursorColumn ?? throw new ArgumentNullException(nameof(cursorColumn));

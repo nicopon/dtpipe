@@ -13,7 +13,7 @@ namespace DtPipe.Adapters.Arrow;
 /// Writes data to Arrow IPC format.
 /// This writer is now purely columnar and relies on the engine to provide RecordBatches.
 /// </summary>
-public sealed class ArrowAdapterDataWriter : IColumnarDataWriter, IRequiresOptions<ArrowWriterOptions>, ISchemaInspector
+public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<ArrowWriterOptions>, ISchemaInspector
 {
     private static readonly ICompressionCodecFactory CodecFactory = new Apache.Arrow.Compression.CompressionCodecFactory();
 

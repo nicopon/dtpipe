@@ -77,7 +77,7 @@ public class DuckDbWriterTests : IAsyncLifetime
 
         // Act
         await writer.InitializeAsync(columns, CancellationToken.None);
-        var columnarWriter = writer as IColumnarDataWriter;
+        var columnarWriter = writer as IDataWriter;
         columnarWriter.Should().NotBeNull();
         await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
@@ -119,7 +119,7 @@ public class DuckDbWriterTests : IAsyncLifetime
         _registry.Register(new DtPipe.Cli.Infrastructure.ConnectionRoute(string.Empty, _outputPath));
         _registry.Register(new PipelineOptions());
         _registry.Register(new DuckDbWriterOptions { Table = "Export" });
-        var writer = _factory.Create(_registry) as IColumnarDataWriter;
+        var writer = _factory.Create(_registry) as IDataWriter;
         writer.Should().NotBeNull();
 
         var columns = new List<PipeColumnInfo>
@@ -197,7 +197,7 @@ public class DuckDbWriterTests : IAsyncLifetime
 
         // Act
         await writer.InitializeAsync(columns, CancellationToken.None);
-        var columnarWriter = writer as IColumnarDataWriter;
+        var columnarWriter = writer as IDataWriter;
         columnarWriter.Should().NotBeNull();
         await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
@@ -257,7 +257,7 @@ public class DuckDbWriterTests : IAsyncLifetime
         // Act
         await writer.InitializeAsync(columns, CancellationToken.None);
 
-        var columnarWriter = writer as IColumnarDataWriter;
+        var columnarWriter = writer as IDataWriter;
         columnarWriter.Should().NotBeNull();
         var act = async () => await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
 
@@ -293,7 +293,7 @@ public class DuckDbWriterTests : IAsyncLifetime
 
         // Act
         await writer.InitializeAsync(columns, CancellationToken.None);
-        var columnarWriter = writer as IColumnarDataWriter;
+        var columnarWriter = writer as IDataWriter;
         columnarWriter.Should().NotBeNull();
         await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);
@@ -342,7 +342,7 @@ public class DuckDbWriterTests : IAsyncLifetime
 
         // Act
         await writer.InitializeAsync(columns, CancellationToken.None);
-        var columnarWriter = writer as IColumnarDataWriter;
+        var columnarWriter = writer as IDataWriter;
         columnarWriter.Should().NotBeNull();
         await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
         await writer.CompleteAsync(CancellationToken.None);

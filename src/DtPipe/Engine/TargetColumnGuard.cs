@@ -43,7 +43,7 @@ internal static class TargetColumnGuard
             : [];
         if (judged.Length == 0) return effective;
 
-        return effective is IColumnarDataWriter columnar ? new Columnar(columnar, judged) : effective;
+        return new Guard(effective, judged);
     }
 
     private static Column[] Existing(SchemaCompatibilityReport report, IReadOnlyList<PipeColumnInfo> columns)
@@ -189,22 +189,16 @@ internal static class TargetColumnGuard
         "holds a value the column does not keep exactly",
         "Cast the column to one type in each branch, in --sql or at the source.");
 
-    private abstract class Guard : IDataWriter
+    private sealed class Guard : IDataWriter
     {
         private readonly IDataWriter _inner;
         private readonly Judgment[] _judgments;
         private long _checked;
 
-        protected Guard(IDataWriter inner, Column[] columns)
+        public Guard(IDataWriter inner, Column[] columns)
         {
             _inner = inner;
             _judgments = columns.Select(c => new Judgment(c)).ToArray();
-        }
-
-        protected void Check(RecordBatch batch)
-        {
-            foreach (var judgment in _judgments) judgment.Check(batch, _checked);
-            _checked += batch.Length;
         }
 
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> schema, CancellationToken ct = default) => _inner.InitializeAsync(schema, ct);
@@ -214,18 +208,15 @@ internal static class TargetColumnGuard
         public ValueTask DisposeAsync() => _inner.DisposeAsync();
 
         // The batch is the guard's until the writer takes it: refused, nobody else disposes it.
-        protected ValueTask WriteChecked(IColumnarDataWriter writer, RecordBatch batch, CancellationToken ct)
+        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
         {
-            try { Check(batch); }
+            try
+            {
+                foreach (var judgment in _judgments) judgment.Check(batch, _checked);
+                _checked += batch.Length;
+            }
             catch { batch.Dispose(); throw; }
-            return writer.WriteRecordBatchAsync(batch, ct);
+            return _inner.WriteRecordBatchAsync(batch, ct);
         }
-    }
-
-    private sealed class Columnar : Guard, IColumnarDataWriter
-    {
-        private readonly IColumnarDataWriter _writer;
-        public Columnar(IColumnarDataWriter writer, Column[] columns) : base(writer, columns) => _writer = writer;
-        public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) => WriteChecked(_writer, batch, ct);
     }
 }

@@ -12,7 +12,7 @@ using Microsoft.IO;
 
 namespace DtPipe.Adapters.Csv;
 
-public sealed class CsvDataWriter : IColumnarDataWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)

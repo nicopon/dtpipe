@@ -50,7 +50,7 @@ public sealed class PipelineExecutor
 
     internal async Task DrainColumnarSourceAsync(
         IAsyncEnumerable<RecordBatch> source,
-        IColumnarDataWriter writer,
+        IDataWriter writer,
         int limit,
         IExportProgress progress,
         bool reportReads,
@@ -75,7 +75,7 @@ public sealed class PipelineExecutor
 
     internal async Task DirectColumnarTransferAsync(
         IAsyncEnumerable<RecordBatch> source,
-        IColumnarDataWriter writer,
+        IDataWriter writer,
         int limit,
         IExportProgress progress,
         CancellationToken ct)
@@ -97,8 +97,6 @@ public sealed class PipelineExecutor
     {
         var columnarReader = reader as IColumnarStreamReader
             ?? throw new InvalidOperationException($"Reader '{reader.GetType().Name}' does not read batches: a reader implements IColumnarStreamReader.");
-        var columnarWriter = writer as IColumnarDataWriter
-            ?? throw new InvalidOperationException($"Writer '{writer.GetType().Name}' does not take batches: a writer implements IColumnarDataWriter.");
 
         if (segments.Count == 0)
         {
@@ -114,7 +112,7 @@ public sealed class PipelineExecutor
             if (options.Limit > 0) source = ApplyLimitAsync(source, options.Limit, ct);
             source = TapBatchesAsync(source, tap, ReaderStage, ct);
             if (materialise is not null) source = materialise(source);
-            await DirectColumnarTransferAsync(source, columnarWriter, options.Limit, progress, ct);
+            await DirectColumnarTransferAsync(source, writer, options.Limit, progress, ct);
             return;
         }
 
@@ -147,7 +145,7 @@ public sealed class PipelineExecutor
         // Limit 0: the bound is the source's, applied once at its entry. Re-applying it here would
         // cap rows WRITTEN, which is a different question from the rows read that --limit asks
         // about, and the two disagree behind a filter.
-        await ConsumeColumnarStreamAsync(batches, columnarWriter, limit: 0, progress, ct);
+        await ConsumeColumnarStreamAsync(batches, writer, limit: 0, progress, ct);
     }
 
     /// <summary>
@@ -266,7 +264,7 @@ public sealed class PipelineExecutor
 
     private async Task ConsumeColumnarStreamAsync(
         IAsyncEnumerable<RecordBatch> source,
-        IColumnarDataWriter writer,
+        IDataWriter writer,
         int limit,
         IExportProgress progress,
         CancellationToken ct)

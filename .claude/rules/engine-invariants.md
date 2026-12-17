@@ -84,11 +84,10 @@ libraries never reference DtPipe.
 
 **The engine carries batches from the reader to the writer, and converts none to rows.** Every reader
 hands the engine batches (`IColumnarStreamReader`), every step runs on them (`IColumnarTransformer`) and
-every writer takes them (`IColumnarDataWriter`); `PipelineExecutor` refuses, naming it, a writer that does
-not. A driver or a text that takes records gets them inside its writer, each cell read through
-`ArrowTypeMap.CompileValueReader`. A sink or a decorator in front of a writer takes batches too, or the
-sample is not the run.
-`[CI: PipelineExecutorTests, WriteConformanceTests]`
+every writer takes them (`IDataWriter.WriteRecordBatchAsync`), so the type system holds the rule. A driver or a
+text that takes records gets them inside its writer, each cell read through `ArrowTypeMap.CompileValueReader`.
+A sink or a decorator in front of a writer is an `IDataWriter` too, so the sample is the run.
+`[CI: WriteConformanceTests]`
 
 ## A batch's schema is its arrays
 

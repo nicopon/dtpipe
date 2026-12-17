@@ -164,7 +164,7 @@ is what tells `-infinity` from a real `0001-01-01`.
 ## Adding an adapter
 
 Full patterns: `EXTENDING.md`.
-- A writer implements `IColumnarDataWriter`: it receives batches, and reads a cell through its column's reading
+- A writer implements `IDataWriter`: it receives batches (`WriteRecordBatchAsync`), and reads a cell through its column's reading
   (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
 - A database writer builds a `ColumnConverterFactory` converter once per column at init, never per-cell
   `ValueConverter.ConvertValue()`, and hands it the cells of a column it judges.

@@ -82,7 +82,7 @@ public class S3WriterIntegrationTests
 
         try
         {
-            await using (var writer = (IColumnarDataWriter)Writer(key))
+            await using (var writer = (IDataWriter)Writer(key))
             {
                 await writer.InitializeAsync(Columns);
                 await writer.WriteRecordBatchAsync(Batch(1, 3));
@@ -109,7 +109,7 @@ public class S3WriterIntegrationTests
 
         try
         {
-            await using (var writer = (IColumnarDataWriter)Writer(key))
+            await using (var writer = (IDataWriter)Writer(key))
             {
                 await writer.InitializeAsync(Columns);
                 foreach (var chunk in rows.Chunk(1000)) await writer.WriteRecordBatchAsync(chunk.ToRecordBatch(Columns));
@@ -143,7 +143,7 @@ public class S3WriterIntegrationTests
 
         try
         {
-            await using (var seed = (IColumnarDataWriter)Writer(key))
+            await using (var seed = (IDataWriter)Writer(key))
             {
                 await seed.InitializeAsync(Columns);
                 await seed.WriteRecordBatchAsync(new[] { new object?[] { 100, "seed" } }.ToRecordBatch(Columns));
@@ -152,7 +152,7 @@ public class S3WriterIntegrationTests
             var initial = await LocalS3.DownloadAsync(client, key);
 
             // A run that fails after a part is uploaded.
-            await using (var failing = (IColumnarDataWriter)Writer(key))
+            await using (var failing = (IDataWriter)Writer(key))
             {
                 await failing.InitializeAsync(Columns);
                 await failing.WriteRecordBatchAsync(rows.ToRecordBatch(Columns));
@@ -162,7 +162,7 @@ public class S3WriterIntegrationTests
             Assert.Equal(initial, await LocalS3.DownloadAsync(client, key));
 
             // A run cancelled before its commit.
-            await using (var cancelled = (IColumnarDataWriter)Writer(key))
+            await using (var cancelled = (IDataWriter)Writer(key))
             {
                 await cancelled.InitializeAsync(Columns);
                 await cancelled.WriteRecordBatchAsync(rows.ToRecordBatch(Columns));
@@ -185,7 +185,7 @@ public class S3WriterIntegrationTests
     public async Task A_Missing_Bucket_Fails_The_Commit_Naming_The_Target()
     {
         await LocalS3.EnsureAsync();
-        var writer = (IColumnarDataWriter)new S3WriterDescriptor().Create(
+        var writer = (IDataWriter)new S3WriterDescriptor().Create(
             "s3://dtpipe-no-such-bucket/out.csv", Options, new OptionsRegistry(), LocalS3.Services());
 
         await using (writer)

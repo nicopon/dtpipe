@@ -147,7 +147,7 @@ public class SampleModeEquivalenceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CapturingWriter : IColumnarDataWriter
+    private sealed class CapturingWriter : IDataWriter
     {
         public List<object?[]> Rows { get; } = new();
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;

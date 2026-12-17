@@ -41,8 +41,7 @@ DtPipe.Core/
 | `IStreamReader` | A source: its columns and its opening; its rows are read as `IColumnarStreamReader` |
 | `IStreamReaderFactory` | Creates `IStreamReader` instances |
 | `IColumnarStreamReader` | Reads Apache Arrow `RecordBatch` streams, as every reader does |
-| `IDataWriter` | Base contract for all writers |
-| `IColumnarDataWriter` | Writes the Arrow `RecordBatch` the engine hands every writer |
+| `IDataWriter` | A destination: it takes the Arrow `RecordBatch` the engine hands every writer |
 | `IDataWriterFactory` | Creates `IDataWriter` instances |
 | `IDataTransformer` | A step of the pipeline: the columns it takes and hands on |
 | `IDataTransformerFactory` | Creates `IDataTransformer` instances |

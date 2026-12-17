@@ -10,7 +10,7 @@ using Microsoft.IO;
 
 namespace DtPipe.Adapters.JsonL;
 
-public sealed class JsonLDataWriter : IColumnarDataWriter, IRequiresOptions<JsonLWriterOptions>, ISchemaInspector, IColumnTypeGate
+public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterOptions>, ISchemaInspector, IColumnTypeGate
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)

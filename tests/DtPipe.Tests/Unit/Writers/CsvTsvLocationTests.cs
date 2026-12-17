@@ -46,7 +46,7 @@ public class CsvTsvLocationTests : IDisposable
         {
             await writer.InitializeAsync(Columns());
             var written = new List<object?[]> { new object?[] { "1", "Alice" } };
-            await ((DtPipe.Core.Abstractions.IColumnarDataWriter)writer).WriteRecordBatchAsync(
+            await ((DtPipe.Core.Abstractions.IDataWriter)writer).WriteRecordBatchAsync(
                 DtPipe.Core.Infrastructure.Arrow.ArrowRowConverter.ToRecordBatch(
                     DtPipe.Core.Infrastructure.Arrow.ArrowSchemaFactory.Create(Columns()), written, written.Count));
             await writer.CompleteAsync();

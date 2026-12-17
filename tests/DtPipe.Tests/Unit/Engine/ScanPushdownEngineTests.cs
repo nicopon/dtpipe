@@ -102,7 +102,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         }
     }
 
-    private sealed class CollectingWriter : IColumnarDataWriter
+    private sealed class CollectingWriter : IDataWriter
     {
         public long RowsWritten { get; private set; }
         public List<int> Values { get; } = [];

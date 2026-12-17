@@ -92,7 +92,7 @@ public sealed class DeclaredTypeGuardTests
         using var cts = new CancellationTokenSource();
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteSegmentedPipelineAsync(
-            reader, Mock.Of<IColumnarDataWriter>(), [], reader.Columns!, new PipelineOptions(), Mock.Of<IExportProgress>(), cts, cts.Token));
+            reader, Mock.Of<IDataWriter>(), [], reader.Columns!, new PipelineOptions(), Mock.Of<IExportProgress>(), cts, cts.Token));
 
         Assert.Contains("Column 'v' is declared timestamp[Millisecond, no zone] and the source hands it over", ex.Message);
     }

@@ -109,8 +109,7 @@ public class ArrowOwnershipTests
         reader.SetupGet(r => r.Schema).Returns(schema);
 
         var heldWhileWriting = new List<(int Rows, long Active)>();
-        var writer = new Mock<IColumnarDataWriter>();
-        writer.As<IDataWriter>();
+        var writer = new Mock<IDataWriter>();
         writer.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
             .Callback<RecordBatch, CancellationToken>((batch, _) =>
             {
@@ -122,7 +121,7 @@ public class ArrowOwnershipTests
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), true), new("val", typeof(double), true) };
         using var linkedCts = new CancellationTokenSource();
         await executor.ExecuteSegmentedPipelineAsync(
-            reader.Object, (IDataWriter)writer.Object, new List<PipelineSegment> { new(new List<IDataTransformer>()) },
+            reader.Object, writer.Object, new List<PipelineSegment> { new(new List<IDataTransformer>()) },
             columns, new PipelineOptions { Limit = 40 }, Mock.Of<IExportProgress>(), linkedCts, default);
 
         heldWhileWriting.Select(h => h.Rows).Should().Equal(32, 8);
@@ -161,8 +160,7 @@ public class ArrowOwnershipTests
         reader.SetupGet(r => r.Schema).Returns(schema);
 
         var written = new List<(int Id, string? Tag)>();
-        var writer = new Mock<IColumnarDataWriter>();
-        writer.As<IDataWriter>();
+        var writer = new Mock<IDataWriter>();
         writer.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
             .Callback<RecordBatch, CancellationToken>((batch, _) =>
             {
@@ -179,7 +177,7 @@ public class ArrowOwnershipTests
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("tag", typeof(string), true) };
         using var linkedCts = new CancellationTokenSource();
         await executor.ExecuteSegmentedPipelineAsync(
-            reader.Object, (IDataWriter)writer.Object, new List<PipelineSegment>(),
+            reader.Object, writer.Object, new List<PipelineSegment>(),
             columns, new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 11 }, Mock.Of<IExportProgress>(), linkedCts, default);
 
         written.Count.Should().BeInRange(1, 95, "the sample keeps some rows and drops others");

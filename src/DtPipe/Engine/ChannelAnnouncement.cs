@@ -11,13 +11,13 @@ namespace DtPipe.Engine;
 /// schema of the columns its writer is told, each one's field being what the batches carry. A reader of the channel
 /// reads every cell by it, and a branch that reads the channel opens on it, so an announcement waits for no row.
 /// </summary>
-internal sealed class ChannelAnnouncement : IColumnarDataWriter
+internal sealed class ChannelAnnouncement : IDataWriter
 {
-    private readonly IColumnarDataWriter _inner;
+    private readonly IDataWriter _inner;
     private readonly IMemoryChannelRegistry _registry;
     private readonly string _alias;
 
-    public ChannelAnnouncement(IColumnarDataWriter inner, IMemoryChannelRegistry registry, string alias)
+    public ChannelAnnouncement(IDataWriter inner, IMemoryChannelRegistry registry, string alias)
     {
         _inner = inner;
         _registry = registry;

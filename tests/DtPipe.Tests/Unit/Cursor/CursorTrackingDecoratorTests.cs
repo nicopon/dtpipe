@@ -13,7 +13,7 @@ using Apache.Arrow.Types;
 
 namespace DtPipe.Tests.Unit.Cursor;
 
-public class FakeDataWriter : IColumnarDataWriter
+public class FakeDataWriter : IDataWriter
 {
     public bool InitializeCalled { get; private set; }
     public bool WriteBatchCalled { get; private set; }
@@ -356,7 +356,7 @@ public class CursorTrackingDecoratorTests
 
         var batch = new RecordBatch(schema, new IArrowArray[] { ids, dates }, 5);
 
-        var mockInner = new Mock<IColumnarDataWriter>();
+        var mockInner = new Mock<IDataWriter>();
         mockInner.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                  .Returns(new ValueTask());
 

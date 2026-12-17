@@ -248,7 +248,7 @@ public class CDataOwnershipTests
         => new("Data Source=:memory:", new DuckDbWriterOptions { Table = "t", Strategy = DuckDbWriteStrategy.Append, InitSql = createTable },
             NullLogger<DuckDbDataWriter>.Instance, DuckDbTypeConverter.Instance);
 
-    private sealed class RecordingColumnarWriter : IColumnarDataWriter
+    private sealed class RecordingColumnarWriter : IDataWriter
     {
         public List<int> Ids { get; } = new();
 

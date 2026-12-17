@@ -77,7 +77,7 @@ public sealed class SchemaPersistenceTests : IDisposable
         public IDataWriter Create(OptionsRegistry registry) => new StubWriter();
     }
 
-    private sealed class StubWriter : IColumnarDataWriter
+    private sealed class StubWriter : IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
@@ -211,7 +211,7 @@ public sealed class SchemaPersistenceTests : IDisposable
         public IDataWriter Create(OptionsRegistry registry) => new StubRowWriter();
     }
 
-    private sealed class StubRowWriter : IColumnarDataWriter
+    private sealed class StubRowWriter : IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }

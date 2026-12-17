@@ -66,7 +66,7 @@ namespace DtPipe.Adapters.Delta;
 /// <see cref="DeltaWritePlan"/> before a value could be rounded. No hook runs: a Delta table has no command to run.
 /// </para>
 /// </remarks>
-internal sealed class DeltaDataWriter : IColumnarDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate, IKeyValidator, IHoldsDeclaredColumns
+internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate, IKeyValidator, IHoldsDeclaredColumns
 {
     /// <summary>The Arrow buffers a row group gathers before it is written.</summary>
     internal const long RowGroupBytes = 64L * 1024 * 1024;

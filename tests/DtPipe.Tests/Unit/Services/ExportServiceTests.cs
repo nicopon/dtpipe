@@ -87,7 +87,7 @@ public class ExportServiceTests
         _mockReaderFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(mockReader.Object);
 
         // Mock Writer
-        var mockWriter = new Mock<IColumnarDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         mockWriter.Setup(w => w.InitializeAsync(It.IsAny<IReadOnlyList<PipeColumnInfo>>(), It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
         // Correctly match IReadOnlyList<object?[]>
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<Apache.Arrow.RecordBatch>(), It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
@@ -130,7 +130,7 @@ public class ExportServiceTests
         _mockReaderFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
         _mockReaderFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(mockReader.Object);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         mockWriter.Setup(w => w.InitializeAsync(It.IsAny<IReadOnlyList<PipeColumnInfo>>(), It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
         mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<Apache.Arrow.RecordBatch>(), It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
         mockWriter.Setup(w => w.CompleteAsync(It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
@@ -147,7 +147,7 @@ public class ExportServiceTests
     }
 
     /// <summary>A writer that refuses every unsigned column, and records whether its target was touched.</summary>
-    private sealed class UnsignedRefusingWriter : IColumnarDataWriter, IColumnTypeGate
+    private sealed class UnsignedRefusingWriter : IDataWriter, IColumnTypeGate
     {
         public bool Initialized { get; private set; }
 
@@ -225,7 +225,7 @@ public class ExportServiceTests
         _mockReaderFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
         _mockReaderFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(mockReader.Object);
 
-        var mockWriter = new Mock<IColumnarDataWriter>();
+        var mockWriter = new Mock<IDataWriter>();
         mockWriter.Setup(w => w.InitializeAsync(It.IsAny<IReadOnlyList<PipeColumnInfo>>(), It.IsAny<CancellationToken>())).Returns(ValueTask.CompletedTask);
         mockWriter.Setup(w => w.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _mockWriterFactory.Setup(f => f.ComponentName).Returns("test-target");
@@ -383,7 +383,7 @@ internal sealed class PhaseStubWriterFactory(string outputPath) : IDataWriterFac
 }
 
 /// <summary>Writes the output file at Initialize — the observable ExecutionPhase marker.</summary>
-internal sealed class MarkerWriter(string outputPath) : IColumnarDataWriter
+internal sealed class MarkerWriter(string outputPath) : IDataWriter
 {
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {

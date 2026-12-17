@@ -80,7 +80,7 @@ public class ExportServiceIntegrationTests
         readerMock.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(AsyncEnumerable(batch));
 
-        var writerMock = new Mock<IColumnarDataWriter>();
+        var writerMock = new Mock<IDataWriter>();
         var capturedBatches = new List<RecordBatch>();
         writerMock.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
                   .Callback<RecordBatch, CancellationToken>((b, ct) => capturedBatches.Add(b))

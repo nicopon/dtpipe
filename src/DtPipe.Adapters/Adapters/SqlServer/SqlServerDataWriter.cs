@@ -306,7 +306,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     /// </summary>
     public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        // The writer owns the batch (IColumnarDataWriter contract) and disposes it here.
+        // The writer owns the batch (IDataWriter contract) and disposes it here.
         using (batch)
         {
             if (batch.Length == 0) return;

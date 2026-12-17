@@ -112,7 +112,7 @@ public class UndeclaredDecimalTests
         Assert.Equal((10, 2), (((Decimal128Type)announced.FieldsList[2].DataType).Precision, ((Decimal128Type)announced.FieldsList[2].DataType).Scale));
     }
 
-    private sealed class DisposingWriter : DtPipe.Core.Abstractions.IColumnarDataWriter
+    private sealed class DisposingWriter : DtPipe.Core.Abstractions.IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)

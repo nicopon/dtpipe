@@ -51,13 +51,9 @@ internal sealed partial class ExportRunState
         EffectiveWriter = Writer;
         if (!IsSampleMode && !string.IsNullOrEmpty(Options.Cursor) && !string.IsNullOrEmpty(Options.State))
         {
-            // A writer that takes no batches is refused by the engine before a row moves.
-            if (Writer is IColumnarDataWriter columnar)
-            {
-                var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(columnar, Options.Cursor);
-                CursorTracker = decorator;
-                EffectiveWriter = decorator;
-            }
+            var decorator = new DtPipe.Core.Cursor.CursorTrackingColumnarDecorator(Writer, Options.Cursor);
+            CursorTracker = decorator;
+            EffectiveWriter = decorator;
         }
 
         // Read hook settings from writer options
@@ -89,9 +85,7 @@ internal sealed partial class ExportRunState
         if (string.IsNullOrEmpty(Alias) || _svc.ChannelRegistry is not { } channels || !channels.ContainsChannel(Alias))
             return;
 
-        var columnar = EffectiveWriter as IColumnarDataWriter
-            ?? throw new InvalidOperationException($"Branch '{Alias}' writes to a channel through a writer that takes no batch.");
-        EffectiveWriter = new ChannelAnnouncement(columnar, channels, Alias);
+        EffectiveWriter = new ChannelAnnouncement(EffectiveWriter, channels, Alias);
     }
 
     /// <summary>

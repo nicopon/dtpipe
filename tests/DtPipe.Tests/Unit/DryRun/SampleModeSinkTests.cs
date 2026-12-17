@@ -25,14 +25,14 @@ public class SampleModeSinkTests
     {
         var sink = SampleModeSink.Wrap(new SpyColumnarWriter());
 
-        sink.Should().BeAssignableTo<IColumnarDataWriter>();
+        sink.Should().BeAssignableTo<IDataWriter>();
     }
 
     [Fact]
     public async Task Columnar_Sink_Never_Reaches_The_Real_Writer()
     {
         var spy = new SpyColumnarWriter();
-        var sink = (IColumnarDataWriter)SampleModeSink.Wrap(spy);
+        var sink = (IDataWriter)SampleModeSink.Wrap(spy);
 
         await sink.InitializeAsync(Columns);
         await sink.WriteRecordBatchAsync(Batch(4));
@@ -48,7 +48,7 @@ public class SampleModeSinkTests
     public async Task Columnar_Sink_Disposes_Every_Batch()
     {
         var pool = new TrackingMemoryPool();
-        var sink = (IColumnarDataWriter)SampleModeSink.Wrap(new SpyColumnarWriter());
+        var sink = (IDataWriter)SampleModeSink.Wrap(new SpyColumnarWriter());
 
         for (var i = 0; i < 5; i++)
             await sink.WriteRecordBatchAsync(Batch(8, pool));
@@ -81,7 +81,7 @@ public class SampleModeSinkTests
         return new RecordBatch(schema, new IArrowArray[] { array }, rows);
     }
 
-    private sealed class SpyWriter : IColumnarDataWriter
+    private sealed class SpyWriter : IDataWriter
     {
         public bool Initialized;
         public bool Completed;
@@ -96,7 +96,7 @@ public class SampleModeSinkTests
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
 
-    private sealed class SpyColumnarWriter : IColumnarDataWriter
+    private sealed class SpyColumnarWriter : IDataWriter
     {
         public bool Initialized;
         public bool Completed;

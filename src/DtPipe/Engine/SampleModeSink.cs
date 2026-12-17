@@ -25,15 +25,13 @@ internal interface ISampleModeSink
 /// </summary>
 internal static class SampleModeSink
 {
-    /// <summary>Wraps <paramref name="inner"/>, which takes batches, in the sink.</summary>
-    public static IDataWriter Wrap(IDataWriter inner) => new SampleModeColumnarSink(
-        inner as IColumnarDataWriter
-        ?? throw new InvalidOperationException($"Writer '{inner.GetType().Name}' does not take batches: a writer implements IColumnarDataWriter."));
+    /// <summary>Wraps <paramref name="inner"/> in the sink.</summary>
+    public static IDataWriter Wrap(IDataWriter inner) => new SampleModeColumnarSink(inner);
 }
 
-internal sealed class SampleModeColumnarSink : IColumnarDataWriter, ISampleModeSink
+internal sealed class SampleModeColumnarSink : IDataWriter, ISampleModeSink
 {
-    public SampleModeColumnarSink(IColumnarDataWriter inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    public SampleModeColumnarSink(IDataWriter inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
 
     public IDataWriter Inner { get; }
     public long RowsWritten { get; private set; }

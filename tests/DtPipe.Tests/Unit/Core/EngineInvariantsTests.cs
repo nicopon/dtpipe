@@ -50,7 +50,7 @@ public class EngineInvariantsTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CountingWriter : IColumnarDataWriter
+    private sealed class CountingWriter : IDataWriter
     {
         public long Rows { get; private set; }
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
@@ -129,7 +129,7 @@ public class EngineInvariantsTests
         await using var writer = writerFactory.Create(registry);
         await writer.InitializeAsync(columns, ct);
 
-        if (writer is not IColumnarDataWriter)
+        if (writer is not IDataWriter)
             throw new InvalidOperationException("Expected a writer of batches in these tests.");
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         await Executor.ExecuteSegmentedPipelineAsync(

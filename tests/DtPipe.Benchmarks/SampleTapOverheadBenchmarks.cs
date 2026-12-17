@@ -115,7 +115,7 @@ public class SampleTapOverheadBenchmarks
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class NullColumnarWriter : IColumnarDataWriter
+    private sealed class NullColumnarWriter : IDataWriter
     {
         public long Rows;
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;

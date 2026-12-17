@@ -8,7 +8,7 @@ namespace DtPipe.Adapters.Null;
 /// Discards every batch it is handed. It exists to measure reader and transformer throughput: the engine hands it
 /// the batches the chain ends in, as it hands any writer, so what it measures is the pipeline.
 /// </summary>
-public class NullDataWriter : IColumnarDataWriter
+public class NullDataWriter : IDataWriter
 {
     public string ComponentName => "null";
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;

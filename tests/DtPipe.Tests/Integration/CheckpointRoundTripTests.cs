@@ -267,7 +267,7 @@ public class CheckpointRoundTripTests : IDisposable
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class CollectingColumnarWriter : IColumnarDataWriter
+    private sealed class CollectingColumnarWriter : IDataWriter
     {
         public List<int> Ids { get; } = new();
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> c, CancellationToken ct = default) => ValueTask.CompletedTask;

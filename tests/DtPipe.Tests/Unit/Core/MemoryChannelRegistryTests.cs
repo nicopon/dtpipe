@@ -30,7 +30,7 @@ public class MemoryChannelRegistryTests
         Assert.Same(schema, registry.GetArrowChannel("orders")!.Value.Schema);
     }
 
-    private sealed class KeepingWriter : DtPipe.Core.Abstractions.IColumnarDataWriter
+    private sealed class KeepingWriter : DtPipe.Core.Abstractions.IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default) => ValueTask.CompletedTask;

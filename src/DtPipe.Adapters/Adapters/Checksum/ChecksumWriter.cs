@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.Checksum;
 
-public sealed class ChecksumDataWriter : IColumnarDataWriter, IRequiresOptions<ChecksumWriterOptions>, IColumnTypeGate
+public sealed class ChecksumDataWriter : IDataWriter, IRequiresOptions<ChecksumWriterOptions>, IColumnTypeGate
 {
     /// <summary>The writer hashes the reading of every value, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)

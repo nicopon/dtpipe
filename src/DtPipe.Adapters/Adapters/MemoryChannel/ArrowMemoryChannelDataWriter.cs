@@ -10,7 +10,7 @@ namespace DtPipe.Adapters.MemoryChannel;
 /// An IDataWriter that pushes RecordBatches into a Channel&lt;RecordBatch&gt;
 /// for downstream Arrow consumers.
 /// </summary>
-public sealed class ArrowMemoryChannelDataWriter : IColumnarDataWriter
+public sealed class ArrowMemoryChannelDataWriter : IDataWriter
 {
     private readonly ChannelWriter<RecordBatch> _writer;
     private readonly string _alias;

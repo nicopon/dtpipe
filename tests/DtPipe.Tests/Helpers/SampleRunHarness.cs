@@ -73,7 +73,7 @@ internal static class SampleRunHarness
             tap.TypeHints);
     }
 
-    private sealed class NoOpRowWriter : IColumnarDataWriter
+    private sealed class NoOpRowWriter : IDataWriter
     {
         public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
         public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
