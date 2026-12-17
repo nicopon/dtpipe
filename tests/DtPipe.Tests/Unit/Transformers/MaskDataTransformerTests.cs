@@ -100,9 +100,8 @@ public class MaskDataTransformerTests
     [Fact]
     public async Task TransformBatch_ShouldProduceStringTypeInSchema_ForNonStringColumn()
     {
-        // The output RecordBatch schema must carry StringType for the masked column so that
-        // ArrowColumnarToRowBridge reads values correctly and downstream bridges don't create
-        // wrong-type builders.
+        // The output RecordBatch schema must carry StringType for the masked column, so that a
+        // consumer reading the batch by its schema reads the masked text, not the source's long.
         var options = new MaskOptions { Mask = new[] { "Amount:###*" } };
         var transformer = new MaskDataTransformer(options);
         var columns = new List<PipeColumnInfo> { new("Amount", typeof(long), false) };
