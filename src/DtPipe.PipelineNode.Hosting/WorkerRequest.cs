@@ -16,9 +16,6 @@ internal static class WorkerRequest
     private const string StdoutCsv = "stdout.csv";
     private const string StdinArrow = "stdin.arrows";
 
-    private static readonly string[] InputFlags = ["--input", "-i"];
-    private static readonly string[] OutputFlags = ["--output", "-o"];
-
     /// <summary>
     /// The request for <paramref name="args"/> in <paramref name="directory"/>, and the file the command's standard output goes to
     /// (<c>null</c> when it writes none). <c>arrow:-</c> and <c>csv:-</c> as an output become files of the directory, <c>arrow:-</c>
@@ -35,24 +32,20 @@ internal static class WorkerRequest
         for (var i = 0; i < args.Count; i++)
         {
             var arg = args[i];
-            if (arg == "--job" && i + 1 < args.Count)
+            if (FlagOf(arg) is { } flag && i + 1 < args.Count)
             {
                 composed.Add(arg);
-                composed.Add(Job(args[++i], directory, stdout));
+                var value = args[++i];
+                composed.Add(flag switch
+                {
+                    CommandFlag.Job => Job(value, directory, stdout),
+                    CommandFlag.Input => stdout.Input(value),
+                    _ => stdout.Output(value),
+                });
             }
-            else if (arg.StartsWith("--job=", StringComparison.Ordinal))
+            else if (IsInlineJob(arg, out var start))
             {
-                composed.Add("--job=" + Job(arg["--job=".Length..], directory, stdout));
-            }
-            else if (InputFlags.Contains(arg) && i + 1 < args.Count)
-            {
-                composed.Add(arg);
-                composed.Add(stdout.Input(args[++i]));
-            }
-            else if (OutputFlags.Contains(arg) && i + 1 < args.Count)
-            {
-                composed.Add(arg);
-                composed.Add(stdout.Output(args[++i]));
+                composed.Add(arg[..start] + Job(arg[start..], directory, stdout));
             }
             else
             {
@@ -152,7 +145,7 @@ internal static class WorkerRequest
         }
 
         private static string Checked(string endpoint) =>
-            endpoint == "-" || endpoint.EndsWith(":-", StringComparison.Ordinal)
+            IsStandardStream(endpoint)
                 ? throw new InvalidOperationException($"'{endpoint}' reads or writes a standard stream, which a read worker keeps for its protocol, and no file stands for it.")
                 : endpoint;
     }

@@ -77,21 +77,9 @@ internal static class ReadWorker
         if (args.FirstOrDefault(IsStandardStream) is { } stream)
             return $"'{stream}' reads or writes a standard stream, which the worker keeps for its protocol: give it a file.";
 
-        var job = JobFile(args);
+        var job = JobFileOf(args);
         if (job is not null && File.Exists(job) && StandardStreamBranch(job) is { } branch)
             return $"branch '{branch}' of the job reads or writes a standard stream, which the worker keeps for its protocol: give it a file.";
-        return null;
-    }
-
-    private static bool IsStandardStream(string token) => token == "-" || token.EndsWith(":-", StringComparison.Ordinal);
-
-    private static string? JobFile(IReadOnlyList<string> args)
-    {
-        for (var i = 0; i < args.Count; i++)
-        {
-            if (args[i] == "--job") return i + 1 < args.Count ? args[i + 1] : null;
-            if (args[i].StartsWith("--job=", StringComparison.Ordinal)) return args[i]["--job=".Length..];
-        }
         return null;
     }
 

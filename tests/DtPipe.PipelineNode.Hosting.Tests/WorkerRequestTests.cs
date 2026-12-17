@@ -30,6 +30,8 @@ public sealed class WorkerRequestTests : IDisposable
         Assert.Equal(Path.Combine(dir, "stdout.csv"), csvFile);
         Assert.Equal(["--input", "sqlite:shop.db", "--output", "csv:" + csvFile, "--no-stats"], csv.Args);
         Assert.Equal(dir, csv.Directory);
+        var (shortForm, _) = WorkerRequest.Compose(8, ["-i", "sqlite:shop.db", "-O", "csv:-"], null, dir);
+        Assert.Equal(["-i", "sqlite:shop.db", "-O", "csv:" + csvFile], shortForm.Args);
 
         var sample = Job("brick:\n  input: csv:orders.csv\n  output: arrow:-\n");
         var values = new Dictionary<string, string> { [ParameterValues.Variable] = """{"p":"b","region":"EU"}""" };

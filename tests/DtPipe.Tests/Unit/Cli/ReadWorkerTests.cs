@@ -121,6 +121,7 @@ public sealed class ReadWorkerTests : IDisposable
         Assert.Contains("--edges-only", ReadWorker.Refusal(["--job", "j.yaml", "--edges-only"])!);
         Assert.Contains("csv:-", ReadWorker.Refusal(["-i", "generate:2", "-o", "csv:-"])!);
         Assert.Contains("landing", ReadWorker.Refusal(["--job", arrowOutput])!);
+        Assert.Contains("landing", ReadWorker.Refusal(["-j", arrowOutput])!);
 
         Assert.Null(ReadWorker.Refusal(["-i", "generate:2", "-o", "csv:/tmp/x.csv"]));
         Assert.Null(ReadWorker.Refusal(["inspect", "--input", "csv:/tmp/x.csv"]));
