@@ -177,12 +177,14 @@ internal sealed class ReadWorkers(
         worker.Dispose();
     }
 
-    /// <summary>Closes a free worker's stdin so it ends by itself, and kills it if it has not ended in <see cref="Retirement"/>.</summary>
+    /// <summary>
+    /// Closes the stdin of a worker the caller holds (it is on no list a read takes from) so it ends by itself, and kills it if it
+    /// has not ended in <see cref="Retirement"/>.
+    /// </summary>
     private void Retire(Worker worker)
     {
         lock (_gate)
         {
-            _free.Remove(worker);
             _retiring.RemoveAll(t => t.IsCompleted);
             _retiring.Add(Task.Run(async () =>
             {
@@ -200,6 +202,8 @@ internal sealed class ReadWorkers(
         {
             var now = Stopwatch.GetTimestamp();
             idle = _free.Where(w => Stopwatch.GetElapsedTime(w.LastUsed, now) >= IdleStop).ToList();
+            // Off the free list in the section that picked them, so a read cannot take a worker that is being retired.
+            foreach (var worker in idle) _free.Remove(worker);
         }
         foreach (var worker in idle) Retire(worker);
     }
