@@ -90,7 +90,7 @@ public class SampleTapWiringTests
         }
     }
 
-    private sealed class ColumnarReader : IColumnarStreamReader
+    private sealed class ColumnarReader : IStreamReader
     {
         private readonly int _n;
         private readonly Schema _schema = new Schema.Builder().Field(f => f.Name("Id").DataType(Int32Type.Default).Nullable(false)).Build();

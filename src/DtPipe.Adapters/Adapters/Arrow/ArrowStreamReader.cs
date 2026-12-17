@@ -9,7 +9,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.Arrow;
 
-public class ArrowAdapterStreamReader : IColumnarStreamReader
+public class ArrowAdapterStreamReader : IStreamReader
 {
     private static readonly Apache.Arrow.Ipc.ICompressionCodecFactory CodecFactory = new Apache.Arrow.Compression.CompressionCodecFactory();
 

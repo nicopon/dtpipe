@@ -236,7 +236,7 @@ public class CheckpointRoundTripTests : IDisposable
         }
     }
 
-    private sealed class BatchReader : IColumnarStreamReader
+    private sealed class BatchReader : IStreamReader
     {
         private readonly int _n;
         private readonly TrackingMemoryPool? _pool;

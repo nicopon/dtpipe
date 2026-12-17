@@ -75,7 +75,7 @@ public class ExportServiceTests
         var pipeline = new List<IDataTransformer>(); // Empty pipeline
 
         // Mock Reader
-        var mockReader = new Mock<IColumnarStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         var columns = new List<PipeColumnInfo> { new("col1", typeof(int), true) };
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         mockReader.Setup(r => r.Columns).Returns(columns);
@@ -114,7 +114,7 @@ public class ExportServiceTests
     {
         var pipeline = new List<IDataTransformer>();
 
-        var mockReader = new Mock<IColumnarStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         var columns = new List<PipeColumnInfo> { new("col1", typeof(int), true) };
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         mockReader.Setup(r => r.Columns).Returns(columns);
@@ -174,7 +174,7 @@ public class ExportServiceTests
     [InlineData(1)]
     public async Task A_Writer_Refusing_Columns_Fails_The_Run_And_The_Sample_Alike_Before_Its_Target_Is_Touched(int dryRunCount)
     {
-        var mockReader = new Mock<IColumnarStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         var columns = new List<PipeColumnInfo>
         {
             new("id", typeof(int), true), new("a", typeof(ushort), true), new("b", typeof(uint), true)
@@ -215,7 +215,7 @@ public class ExportServiceTests
     [Fact]
     public async Task A_Reader_Whose_Dispose_Throws_Neither_Replaces_The_Fault_Nor_Skips_The_Writer_Dispose()
     {
-        var mockReader = new Mock<IColumnarStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         mockReader.Setup(r => r.Columns).Returns(new List<PipeColumnInfo> { new("col1", typeof(int), true) });
         mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))

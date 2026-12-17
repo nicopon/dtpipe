@@ -75,7 +75,7 @@ public sealed class ServerScanPushdownTests : IDisposable
             var bounded = descriptor.Dialect!.TryApplyPushdown(new SourceQuerySpec(query), new ScanPushdown(2));
             Assert.NotNull(bounded);
 
-            var reader = (IColumnarStreamReader)descriptor.Create(connection, options, new SourceStatement(query, bounded), services);
+            var reader = (IStreamReader)descriptor.Create(connection, options, new SourceStatement(query, bounded), services);
             var rows = 0;
             await using (reader)
             {

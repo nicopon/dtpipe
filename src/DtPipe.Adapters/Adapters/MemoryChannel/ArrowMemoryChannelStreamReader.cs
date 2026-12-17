@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.MemoryChannel;
 /// <summary>
 /// Reads the Arrow batches of an in-memory channel, under the schema the branch that writes it announced.
 /// </summary>
-public sealed class ArrowMemoryChannelStreamReader : IColumnarStreamReader
+public sealed class ArrowMemoryChannelStreamReader : IStreamReader
 {
     private readonly ChannelReader<RecordBatch> _reader;
     private readonly IMemoryChannelRegistry _registry;

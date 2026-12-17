@@ -129,8 +129,7 @@ public class PipelineExecutorTests
         var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 10)).Build();
         var batch = new RecordBatch(schema, new[] { array }, 10);
 
-        var mockReader = new Mock<IColumnarStreamReader>();
-        mockReader.As<IStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
@@ -177,8 +176,7 @@ public class PipelineExecutorTests
         var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 100)).Build();
         var batch = new RecordBatch(schema, new[] { array }, 100);
 
-        var mockReader = new Mock<IColumnarStreamReader>();
-        mockReader.As<IStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
@@ -218,8 +216,7 @@ public class PipelineExecutorTests
         var schema = new Schema.Builder().Field(f => f.Name("Tag").DataType(dictionaryType)).Build();
         var batch = new RecordBatch(schema, new IArrowArray[] { new DictionaryArray(dictionaryType, indices, dictionary) }, 10);
 
-        var mockReader = new Mock<IColumnarStreamReader>();
-        mockReader.As<IStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);
@@ -267,8 +264,7 @@ public class PipelineExecutorTests
         var batch = new RecordBatch(schema, [new Int32Array.Builder().AppendRange(Enumerable.Range(0, rows)).Build(), values], rows);
         var expected = Enumerable.Range(0, rows).Select(row => StoredValues.Stored(values, row)).ToArray();
 
-        var mockReader = new Mock<IColumnarStreamReader>();
-        mockReader.As<IStreamReader>();
+        var mockReader = new Mock<IStreamReader>();
         mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
                   .Returns(new[] { batch }.ToAsyncEnumerable());
         mockReader.SetupGet(r => r.Schema).Returns(schema);

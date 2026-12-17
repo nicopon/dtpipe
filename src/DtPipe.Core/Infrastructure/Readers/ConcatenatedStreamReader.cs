@@ -18,7 +18,7 @@ namespace DtPipe.Core.Infrastructure.Readers;
 /// drop or misalign columns silently, which a glob makes easy to do by accident — one stale file
 /// among fourteen.
 /// </remarks>
-public class ConcatenatedStreamReader : IColumnarStreamReader
+public class ConcatenatedStreamReader : IStreamReader
 {
     private readonly Func<CancellationToken, Task<IReadOnlyList<string>>> _resolveLocations;
     private readonly Func<string, IStreamReader> _open;
@@ -46,10 +46,7 @@ public class ConcatenatedStreamReader : IColumnarStreamReader
     /// <summary>The first location's Arrow schema, which every later location must match.</summary>
     public Schema? Schema { get; private set; }
 
-    private IColumnarStreamReader Current => _current as IColumnarStreamReader
-        ?? throw new InvalidOperationException(_current is null
-            ? "Call OpenAsync first."
-            : $"The reader of '{_locations[_index]}' does not read batches.");
+    private IStreamReader Current => _current ?? throw new InvalidOperationException("Call OpenAsync first.");
 
     public async Task OpenAsync(CancellationToken ct = default)
     {

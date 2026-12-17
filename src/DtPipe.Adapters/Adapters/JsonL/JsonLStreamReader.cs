@@ -18,7 +18,7 @@ using DtPipe.Core.Infrastructure.Discovery;
 
 namespace DtPipe.Adapters.JsonL;
 
-public class JsonLStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
+public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
     private const int DefaultBatchSize = 1000;
     private readonly ReaderInput _input;

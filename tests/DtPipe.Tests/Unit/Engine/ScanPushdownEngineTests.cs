@@ -46,7 +46,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         public static string DisplayName => "Stub";
     }
 
-    private sealed class ConfigurableCountingReader : IColumnarStreamReader, IBatchSizeConfigurable
+    private sealed class ConfigurableCountingReader : IStreamReader, IBatchSizeConfigurable
     {
         private readonly int _totalRows;
         private readonly Schema _schema = new Schema.Builder()
@@ -269,7 +269,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         await using (var bounded = factory.Create(registry, new ScanPushdown(3)))
         {
             await bounded.OpenAsync();
-            await foreach (var batch in ((IColumnarStreamReader)bounded).ReadRecordBatchesAsync()) batch.Dispose();
+            await foreach (var batch in ((IStreamReader)bounded).ReadRecordBatchesAsync()) batch.Dispose();
         }
         descriptor.Created.Should().HaveCount(2).And.AllSatisfy(r => r.ObservedBatchSizeAtOpen.Should().Be(3));
 
@@ -308,7 +308,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
             .Should().Equal(Enumerable.Repeat(1, 30));
     }
 
-    private static async Task<List<int>> BatchLengthsAsync(IColumnarStreamReader reader)
+    private static async Task<List<int>> BatchLengthsAsync(IStreamReader reader)
     {
         var lengths = new List<int>();
         await using (reader)
@@ -395,11 +395,11 @@ public sealed class ScanPushdownEngineTests : IDisposable
         var sp = new ServiceCollection().BuildServiceProvider();
 
         var bounded = descriptor.Dialect!.TryApplyPushdown(new SourceQuerySpec(query), new ScanPushdown(2))!;
-        var accepting = (IColumnarStreamReader)descriptor.Create(path, options, new SourceStatement(query, bounded), sp);
+        var accepting = (IStreamReader)descriptor.Create(path, options, new SourceStatement(query, bounded), sp);
         (await BatchLengthsAsync(accepting)).Sum().Should().Be(2);
         Accepted(accepting).Should().Be(bounded);
 
-        var refusing = (IColumnarStreamReader)descriptor.Create(path, options, new SourceStatement(query, query + " LIMIT no_such_column"), sp);
+        var refusing = (IStreamReader)descriptor.Create(path, options, new SourceStatement(query, query + " LIMIT no_such_column"), sp);
         (await BatchLengthsAsync(refusing)).Sum().Should().Be(3);
         Accepted(refusing).Should().Be(query);
     }

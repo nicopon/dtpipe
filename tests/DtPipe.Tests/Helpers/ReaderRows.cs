@@ -15,8 +15,7 @@ internal static class ReaderRows
     public static async IAsyncEnumerable<ReadOnlyMemory<object?[]>> ReadAsRowsAsync(
         this IStreamReader reader, int batchSize, [EnumeratorCancellation] CancellationToken ct = default)
     {
-        var columnar = (IColumnarStreamReader)reader;
-        await foreach (var batch in columnar.ReadRecordBatchesAsync(ct))
+        await foreach (var batch in reader.ReadRecordBatchesAsync(ct))
         {
             using (batch)
             {
@@ -35,7 +34,7 @@ internal static class ReaderRows
 /// <summary>
 /// A source that hands the engine the rows a test states, as one batch of the columns it declares.
 /// </summary>
-internal sealed class StatedRowsReader(IReadOnlyList<PipeColumnInfo> columns, params IReadOnlyList<object?>[] rows) : IColumnarStreamReader
+internal sealed class StatedRowsReader(IReadOnlyList<PipeColumnInfo> columns, params IReadOnlyList<object?>[] rows) : IStreamReader
 {
     public IReadOnlyList<PipeColumnInfo>? Columns => columns;
 

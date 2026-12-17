@@ -122,7 +122,7 @@ public class SampleModeEquivalenceTests
     // Doubles
     // ─────────────────────────────────────────────────────────────────────────
 
-    private sealed class SequenceReader : IColumnarStreamReader
+    private sealed class SequenceReader : IStreamReader
     {
         private const int BatchRows = 5;
         private static readonly Apache.Arrow.Schema IdSchema = new([new Apache.Arrow.Field("Id", Apache.Arrow.Types.Int32Type.Default, false)], null);

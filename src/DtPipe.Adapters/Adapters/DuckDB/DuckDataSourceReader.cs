@@ -24,7 +24,7 @@ namespace DtPipe.Adapters.DuckDB;
 /// interface takes the columns as they already are, and it is the same one the SQL processor reads
 /// through, so the two cannot report different values for the same column.
 /// </remarks>
-public sealed partial class DuckDataSourceReader : IColumnarStreamReader, IRequiresOptions<DuckDbReaderOptions>, IBatchSizeConfigurable
+public sealed partial class DuckDataSourceReader : IStreamReader, IRequiresOptions<DuckDbReaderOptions>, IBatchSizeConfigurable
 {
     private readonly DuckDBConnection _connection;
     private readonly SourceStatement _statement;

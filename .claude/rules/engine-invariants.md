@@ -83,7 +83,7 @@ libraries never reference DtPipe.
 ## Routing a writer
 
 **The engine carries batches from the reader to the writer, and converts none to rows.** Every reader
-hands the engine batches (`IColumnarStreamReader`), every step runs on them (`IColumnarTransformer`) and
+hands the engine batches (`IStreamReader.ReadRecordBatchesAsync`), every step runs on them (`IColumnarTransformer`) and
 every writer takes them (`IDataWriter.WriteRecordBatchAsync`), so the type system holds the rule. A driver or a
 text that takes records gets them inside its writer, each cell read through `ArrowTypeMap.CompileValueReader`.
 A sink or a decorator in front of a writer is an `IDataWriter` too, so the sample is the run.

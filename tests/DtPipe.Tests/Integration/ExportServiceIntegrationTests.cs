@@ -71,7 +71,7 @@ public class ExportServiceIntegrationTests
             new object?[] { 3, "Gamma", 30 }
         };
 
-        var readerMock = new Mock<IColumnarStreamReader>();
+        var readerMock = new Mock<IStreamReader>();
         readerMock.SetupGet(r => r.Columns).Returns(columns);
 
         // Mocking ReadRecordBatchesAsync is tricky, better use a real simple implementation if possible

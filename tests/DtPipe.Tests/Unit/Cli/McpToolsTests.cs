@@ -459,6 +459,8 @@ public class DummyStreamReader : IStreamReader
         new PipeColumnInfo("id", typeof(int), false),
         new PipeColumnInfo("name", typeof(string), true)
     };
+    public Apache.Arrow.Schema? Schema => null;
+    public IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default) => throw new NotSupportedException();
     public System.Threading.Tasks.ValueTask DisposeAsync() => default;
     public Task OpenAsync(CancellationToken ct) => Task.CompletedTask;
 }

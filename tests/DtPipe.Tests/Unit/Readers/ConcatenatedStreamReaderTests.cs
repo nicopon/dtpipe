@@ -183,7 +183,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
         message.Should().NotContain("\"x\"");
     }
 
-    private sealed class FakeColumnarReader(Schema schema) : IColumnarStreamReader
+    private sealed class FakeColumnarReader(Schema schema) : IStreamReader
     {
         public Schema? Schema => schema;
 

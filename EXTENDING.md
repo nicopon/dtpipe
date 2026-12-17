@@ -70,13 +70,13 @@ public class MyProviderWriterOptions : IProviderOptions, IKeyAwareOptions
 > Each writer declares its own `--table` and `--strategy`: the help lists every option under the
 > heading of the provider that takes it.
 
-### Step 2 — IColumnarStreamReader / IDataWriter (in DtPipe.Adapters)
+### Step 2 — IStreamReader / IDataWriter (in DtPipe.Adapters)
 
 A reader hands the engine Apache Arrow batches, and only batches: it implements
-`IColumnarStreamReader`.
+`IStreamReader`.
 
 ```csharp
-public class MyProviderStreamReader : IColumnarStreamReader, IBatchSizeConfigurable
+public class MyProviderStreamReader : IStreamReader, IBatchSizeConfigurable
 {
     private readonly string _connectionString;
     private readonly string _query;
@@ -323,7 +323,7 @@ transformers:
 DtPipe uses the **Arrow C Data Interface** for zero-copy data exchange between pipeline stages.
 
 ### Batches from the reader to the writer
-Every reader implements `IColumnarStreamReader` and every transformer `IColumnarTransformer`: the
+Every reader implements `IStreamReader` and every transformer `IColumnarTransformer`: the
 rows travel in Arrow batches from the reader to the writer, which receives every one of them as
 a `RecordBatch`.
 

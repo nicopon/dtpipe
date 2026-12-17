@@ -103,7 +103,7 @@ public class AzureBlobWriterIntegrationTests
                 .ToArray();
             Assert.Equal(cwdBefore, cwdAfter);
 
-            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(uri, readerOptions, new OptionsRegistry(), sp);
+            var reader = (IStreamReader)new AzureReaderDescriptor().Create(uri, readerOptions, new OptionsRegistry(), sp);
             await using (reader)
             {
                 await reader.OpenAsync();
@@ -268,7 +268,7 @@ public class AzureBlobWriterIntegrationTests
                 var readRows = new List<(string Id, string Name)>();
                 if (columnar)
                 {
-                    var colReader = (IColumnarStreamReader)reader;
+                    var colReader = (IStreamReader)reader;
                     await foreach (var batch in colReader.ReadRecordBatchesAsync())
                     {
                         using (batch)
@@ -336,7 +336,7 @@ public class AzureBlobWriterIntegrationTests
                 }
             }
 
-            var reader = (IColumnarStreamReader)new AzureReaderDescriptor().Create(globUri, readerOptions, new OptionsRegistry(), sp);
+            var reader = (IStreamReader)new AzureReaderDescriptor().Create(globUri, readerOptions, new OptionsRegistry(), sp);
             await using (reader)
             {
                 await reader.OpenAsync();

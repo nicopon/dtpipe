@@ -171,9 +171,7 @@ public partial class DtPipeMcpTools
     private static async IAsyncEnumerable<object?[]> ReadRowsAsync(
         IStreamReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
-        var columnar = reader as IColumnarStreamReader
-            ?? throw new InvalidOperationException($"The reader {reader.GetType().Name} does not read batches.");
-        await foreach (var batch in columnar.ReadRecordBatchesAsync(ct))
+        await foreach (var batch in reader.ReadRecordBatchesAsync(ct))
         {
             using (batch)
             {

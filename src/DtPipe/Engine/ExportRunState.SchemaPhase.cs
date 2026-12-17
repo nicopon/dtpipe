@@ -35,7 +35,7 @@ internal sealed partial class ExportRunState
         if (string.IsNullOrEmpty(schemaSaveName) || ReaderFactory is IStreamProcessorSource)
             return;
 
-        var schema = (Reader as IColumnarStreamReader)?.Schema;
+        var schema = Reader.Schema;
         if (schema is { FieldsList.Count: > 0 })
         {
             SchemaStore.Save(schemaSaveName, ProviderName, schema);

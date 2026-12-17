@@ -1,10 +1,12 @@
+using Apache.Arrow;
+
 namespace DtPipe.Core.Abstractions;
 
 using DtPipe.Core.Models;
 
 /// <summary>
-/// A source of a pipeline: what a reader factory builds. Its rows are read as batches, through
-/// <see cref="IColumnarStreamReader"/>, which every reader implements.
+/// A source of a pipeline: what a reader factory builds, and the one way the engine reads a source,
+/// as Arrow batches.
 /// </summary>
 public interface IStreamReader : IAsyncDisposable
 {
@@ -17,4 +19,14 @@ public interface IStreamReader : IAsyncDisposable
     /// Opens the connection and executes the query.
     /// </summary>
     Task OpenAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Reads data as a stream of Arrow RecordBatches.
+    /// </summary>
+    IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default);
+
+    /// <summary>
+    /// Gets the Arrow schema of the stream.
+    /// </summary>
+    Schema? Schema { get; }
 }

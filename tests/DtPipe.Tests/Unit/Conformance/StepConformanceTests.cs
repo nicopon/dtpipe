@@ -306,7 +306,7 @@ public sealed class StepConformanceTests
     private static string Children(NestedType type)
         => string.Join(",", type.Fields.Select(f => $"{f.Name}:{Spell(f.DataType)}{(f.IsNullable ? "?" : "")}"));
 
-    private sealed class OneBatchReader(RecordBatch batch) : IColumnarStreamReader
+    private sealed class OneBatchReader(RecordBatch batch) : IStreamReader
     {
         public IReadOnlyList<PipeColumnInfo>? Columns { get; } = ArrowSchemaFactory.ToPipeColumns(batch.Schema);
         public Schema? Schema => batch.Schema;

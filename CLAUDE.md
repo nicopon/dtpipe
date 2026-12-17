@@ -128,7 +128,7 @@ Data flow: `args` → `PipelineLexer.Parse` → `PipelineToJobConverter` → `Da
 `DagOrchestrator` runs this chain once per branch, concurrently; a linear run goes through it once.
 Fundamental shape: `IStreamReader` → `IDataTransformer[]` → `IDataWriter`.
 
-Key interfaces: `IStreamReader` / `IColumnarStreamReader`; `IDataWriter`;
+Key interfaces: `IStreamReader`; `IDataWriter`;
 `IDataTransformer` / `IDataTransformerFactory`; `IStreamTransformerFactory`
 (multi-input, receives `BranchChannelContext`); `ICliContributor` / `OptionsRegistry`.
 

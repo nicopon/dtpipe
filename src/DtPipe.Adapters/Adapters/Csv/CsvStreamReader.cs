@@ -18,7 +18,7 @@ namespace DtPipe.Adapters.Csv;
 /// Reads a CSV file as Arrow batches: a cell's text goes straight into the builder of its column
 /// (<see cref="CsvColumn"/>), and a text its column's type does not read stops the run naming the column.
 /// </summary>
-public class CsvStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
+public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
     public Apache.Arrow.Schema? Schema { get; private set; }
 

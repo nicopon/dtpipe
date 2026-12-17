@@ -32,7 +32,7 @@ public class DryRunConstraintValidationTests
         }
     }
 
-    private void SetupReader(Mock<IColumnarStreamReader> readerMock, List<PipeColumnInfo> columns, object?[][] rows)
+    private void SetupReader(Mock<IStreamReader> readerMock, List<PipeColumnInfo> columns, object?[][] rows)
     {
         readerMock.Setup(r => r.Columns).Returns(columns);
         readerMock.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
@@ -45,7 +45,7 @@ public class DryRunConstraintValidationTests
     public async Task Validate_NotNullViolation_ReturnsError()
     {
         // Arrange
-        var reader = new Mock<IColumnarStreamReader>();
+        var reader = new Mock<IStreamReader>();
 
         // Source has NULL in 'name'
         var sourceCols = new List<PipeColumnInfo> { new("id", typeof(int), false), new("name", typeof(string), true) };
@@ -80,7 +80,7 @@ public class DryRunConstraintValidationTests
     public async Task Validate_UniqueViolation_ReturnsWarning()
     {
         // Arrange
-        var reader = new Mock<IColumnarStreamReader>();
+        var reader = new Mock<IStreamReader>();
 
         // Source has duplicate 'email'
         var sourceCols = new List<PipeColumnInfo> { new("id", typeof(int), false), new("email", typeof(string), true) };
@@ -116,7 +116,7 @@ public class DryRunConstraintValidationTests
     public async Task Validate_ConstraintSuccess_ReturnsValid()
     {
         // Arrange
-        var reader = new Mock<IColumnarStreamReader>();
+        var reader = new Mock<IStreamReader>();
 
         var sourceCols = new List<PipeColumnInfo> { new("id", typeof(int), false), new("email", typeof(string), true) };
         var rows = new object?[][]
@@ -150,7 +150,7 @@ public class DryRunConstraintValidationTests
     public async Task Validate_NullableColumn_AllowsNulls()
     {
         // Arrange
-        var reader = new Mock<IColumnarStreamReader>();
+        var reader = new Mock<IStreamReader>();
 
         var sourceCols = new List<PipeColumnInfo> { new("id", typeof(int), false), new("description", typeof(string), true) };
         var rows = new object?[][]

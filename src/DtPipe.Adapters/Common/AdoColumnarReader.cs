@@ -23,7 +23,7 @@ namespace DtPipe.Adapters.Common;
 /// Base class of the ADO.NET readers: the batches of a query, read through <c>Apache.Arrow.Ado</c>,
 /// and the query's validation.
 /// </summary>
-public abstract partial class AdoColumnarReader : IColumnarStreamReader, IBatchSizeConfigurable
+public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfigurable
 {
     protected DbConnection? Connection;
     protected DbCommand? Command;

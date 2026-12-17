@@ -16,7 +16,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.Xml;
 
-public class XmlStreamReader : IColumnarStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
+public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatchSizeConfigurable
 {
     private const int DefaultBatchSize = 10000;
     private readonly string _filePath;

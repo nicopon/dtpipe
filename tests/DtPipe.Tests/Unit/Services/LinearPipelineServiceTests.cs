@@ -47,6 +47,8 @@ public class LinearPipelineServiceTests
 
     private sealed class BlockingReader : IStreamReader
     {
+        public Apache.Arrow.Schema? Schema => null;
+        public IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
         public Task OpenAsync(CancellationToken ct) => Task.Delay(Timeout.Infinite, ct);
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -54,6 +56,8 @@ public class LinearPipelineServiceTests
 
     private sealed class FaultedReader : IStreamReader
     {
+        public Apache.Arrow.Schema? Schema => null;
+        public IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public IReadOnlyList<PipeColumnInfo>? Columns => null;
         public Task OpenAsync(CancellationToken ct)
             => throw new InvalidOperationException("root cause X", new ArgumentException("mid layer Y"));
@@ -89,6 +93,8 @@ public class LinearPipelineServiceTests
     /// <summary>Reader that fails fast at OpenAsync — enough to observe pre-flight binding.</summary>
     private sealed class MarkerReader : IStreamReader
     {
+        public Apache.Arrow.Schema? Schema => null;
+        public IAsyncEnumerable<Apache.Arrow.RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public IReadOnlyList<PipeColumnInfo>? Columns => new List<PipeColumnInfo> { new("Id", typeof(int), false) };
         public Task OpenAsync(CancellationToken ct) => throw new InvalidOperationException("marker: stop after reader creation");
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

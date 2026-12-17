@@ -19,7 +19,7 @@ namespace DtPipe.Adapters.PostgreSQL;
 /// Columnar stream reader for PostgreSQL. Produces Apache Arrow RecordBatches directly
 /// from PostgreSQL binary COPY TO STDOUT stream (no boxing, direct binary copying).
 /// </summary>
-public sealed partial class PostgreSqlReader : IColumnarStreamReader, IBatchSizeConfigurable
+public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigurable
 {
     public int BatchSize { get; set; } = DtPipe.Core.Models.PipelineOptions.DefaultBatchSize;
     public long MaxBatchBytes { get; set; }

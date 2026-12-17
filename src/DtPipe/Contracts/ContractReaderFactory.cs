@@ -64,7 +64,7 @@ public sealed class ContractReaderFactory : IStreamReaderFactory
 /// initialisation. That is the boundary of what a zero-row check decides, and it is why the
 /// consumer's report must not be read as "this pipeline will run".
 /// </remarks>
-public sealed class ContractStreamReader : IColumnarStreamReader
+public sealed class ContractStreamReader : IStreamReader
 {
     private readonly DataContract _contract;
 

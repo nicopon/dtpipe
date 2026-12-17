@@ -21,7 +21,7 @@ namespace DtPipe.Adapters.Delta;
 /// way out through DuckDB. Files are read one after the other, in the order of their modification time, then of their
 /// path. A read writes nothing under the table.
 /// </remarks>
-public sealed class DeltaStreamReader : IColumnarStreamReader
+public sealed class DeltaStreamReader : IStreamReader
 {
     private readonly IDeltaStore _store;
     private readonly long? _version;

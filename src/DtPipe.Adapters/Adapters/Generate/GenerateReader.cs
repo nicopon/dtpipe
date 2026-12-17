@@ -7,7 +7,7 @@ using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Generate;
 
-public partial class GenerateReader : IColumnarStreamReader, IRequiresOptions<GenerateReaderOptions>
+public partial class GenerateReader : IStreamReader, IRequiresOptions<GenerateReaderOptions>
 {
     private readonly GenerateReaderOptions _options;
     private Schema? _arrowSchema;

@@ -91,7 +91,7 @@ public class SampleTapOverheadBenchmarks
         }
     }
 
-    private sealed class IntReader : IColumnarStreamReader
+    private sealed class IntReader : IStreamReader
     {
         private readonly int _count;
         private readonly Schema _schema = new Schema.Builder().Field(f => f.Name("Id").DataType(Int32Type.Default).Nullable(false)).Build();

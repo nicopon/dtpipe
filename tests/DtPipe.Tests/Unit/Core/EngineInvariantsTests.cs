@@ -32,7 +32,7 @@ public class EngineInvariantsTests
     // In-memory reader / writer stubs
     // ─────────────────────────────────────────────────────────────────────────
 
-    private sealed class GeneratedBatchesReader : IColumnarStreamReader
+    private sealed class GeneratedBatchesReader : IStreamReader
     {
         private readonly int _count;
         private readonly Schema _schema = new Schema.Builder().Field(f => f.Name("Id").DataType(Int32Type.Default)).Build();

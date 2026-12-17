@@ -144,7 +144,7 @@ public sealed class DeclaredTypeGuardTests
                 new Schema([new Field("v", Milli, true)], null), [ArrowOwnership.RetainArray(batch.Column(0))], batch.Length));
     }
 
-    private sealed class MislabellingReader : IColumnarStreamReader
+    private sealed class MislabellingReader : IStreamReader
     {
         public IReadOnlyList<PipeColumnInfo>? Columns { get; } = [new PipeColumnInfo("v", typeof(DateTime), true)];
         public Schema? Schema => new([new Field("v", Milli, true)], null);

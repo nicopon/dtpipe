@@ -31,7 +31,7 @@ public sealed class SchemaPersistenceTests : IDisposable
             File.Delete(_schemaFilePath);
     }
 
-    private sealed class ColumnarStubReader : IColumnarStreamReader
+    private sealed class ColumnarStubReader : IStreamReader
     {
         public Schema Schema { get; } = new Schema.Builder()
             .Field(f => f.Name("id").DataType(Int64Type.Default).Nullable(false))
@@ -168,7 +168,7 @@ public sealed class SchemaPersistenceTests : IDisposable
     }
 
     /// <summary>A reader that announces its columns and no Arrow schema.</summary>
-    private sealed class RowStubReader : IColumnarStreamReader
+    private sealed class RowStubReader : IStreamReader
     {
         public IReadOnlyList<PipeColumnInfo>? Columns =>
         [

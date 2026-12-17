@@ -30,7 +30,7 @@ internal static class ReadOutcome
     public static async Task<string> ColumnarAsync(Func<IStreamReader> open)
     {
         await using var reader = open();
-        var columnar = (IColumnarStreamReader)reader;
+        var columnar = (IStreamReader)reader;
         try
         {
             await reader.OpenAsync();

@@ -13,7 +13,7 @@ using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Processors.DuckDB;
 
-public sealed class DuckDBSqlProcessor : IColumnarStreamReader, ISqlBearing, IDisposable
+public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
 {
     private readonly IMemoryChannelRegistry _registry;
     private readonly string _query;

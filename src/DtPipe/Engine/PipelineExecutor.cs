@@ -95,13 +95,11 @@ public sealed class PipelineExecutor
         ISampleTap? tap = null,
         Func<IAsyncEnumerable<RecordBatch>, IAsyncEnumerable<RecordBatch>>? materialise = null)
     {
-        var columnarReader = reader as IColumnarStreamReader
-            ?? throw new InvalidOperationException($"Reader '{reader.GetType().Name}' does not read batches: a reader implements IColumnarStreamReader.");
 
         if (segments.Count == 0)
         {
             // No step: the reader's batches go straight to the writer.
-            var source = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
+            var source = DescribedAsync(reader.ReadRecordBatchesAsync(ct), Source, ct);
             if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
             {
                 var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
@@ -116,7 +114,7 @@ public sealed class PipelineExecutor
             return;
         }
 
-        var batches = DescribedAsync(columnarReader.ReadRecordBatchesAsync(ct), Source, ct);
+        var batches = DescribedAsync(reader.ReadRecordBatchesAsync(ct), Source, ct);
         if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
         {
             var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;

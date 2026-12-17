@@ -103,8 +103,7 @@ public class ArrowOwnershipTests
         }
 
         var schema = IdValSchema();
-        var reader = new Mock<IColumnarStreamReader>();
-        reader.As<IStreamReader>();
+        var reader = new Mock<IStreamReader>();
         reader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>())).Returns(Source());
         reader.SetupGet(r => r.Schema).Returns(schema);
 
@@ -154,8 +153,7 @@ public class ArrowOwnershipTests
             }
         }
 
-        var reader = new Mock<IColumnarStreamReader>();
-        reader.As<IStreamReader>();
+        var reader = new Mock<IStreamReader>();
         reader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>())).Returns(Source());
         reader.SetupGet(r => r.Schema).Returns(schema);
 

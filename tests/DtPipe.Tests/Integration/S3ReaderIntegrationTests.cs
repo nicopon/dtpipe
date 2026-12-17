@@ -69,7 +69,7 @@ public class S3ReaderIntegrationTests
         }
     }
 
-    private static async Task<List<int>> IdsAsync(IColumnarStreamReader reader)
+    private static async Task<List<int>> IdsAsync(IStreamReader reader)
     {
         var ids = new List<int>();
         await foreach (var batch in reader.ReadRecordBatchesAsync())
@@ -104,7 +104,7 @@ public class S3ReaderIntegrationTests
 
         try
         {
-            await using var reader = (IColumnarStreamReader)Reader(key);
+            await using var reader = (IStreamReader)Reader(key);
             await reader.OpenAsync();
 
             Assert.Equal(Enumerable.Range(0, 3_000_000), await IdsAsync(reader));
@@ -158,7 +158,7 @@ public class S3ReaderIntegrationTests
 
         try
         {
-            await using (var reader = (IColumnarStreamReader)Reader($"{folder}/part-*.parquet"))
+            await using (var reader = (IStreamReader)Reader($"{folder}/part-*.parquet"))
             {
                 await reader.OpenAsync();
                 Assert.Equal([100, 101, 102, 200, 201, 202], await IdsAsync(reader));
@@ -188,7 +188,7 @@ public class S3ReaderIntegrationTests
 
         try
         {
-            await using var reader = (IColumnarStreamReader)Reader(key);
+            await using var reader = (IStreamReader)Reader(key);
             await reader.OpenAsync();
             await PutAsync(client, key, await ParquetAsync(5_000_000, 3_000_000));
 

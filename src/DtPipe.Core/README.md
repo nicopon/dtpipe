@@ -38,9 +38,8 @@ DtPipe.Core/
 
 | Interface | Purpose |
 |---|---|
-| `IStreamReader` | A source: its columns and its opening; its rows are read as `IColumnarStreamReader` |
+| `IStreamReader` | A source: its columns and its opening, read as Apache Arrow `RecordBatch` streams |
 | `IStreamReaderFactory` | Creates `IStreamReader` instances |
-| `IColumnarStreamReader` | Reads Apache Arrow `RecordBatch` streams, as every reader does |
 | `IDataWriter` | A destination: it takes the Arrow `RecordBatch` the engine hands every writer |
 | `IDataWriterFactory` | Creates `IDataWriter` instances |
 | `IDataTransformer` | A step of the pipeline: the columns it takes and hands on |
@@ -73,8 +72,8 @@ public record MyReaderOptions : IProviderOptions, IQueryAwareOptions
     public string? Query { get; set; }
 }
 
-// 2. Implement IColumnarStreamReader: a reader hands the engine Arrow batches
-public class MyStreamReader : IColumnarStreamReader
+// 2. Implement IStreamReader: a reader hands the engine Arrow batches
+public class MyStreamReader : IStreamReader
 {
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }

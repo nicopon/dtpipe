@@ -12,7 +12,7 @@ using ParquetField = Parquet.Schema.Field;
 
 namespace DtPipe.Adapters.Parquet;
 
-public class ParquetStreamReader : IColumnarStreamReader
+public class ParquetStreamReader : IStreamReader
 {
     private readonly ReaderInput _input;
     private readonly ILogger _logger;

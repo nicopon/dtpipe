@@ -5,7 +5,7 @@ using DtPipe.Core.Models;
 namespace DtPipe.Processors.Sql;
 
 /// <summary>
-/// An <see cref="IStreamTransformer"/> that adapts an <see cref="IColumnarStreamReader"/> to the
+/// An <see cref="IStreamTransformer"/> that adapts an <see cref="IStreamReader"/> to the
 /// stream transformer contract. Engine-agnostic: works with any SQL processor (DuckDB…).
 ///
 /// The transformer reads directly from the upstream Arrow memory channels (registered during
@@ -14,9 +14,9 @@ namespace DtPipe.Processors.Sql;
 /// </summary>
 public sealed class SqlStreamTransformer : IStreamTransformer, ISqlBearing
 {
-    private readonly IColumnarStreamReader _inner;
+    private readonly IStreamReader _inner;
 
-    public SqlStreamTransformer(IColumnarStreamReader inner)
+    public SqlStreamTransformer(IStreamReader inner)
     {
         _inner = inner;
     }

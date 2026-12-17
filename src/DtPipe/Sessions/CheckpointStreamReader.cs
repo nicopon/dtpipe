@@ -13,7 +13,7 @@ namespace DtPipe.Sessions;
 /// It is a columnar reader, which is what keeps the resumption zero-copy: the bytes were written
 /// as Arrow and come back as Arrow, without a row round-trip in between.
 /// </summary>
-public sealed class CheckpointStreamReader : IColumnarStreamReader
+public sealed class CheckpointStreamReader : IStreamReader
 {
     private readonly CheckpointStore _store;
     private readonly string _checkpointKey;
