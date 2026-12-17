@@ -58,20 +58,22 @@ none. One node per process, which is one replica of its node's identity; a secon
   code (a command that fails exits as one that finds a break); a sample or a comparison that fails is `unread`, never `breaking`.
   **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
   `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
-  `ReadWorkers`, `MaxBrickReads` of them (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`); `_command` and `DelegatedJobs` keep fresh
-  children, since a runner's check runs under `--edges-only`. A worker starts with the first read that finds none free (its cold start
-  is part of that read's bound), serves one request at a time and is retired by closing its stdin (5 s, then killed) after 10 minutes
-  without a read, after 200 requests, or when its working set has grown by 100 MiB since its first answer. A read that outlives its bound
-  kills its worker and the next one starts another; a worker that stops fails the read it held, naming its exit code and the last 20 lines
-  of its error output, unless it had gone before the request was written, which starts another; the host's stop ends them before it
-  removes the state directory they work in. A dtpipe that runs and does not speak the protocol (an older one) is said once, naming
-  `DtPipeNode__BrickReads`, and every read after it goes to a child; a worker that cannot be started at all sends that read to a child
-  with a warning, and a cold start past the bound fails that read alone, neither turning workers off. `WorkerRequest.Compose` makes the request: a standard stream of the
-  command line or of any branch of its job becomes a file of the request's directory (`arrow:-` and `csv:-` out, `arrow:-` in; any other
-  is refused by name), and the values of a read, which a child takes as `DTPIPE_PARAMETERS`, become that request's `--params`, and
-  nothing else of the environment is carried. **A read never meets the values of the one before**: no value, no `--params`, and a
-  worker is started without `DTPIPE_PARAMETERS` and `DTPIPE_CURSOR_OVERRIDE`; a value `--params` would change (a comma, a line end,
-  a margin of white space) is refused, never read as another.
+  `ReadWorkers` (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`): the pool has no bound of its own and holds as many workers as reads
+  overlap, which `MaxBrickReads` bounds; `_command` and `DelegatedJobs` keep fresh children, since a runner's check runs under
+  `--edges-only`. A worker starts with the first read that finds none free (its cold start is part of that read's bound), serves one
+  request at a time and is retired by closing its stdin (`ReadWorkers.Retirement`, then killed) after `IdleStop` without a read, after
+  `RecycleRequests` requests, or when its working set has grown by `RecycleGrowth` since its first answer. A read that outlives its
+  bound kills its worker and the next one starts another; a worker that stops fails the read it held, naming its exit code and the last
+  `StderrLines` lines of its error output, unless it had gone before the request was written, which starts another; the host's stop ends
+  them before it removes the state directory they work in. A dtpipe that runs and does not speak the protocol (an older one) is said
+  once, naming `DtPipeNode__BrickReads`, and every read after it goes to a child; a worker that cannot be started at all sends that
+  read to a child with a warning, and a cold start past the bound fails that read alone, neither turning workers off.
+  `WorkerRequest.Compose` makes the request: a standard stream of the command line or of any branch of its job becomes a file of the
+  request's directory (`arrow:-` and `csv:-` out, `arrow:-` in; any other is refused by name), and the values of a read, which a child
+  takes as `DTPIPE_PARAMETERS`, become that request's `--params`, and nothing else of the environment is carried. The flags and the
+  standard-stream test are `ReadWorkerProtocol`'s, read alike by the host and the worker. **A read never meets the values of the one
+  before**: no value, no `--params`, and a worker is started without `DTPIPE_PARAMETERS` and `DTPIPE_CURSOR_OVERRIDE`; a value `--params`
+  would change (a comma, a line end, a margin of white space) is refused, never read as another.
   `[CI: Hosting.Tests BrickPreviewTests, BrickCheckTests, BrickReadReleaseTests, ReadWorkerPoolTests, WorkerRequestTests; PipelineNode.Tests NodeCommandTests] [local: the lab's smoke.py bricks — a library save's check, a brick's preview, served by a worker]`
   `[unchecked: the idle and wear retirements]`
 - **A node announces its dtpipe's version**, what `dtpipe --version` says once at start
@@ -238,7 +240,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   of every flow share its host. `[CI: PipelineNode.Tests ReplicaRunsTests]`
 - **A host serves at most `DtPipeNodeOptions.MaxBrickReads` brick reads at once** (default 2, at least 1; `Validate` refuses less).
   Each public read of `BrickHost` (a preview, a sample, `CheckSourceAsync`, `CheckSinkAsync`) passes `GateAsync` once: its deadline
-  is its arrival plus `BrickHost.ReadBound` (35 s, under the coordinator's 40), the wait for a place is inside it, and every child
+  is its arrival plus `BrickHost.ReadBound` (under the coordinator's own limit), the wait for a place is inside it, and every child
   the read starts gets what is left of it (`timeout` of `DtPipeCommand.RunAsync`), so a source's preview pays its three children
   on one bound. A read with no place at the deadline, or with under a second left, is refused by the node's name (it names
   `MaxBrickReads`) in the type of its answer, a `CheckSink` as a refused `SinkCheck`. A read that calls another (a source's preview

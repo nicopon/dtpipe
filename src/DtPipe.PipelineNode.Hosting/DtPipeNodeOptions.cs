@@ -155,9 +155,9 @@ public sealed class DtPipeNodeOptions
 
     /// <summary>
     /// The most brick reads (a preview, a sample, a binding's check) this host serves at once, each a <c>dtpipe</c> child or
-    /// several in a row. A read beyond it waits for a place, and one still waiting 35 s after it arrived is refused by this node's
-    /// name. At least 1; the coordinator sends a replica no more than its own bound of reads at a time, so a host
-    /// meets this one only from an older coordinator or a bound set above it.
+    /// several in a row. A read beyond it waits for a place, and one still waiting at the read bound (<c>BrickHost.ReadBound</c>)
+    /// after it arrived is refused by this node's name. At least 1; the coordinator sends a replica no more than its own bound of
+    /// reads at a time, so a host meets this one only from an older coordinator or a bound set above it.
     /// </summary>
     public int MaxBrickReads { get; set; } = DefaultMaxBrickReads;
 
