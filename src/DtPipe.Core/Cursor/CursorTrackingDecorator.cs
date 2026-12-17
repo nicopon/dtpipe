@@ -109,15 +109,13 @@ public class CursorTrackingColumnarDecorator : IDataWriter, ICursorTracker
         if (CursorColumnIndex >= 0 && CursorColumnIndex < batch.Schema.FieldsList.Count)
         {
             var cursorArray = batch.Column(CursorColumnIndex);
-            var cursorField = batch.Schema.FieldsList[CursorColumnIndex];
+            // Compiled once per batch, as GetValueForField reads a cell: uuid and bool8 included.
+            var read = Apache.Arrow.Serialization.Mapping.ArrowTypeMap.CompileValueReader(
+                cursorArray, batch.Schema.FieldsList[CursorColumnIndex]);
             for (int i = 0; i < batch.Length; i++)
             {
-                if (!cursorArray.IsNull(i))
-                {
-                    var val = DtPipe.Core.Infrastructure.Arrow.ArrowTypeMapper.GetValueForField(
-                        cursorArray, cursorField, i);
+                if (read(i) is { } val)
                     ProcessTrackedValue(val);
-                }
             }
         }
         await _inner.WriteRecordBatchAsync(batch, ct);
