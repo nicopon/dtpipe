@@ -31,6 +31,8 @@ public class ParquetStreamReader : IStreamReader
         // One row group at a time: what is held is a window of pages and a batch, not several row groups.
         MaxConcurrentRowGroups = 1,
         DecimalOutput = DecimalOutputKind.Decimal128,
+        // An INT96 is read as EngineeredWood counts it, in microseconds at the floor, so an instant before 1970 that carries
+        // sub-microseconds reads 1 us below the toward-zero rule of TemporalUnits. Never decode the bytes here to restore that rounding.
         ExtensionRegistry = Registry(),
     };
 

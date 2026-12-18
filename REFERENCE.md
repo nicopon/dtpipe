@@ -605,11 +605,12 @@ untouched. A step that has to read a value of a type with no reading stops there
 
 `parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any
 element as the composite it is, a UUID as one at every depth, and a timestamp or a time of day in
-its unit. It refuses when it opens, naming the column: an interval, a union, a variant, a
-half-precision float and a decimal of more than 76 digits. A decimal of more than 38 digits is read
-at the default width, `decimal(38,18)`, and a cell that does not fit is refused naming the column.
-Parquet is read from its end, so `parquet:-` is refused: write the stream to a file first, or pass
-`arrow:-`.
+its unit. An INT96 timestamp is read at the microsecond, rounded down: one before 1970 that carries
+sub-microseconds reads 1 µs below the value that rounding toward zero would give. It refuses when it
+opens, naming the column: an interval, a union, a variant, a half-precision float and a decimal of
+more than 76 digits. A decimal of more than 38 digits is read at the default width,
+`decimal(38,18)`, and a cell that does not fit is refused naming the column. Parquet is read from
+its end, so `parquet:-` is refused: write the stream to a file first, or pass `arrow:-`.
 
 `--dry-run` refuses in the same words.
 
