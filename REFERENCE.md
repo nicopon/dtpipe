@@ -444,8 +444,8 @@ list, an empty list and a NULL element inside a list stay distinct end to end.
 A nested object — a JSONL record with an object in one of its fields, an Arrow struct — follows the
 same rule wherever the target has no composite type of its own: it is written as JSON text
 (`{"severity":"info"}`), in the target's own text column. The declared schema decides, and the
-rendering never changes it: Parquet still writes a real `LIST`, `STRUCT` or `MAP` for a column typed as one,
-and only falls back to JSON text for a shape it was given no element type for.
+rendering never changes it: Parquet still writes a real `LIST`, `STRUCT` or `MAP` for a column typed
+as one, and only falls back to JSON text for a shape it was given no element type for.
 
 To land a nested object as something other than text — a PostgreSQL `jsonb`, a typed column per
 field — name it in the pipeline rather than relying on the target:
@@ -456,11 +456,12 @@ dtpipe -i events.jsonl \
   -o "pg:Host=…" --table events
 ```
 
-**Parquet writes a timestamp as a 64-bit integer, never as INT96**, and a time of day as it is, each in the
-unit of its column (seconds, which Parquet has no unit for, go as milliseconds). A timestamp with a
-time zone is an instant (`isAdjustedToUTC`); one without is a wall clock. A NULL binary stays NULL,
-and the pages and encodings are the plain ones every Parquet reader takes. An older dtpipe reads such a file but for
-a nanosecond timestamp or time, which it reads at the microsecond, and a struct, a map or a list of text, which it refuses.
+**Parquet writes a timestamp as a 64-bit integer, never as INT96**, and a time of day as it is, each
+in the unit of its column (seconds, which Parquet has no unit for, go as milliseconds). A timestamp
+with a time zone is an instant (`isAdjustedToUTC`); one without is a wall clock. A NULL binary stays
+NULL, and the pages and encodings are the plain ones every Parquet reader takes. An older dtpipe
+reads such a file but for a nanosecond timestamp or time, which it reads at the microsecond, and a
+struct, a map or a list of text, which it refuses.
 
 A **source** column whose type the reader cannot map at all — a PostgreSQL `point` — is refused
 when the schema is built, rather than read as something else. Cast it in your query: `col::json`,
@@ -548,11 +549,11 @@ encodings of Arrow, along with a half-precision float. Only `arrow:` writes them
 value. Each of them refuses a struct two of whose fields share a name, case ignored (`a` and `A`),
 rows or none, naming both: no cast keeps both, so rename one at the source. Beyond that list,
 `duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but a scalar, which its
-driver cannot append. `parquet:` refuses a column of nulls, a duration, a 128-bit integer, two columns
-of one name and a struct with no field; under a list, a struct or a map it also refuses a decimal of
-another width than 128 bits, a bit string, a time with a zone and a 128-bit integer. `delta:` refuses what
-a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the cast that brings the
-column to a type the writer accepts.
+driver cannot append. `parquet:` refuses a column of nulls, a duration, a 128-bit integer, two
+columns of one name and a struct with no field; under a list, a struct or a map it also refuses a
+decimal of another width than 128 bits, a bit string, a time with a zone and a 128-bit integer.
+`delta:` refuses what a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the
+cast that brings the column to a type the writer accepts.
 
 A decimal column created for a source that declared no width holds what such a column carries:
 
@@ -596,11 +597,13 @@ column decoded: a DuckDB `ENUM` is text from there on, and a table recreated fro
 `VARCHAR`. It refuses no other type when it opens, since `arrow: → arrow:` carries any type
 untouched. A step that has to read a value of a type with no reading stops there, naming the column.
 
-`parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any element as the composite
-it is, a UUID as one at every depth, and a timestamp or a time of day in its unit. It refuses when it opens, naming the
-column: an interval, a union, a variant, a half-precision float and a decimal of more than 76 digits. A decimal of more
-than 38 digits is read at the default width, `decimal(38,18)`, and a cell that does not fit is refused naming the
-column. Parquet is read from its end, so `parquet:-` is refused: write the stream to a file first, or pass `arrow:-`.
+`parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any
+element as the composite it is, a UUID as one at every depth, and a timestamp or a time of day in
+its unit. It refuses when it opens, naming the column: an interval, a union, a variant, a
+half-precision float and a decimal of more than 76 digits. A decimal of more than 38 digits is read
+at the default width, `decimal(38,18)`, and a cell that does not fit is refused naming the column.
+Parquet is read from its end, so `parquet:-` is refused: write the stream to a file first, or pass
+`arrow:-`.
 
 `--dry-run` refuses in the same words.
 
