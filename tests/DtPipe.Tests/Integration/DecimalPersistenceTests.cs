@@ -135,7 +135,7 @@ public class DecimalPersistenceTests : IAsyncDisposable
             fakedValues.Add((decimal)ArrowTypeMapper.GetValue(d128Array, i)!);
         }
 
-        // 3. Write to Parquet (via ArrowToParquetConverter)
+        // 3. Write the batch to a Parquet file
         await using (var writer = new ParquetDataWriter(_parquetPath))
         {
             await writer.InitializeAsync(outputColumns);
