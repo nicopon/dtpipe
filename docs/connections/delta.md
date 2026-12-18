@@ -147,10 +147,11 @@ and a `timestamp` column only with `utc`. An option the column contradicts is re
 The data files are Parquet with version 1 pages, plain integers and booleans, which every reader of
 Delta takes. `--parquet-pages V2` (YAML: `pages`, under `provider-options` -> `delta`) writes
 version 2 pages, which DuckDB, delta-rs, Spark and the other readers of Delta take too, in files 25
-to 30 % smaller at the same speed: choose it when every reader of the fleet is up to date. A dtpipe
-up to 1.26 refuses such a file, with an error, when it holds a boolean, a timestamp, a date, a
-decimal of 18 digits or fewer, an 8-bit integer or a list. A checkpoint is always written as version
-1 with plain encodings, whatever the option, since every reader and every node reads it.
+to 30 % smaller at the same speed on the set measured: choose it when every reader of the fleet is
+up to date. A dtpipe up to 1.26 refuses such a file, with an error, when it holds a boolean, a
+timestamp, a date, a decimal of 18 digits or fewer, an 8-bit integer or a list. A checkpoint is
+always written as version 1 with plain encodings, whatever the option, since every reader and every
+node reads it.
 
 ## Two runs at once
 
