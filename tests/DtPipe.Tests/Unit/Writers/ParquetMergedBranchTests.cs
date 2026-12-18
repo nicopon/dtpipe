@@ -93,13 +93,21 @@ public sealed class ParquetMergedBranchTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task A_Moment_Of_A_Finer_Unit_Under_A_Parent_Is_Refused_By_Its_Type()
+    /// <summary>
+    /// Under a parent, a moment of a unit that does not widen into the column's is refused by its type, and the refusal says
+    /// which way the unit differs: a finer one, or a coarser one into nanoseconds.
+    /// </summary>
+    [Theory]
+    [InlineData(TimeUnit.Nanosecond, TimeUnit.Microsecond, "finer")]
+    [InlineData(TimeUnit.Millisecond, TimeUnit.Second, "finer")]
+    [InlineData(TimeUnit.Microsecond, TimeUnit.Nanosecond, "coarser")]
+    public async Task A_Moment_Under_A_Parent_Whose_Unit_Does_Not_Widen_Is_Refused_By_Its_Type(TimeUnit received, TimeUnit column, string unit)
     {
-        var announced = Of(new ListType(new TimestampType(TimeUnit.Microsecond, (string?)null)));
-        var cells = ListOf(Moments(TimeUnit.Nanosecond, 1_000));
+        var announced = Of(new ListType(new TimestampType(column, (string?)null)));
+        var cells = ListOf(Moments(received, 1_000));
 
-        await Assert.ThrowsAsync<ColumnTypeRefusedException>(() => WriteAsync(announced, Of(cells.Data.DataType), cells));
+        var refusal = await Assert.ThrowsAsync<ColumnTypeRefusedException>(() => WriteAsync(announced, Of(cells.Data.DataType), cells));
+        Assert.Equal($"holds a unit {unit} than the column's, under a parent", refusal.Refusals.Single().Cause);
     }
 
     [Theory]

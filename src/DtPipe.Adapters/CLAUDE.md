@@ -252,8 +252,9 @@ publishes.
   **every array goes to the file under the file's type**, unchanged ones included: the library reads the type of
   every column off a batch as soon as one is in seconds.
 - **A batch whose field differs from the one announced is rebuilt through `CompileValueReader` and `CompileAppender`**,
-  never converted another way; a rebuild with no appender form, with other field names, or into a finer unit under
-  a parent is refused by its type, and a count a coarser unit does not keep is refused by its value.
+  never converted another way; a rebuild with no appender form, with other field names, or of a unit under a parent
+  that does not widen into the column's is refused by its type, and a count a coarser unit does not keep is refused by
+  its value.
 - **A cell the file would store as given is judged first** (`HeldCells`: a time outside a day, a decimal past its
   precision, a text that is not UTF-8, a count of seconds the millisecond cannot hold, a null map key), naming the
   column.

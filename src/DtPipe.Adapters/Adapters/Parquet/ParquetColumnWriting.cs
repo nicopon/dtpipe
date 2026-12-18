@@ -287,7 +287,8 @@ internal sealed class ParquetColumnWriting
 
     // A rebuild goes cell by cell through the appender, which refuses a value the column does not hold. It cannot tell a
     // column from another where the appender has no form, where field names differ (a field it misses would read as null),
-    // or where a unit is coarser under a parent, whose cells are judged by no pass of their own.
+    // or where a unit under a parent does not widen into the column's (a finer one, or a coarser one into nanoseconds),
+    // whose cells are judged by no pass of their own.
     private static void RefuseRebuild(Field received, Field announced)
     {
         if (!ArrowTypeMap.HasAppender(announced.DataType))
@@ -307,7 +308,8 @@ internal sealed class ParquetColumnWriting
             case (ListType x, ListType y):
                 return Differs(x.ValueField, y.ValueField, nested: true);
             case (TimestampType x, TimestampType y) when nested && x.Unit != y.Unit:
-                return ArrowWidening.Widens(x, y) ? null : "holds a unit coarser than the column's, under a parent";
+                if (ArrowWidening.Widens(x, y)) return null;
+                return Finer(x.Unit, y.Unit) ? "holds a unit finer than the column's, under a parent" : "holds a unit coarser than the column's, under a parent";
             case (Time32Type or Time64Type, Time32Type or Time64Type) when nested && TimeUnitOf(received) != TimeUnitOf(announced):
                 return Finer(TimeUnitOf(received), TimeUnitOf(announced)) ? "holds a unit finer than the column's, under a parent" : null;
             default:
