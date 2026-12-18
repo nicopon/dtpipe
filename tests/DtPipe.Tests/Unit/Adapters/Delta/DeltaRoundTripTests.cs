@@ -49,6 +49,24 @@ public sealed class DeltaRoundTripTests : IDisposable
         actual.Should().Be(expected);
     }
 
+    /// <summary>A list of text and a list of binary go into a table as <c>array</c> columns, as DuckDB reads them back, and read back.</summary>
+    [Fact]
+    public async Task A_List_Of_Text_Or_Binary_Is_Written_And_Read_Back()
+    {
+        var parquet = Path.Combine(_dir, "lists.parquet");
+        var table = Path.Combine(_dir, "table");
+        const string query = "SELECT 1 AS id, ['a', NULL, ''] AS t, ['abc'::BLOB, NULL, ''::BLOB] AS b "
+                             + "UNION ALL SELECT 2, [], [] UNION ALL SELECT 3, NULL, NULL";
+
+        (await RunAsync("-i", "duck::memory:", "--query", query, "-o", $"parquet:{parquet}", "--no-stats")).Exit.Should().Be(0);
+        var created = await RunAsync("-i", $"parquet:{parquet}", "-o", $"delta:{table}", "--no-stats");
+        created.Exit.Should().Be(0, created.Output);
+
+        (await DeltaDataWriterTests.Rows(table, "id, t::VARCHAR, b::VARCHAR")).Should().Equal(
+            "1 | [a, NULL, ''] | [abc, NULL, '']", "2 | [] | []", "3 | null | null");
+        (await ChecksumAsync($"delta:{table}")).Should().Be(await ChecksumAsync($"parquet:{parquet}"));
+    }
+
     private async Task<string> ChecksumAsync(string source)
     {
         var target = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".sum");

@@ -54,9 +54,10 @@ namespace DtPipe.Adapters.Delta;
 /// none is read and left.
 /// </para>
 /// <para>
-/// <b>Files.</b> Batches gather into a row group until they hold <see cref="RowGroupBytes"/> of Arrow buffers, and a
-/// file is closed once it reaches <see cref="TargetFileBytes"/>: a reader's cost and a lakehouse's limits grow with
-/// the number of row groups and files. Every timestamp is INT64 microseconds, adjusted to UTC for a <c>timestamp</c>
+/// <b>Files.</b> A batch goes to the file's writer as it comes, and nothing of it is kept. A row group closes at one
+/// million rows or <see cref="RowGroupBytes"/> of estimated encoded data, and a file is closed once what it holds and
+/// its open row group reach <see cref="TargetFileBytes"/>, between two batches: a reader's cost and a lakehouse's limits
+/// grow with the number of row groups and files. Every timestamp is INT64 microseconds, adjusted to UTC for a <c>timestamp</c>
 /// column and not for a <c>timestamp_ntz</c>; never INT96. Each file carries its statistics (<see cref="DeltaFileStats"/>).
 /// </para>
 /// <para>
@@ -67,8 +68,8 @@ namespace DtPipe.Adapters.Delta;
 /// </remarks>
 internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate, IKeyValidator, IHoldsDeclaredColumns
 {
-    /// <summary>The Arrow buffers a row group gathers before it is written.</summary>
-    internal const long RowGroupBytes = 64L * 1024 * 1024;
+    /// <summary>The estimated encoded size at which a row group closes.</summary>
+    internal const long RowGroupBytes = ParquetDataWriter.RowGroupMaxBytes;
 
     /// <summary>The size past which a data file is closed and the next one opened.</summary>
     internal const long TargetFileBytes = 512L * 1024 * 1024;
@@ -521,43 +522,45 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     }
 
     /// <summary>
-    /// Batches of the table's columns gathered into row groups and data files: each batch is taken, and disposed once
-    /// written; each file closed is an <c>add</c> of <see cref="Added"/>.
+    /// Batches of the table's columns written into data files: each batch is taken and handed to the file's writer,
+    /// which closes a row group at its own limits; each file closed is an <c>add</c> of <see cref="Added"/>.
     /// </summary>
     private sealed class FileSink(DeltaDataWriter writer) : IAsyncDisposable
     {
-        private readonly List<RecordBatch> _pending = [];
-        private long _pendingBytes;
         private DataFile? _file;
 
         public List<DeltaAddFile> Added { get; } = [];
 
         public async ValueTask AddAsync(RecordBatch batch, CancellationToken ct)
         {
-            // A row group gathers batches of one schema: arrays of two decimal scales or two time units do not concatenate.
-            if (_pending.Count > 0 && !OneSchema(_pending[^1].Schema, batch.Schema))
+            DataFile file;
+            try
             {
-                try { await FlushRowGroupAsync(ct).ConfigureAwait(false); }
-                catch { batch.Dispose(); throw; }
+                file = _file ??= await OpenFileAsync(ct).ConfigureAwait(false);
+                file.Stats.Add(batch);
+            }
+            catch
+            {
+                batch.Dispose();
+                throw;
             }
 
-            _pending.Add(batch);
-            _pendingBytes += batch.Arrays.Sum(a => BufferBytes(a.Data));
-            if (_pendingBytes >= writer._rowGroupBytes)
-                await FlushRowGroupAsync(ct).ConfigureAwait(false);
+            // The Parquet writer takes the batch and disposes it, written or not.
+            await file.Writer.WriteRecordBatchAsync(batch, ct).ConfigureAwait(false);
+
+            // The file reaches its target once what is written plus the row group still open does: the writer hands
+            // bytes to the stream only as a row group closes, and a batch is never cut between two files.
+            if (file.Output.Written + file.Writer.OpenRowGroupBytes >= writer._targetFileBytes)
+                await CloseFileAsync(ct).ConfigureAwait(false);
         }
 
         public async ValueTask CloseAsync(CancellationToken ct)
         {
-            await FlushRowGroupAsync(ct).ConfigureAwait(false);
             if (_file is not null) await CloseFileAsync(ct).ConfigureAwait(false);
         }
 
         public async ValueTask DisposeAsync()
         {
-            foreach (var batch in _pending) batch.Dispose();
-            _pending.Clear();
-
             if (_file is not null)
             {
                 try { await _file.Writer.DisposeAsync().ConfigureAwait(false); }
@@ -566,59 +569,12 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             }
         }
 
-        private static bool OneSchema(Schema a, Schema b)
-        {
-            if (ReferenceEquals(a, b)) return true;
-            for (var c = 0; c < a.FieldsList.Count; c++)
-                if (ArrowTypeSignature.Of(a.GetFieldByIndex(c).DataType) != ArrowTypeSignature.Of(b.GetFieldByIndex(c).DataType)) return false;
-            return true;
-        }
-
-        private async ValueTask FlushRowGroupAsync(CancellationToken ct)
-        {
-            if (_pending.Count == 0) return;
-
-            RecordBatch rowGroup;
-            if (_pending.Count == 1)
-            {
-                rowGroup = _pending[0];
-            }
-            else
-            {
-                var columns = new IArrowArray[_pending[0].ColumnCount];
-                for (var c = 0; c < columns.Length; c++)
-                    columns[c] = ArrowArrayConcatenator.Concatenate(_pending.Select(b => b.Column(c)).ToList());
-                rowGroup = new RecordBatch(_pending[0].Schema, columns, _pending.Sum(b => b.Length));
-                foreach (var batch in _pending) batch.Dispose();
-            }
-            _pending.Clear();
-            _pendingBytes = 0;
-
-            DataFile file;
-            try
-            {
-                file = _file ??= await OpenFileAsync(ct).ConfigureAwait(false);
-                file.Stats.Add(rowGroup);
-            }
-            catch
-            {
-                rowGroup.Dispose();
-                throw;
-            }
-
-            // The Parquet writer takes the batch and disposes it.
-            await file.Writer.WriteRecordBatchAsync(rowGroup, ct).ConfigureAwait(false);
-            await file.Writer.FlushRowGroupAsync(ct).ConfigureAwait(false);
-            if (file.Output.Written >= writer._targetFileBytes)
-                await CloseFileAsync(ct).ConfigureAwait(false);
-        }
-
         private async ValueTask<DataFile> OpenFileAsync(CancellationToken ct)
         {
             var key = $"part-{writer._written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
             writer._written.Add(key);
             var output = new CountingOutput(writer._store.OpenWrite(key));
-            var parquet = new ParquetDataWriter(output.AsWriterOutput());
+            var parquet = new ParquetDataWriter(output.AsWriterOutput(), writer._rowGroupBytes);
             var file = new DataFile(key, output, parquet, new DeltaFileStats(writer._plan!.Schema));
             try
             {
@@ -833,11 +789,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             return null;
         }
     }
-
-    private static long BufferBytes(ArrayData data)
-        => data.Buffers.Sum(b => (long)b.Length)
-           + (data.Children?.Sum(BufferBytes) ?? 0)
-           + (data.Dictionary is { } dictionary ? BufferBytes(dictionary) : 0);
 
     private sealed record DataFile(string Key, CountingOutput Output, ParquetDataWriter Writer, DeltaFileStats Stats);
 }

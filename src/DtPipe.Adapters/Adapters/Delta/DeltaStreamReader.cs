@@ -53,7 +53,7 @@ public sealed class DeltaStreamReader : IStreamReader
                 if (DeltaColumns.ListElementOf(column) is { } element && !DeltaColumns.ReadsListOf(element))
                     throw new NotSupportedException(
                         $"Delta column '{column.Name}' is of type {column.Type.Spell()}, whose data files dtpipe does not read: " +
-                        "it reads a list of numbers, booleans, dates and timestamps only.");
+                        "it reads a list of numbers, booleans, dates, timestamps, text and binary only.");
             }
             Schema = DeltaColumns.ToArrowSchema(snapshot.Schema);
         }

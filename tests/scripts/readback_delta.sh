@@ -46,22 +46,22 @@ write() {
         || { cat "$WORK/run.log"; echo "dtpipe failed writing '$table'." >&2; exit 1; }
 }
 
-COLUMNS="flag, tiny, small, id, big, ratio, measure, amount, precise, label, payload, day, instant, local_at, scores, prices"
+COLUMNS="flag, tiny, small, id, big, ratio, measure, amount, precise, label, payload, day, instant, local_at, scores, prices, words, blobs"
 
 echo "dtpipe: writing the tables"
 write types "SELECT * FROM (VALUES
     (true, -5::TINYINT, -300::SMALLINT, 1, 5000000000::BIGINT, 1.5::FLOAT, 2.25::DOUBLE, 12.34::DECIMAL(10,2),
      1.23456::DECIMAL(38,18), 'héllo', '\\x00\\x01'::BLOB, DATE '2024-02-29', TIMESTAMPTZ '2024-07-02 09:00:00.123456+00',
-     TIMESTAMP '2024-07-02 09:00:00.123456', [1, 2], [4.29::DECIMAL(10,2)]),
-    (NULL, NULL, NULL, 2, NULL, NULL, NULL, NULL, NULL, NULL, NULL::BLOB, NULL, NULL, NULL, NULL, NULL)
+     TIMESTAMP '2024-07-02 09:00:00.123456', [1, 2], [4.29::DECIMAL(10,2)], ['a', NULL, ''], ['\\x00'::BLOB, NULL, ''::BLOB]),
+    (NULL, NULL, NULL, 2, NULL, NULL, NULL, NULL, NULL, NULL, NULL::BLOB, NULL, NULL, NULL, NULL, NULL, NULL::VARCHAR[], NULL::BLOB[])
 ) t($COLUMNS)" --delta-wall-clock ntz
 write types "SELECT * FROM (VALUES
     (false, 127::TINYINT, 32767::SMALLINT, 100, -1::BIGINT, -0.25::FLOAT, 1e10::DOUBLE, -0.01::DECIMAL(10,2),
      -12345678901234567.891::DECIMAL(38,18), 'z', '\\xFF'::BLOB, DATE '1969-12-31', TIMESTAMPTZ '1970-01-01 00:00:00+00',
-     TIMESTAMP '1969-12-31 23:59:59.999999', []::INTEGER[], [NULL]::DECIMAL(10,2)[]),
+     TIMESTAMP '1969-12-31 23:59:59.999999', []::INTEGER[], [NULL]::DECIMAL(10,2)[], []::VARCHAR[], [NULL]::BLOB[]),
     (true, (-128)::TINYINT, (-32768)::SMALLINT, 101, 9223372036854775807::BIGINT, 0.5::FLOAT, -0.5::DOUBLE,
      99999999.99::DECIMAL(10,2), 0::DECIMAL(38,18), '', 'abc'::BLOB, DATE '9999-12-31',
-     TIMESTAMPTZ '2262-04-11 23:47:16.854775+00', TIMESTAMP '0001-01-01 00:00:00', [NULL, 3], []::DECIMAL(10,2)[])
+     TIMESTAMPTZ '2262-04-11 23:47:16.854775+00', TIMESTAMP '0001-01-01 00:00:00', [NULL, 3], []::DECIMAL(10,2)[], ['héllo', 'b'], ['abc'::BLOB, '\\xFF'::BLOB])
 ) t($COLUMNS)"
 
 # The same table, then an Upsert of id 2: the file of ids 1 and 2 is rewritten, and row 1 keeps every value.
@@ -69,7 +69,7 @@ cp -r "$WORK/types" "$WORK/types-upserted"
 write types-upserted "SELECT * FROM (VALUES
     (false, 1::TINYINT, 2::SMALLINT, 2, 3::BIGINT, 0.75::FLOAT, 0.125::DOUBLE, 1.00::DECIMAL(10,2),
      2.5::DECIMAL(38,18), 'two', '\\x02'::BLOB, DATE '2024-03-01', TIMESTAMPTZ '2024-03-01 00:00:00+00',
-     TIMESTAMP '2024-03-01 00:00:00', [2], [2.00::DECIMAL(10,2)])
+     TIMESTAMP '2024-03-01 00:00:00', [2], [2.00::DECIMAL(10,2)], ['two'], ['\\x02'::BLOB])
 ) t($COLUMNS)" --strategy Upsert --key id
 
 write utc "SELECT 1 AS id, TIMESTAMP '2024-07-02 09:00:00.123456' AS local_at" --delta-wall-clock utc

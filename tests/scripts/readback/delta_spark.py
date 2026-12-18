@@ -42,8 +42,10 @@ check("types", "column types", [(f.name, f.dataType.simpleString()) for f in typ
     ("flag", "boolean"), ("tiny", "tinyint"), ("small", "smallint"), ("id", "int"), ("big", "bigint"),
     ("ratio", "float"), ("measure", "double"), ("amount", "decimal(10,2)"), ("precise", "decimal(38,18)"),
     ("label", "string"), ("payload", "binary"), ("day", "date"), ("instant", "timestamp"), ("local_at", "timestamp_ntz"),
-    ("scores", "array<int>"), ("prices", "array<decimal(10,2)>"),
+    ("scores", "array<int>"), ("prices", "array<decimal(10,2)>"), ("words", "array<string>"), ("blobs", "array<binary>"),
 ])
+check("types", "lists of text and binary of row 1", [str(v) for v in types.where("id = 1").select("words", "blobs").first()], [
+    "['a', None, '']", "[bytearray(b'\\x00'), None, bytearray(b'')]"])
 check("types", "values of row 1", [str(v) for v in types.where("id = 1").select(
     "amount", "precise", "day", "instant", "local_at").first()], [
     "12.34", "1.234560000000000000", "2024-02-29", "2024-07-02 09:00:00.123456", "2024-07-02 09:00:00.123456"])

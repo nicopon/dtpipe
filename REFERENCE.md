@@ -1131,8 +1131,8 @@ after the other, in the order they were written. It writes nothing under the tab
 - Column mapping by name gives each column its name in the table. Column mapping by id is refused.
 - Refused before a row is read, naming it, at `--dry-run` as at the run: a feature a reader must
   honour that dtpipe does not (type widening, variant columns, a catalog-managed table, any feature
-  the protocol does not name), a reader version above 3, a struct, a map, and a list of text or
-  binary. Each refusal gives the way out, DuckDB's `delta` extension: `-i duck::memory: --duck-init
+  the protocol does not name), a reader version above 3, and a struct or a map. Each refusal gives
+  the way out, DuckDB's `delta` extension: `-i duck::memory: --duck-init
   "INSTALL delta; LOAD delta" --query "SELECT * FROM delta_scan('<directory>')"`; for Azure, see
   [Delta Lake](docs/connections/delta.md#a-table-dtpipe-refuses-to-read).
 
@@ -1189,7 +1189,7 @@ anything is written, and `--dry-run` gives them in the same words.
 | date | `date` |
 | timestamp with a time zone (an instant) | `timestamp`, stored in UTC |
 | timestamp without a time zone (a wall clock) | as `--delta-wall-clock` says, below |
-| list of a number or a boolean | `array<…>` |
+| list of a number, a boolean, a text or a binary | `array<…>` |
 
 Refused, each with the cast that brings it to a type the table takes: an unsigned integer, a UUID, a
 time of day, a timestamp in nanoseconds, a decimal of more than 38 digits, a duration, an interval,
@@ -1217,10 +1217,11 @@ data feed refuses an `Upsert`, whose change data files dtpipe does not write. A 
 deletion vector refuses an `Upsert` and an `Ignore`, which read the table's files without it. A
 partitioned table refuses every strategy but `Recreate`, which makes it unpartitioned.
 
-**Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group gathers about
-64 MB of column data and a file closes past 512 MB. Each file's statistics carry its row count, its
-null counts and the bounds of its numbers, dates and timestamps. A file system without hard links
-creates a commit under its name, then writes it: a reader that comes meanwhile may read part of it.
+**Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group closes at one
+million rows or about 128 MB of encoded data, and a file at about 512 MB. Each file's statistics
+carry its row count, its null counts and the bounds of its numbers, dates and timestamps. A file
+system without hard links creates a commit under its name, then writes it: a reader that comes
+meanwhile may read part of it.
 
 In YAML, `provider-options` → `delta` (or `delta-writer`) takes `strategy`, `key` and `wall-clock`;
 `delta` (or `delta-reader`) takes `version` for a read. The credentials of an Azure location

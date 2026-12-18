@@ -41,11 +41,11 @@ internal static class DeltaColumns
     public static Type? ListElementOf(DeltaStructField column)
         => column.Type is DeltaArrayType ? ClrShape(column.Name, column.Type, inArray: false).ClrType.GetGenericArguments()[0] : null;
 
-    // The element types of a list column the reader of a Delta table takes: numbers, booleans, dates and timestamps.
+    // The element types of a list column the reader of a Delta table takes: numbers, booleans, dates, timestamps, text and binary.
     private static readonly HashSet<Type> ReadableListItems =
     [
         typeof(bool), typeof(short), typeof(int), typeof(long), typeof(float), typeof(double), typeof(decimal),
-        typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly),
+        typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(string), typeof(byte[]),
     ];
 
     /// <summary>Whether a list column of <paramref name="element"/> values is one the reader of a Delta table takes.</summary>
@@ -136,8 +136,8 @@ internal static class DeltaColumns
 
     /// <summary>
     /// The columns a Delta writer refuses, each with the types it accepts in its place: a type Delta has no type for,
-    /// and a list whose element the Parquet encoder gives no definition levels to (it writes a list of a number or a
-    /// boolean only). A zone-less timestamp is not refused here: whether it is written, and as what, depends on the
+    /// and a list whose element the writer has no form for (it writes a list of a number, a boolean, a text or a
+    /// binary only). A zone-less timestamp is not refused here: whether it is written, and as what, depends on the
     /// option the writer was given and on the table it goes to.
     /// </summary>
     public static IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
@@ -156,7 +156,7 @@ internal static class DeltaColumns
 
         return field.DataType is not NestedType nested
                || (nested is ListType && !ArrowExtensionInfo.TryRead(nested.Fields[0], out _)
-                   && nested.Fields[0].DataType is Int16Type or Int32Type or Int64Type or FloatType or DoubleType or BooleanType or Decimal128Type);
+                   && nested.Fields[0].DataType is Int16Type or Int32Type or Int64Type or FloatType or DoubleType or BooleanType or Decimal128Type or StringType or BinaryType);
     }
 
     /// <summary>The types a refused column is accepted as, the one that keeps its values most closely first.</summary>

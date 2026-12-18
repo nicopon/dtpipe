@@ -6,6 +6,7 @@ using Apache.Arrow.Types;
 using DeltaLake;
 using DeltaLake.Tests;
 using DtPipe.Adapters.Delta;
+using DtPipe.Tests.Helpers;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -564,6 +565,59 @@ public sealed class DeltaDataWriterTests : IDisposable
             .Should().BeEquivalentTo([0, 1, 2]);
     }
 
+    /// <summary>
+    /// The writer hands bytes to the file only as a row group closes, so a file closes between two batches once what it
+    /// holds and the row group still open reach the target: it is never cut inside a batch, and a row is neither lost nor
+    /// written twice.
+    /// </summary>
+    [Fact]
+    public async Task A_File_Closes_Once_Its_Open_Row_Group_Takes_It_To_The_Target()
+    {
+        var table = Table();
+        const int rowsPerBatch = 1000;
+
+        // One batch of labels no dictionary holds takes about 100 KB: the target lies between one and two of them.
+        await using (var writer = Writer(table, targetFileBytes: 150_000))
+        {
+            await writer.InitializeAsync(IdLabel, Ct);
+            for (var batch = 0; batch < 3; batch++)
+                await writer.WriteRecordBatchAsync(
+                    Batch(IdLabel, Enumerable.Range(batch * rowsPerBatch, rowsPerBatch).Select(i => new object?[] { i, $"{Guid.NewGuid():N}{Guid.NewGuid():N}{Guid.NewGuid():N}" }).ToArray()), Ct);
+            await writer.CompleteAsync(Ct);
+        }
+
+        var files = (await Replay(table))!.Files.Values.ToList();
+        files.Should().HaveCount(2);
+        var counts = files.Select(f => JsonDocument.Parse(f.Stats!).RootElement.GetProperty("numRecords").GetInt64()).OrderByDescending(n => n).ToList();
+        counts.Should().Equal(2 * rowsPerBatch, rowsPerBatch);
+        (await Rows(table, "id")).Should().HaveCount(3 * rowsPerBatch).And.OnlyHaveUniqueItems();
+        foreach (var file in files)
+        {
+            using var stats = JsonDocument.Parse(file.Stats!);
+            var (min, max) = (stats.RootElement.GetProperty("minValues").GetProperty("id").GetInt32(), stats.RootElement.GetProperty("maxValues").GetProperty("id").GetInt32());
+            (max - min + 1).Should().Be((int)stats.RootElement.GetProperty("numRecords").GetInt64(), "a file holds whole batches in a run");
+        }
+    }
+
+    /// <summary>A batch the writer was given is released once written: nothing of it waits for the row group to close.</summary>
+    [Fact]
+    public async Task A_Batch_Is_Released_Once_Written()
+    {
+        var table = Table();
+        var pool = new TrackingMemoryPool();
+        var schema = ArrowSchemaFactory.Create(IdLabel);
+        var batch = new RecordBatch(schema,
+            [new Int32Array.Builder().Append(1).Append(2).Build(pool), new StringArray.Builder().Append("a").Append("b").Build(pool)], 2);
+
+        await using var writer = Writer(table);
+        await writer.InitializeAsync(IdLabel, Ct);
+        await writer.WriteRecordBatchAsync(batch, Ct);
+
+        pool.ActiveAllocations.Should().Be(0, "the row group is still open, and the batch is no longer held");
+        await writer.CompleteAsync(Ct);
+        (await Rows(table, "id")).Should().Equal("1", "2");
+    }
+
     [Fact]
     public async Task Columns_Arriving_In_Another_Order_Go_To_The_Tables()
     {
@@ -608,7 +662,7 @@ public sealed class DeltaDataWriterTests : IDisposable
 
     /// <summary>
     /// A branch of <c>--merge</c> hands its batches on under their own fields: a decimal of another scale or a timestamp of
-    /// another unit goes into the column the first batch fixed, in a row group of its own, its bounds counted in that
+    /// another unit goes into the column the first batch fixed, its bounds counted in that
     /// column's unit. The engine has refused, before the writer, a value the column would not keep.
     /// </summary>
     [Fact]
@@ -628,7 +682,7 @@ public sealed class DeltaDataWriterTests : IDisposable
 
         (await Rows(table, "id, d::VARCHAR, seen::VARCHAR")).Should().Equal(
             "1 | 1.125 | 2024-01-02 03:04:05.006789+00", "2 | 1.250 | 2024-01-02 03:04:05.006789+00");
-        (await RowGroups(table)).Should().Equal(2);
+        (await RowGroups(table)).Should().Equal(1);
         using var stats = JsonDocument.Parse((await Replay(table))!.Files.Values.Single().Stats!);
         stats.RootElement.GetProperty("maxValues").GetProperty("seen").GetString().Should().Be("2024-01-02T03:04:05.007Z");
     }

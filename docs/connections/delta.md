@@ -173,7 +173,7 @@ Error: -> DeltaFeatureRefusedException: Cannot read the Delta table at './lake/s
 
 A table that uses a feature a reader must honour and dtpipe does not is refused before a row is
 read, naming the feature: type widening, variant columns, a table a catalog manages, column mapping
-by id, among others. So is a struct, a map, or a list of text or binary. DuckDB's `delta` extension
+by id, among others. So is a struct or a map. DuckDB's `delta` extension
 reads such a table:
 
 ```bash

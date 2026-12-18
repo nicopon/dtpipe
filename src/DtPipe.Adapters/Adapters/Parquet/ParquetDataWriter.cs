@@ -181,11 +181,11 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
         }
     }
 
-    /// <summary>Closes the row group the file has open, so that what comes next opens another.</summary>
-    internal async ValueTask FlushRowGroupAsync(CancellationToken ct)
-    {
-        if (_writer is not null) await _writer.FlushRowGroupAsync(ct);
-    }
+    /// <summary>
+    /// The estimated encoded size of the row group still open, which is not yet in the file: what the writer holds for
+    /// it. Zero when no file is open.
+    /// </summary>
+    internal long OpenRowGroupBytes => _writer?.OpenRowGroupBytes ?? 0;
 
     /// <summary>
     /// Parquet carries every integer width, signed or not, a date, a time of day and an instant under their own logical

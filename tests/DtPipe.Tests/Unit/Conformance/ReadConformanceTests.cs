@@ -216,9 +216,10 @@ public sealed class ReadConformanceTests : IDisposable
         new("delta", "", "timestamptz", "TIMESTAMPTZ '2024-01-02 03:04:05.123456+02'", "DateTimeOffset:2024-01-02T01:04:05.1234560+00:00"),
         new("delta", "", "list", "[1,2,3]", "[Int32:1,Int32:2,Int32:3]"),
         new("delta", "", "list<decimal>", "[4.29::DECIMAL(10,2)]", "[Decimal:4.29]"),
+        new("delta", "", "list<string>", "['a', NULL, '']", "[String:a,null,String:]"),
+        new("delta", "", "list<binary>", "['abc'::BLOB, NULL]", "[Bytes:616263,null]"),
         new("delta", "log", "struct", """{"type":"struct","fields":[{"name":"a","type":"integer","nullable":true,"metadata":{}}]}""", "named"),
         new("delta", "log", "map", """{"type":"map","keyType":"string","valueType":"integer","valueContainsNull":true}""", "named"),
-        new("delta", "log", "list<string>", """{"type":"array","elementType":"string","containsNull":true}""", "named"),
         new("delta", "log", "void", "\"void\"", "named"),
         // arrow
         new("arrow", "", "null", "", "null"),

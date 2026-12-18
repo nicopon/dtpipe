@@ -176,12 +176,12 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   the plan for `InitializeAsync`; `RefuseColumns` refuses what the schema alone decides. `RequiresTargetInspection`
   stays false: the compatibility report would skip a column or widen a number, which a Delta table refuses.
 - **A batch is judged against the columns announced whenever its schema changes.** A `--merge` branch's decimal of
-  another width or timestamp of another unit goes into the column the announcement fixed, in a row group of its own (two
-  scales or units do not concatenate), the engine having refused a value the column would not keep; a wall clock where
+  another width or timestamp of another unit goes into the column the announcement fixed, the engine having refused a value the column would not keep; a wall clock where
   the column holds instants, or the reverse, is refused naming the column. `[CI: DeltaDataWriterTests]`
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
   disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
-  rules are in the class's comment. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
+  rules are in the class's comment. A batch goes to its file's writer as it comes, never gathered or concatenated: the file closes between two batches once its
+  written bytes and the writer's open row group (`OpenRowGroupBytes`) reach the target. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
   the columns it is given are the table's (`DeltaColumns.ToPipeColumns`), so a wall clock is INT64 microseconds and
   never INT96. Their statistics go through `DeltaFileStats`.
 - **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into a

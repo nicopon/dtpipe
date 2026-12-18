@@ -13,7 +13,7 @@ namespace DtPipe.Adapters.Delta;
                 "The table's schema decides each column's type, never a file's: a 'timestamp' is an instant in UTC, a 'timestamp_ntz' a wall clock with no zone, and a decimal keeps its declared width. A column a file lacks (written before the column was added) reads as null. " +
                 "--delta-version (YAML 'version') reads the table as that version left it; a version the table never reached, or whose log the table's retention has deleted, is refused, naming it. A version whose data files a VACUUM deleted fails at the first missing file. There is no travel by timestamp. " +
                 "A table that uses a feature a reader must honor and dtpipe does not (type widening, variant columns, a catalog-managed table, column mapping by id, among others) is refused, naming the feature, before a row is read, --dry-run included. " +
-                "So is a column of a type dtpipe has no column type for (a struct, a map) or a list of text or binary. Each refusal gives the way out through DuckDB's delta extension: --duck-init \"INSTALL delta; LOAD delta\" --query \"SELECT * FROM delta_scan('<directory>')\". " +
+                "So is a column of a type dtpipe has no column type for (a struct, a map). Each refusal gives the way out through DuckDB's delta extension: --duck-init \"INSTALL delta; LOAD delta\" --query \"SELECT * FROM delta_scan('<directory>')\". " +
                 "A partition value of a timestamp written without a time zone stops the run when its file is read: the zone of the engine that wrote it is not recorded. " +
                 "Reading writes nothing under the table.",
     examples: new[] {

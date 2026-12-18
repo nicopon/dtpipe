@@ -51,11 +51,12 @@ def first_rows() -> list[dict]:
             "instant": dt.datetime(2024, 7, 2, 9, 0, 0, 123456, tzinfo=UTC),
             "local_at": dt.datetime(2024, 7, 2, 9, 0, 0, 123456),
             "scores": [1, 2], "prices": [decimal.Decimal("4.29")],
+            "words": ["a", None, ""], "blobs": [b"\x00", None, b""],
         },
         {
             "flag": None, "tiny": None, "small": None, "id": 2, "big": None, "ratio": None, "measure": None,
             "amount": None, "precise": None, "label": None, "payload": None, "day": None, "instant": None, "local_at": None,
-            "scores": None, "prices": None,
+            "scores": None, "prices": None, "words": None, "blobs": None,
         },
     ]
 
@@ -67,7 +68,7 @@ def appended_rows() -> list[dict]:
             "amount": decimal.Decimal("-0.01"), "precise": decimal.Decimal("-12345678901234567.891000000000000000"),
             "label": "z", "payload": b"\xff", "day": dt.date(1969, 12, 31),
             "instant": dt.datetime(1970, 1, 1, tzinfo=UTC), "local_at": dt.datetime(1969, 12, 31, 23, 59, 59, 999999),
-            "scores": [], "prices": [None],
+            "scores": [], "prices": [None], "words": [], "blobs": [None],
         },
         {
             "flag": True, "tiny": -128, "small": -32768, "id": 101, "big": 9_223_372_036_854_775_807, "ratio": 0.5,
@@ -75,7 +76,7 @@ def appended_rows() -> list[dict]:
             "label": "", "payload": b"abc", "day": dt.date(9999, 12, 31),
             "instant": dt.datetime(2262, 4, 11, 23, 47, 16, 854775, tzinfo=UTC),
             "local_at": dt.datetime(1, 1, 1),
-            "scores": [None, 3], "prices": [],
+            "scores": [None, 3], "prices": [], "words": ["héllo", "b"], "blobs": [b"abc", b"\xff"],
         },
     ]
 
@@ -92,6 +93,8 @@ def check_types() -> None:
         "payload": "binary", "day": "date", "instant": "timestamp", "local_at": "timestamp_ntz",
         "scores": {"type": "array", "elementType": "integer", "containsNull": True},
         "prices": {"type": "array", "elementType": "decimal(10,2)", "containsNull": True},
+        "words": {"type": "array", "elementType": "string", "containsNull": True},
+        "blobs": {"type": "array", "elementType": "binary", "containsNull": True},
     })
     check(name, "rows", rows(table), first_rows() + appended_rows())
 
@@ -117,6 +120,7 @@ def upserted_row() -> dict:
         "amount": decimal.Decimal("1.00"), "precise": decimal.Decimal("2.500000000000000000"), "label": "two",
         "payload": b"\x02", "day": dt.date(2024, 3, 1), "instant": dt.datetime(2024, 3, 1, tzinfo=UTC),
         "local_at": dt.datetime(2024, 3, 1), "scores": [2], "prices": [decimal.Decimal("2.00")],
+        "words": ["two"], "blobs": [b"\x02"],
     }
 
 
