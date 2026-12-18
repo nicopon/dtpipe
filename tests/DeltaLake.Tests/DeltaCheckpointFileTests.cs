@@ -1,3 +1,6 @@
+using System.Numerics;
+using Apache.Arrow;
+using Apache.Arrow.Types;
 using AwesomeAssertions;
 using EngineeredWood.Parquet;
 using EngineeredWood.Parquet.Metadata;
@@ -95,6 +98,106 @@ public sealed class DeltaCheckpointFileTests : IDisposable
         (metadata.KeyValueMetadata ?? []).Select(k => k.Key).Should().NotContain("ARROW:schema");
         var encodings = metadata.RowGroups.SelectMany(g => g.Columns).SelectMany(c => c.MetaData!.Encodings).Distinct().ToList();
         encodings.Should().NotContain([Encoding.DeltaBinaryPacked, Encoding.DeltaLengthByteArray, Encoding.DeltaByteArray, Encoding.ByteStreamSplit]);
+    }
+
+    /// <summary>
+    /// A decimal of a checkpoint's parsed statistics, which an engine stores at the width its precision takes, reads at its
+    /// exact value, at its column's scale: no width is refused and none rounded, past what a System.Decimal holds included.
+    /// </summary>
+    [Theory]
+    [InlineData(9, 2, "1234567.89")]
+    [InlineData(10, 2, "12345678.90")]
+    [InlineData(18, 18, "-0.000000000000000005")]
+    [InlineData(38, 30, "12345678.901234567890123456789012345678")]
+    [InlineData(76, 3, "-1234567890123456789012345678901234567890123456789012345678901234567890123.456")]
+    public async Task A_Decimal_Statistic_Of_A_Checkpoint_Reads_At_Its_Exact_Value(int precision, int scale, string value)
+    {
+        IArrowType type = precision <= 38 ? new Decimal128Type(precision, scale) : new Decimal256Type(precision, scale);
+        var width = precision <= 38 ? 16 : 32;
+        var unscaled = BigInteger.Parse(value.Replace(".", ""), System.Globalization.CultureInfo.InvariantCulture);
+        var store = await WithParsedStatisticAsync(type, Cells(width, unscaled.ToByteArray(), unscaled.Sign < 0 ? (byte)0xFF : (byte)0));
+
+        var lines = new List<string>();
+        await foreach (var (line, _) in DeltaCheckpoint.ReadLinesAsync(store, PartitionedCheckpoint, Ct))
+            lines.Add(System.Text.Encoding.UTF8.GetString(line.Span));
+
+        lines.Where(l => l.Contains("\"stats_parsed\"")).Should().HaveCount(3)
+            .And.AllSatisfy(l => l.Should().Contain($"\"minValues\":{{\"amount\":{value}}}"));
+        (await DeltaLogReplay.ReadLatestAsync(store, Ct))!.Files.Should().HaveCount(4);
+    }
+
+    [Fact]
+    public async Task A_Checkpoint_Column_With_No_Json_Form_Is_Refused_Naming_The_Table_And_The_Column()
+    {
+        var store = await WithParsedStatisticAsync(new Time64Type(Apache.Arrow.Types.TimeUnit.Microsecond), Cells(8, BitConverter.GetBytes(3_600_000_000L), 0));
+
+        var read = async () => { await foreach (var _ in DeltaCheckpoint.ReadAsync(store, PartitionedCheckpoint, Ct)) { } };
+
+        (await read.Should().ThrowAsync<NotSupportedException>()).Which.Message
+            .Should().Contain($"'{store.Location}'").And.Contain("'add.stats_parsed.minValues.amount'");
+    }
+
+    private const string PartitionedCheckpoint = "_delta_log/00000000000000000000.checkpoint.parquet";
+
+    // The bytes of one cell of the given width, little-endian, repeated for each of the checkpoint's five rows.
+    private static ArrowBuffer Cells(int width, byte[] cell, byte fill)
+    {
+        var bytes = new byte[5 * width];
+        for (var row = 0; row < 5; row++)
+            for (var at = 0; at < width; at++)
+                bytes[row * width + at] = at < cell.Length ? cell[at] : fill;
+        return new ArrowBuffer(bytes);
+    }
+
+    /// <summary>
+    /// The <c>partitioned</c> table, whose checkpoint delta-rs wrote, with <c>add.stats_parsed.minValues.amount</c> of
+    /// <paramref name="type"/> added to that checkpoint, as an engine writes the statistics of a column of that type as a
+    /// struct (Databricks does by default). No Arrow schema goes into the file: the type is read off its Parquet column.
+    /// </summary>
+    private async Task<LocalDeltaStore> WithParsedStatisticAsync(IArrowType type, ArrowBuffer cells)
+    {
+        var table = DeltaFixtures.CopyTo("partitioned", _dir);
+        var path = Path.Combine(table, PartitionedCheckpoint);
+
+        RecordBatch read;
+        await using (var stream = File.OpenRead(path))
+        {
+            using var file = new StreamRandomAccessFile(stream);
+            await using var reader = new ParquetFileReader(file, ownsFile: false);
+            var batches = new List<RecordBatch>();
+            await foreach (var batch in reader.ReadAllAsync(cancellationToken: Ct)) batches.Add(batch);
+            read = batches.Should().ContainSingle().Subject;
+        }
+
+        using (read)
+        {
+            var at = read.Schema.GetFieldIndex("add");
+            var add = (StructArray)read.Column(at);
+            var addType = (StructType)add.Data.DataType;
+            var amounts = new StructType([new Field("amount", type, true)]);
+            var statsType = new StructType([new Field("numRecords", Int64Type.Default, true), new Field("minValues", amounts, true)]);
+            var stats = new StructArray(statsType, read.Length,
+                [
+                    new Int64Array.Builder().AppendRange(Enumerable.Repeat(1L, read.Length)).Build(),
+                    new StructArray(amounts, read.Length, [ArrowArrayFactory.BuildArray(new ArrayData(type, read.Length, 0, 0, [ArrowBuffer.Empty, cells]))], ArrowBuffer.Empty),
+                ],
+                add.NullBitmapBuffer, add.NullCount);
+            var withStats = new StructArray(new StructType([.. addType.Fields, new Field("stats_parsed", statsType, true)]), read.Length,
+                [.. add.Fields, stats], add.NullBitmapBuffer, add.NullCount, add.Offset);
+
+            var fields = read.Schema.FieldsList.ToList();
+            fields[at] = new Field("add", withStats.Data.DataType, true);
+            var columns = Enumerable.Range(0, read.ColumnCount).Select(i => i == at ? withStats : read.Column(i)).ToList();
+
+            await using var stream = File.Create(path);
+            await using var writer = new ParquetFileWriter(new StreamSequentialFile(stream), ownsFile: false, new ParquetWriteOptions { WriteArrowSchema = false });
+            var schema = new Schema(fields, null);
+            writer.DeclareSchema(schema);
+            await writer.WriteBatchAsync(new RecordBatch(schema, columns, read.Length), Ct);
+            await writer.CloseAsync(Ct);
+        }
+
+        return new LocalDeltaStore(table);
     }
 
     private static List<string> Serialize(DeltaSnapshot snapshot)

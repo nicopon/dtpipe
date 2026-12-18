@@ -32,7 +32,8 @@ direct reference]`
   meets: a writer refuses `v2Checkpoint`. A sidecar it names and the store lacks stops the replay.
 - **A Parquet checkpoint is read by the schema of its file** (`DeltaCheckpoint`), never into a class: Spark and delta-rs
   declare its fields' nullability differently, and a class read fails on one of them. A null column is left out of its
-  row, a null map value is kept.
+  row, a null map value is kept. A decimal reads at its exact value whatever its width, since an engine stores a decimal
+  column's statistics in `stats_parsed`; a column with no JSON form is refused naming the table and the column.
 - **A store lists files only, in ordinal key order, and creates a commit only if absent** (`CreateIfAbsentAsync`), so
   two writers racing for one version never both win it. The local store writes a commit whole under a temporary name,
   then links it (`link(2)`, a move on Windows): never `File.Move` on Unix, which tests the name then renames, so two
