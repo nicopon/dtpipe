@@ -131,6 +131,8 @@ internal static class ArrowTypeCases
         new("interval(mdn)", F(IntervalType.MonthDayNanosecond), () => new MonthDayNanosecondIntervalArray.Builder().Append(new MonthDayNanosecondInterval(1, 2, 3)).AppendNull().Build()),
         new("list<int32>", F(new ListType(Int32Type.Default)), Int32List),
         new("list<decimal(10,2)>", F(new ListType(new Decimal128Type(10, 2))), DecimalList),
+        new("list<string>", F(new ListType(StringType.Default)), StringList),
+        new("list<binary>", F(new ListType(BinaryType.Default)), BinaryList),
         new("list<timestamp>", F(new ListType(new TimestampType(TimeUnit.Microsecond, (string?)null))), TimestampList),
         new("list<uuid>", F(new ListType(Logical(ArrowTypeMap.GetLogicalType(typeof(Guid))))), UuidList),
         new("list<struct>", F(new ListType(StructOfInt.Fields[0])), StructList),
@@ -392,6 +394,20 @@ internal static class ArrowTypeCases
         values.Append(4.29m);
         builder.AppendNull();
         return builder.Build();
+    }
+
+    private static IArrowArray StringList()
+    {
+        var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(2).Append(2).Build();
+        var valid = new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Build();
+        return new ListArray(new ListType(StringType.Default), 2, offsets, new StringArray.Builder().Append("héllo").Append("b").Build(), valid, 1, 0);
+    }
+
+    private static IArrowArray BinaryList()
+    {
+        var offsets = new ArrowBuffer.Builder<int>().Append(0).Append(2).Append(2).Build();
+        var valid = new ArrowBuffer.BitmapBuilder().Append(true).Append(false).Build();
+        return new ListArray(new ListType(BinaryType.Default), 2, offsets, new BinaryArray.Builder().Append("abc"u8).Append("def"u8).Build(), valid, 1, 0);
     }
 
     private static IArrowArray TimestampList()

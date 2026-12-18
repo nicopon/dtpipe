@@ -10,10 +10,12 @@ using DeltaLake;
 using DtPipe.Adapters.Delta;
 using DtPipe.Adapters.MySql;
 using DtPipe.Adapters.Oracle;
+using DtPipe.Adapters.Parquet;
 using DtPipe.Adapters.PostgreSQL;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Adapters.SqlServer;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Models;
 using DtPipe.Core.Infrastructure.Arrow;
 using DuckDB.NET.Data;
 using Microsoft.Data.Sqlite;
@@ -123,6 +125,8 @@ public sealed class WriteConformanceTests : IDisposable
         new("interval(mdn)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8"),
         new("list<int32>", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "array<integer> | INTEGER[] | [1, 2]"),
         new("list<decimal(10,2)>", "[4.29]", "[4.29]", "DECIMAL(10,2)[] | [4.29]", "list | [Decimal:4.29]", "DECIMAL(10,2)[] | [4.29]", "text | [4.29]", "ok", "array<decimal(10,2)> | DECIMAL(10,2)[] | [4.29]"),
+        new("list<string>", @"""[""""h\u00E9llo"""",""""b""""]""", """["h\u00E9llo","b"]""", "VARCHAR[] | [héllo, b]", "list | [String:héllo,String:b]", "VARCHAR[] | [héllo, b]", """text | ["h\u00E9llo","b"]""", "ok", "array<string> | VARCHAR[] | [héllo, b]"),
+        new("list<binary>", @"""[""""YWJj"""",""""ZGVm""""]""", """["YWJj","ZGVm"]""", "BLOB[] | [abc, def]", "list | [Bytes:616263,Bytes:646566]", "refused: utf8", """text | ["YWJj","ZGVm"]""", "ok", "array<binary> | BLOB[] | [abc, def]"),
         new("list<timestamp>", @"""[""""2024-01-02T03:04:05.123456""""]""", """["2024-01-02T03:04:05.1234560"]""", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", "list | [DateTime:2024-01-02T03:04:05.1234560]", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", """text | ["2024-01-02T03:04:05.123456"]""", "ok", "refused: utf8"),
         new("list<uuid>", @"""[""""6f9619ff-8b86-d011-b42d-00c04fc964ff""""]""", """["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", "list | [Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", """text | ["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "ok", "refused: utf8"),
         new("list<struct>", @"""[{""""a"""":1}]""", """[{"a":1}]""", "STRUCT(a INTEGER)[] | [{'a': 1}]", "list | [{a=Int32:1}]", "refused", """text | [{"a":1}]""", "ok", "refused: utf8"),
@@ -880,6 +884,97 @@ public sealed class WriteConformanceTests : IDisposable
             : $"raw: exit {exit}";
         Assert.Equal(expected, actual);
     }
+
+    /// <summary>
+    /// A temporal column: the Arrow type, its values in the type's own unit (slot 1 is the null), the physical type and
+    /// unit the file stores it in, and how many of the file's units one of the type's makes.
+    /// </summary>
+    private sealed record Footer(string Name, IArrowType Type, long[] Counts, string Stored, long Factor);
+
+    private const long Day = 86_400_000;
+
+    private static readonly Footer[] Footers =
+    [
+        new("date32", Date32Type.Default, [19_908, 0, -25_567, 19_000], "INT32 DATE", 1),
+        new("date64", Date64Type.Default, [19_908 * Day, 0, -25_567 * Day, 19_000 * Day], "INT64 TIMESTAMP ms", 1),
+        new("time32(s)", new Time32Type(TimeUnit.Second), [36_672, 0, 1, 86_399], "INT32 TIME ms", 1_000),
+        new("time32(ms)", new Time32Type(TimeUnit.Millisecond), [36_672_123, 0, 1, 86_399_999], "INT32 TIME ms", 1),
+        new("time64(us)", new Time64Type(TimeUnit.Microsecond), [36_672_123_456, 0, 1, 86_399_999_999], "INT64 TIME us", 1),
+        new("time64(ns)", new Time64Type(TimeUnit.Nanosecond), [36_672_123_456_789, 0, 1, 86_399_999_999_999], "INT64 TIME ns", 1),
+        new("timestamp(s)", new TimestampType(TimeUnit.Second, (string?)null), [1_720_054_800, 0, -86_400, 1_000_000_000], "INT64 TIMESTAMP ms", 1_000),
+        new("timestamp(ms)", new TimestampType(TimeUnit.Millisecond, (string?)null), [1_720_054_800_123, 0, -86_399_999, 1_000_000_000_001], "INT64 TIMESTAMP ms", 1),
+        new("timestamp(us)", new TimestampType(TimeUnit.Microsecond, (string?)null), [1_720_054_800_123_456, 0, -86_399_999_999, 1_000_000_000_000_001], "INT64 TIMESTAMP us", 1),
+        new("timestamp(ns)", new TimestampType(TimeUnit.Nanosecond, (string?)null), [1_720_054_800_123_456_789, 0, -86_399_999_999_999, 1_000_000_000_000_000_001], "INT64 TIMESTAMP ns", 1),
+        new("timestamp(s,UTC)", new TimestampType(TimeUnit.Second, "UTC"), [1_720_054_800, 0, -86_400, 1_000_000_000], "INT64 TIMESTAMP ms", 1_000),
+        new("timestamp(ms,UTC)", new TimestampType(TimeUnit.Millisecond, "UTC"), [1_720_054_800_123, 0, -86_399_999, 1_000_000_000_001], "INT64 TIMESTAMP ms", 1),
+        new("timestamp(us,UTC)", new TimestampType(TimeUnit.Microsecond, "UTC"), [1_720_054_800_123_456, 0, -86_399_999_999, 1_000_000_000_000_001], "INT64 TIMESTAMP us", 1),
+        new("timestamp(ns,UTC)", new TimestampType(TimeUnit.Nanosecond, "UTC"), [1_720_054_800_123_456_789, 0, -86_399_999_999_999, 1_000_000_000_000_000_001], "INT64 TIMESTAMP ns", 1),
+    ];
+
+    public static TheoryData<string> FooterCases()
+    {
+        var cases = new TheoryData<string>();
+        foreach (var footer in Footers) cases.Add(footer.Name);
+        return cases;
+    }
+
+    /// <summary>
+    /// The footer of a written file bounds a temporal column by its smallest and largest value, in the unit the column
+    /// is stored in: a reader that skips a row group by those bounds loses its rows when they are off by a unit. The
+    /// bounds are read raw off the footer, never through a reader that would convert them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FooterCases))]
+    public async Task A_Parquet_Footer_Bounds_A_Temporal_Column_By_Its_Values_In_The_Columns_Unit(string name)
+    {
+        var footer = Footers.Single(f => f.Name == name);
+        var valid = footer.Counts.Where((_, i) => i != 1).ToArray();
+        var narrow = footer.Type.TypeId is ArrowTypeId.Date32 or ArrowTypeId.Time32;
+        // The null's slot holds a value past every bound: a writer that counts it widens the bound.
+        var slots = footer.Counts.Select((count, i) => i == 1 ? valid.Max() + 1 : count).ToArray();
+        var values = new ArrowBuffer.Builder<byte>();
+        foreach (var slot in slots) values.Append(narrow ? BitConverter.GetBytes((int)slot) : BitConverter.GetBytes(slot));
+        var validity = new ArrowBuffer.Builder<byte>().Append(0b1101);
+        var column = ArrowArrayFactory.BuildArray(new ArrayData(footer.Type, slots.Length, 1, 0, [validity.Build(), values.Build()]));
+        var field = new Field("v", footer.Type, true);
+
+        var path = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".parquet");
+        await using (var writer = new ParquetDataWriter(path))
+        {
+            await writer.InitializeAsync([new PipeColumnInfo(field)]);
+            await writer.WriteRecordBatchAsync(new RecordBatch(new Schema([field], null), [column], slots.Length));
+            await writer.CompleteAsync();
+        }
+
+        await using var stream = File.OpenRead(path);
+        await using var reader = await Parquet.ParquetReader.CreateAsync(stream);
+        var element = reader.Metadata!.Schema.Single(e => e.Name == "v");
+        var statistics = reader.Metadata.RowGroups.Single().Columns.Single().MetaData!.Statistics!;
+
+        Assert.Equal(footer.Stored, Stored(element));
+        var expected = (Min: valid.Min() * footer.Factor, Max: valid.Max() * footer.Factor);
+        Assert.Equal(expected, (Raw(statistics.MinValue!), Raw(statistics.MaxValue!)));
+        // The deprecated pair is what an older reader skips by.
+        if (statistics.Min is not null) Assert.Equal(expected.Min, Raw(statistics.Min));
+        if (statistics.Max is not null) Assert.Equal(expected.Max, Raw(statistics.Max));
+    }
+
+    private static string Stored(Parquet.Meta.SchemaElement element)
+    {
+        static string Unit(Parquet.Meta.TimeUnit unit) => unit.NANOS is not null ? "ns" : unit.MICROS is not null ? "us" : "ms";
+        var logical = element.LogicalType;
+        if (logical?.DATE is not null) return $"{element.Type} DATE";
+        if (logical?.TIME is { } time) return $"{element.Type} TIME {Unit(time.Unit)}";
+        if (logical?.TIMESTAMP is { } timestamp) return $"{element.Type} TIMESTAMP {Unit(timestamp.Unit)}";
+        return $"{element.Type} {logical}";
+    }
+
+    private static long Raw(byte[] bound) => bound.Length switch
+    {
+        4 => BitConverter.ToInt32(bound),
+        8 => BitConverter.ToInt64(bound),
+        _ => throw new InvalidOperationException($"a bound of {bound.Length} bytes")
+    };
 
     [Fact]
     public void Every_Arrow_Type_Has_A_Case()

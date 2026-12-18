@@ -275,6 +275,8 @@ public sealed class ReadConformanceTests : IDisposable
         new("arrow", "", "interval(mdn)", "", "named"),
         new("arrow", "", "list<int32>", "", "[Int32:1,Int32:2]"),
         new("arrow", "", "list<decimal(10,2)>", "", "[Decimal:4.29]"),
+        new("arrow", "", "list<string>", "", "[String:héllo,String:b]"),
+        new("arrow", "", "list<binary>", "", "[Bytes:616263,Bytes:646566]"),
         new("arrow", "", "list<timestamp>", "", "[DateTime:2024-01-02T03:04:05.1234560]"),
         new("arrow", "", "list<uuid>", "", "[Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]"),
         new("arrow", "", "list<struct>", "", "[{a=Int32:1}]"),
