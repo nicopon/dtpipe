@@ -114,8 +114,11 @@ brings its URI, its client factory (with a `SecretRedactor`), its upload stream 
   pass the part limit.
 - Reads: a seekable range-request stream pinned to one version of the object, either the SDK's own
   (`BlobClient.OpenReadAsync` without modifications) or a `RangedReaderInput` over an `IRangedObject`,
-  whose requests name the version its head returned. A glob expands through `ObjectKeyListing` and reads
-  through `ConcatenatedStreamReader` (`src/DtPipe.Core/Infrastructure/Readers/`).
+  whose requests name the version its head returned. A reader that asks for several ranges at once takes
+  `ReaderInput.OpenRangesAsync` instead: a `PinnedObject` over the same head (Azure's through
+  `AzureRangedObject`), which holds the attempts, the timeout and the faults `RangeReadStream` fetches
+  through, so the two never part. A glob expands through `ObjectKeyListing` and reads through
+  `ConcatenatedStreamReader` (`src/DtPipe.Core/Infrastructure/Readers/`).
 - A fault goes through `ObjectStorageFault`: the redacted message, never the SDK exception as
   `InnerException`, and, wherever a token is at hand, a cancellation only when the run's token asked for
   it, since an SDK reports its own timeout as one.
@@ -129,7 +132,8 @@ brings its URI, its client factory (with a `SecretRedactor`), its upload stream 
 `[CI: validate_secret_redaction.sh — failing S3 reads and writes; PartedUploadStreamTests,
 ObjectWriterDisposalTests, RangeReadStreamTests, ObjectStorageReaderFaultTests, S3UploadStreamTests,
 S3RangedObjectTests, S3KeysTests, S3ObjectUriTests, S3ClientFactoryTests, AzureBlobUriTests,
-AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests]`
+AzureBlobClientFactoryTests, AzureOptionReferencesTests, AzureBlobReaderInputTests, AzureRangedObjectTests,
+ParquetRangedReadTests]`
 `[local: S3WriterIntegrationTests, S3ReaderIntegrationTests (the S3 server of tests/infra),
 AzureBlobWriterIntegrationTests (Azurite)]` `[unchecked: a new provider that bypasses these pieces]`
 
@@ -157,7 +161,8 @@ brings the Azure store, the data files, the columns, the keys and the gates.
 
 - **A store's files meet the adapters' through `DeltaStoreFiles`**: a store's input and output are the `ReaderInput`
   and `WriterOutput` the Parquet reader and writer take, and an object store's input and output are a store's files.
-  Each view passes every call through, the display name included, so a message prints what the store redacted.
+  Each view passes every call through, the display name included, so a message prints what the store redacted;
+  the view of a view gives the first input back, so an Azure data file reaches the Parquet reader with its ranges.
 - **The Azure store creates a commit by an upload with `If-None-Match: *`**: a refusal is a lost race for 412 and for
   409 `BlobAlreadyExists` only. Its listing asks the service to start at the key and leaves out the directories a
   hierarchical namespace lists (`hdi_isfolder`). The reader's and the writer's descriptors claim a location and open
@@ -208,9 +213,13 @@ reads or writes a table without judging its features]`
 
 `ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/`**: a column
 is the field `ParquetColumnReading` announces, never one of its types (a UUID is a `FixedSizeBinary(16)` tagged
-`arrow.uuid`, a list's element is `item`). The file arrives as the stream `ReaderInput` opens, read by range
-(`StreamRandomAccessFile`): never open a path of your own, since the lock that stream took is the exclusion between a
-run's source and its target.
+`arrow.uuid`, a list's element is `item`). A local file arrives as the stream `ReaderInput` opens, read through its
+handle (`StreamRandomAccessFile`): never open a path of your own, since the lock that stream took is the exclusion
+between a run's source and its target. An object store's file is read by range through its `PinnedObject`
+(`ObjectRandomAccessFile` behind `CoalescingFileReader`), at most `MaxRequestsInFlight` requests at once and none past
+the stream's window. Any other stream is refused as a pipe. **It gives the library no concurrency hint**: with one,
+the reader fetches a row group's compressed chunks whole and the coalescing reader copies them, so about twice the
+compressed row group is held at once; without, it reads page windows as from a local file, one row group at a time.
 
 - **A column is refused when the file opens, naming it**: an interval, a union, a variant, a half-precision float, a
   decimal past 76 digits. `HeldCells` judges the cells a type cannot hold, a time outside a day and a decimal past its
@@ -222,7 +231,9 @@ run's source and its target.
 - **A file with a nested column is decoded a row group at a time and handed on in slices**: every array has an
   `Offset`. A consumer reads a buffer from its offset, never from its start.
 
-`[CI: ReadConformanceTests, ParquetNestedReadTests, ParquetSlicedBatchTests, ParquetInt96FileTests]`
+`[CI: ReadConformanceTests, ParquetNestedReadTests, ParquetSlicedBatchTests, ParquetInt96FileTests,
+ParquetRangedReadTests]`
+`[local: S3ReaderIntegrationTests, AzureBlobWriterIntegrationTests, AzureDeltaIntegrationTests]`
 `[unchecked: an EngineeredWood type outside the folder]`
 
 `ParquetDataWriter` writes through EngineeredWood too, one batch at a time (`ParquetFileWriter.WriteBatchAsync`), and

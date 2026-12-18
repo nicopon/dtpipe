@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -13,24 +12,18 @@ namespace DtPipe.Adapters.Common;
 /// everything asked of it, up to the end of the object.
 /// </summary>
 /// <remarks>
-/// A fetch that fails on the transport, or outlasts the attempt timeout, is tried again from the same offset.
-/// A window must arrive within that timeout, so a link slower than about 80 KB/s fails the read. A fetch is
-/// cancelled by the token of its read or by the one the stream was opened under, so a caller that passes none
-/// still stops with the run.
+/// Each window is fetched through a <see cref="PinnedObject"/>, which tries a transport fault again and fails on a
+/// change of the object; a fetch is cancelled by the token of its read or by the one the stream was opened under, so
+/// a caller that passes none still stops with the run.
 /// </remarks>
 internal sealed class RangeReadStream : Stream
 {
     internal const int DefaultWindowSize = 8 * 1024 * 1024;
-    internal const int Attempts = 3;
-    internal static readonly TimeSpan DefaultAttemptTimeout = TimeSpan.FromSeconds(100);
+    internal const int Attempts = PinnedObject.Attempts;
 
-    private readonly IRangedObject _source;
+    private readonly PinnedObject _object;
     private readonly ObjectHead _head;
-    private readonly string _displayTarget;
-    private readonly Func<string?, string> _redact;
-    private readonly CancellationToken _openToken;
     private readonly int _windowSize;
-    private readonly TimeSpan _attemptTimeout;
 
     private byte[]? _window;
     private long _windowStart;
@@ -48,13 +41,9 @@ internal sealed class RangeReadStream : Stream
         TimeSpan? attemptTimeout = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(windowSize);
-        _source = source;
+        _object = new PinnedObject(source, head, displayTarget, redact, openToken, attemptTimeout);
         _head = head;
-        _displayTarget = displayTarget;
-        _redact = redact;
-        _openToken = openToken;
         _windowSize = windowSize;
-        _attemptTimeout = attemptTimeout ?? DefaultAttemptTimeout;
     }
 
     public override bool CanRead => !_disposed;
@@ -191,46 +180,6 @@ internal sealed class RangeReadStream : Stream
         _windowLength = length;
     }
 
-    private async ValueTask FetchAsync(long offset, Memory<byte> destination, CancellationToken ct)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            _openToken.ThrowIfCancellationRequested();
-            ct.ThrowIfCancellationRequested();
-
-            using var attemptSource = CancellationTokenSource.CreateLinkedTokenSource(_openToken, ct);
-            attemptSource.CancelAfter(_attemptTimeout);
-            try
-            {
-                await _source.ReadRangeAsync(_head, offset, destination, attemptSource.Token).ConfigureAwait(false);
-                return;
-            }
-            catch (Exception) when (_openToken.IsCancellationRequested || ct.IsCancellationRequested)
-            {
-                throw new OperationCanceledException(ct.IsCancellationRequested ? ct : _openToken);
-            }
-            catch (ObjectChangedException)
-            {
-                throw new InvalidOperationException($"'{_displayTarget}' changed while it was being read. Run again.");
-            }
-            catch (Exception ex) when (attempt < Attempts && IsTransient(ex))
-            {
-                using var pause = CancellationTokenSource.CreateLinkedTokenSource(_openToken, ct);
-                await Task.Delay(TimeSpan.FromMilliseconds(200 * attempt), pause.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (attemptSource.IsCancellationRequested)
-            {
-                throw ObjectStorageFault.Read(_displayTarget, _redact,
-                    new TimeoutException($"no complete response within {_attemptTimeout.TotalSeconds:0.###} s on the last of {Attempts} attempts."));
-            }
-            catch (Exception ex)
-            {
-                throw ObjectStorageFault.Read(_displayTarget, _redact, ex);
-            }
-        }
-    }
-
-    // Caller cancellations are caught first, so a cancellation seen here is an attempt's or the SDK's timeout.
-    private static bool IsTransient(Exception ex)
-        => ex is IOException or HttpRequestException or OperationCanceledException;
+    private ValueTask FetchAsync(long offset, Memory<byte> destination, CancellationToken ct)
+        => _object.ReadAsync(offset, destination, ct);
 }

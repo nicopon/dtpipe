@@ -6,6 +6,7 @@ using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using EngineeredWood.IO;
 using EngineeredWood.Parquet;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -62,14 +63,7 @@ public class ParquetStreamReader : IStreamReader
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Opening Parquet source: {Source}", _input.DisplayName);
 
-        _stream = await _input.OpenReadAsync(ct);
-        if (_stream.CanSeek && _stream.Length == 0)
-            throw new InvalidOperationException($"Parquet file is empty: {_input.DisplayName}");
-        if (!_stream.CanSeek)
-            throw new InvalidOperationException(
-                $"Parquet is read from its end, which a pipe does not give ({_input.DisplayName}): write it to a file first, or pass arrow:-.");
-
-        _reader = new ParquetFileReader(new StreamRandomAccessFile(_stream), ownsFile: false, ReadOptions);
+        _reader = new ParquetFileReader(await OpenFileAsync(ct), ownsFile: false, ReadOptions);
 
         try
         {
@@ -92,6 +86,28 @@ public class ParquetStreamReader : IStreamReader
         {
             throw NotParquet(fault);
         }
+    }
+
+    /// <summary>
+    /// An object store's file by concurrent ranges, the near ones merged into one request; a local file through the
+    /// handle of the stream its input opens. Any other stream is a pipe, which cannot give the footer first.
+    /// </summary>
+    private async Task<IRandomAccessFile> OpenFileAsync(CancellationToken ct)
+    {
+        if (await _input.OpenRangesAsync(ct) is { } ranges)
+        {
+            if (ranges.Length == 0)
+                throw new InvalidOperationException($"Parquet file is empty: {_input.DisplayName}");
+            return new CoalescingFileReader(new ObjectRandomAccessFile(ranges));
+        }
+
+        _stream = await _input.OpenReadAsync(ct);
+        if (_stream is not FileStream file)
+            throw new InvalidOperationException(
+                $"Parquet is read from its end, which a pipe does not give ({_input.DisplayName}): write it to a file first, or pass arrow:-.");
+        if (file.Length == 0)
+            throw new InvalidOperationException($"Parquet file is empty: {_input.DisplayName}");
+        return new StreamRandomAccessFile(file);
     }
 
     /// <summary>The rows the file holds, as its footer counts them. The file must be open.</summary>

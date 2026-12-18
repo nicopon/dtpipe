@@ -21,6 +21,12 @@ internal abstract class ReaderInput
 
     public abstract Task<Stream> OpenReadAsync(CancellationToken ct = default);
 
+    /// <summary>
+    /// The object behind this input, fetched by range and pinned to the version its stream reads, for a reader that
+    /// asks for several ranges at once; null when the source is a stream with one position (a local file, stdin).
+    /// </summary>
+    public virtual Task<PinnedObject?> OpenRangesAsync(CancellationToken ct = default) => Task.FromResult<PinnedObject?>(null);
+
     public static ReaderInput ForLocalFile(
         string filePath,
         bool validateAccess = false,

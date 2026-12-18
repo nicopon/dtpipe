@@ -11,7 +11,12 @@ namespace DtPipe.Adapters.Delta;
 /// </summary>
 internal static class DeltaStoreFiles
 {
-    public static ReaderInput AsReaderInput(this DeltaStoreInput input) => new StoreReaderInput(input);
+    /// <summary>
+    /// A store's input as a reader's. One that is itself the view of a reader's input gives that input back, so what
+    /// only a reader's input offers (an object store's ranges) reaches the Parquet reader.
+    /// </summary>
+    public static ReaderInput AsReaderInput(this DeltaStoreInput input)
+        => input is ReaderStoreInput view ? view.Inner : new StoreReaderInput(input);
 
     public static WriterOutput AsWriterOutput(this DeltaStoreOutput output) => new StoreWriterOutput(output);
 
@@ -41,6 +46,7 @@ internal static class DeltaStoreFiles
 
     private sealed class ReaderStoreInput(ReaderInput inner) : DeltaStoreInput
     {
+        public ReaderInput Inner => inner;
         public override string DisplayName => inner.DisplayName;
         public override Task<Stream> OpenReadAsync(CancellationToken ct = default) => inner.OpenReadAsync(ct);
     }

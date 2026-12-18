@@ -11,13 +11,15 @@ namespace DtPipe.Adapters.Azure;
 /// <summary>
 /// <see cref="ReaderInput"/> backed by an Azure Blob via <c>BlobClient.OpenReadAsync</c>.
 /// The returned stream is seekable (range requests on demand, no local temp download) and wraps
-/// SDK exceptions with credential redaction.
+/// SDK exceptions with credential redaction. A reader that asks for several ranges at once gets them through an
+/// <see cref="AzureRangedObject"/> instead, whose head is read once.
 /// </summary>
 internal sealed class AzureBlobReaderInput : ReaderInput
 {
     private readonly BlobClient _blobClient;
     private readonly string _displayTarget;
     private readonly Func<string?, string> _redact;
+    private readonly RangedReaderInput _ranges;
 
     public AzureBlobReaderInput(
         BlobClient blobClient,
@@ -27,6 +29,7 @@ internal sealed class AzureBlobReaderInput : ReaderInput
         _blobClient = blobClient;
         _displayTarget = displayTarget;
         _redact = redact;
+        _ranges = new RangedReaderInput(new AzureRangedObject(blobClient), displayTarget, redact);
     }
 
     public override bool IsLocal => false;
@@ -55,6 +58,8 @@ internal sealed class AzureBlobReaderInput : ReaderInput
             throw ObjectStorageFault.Read(_displayTarget, _redact, ex);
         }
     }
+
+    public override Task<PinnedObject?> OpenRangesAsync(CancellationToken ct = default) => _ranges.OpenRangesAsync(ct);
 
     private sealed class RedactingReadStream(
         Stream inner,
