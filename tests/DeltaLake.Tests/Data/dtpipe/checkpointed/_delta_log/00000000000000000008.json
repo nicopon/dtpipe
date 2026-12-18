@@ -1,0 +1,2 @@
+{"commitInfo":{"timestamp":1797558883781,"operation":"WRITE","operationParameters":{"mode":"Append"},"isBlindAppend":true,"engineInfo":"dtpipe/1.26.0"}}
+{"add":{"path":"part-00000-54956618-c47c-47ee-87f7-68c6eae76497-c000.snappy.parquet","partitionValues":{},"size":576,"modificationTime":1797558883780,"dataChange":true,"stats":"{\"numRecords\":5,\"minValues\":{},\"maxValues\":{},\"nullCount\":{\"id\":0,\"name\":0,\"amount\":0}}"}}

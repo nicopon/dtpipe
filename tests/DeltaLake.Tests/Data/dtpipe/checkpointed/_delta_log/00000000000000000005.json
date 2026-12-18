@@ -1,0 +1,3 @@
+{"commitInfo":{"timestamp":1797558882979,"operation":"MERGE","operationParameters":{"predicate":"target.id = source.id","matchedPredicates":"[{\"actionType\":\"update\"}]","notMatchedPredicates":"[{\"actionType\":\"insert\"}]"},"isBlindAppend":false,"engineInfo":"dtpipe/1.26.0"}}
+{"remove":{"path":"part-00000-af4d0622-d548-49b9-9f95-7ef4d9f0f00a-c000.snappy.parquet","deletionTimestamp":1797558882979,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"add":{"path":"part-00000-b6fdad7d-17b7-4ad7-a590-5bcfd1991091-c000.snappy.parquet","partitionValues":{},"size":576,"modificationTime":1797558882958,"dataChange":true,"stats":"{\"numRecords\":5,\"minValues\":{},\"maxValues\":{},\"nullCount\":{\"id\":0,\"name\":0,\"amount\":0}}"}}

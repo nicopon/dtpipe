@@ -21,7 +21,7 @@
     <ProjectReference Include="../DtPipe.Adapters.Shared/DtPipe.Adapters.Shared.csproj" />
     <ProjectReference Include="../Apache.Arrow.Ado/Apache.Arrow.Ado.csproj" />
     <!-- DeltaLake has no package of its own: its assembly ships inside this one (IncludeDeltaLake), and the package
-         declares no dependency on it. Its one dependency, Parquet.Net, is this package's already. -->
+         declares no dependency on it. Its one dependency, EngineeredWood.Parquet, is this package's already. -->
     <ProjectReference Include="../DeltaLake/DeltaLake.csproj" PrivateAssets="all" />
   </ItemGroup>
 
@@ -57,7 +57,6 @@
     <!-- SqlClient and Oracle bring this transitively; pinned above the versions with a known advisory (NuGet audit is an error here). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
     <PackageReference Include="EngineeredWood.Parquet" Version="[0.5.0-dtpipe.1]" />
-    <PackageReference Include="Parquet.Net" Version="6.1.0" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
 

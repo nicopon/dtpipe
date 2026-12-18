@@ -4,7 +4,7 @@ A standalone library. It reads a table's log over an `IDeltaStore`, decides what
 checkpoints and creates commits. The host reads and writes the data files, computes their statistics and judges its own
 columns; `DtPipe.Adapters` (`Adapters/Delta/`) is one host.
 
-## It depends on Parquet.Net alone
+## It depends on EngineeredWood.Parquet alone
 
 No project of this repository and no DtPipe package, `Apache.Arrow.Serialization` included: it ships as a DtPipe
 package. Its tests reference the library alone; a test that needs a DtPipe type belongs to `DtPipe.Tests`. A message
@@ -30,8 +30,9 @@ direct reference]`
   `remove` of a commit applies before its `add`s. A path in an action is decoded once (`DeltaFilePath`). A V2
   checkpoint (UUID-named, JSON or Parquet) applies the file actions of the sidecars it names, which only a read
   meets: a writer refuses `v2Checkpoint`. A sidecar it names and the store lacks stops the replay.
-- **A Parquet checkpoint is read untyped** (`DeltaCheckpoint`), never into a class (it is written from one): Spark and
-  delta-rs declare its fields' nullability differently, and a class read fails on one of them.
+- **A Parquet checkpoint is read by the schema of its file** (`DeltaCheckpoint`), never into a class: Spark and delta-rs
+  declare its fields' nullability differently, and a class read fails on one of them. A null column is left out of its
+  row, a null map value is kept.
 - **A store lists files only, in ordinal key order, and creates a commit only if absent** (`CreateIfAbsentAsync`), so
   two writers racing for one version never both win it. The local store writes a commit whole under a temporary name,
   then links it (`link(2)`, a move on Windows): never `File.Move` on Unix, which tests the name then renames, so two
@@ -41,14 +42,17 @@ direct reference]`
 - **A deletion vector is read in the descriptor's three storage forms** (`DeltaDeletionVectors`), the file's size and
   CRC-32 and the log's cardinality checked; the portable 64-bit RoaringBitmap is `DeltaDeletedRows`, written here
   rather than taken from a package.
-- **A checkpoint is a classic V1 checkpoint** (`DeltaCheckpointWriter`) through Parquet.Net's class serialization,
-  every column optional, with the tombstones inside `delta.deletedFileRetentionDuration` (`DeltaSnapshot.Tombstones`,
+- **A checkpoint is a classic V1 checkpoint** (`DeltaCheckpointWriter`) written batch by batch through
+  `ParquetFileWriter`, every column optional, in V1 data pages with plain integers, booleans and byte arrays and no Arrow
+  schema in the file, whatever the host writes elsewhere: every node and engine reads it. It holds the tombstones inside `delta.deletedFileRetentionDuration` (`DeltaSnapshot.Tombstones`,
   which no reader of `Files` sees). A table whose checkpoints follow the V2 spec, or that asks for its statistics as a
   struct, gets none: `WhyNone` says why, for the caller to warn.
 - **A fixture comes from a real engine**: `tests/scripts/fixtures/generate_delta_fixtures.sh` writes every table under
   `tests/DeltaLake.Tests/Data/delta/`, which `DtPipe.Tests` links with `DeltaFixtures`. Never hand-make one: a
   hand-made table tests the reader against its own reading of the protocol. A cell that needs a log no engine leaves
-  behind builds it in its own temporary directory.
+  behind builds it in its own temporary directory. The checkpoint a release of dtpipe wrote is a fixture too
+  (`Data/dtpipe/`): it must keep reading to the actions a checkpoint written now holds.
 
 `[CI: DeltaLake.Tests — DeltaLogReplayTests, DeltaFeatureTableTests, DeltaLogJsonTests, LocalDeltaStoreTests,
-DeltaDeletionVectorTests; DtPipe.Tests — DeltaCheckpointTests]` `[local: generate_delta_fixtures.sh]`
+DeltaDeletionVectorTests, DeltaCheckpointFileTests; DtPipe.Tests — DeltaCheckpointTests]`
+`[local: generate_delta_fixtures.sh, generate_dtpipe_delta_fixture.sh]`

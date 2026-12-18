@@ -1,0 +1,8 @@
+{"commitInfo":{"timestamp":1797558883508,"operation":"WRITE","operationParameters":{"mode":"Overwrite"},"isBlindAppend":false,"engineInfo":"dtpipe/1.26.0"}}
+{"remove":{"path":"part-00000-fafefc98-90e7-49e0-9443-b8e339edac13-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":545}}
+{"remove":{"path":"part-00000-0532b646-0207-454d-b140-aecdf2f6bbca-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"remove":{"path":"part-00000-b6fdad7d-17b7-4ad7-a590-5bcfd1991091-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"remove":{"path":"part-00000-ff4a195b-3562-4f40-aa12-b216430ae9ca-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"remove":{"path":"part-00000-cf3293e6-3056-4633-8a14-25683b7075fe-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"remove":{"path":"part-00000-10df9755-501a-4d02-835f-c384c511e6d6-c000.snappy.parquet","deletionTimestamp":1797558883508,"dataChange":true,"extendedFileMetadata":true,"partitionValues":{},"size":576}}
+{"add":{"path":"part-00000-fba69bce-1cf1-4cc3-848f-54a5bb5623e9-c000.snappy.parquet","partitionValues":{},"size":576,"modificationTime":1797558883507,"dataChange":true,"stats":"{\"numRecords\":5,\"minValues\":{},\"maxValues\":{},\"nullCount\":{\"id\":0,\"name\":0,\"amount\":0}}"}}

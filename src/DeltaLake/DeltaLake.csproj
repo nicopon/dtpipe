@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <Description>Reads and writes the log of a Delta Lake table: snapshot replay, protocol features, checkpoints, deletion vectors and atomic commits over a store.</Description>
-    <!-- Not published: DtPipe.Adapters carries DeltaLake.dll inside its own package. It depends on Parquet.Net and
+    <!-- Not published: DtPipe.Adapters carries DeltaLake.dll inside its own package. It depends on EngineeredWood.Parquet and
          the base library alone: never on a DtPipe project or package, Apache.Arrow.Serialization included. -->
     <IsPackable>false</IsPackable>
   </PropertyGroup>
@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Parquet.Net" Version="6.1.0" />
+    <PackageReference Include="EngineeredWood.Parquet" Version="[0.5.0-dtpipe.1]" />
   </ItemGroup>
 
 </Project>

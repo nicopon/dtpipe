@@ -26,6 +26,8 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
     <PackageReference Include="Moq" Version="4.21.0" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
+    <!-- An independent Parquet reader and writer: the files EngineeredWood reads and writes are judged by another implementation. -->
+    <PackageReference Include="Parquet.Net" Version="6.1.0" />
      <PackageReference Include="OpenAI" Version="2.15.0" />
      <PackageReference Include="Spectre.Console" Version="0.57.2" />
 
