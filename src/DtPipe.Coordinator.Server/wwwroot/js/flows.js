@@ -1,7 +1,7 @@
 // Flows: group-to-group flow rules enforced by the hub on every transfer and planned by the coordinator.
 // Readable by any signed-in role; edited by administrators through three synchronized views:
 // By group (master-detail), Rules (edge list), and Matrix (sticky headers + crosshair).
-import { api, can, esc, info, plural, toast } from "./core.js";
+import { api, can, esc, info, isFlowAudit, plural, toast } from "./core.js";
 
 let host = null;
 let rights = null;
@@ -48,7 +48,7 @@ export function mount(el, _params, query) {
 }
 
 export function update(kind) {
-  if (kind === "rights" || kind === "nodes") load();
+  if (kind === "rights") load();
 }
 
 export const dirty = () => hasDiff();
@@ -65,7 +65,15 @@ async function load() {
   try {
     const read = await api("/api/rights");
     if (page !== visit) return;
+    const hadChanges = hasDiff();
     rights = read;
+    if (matrixDraft) {
+      // Keep any newly added groups from the server so applying the draft never drops them silently.
+      for (const g of allGroups()) {
+        if (!matrixDraft.has(g)) matrixDraft.set(g, new Set(rights.matrix[g] || []));
+      }
+      if (hadChanges) toast("Flow rules changed on the server while you were editing; review your changes before applying.", "info");
+    }
     if (!selectedGroup) selectedGroup = rights.groups[0] || "*";
     if (!addTo) addTo = rights.groups.find((g) => !(rights.runnerGroups || []).includes(g)) || rights.groups[0] || "*";
   } catch (e) {
@@ -343,10 +351,6 @@ function renderMatrix() {
       </div>
     </section>
   `;
-}
-
-function isFlowAudit(entry) {
-  return /\bmatrix\b|\bflow\b|\bedges?\b/i.test(entry.change || "");
 }
 
 function render() {

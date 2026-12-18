@@ -42,7 +42,7 @@ function fill(node, ...children) {
   return node;
 }
 
-export function autoLayoutSteps(steps) {
+export function autoLayoutSteps(steps, { groupKey = null } = {}) {
   const byAlias = Object.fromEntries(steps.map((s) => [s.alias, s]));
   const depth = {};
   const depthOf = (s, seen = new Set()) => {
@@ -55,12 +55,26 @@ export function autoLayoutSteps(steps) {
     return (depth[s.alias] = d);
   };
   steps.forEach((s) => depthOf(s));
-  const rows = {};
-  const layout = {};
+  const columns = new Map();
   for (const s of steps) {
     const d = depth[s.alias];
-    const row = rows[d] = (rows[d] ?? -1) + 1;
-    layout[s.alias] = { x: 30 + d * (CARD_W + 76), y: 34 + row * (CARD_H + 40) };
+    if (!columns.has(d)) columns.set(d, []);
+    columns.get(d).push(s);
+  }
+  const layout = {};
+  for (const [d, col] of columns.entries()) {
+    if (groupKey) {
+      // Keep steps of one placement fragment contiguous so an envelope never wraps another node's card.
+      const order = new Map();
+      for (const s of col) {
+        const k = groupKey(s) ?? "";
+        if (!order.has(k)) order.set(k, order.size);
+      }
+      col.sort((a, b) => order.get(groupKey(a) ?? "") - order.get(groupKey(b) ?? ""));
+    }
+    col.forEach((s, row) => {
+      layout[s.alias] = { x: 30 + d * (CARD_W + 76), y: 34 + row * (CARD_H + 40) };
+    });
   }
   return layout;
 }

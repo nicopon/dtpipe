@@ -11,6 +11,7 @@ import * as flows from "./flows.js";
 const views = { nodes, library, runs, cursors, events, identities, flows };
 
 let current = null;
+let activeHash = "";
 
 function route() {
   // The segments after the view are its parameters; a `?…` ending the address is its query.
@@ -21,7 +22,11 @@ function route() {
   const known = Object.hasOwn(views, resolved);
   const unknown = resolved && !known;
   const view = known ? resolved : "library";
-  if (current?.leave && current.leave() === false) return;
+  if (current?.leave && current.leave() === false) {
+    if (activeHash) history.replaceState(null, "", activeHash);
+    return;
+  }
+  activeHash = location.hash || `#/${view}`;
   // A fresh element per visit: a view's listeners never outlive it.
   const host = document.createElement("div");
   host.className = `view-body view-${view}`;

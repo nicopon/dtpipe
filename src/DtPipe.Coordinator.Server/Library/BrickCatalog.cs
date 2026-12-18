@@ -41,16 +41,23 @@ public sealed class BrickCatalog(NodeInventory inventory)
     public YamlMappingNode BranchOf(BrickView brick) => JobYaml.CloneBranch(Resolve().First(r => r.View.Key == brick.Key).Branch);
 
     /// <summary>Exposes this catalog as <see cref="IBrickLookup"/> for <see cref="DesignService.Decompose"/>.</summary>
-    public IBrickLookup AsLookup() => new CatalogLookup(this);
+    public IBrickLookup AsLookup() => new CatalogLookup(Resolve());
 
-    private sealed class CatalogLookup(BrickCatalog catalog) : IBrickLookup
+    private sealed class CatalogLookup : IBrickLookup
     {
-        public DesignBrick? Find(string key) => catalog.Find(key) is { } v
-            ? new DesignBrick(v.Key, KindOf(v.Kind), v.Node, v.Version, v.Title, v.Online)
+        private readonly Dictionary<string, Resolved> _byKey = new(StringComparer.Ordinal);
+
+        public CatalogLookup(List<Resolved> snapshot)
+        {
+            foreach (var entry in snapshot) _byKey.TryAdd(entry.View.Key, entry);
+        }
+
+        public DesignBrick? Find(string key) => _byKey.TryGetValue(key, out var entry)
+            ? new DesignBrick(entry.View.Key, KindOf(entry.View.Kind), entry.View.Node, entry.View.Version, entry.View.Title, entry.View.Online)
             : null;
 
-        public YamlMappingNode BranchOf(DesignBrick brick) => catalog.Find(brick.Key) is { } v
-            ? catalog.BranchOf(v)
+        public YamlMappingNode BranchOf(DesignBrick brick) => _byKey.TryGetValue(brick.Key, out var entry)
+            ? JobYaml.CloneBranch(entry.Branch)
             : throw new InvalidOperationException($"No brick '{brick.Key}' is on offer.");
 
         public DesignBrick? Match(YamlMappingNode branch) =>

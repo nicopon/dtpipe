@@ -20,7 +20,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 | `Runs/` | the run queue, its dispatch, journal and orphans, and the run and service routes |
 | `Deployments/` | deployments and their ledger, arming, planning and placement, fault injection |
 | `Library/` | the git-backed library, its routes, remote and arming, the designer's check, bricks and bindings, pipeline health |
-| `Nodes/` | the node inventory, enrollment, the node routes and the requests a node answers |
+| `Nodes/` | the node inventory, topology, enrollment, the node routes and the requests a node answers |
 | `Access/` | rights, their routes and bootstrap, the trusted IdP, the account pages, the key issuer and identity keys |
 | `Cursors/` | `CursorKeeper` |
 | `Stores/` | the store interfaces, their SQL implementations, `SqlDatabase`, the dialects, `StoreRegistration`, `PassiveResponder` |
@@ -117,8 +117,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   those groups.
   `[CI: RouteTableTests] [local: the lab's smoke.py rights]`
 - **The pages read the person's role, and a refusal for it is in words.** `store.me.roles` (`/api/me`, highest first) decides what a view
-  offers: an element marked `data-needs="<role>"` is disabled with the reason (`gate`, one observer on the view), the Access view is an
-  administrator's alone, and a 403 with no body of its own reads as the role the person has and who can do it (`forbidden` in `core.js`).
+  offers: an element marked `data-needs="<role>"` is disabled with the reason (`gate`, one observer on the view), the Identities view
+  (`#/identities`, with `#/access` routing to it) is an administrator's alone, the Flows view (`#/flows`: By group, Rules and Matrix) is
+  readable by any signed-in role and editable by administrators alone, and a 403 with no body of its own reads as the role the person has
+  and who can do it (`forbidden` in `core.js`).
   An address that names no view says "No such page". The sign-in form words one refusal for every key it turns down (unknown, revoked,
   expired, a node's, not a key), never telling them apart. `[CI: PersonKeyTests]` `[unchecked: the pages, which no test plays in a browser]`
 - **A route's authorization is the group it is mapped on, and `MapCoordinatorServerAsync` declares the groups.** The reader,
@@ -493,7 +495,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `[CI: PlanModeTests]`
 - **The server designs nothing.** A pipeline reaches the library by a save that is checked
   (`PUT /api/library/{id}`) from `dtpipe studio`, whose designer is `DtPipe.Jobs`' (rule in the root
-  `CLAUDE.md`); the pages list, read, restore, bind and run it, and show its job read only. A
+  `CLAUDE.md`); the pages list, read, restore, bind and run it, and show its job read only. `GET /api/library/{id}/plan` attaches the
+  read-only `design` model decomposed via `DesignService.Decompose` over a single `BrickCatalog.AsLookup()` snapshot, which
+  `library-detail.js` renders with the shared canvas module (`src/shared/pipeline-canvas/`, shared with `dtpipe studio`), placement envelopes
+  and a read-only inspector (falling back to `drawLanes` when decomposition is unavailable). A
   brick's canonical form, and its version under a given key, are pinned by `BrickFormTests`: changing either, or
   the key, gives every brick a new version. `HashValueTests` pins the values of the hashes the server compares or shows (a saved
   plan's job, a brick's version, a replica's bricks), and `Hosting.Tests FragmentJobTests` a fragment's version;
@@ -609,13 +614,14 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   and its Cursor tab the entries kept on it, both read from `GET /api/bricks/{node}/{id}/usage` once each time the drawer opens, never
   at an event: see "Where a brick is used". A text a node announced reaches the document through `esc` only.
   `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
-- **The Nodes page's Map draws the matrix as the rights write it, and the groups the rights open as the server says them.** The Map is the
-  third mode of the page, written in the address (`?view=map`) like the others: a zone per group, a tile per node (a ghost under
-  each further group it holds, so a node counts once), one arrow per row of `GET /api/flow-matrix`'s `groups`, `*` drawn as the zone "any
-  group", and a click on a zone name opens the Groups view filtered on it. `runnerGroups` of the same answer, read from the rights
-  (`RightsStore.View`, sorted like `GET /api/rights`), marks a zone "open": never derived from a node's announced role. The page
-  computes no reachability and draws no protection or padlock of an edge, which stays on the pipeline's page; a row naming a group
-  with no zone is counted in the note, never drawn. `[CI: RightsRoutesTests]` `[local: ui_check.py]` `[unchecked: pages, no test plays in browser]`
+- **The Nodes page's Map draws the node topology as `/api/nodes/topology` reports it.** `NodeTopology` derives node-to-node links from the
+  library (`BrickReferences.In`, `JobGraph.Parse`) and judges each against `RightsStore`: a direct hop checks `CanSend` on every pair of
+  groups; a runner hop (`ViaRunner`) enforces transitive origin closure (`CanSend` between the source and target groups, aligned with
+  `PlanBuilder`) beside an active runner's two hops (or an open runner group), never merging groups across runners. `MatrixEdges` lists
+  non-runner node pairs allowed directly by the matrix. The result is cached across `NodeTopology.Subjects` (`nodes`, `rights`, `library`,
+  `deploy`, `deployments`). The Map (`?view=map`) renders `logical` (source → sink) and `physical` (via runners) modes with ego-centric
+  focus and link drawers, and derives no reachability rule of its own. `[CI: NodeTopologyTests, RouteTableTests]` `[local: ui_check.py]`
+  `[unchecked: pages, no test plays in browser]`
 - **A run names who launched it, and a service may launch it only once.** `RunView.LaunchedBy` is a person's email or the id of
   the identity that launched it, a service or a person verified by a key, or `CallerOf`'s name for a person of the provider with
   none (an id holds no `@`, and no two identities share one, so a
@@ -786,7 +792,8 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `LaunchCause` and the health read are unchanged: the cause `protection-mismatch` stays a sentence, and a page learns which edge
   fails from this field, never from that sentence. The studio reads no plan route: it reads the same judgment of a job text,
   `/api/edges/protections` (see "What `dtpipe studio` calls is a contract"). The pipeline's page draws the field and nothing
-  else (`drawLanes`, through the table of words of `core.js`): a closed lock and the word for an edge held at a level that seals, a
+  else (`edgeProtectionMark` in `placement.js`, shared by the `library-detail.js` canvas and its `drawLanes` fallback, through the table of
+  words of `core.js`): a closed lock and the word for an edge held at a level that seals, a
   broken red one for an edge with a refusal, the server's sentence in its title and never read, and no mark for an edge in clear.
   A null level and refusal are unknown and, like an answer with the field empty or absent, draw as the diagram always did, the
   legend included. The page compares no two levels, and the protection a run reported is never drawn on the plan's edges.

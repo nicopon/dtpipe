@@ -429,15 +429,26 @@ export function refreshHealth() {
   }, 300);
 }
 
+export function setPendingCount(count) {
+  const n = Number.isFinite(count) ? count : 0;
+  if (store.pendingCount === n) return;
+  store.pendingCount = n;
+  emit("pending");
+}
+
+// Flow-matrix changes are prefixed with "Flow matrix" by RightsStore (SetMatrix, AllowEdges).
+export function isFlowAudit(entry) {
+  return /^Flow matrix\b/i.test(entry?.change || "");
+}
+
 let pendingTimer = null;
 export function refreshPending() {
-  if (!can("admin")) { store.pendingCount = 0; return; }
+  if (!can("admin")) { setPendingCount(0); return; }
   clearTimeout(pendingTimer);
   pendingTimer = setTimeout(async () => {
     try {
       const r = await api("/api/rights");
-      store.pendingCount = Array.isArray(r.pending) ? r.pending.length : 0;
-      emit("pending");
+      setPendingCount(Array.isArray(r.pending) ? r.pending.length : 0);
     } catch { /* next event retries */ }
   }, 250);
 }
@@ -661,7 +672,6 @@ function onEvent({ type, data, at, seq, boot, replay }) {
       bricksTimer = setTimeout(refreshBricks, 300);
       emit("nodes");
       refreshHealth();
-      refreshPending();
       break;
     case "deployments": store.deployments = data; emit("deployments"); refreshHealth(); break;
     case "run": onRun(data); break;

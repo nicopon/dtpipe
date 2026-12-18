@@ -7,11 +7,10 @@ Writes one screenshot per step.
   1. Lab view: every catalog pipeline selected in turn, its graph and plan drawn.
   2. Coordinator: each view rendered (nodes, with its node rows, their brick rows and no flow matrix, then the drawer of a
      brick opened by its address, with its six tabs; the bookmarks of the bricks and the Cursor tab; the YAML tab's "Read from"
-     showing the text of a brick of the node whose host sends it and, on another node, the refusal that names it; the Map, with a zone
-     per group, a tile per node, a ghost for each further group of a node, an arrow per matrix row and "open" on the groups
-     of the rights' runners; library, a
-     pipeline's page with its job read only, its recent runs and its versions, runs, the page of the latest run when
-     there is one, events, access).
+     showing the text of a brick of the node whose host sends it and, on another node, the refusal that names it; the Map, showing
+     the node topology from /api/nodes/topology in logical and physical modes with ego-centric focus; library, a
+     pipeline's page with its read-only graph canvas and tabbed lower panels for runs, YAML and versions, runs, the page of the
+     latest run when there is one, events, identities and flows).
   2b. Library: the row actions agree with the plans and deployments, and Open shows the pipeline's page.
   2c. Cursors: a value set through the API on a sink branch of a pipeline that keeps none and does not run is listed by
       the pipeline's Cursors card, with its value and its Set value and Reset buttons, and by the Cursors view, with the pipeline's
@@ -88,16 +87,19 @@ def coordinator_views(browser):
                  " && !document.querySelector('table.matrix') && !!document.getElementById('nodes-strip')"),
         *([(brick_view, "document.querySelectorAll('.brick-drawer [role=tab]').length === 6 && !!document.querySelector('.brick-drawer [role=tabpanel] pre')")] if bricks else []),
         ("library", f"document.querySelectorAll('.lib-item').length === {len(library)}"),
-        (f"library/{pid}", "document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)"
-                           " && (document.getElementById('x-job')?.textContent || '').length > 0"
-                           " && !!document.getElementById('x-versions') && [...document.querySelectorAll('h2')].some(h => h.textContent === 'Recent runs')"
+        (f"library/{pid}", "((document.querySelectorAll('#p-canvas .dcard').length > 0 && (document.querySelectorAll('#p-svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0))"
+                           " || (document.querySelectorAll('.xbox').length > 0 && (document.querySelectorAll('.lanes svg path').length > 0 || document.querySelectorAll('ul.msgs.errors li').length > 0)))"
+                           " && !!document.querySelector('[data-lower-tab=\"runs\"]')"
+                           " && !!document.querySelector('[data-lower-tab=\"yaml\"]')"
+                           " && !!document.querySelector('[data-lower-tab=\"versions\"]')"
                            " && document.querySelector('h1.crumbs a')?.textContent === 'Library' && !document.querySelector('a.button[href=\"#/library\"]')"),
         ("runs", "!!document.getElementById('r-journal') && !!document.getElementById('r-queue')"),
         *([(f"runs/{last[0]['runId']}", "!!document.getElementById('run-head') && !!document.querySelector('#run-report .run-report')"
                                                    " && [...document.querySelectorAll('#run-head h1.crumbs > a, #run-head h1.crumbs > .here')].map(e => e.textContent).join('>')"
                                                    f" === {json.dumps(path_of(last[0]))}")] if last else []),
         ("events", "!!document.getElementById('ev-log') && !!document.getElementById('ev-node')"),
-        ("access", "document.querySelectorAll('table.matrix.edit input').length > 0 && document.querySelectorAll('[data-identity]').length > 0"),
+        ("identities", "document.querySelectorAll('[data-identity]').length > 0"),
+        ("flows?view=matrix", "document.querySelectorAll('table.matrix.edit input').length > 0"),
     ]
     browser.goto(URL + "/#/nodes", 1)
     for view, predicate in checks:
@@ -105,7 +107,8 @@ def coordinator_views(browser):
         browser.js(f"location.hash = {json.dumps('#/' + view)}")
         rendered = browser.wait_for(predicate, 20)
         errors = page_errors(browser)
-        shot = browser.shot(os.path.join(OUT, "app-" + view.split("/")[0] + ("-detail" if "/" in view else "") + ".png"))
+        base = view.split("?")[0]
+        shot = browser.shot(os.path.join(OUT, "app-" + base.split("/")[0] + ("-detail" if "/" in base else "") + ".png"))
         report(rendered and not errors, "view " + view, "rendered" if rendered else "not rendered" + (f"  errors: {errors}" if errors else ""), shot)
 
 
@@ -194,32 +197,34 @@ def brick_text(browser):
 
 
 def map_view(browser):
-    """The Map draws what the servers say: a zone per group of the nodes, a tile per node and a ghost under each further group it holds,
-    an arrow per row of the flow matrix whose two ends are zones, and "open" on the groups the rights give to runners."""
+    """The Map draws what /api/nodes/topology reports: one card per node, one edge per logical link with pipelines,
+    switchable to physical (via runners) mode and focusable on a single node."""
     nodes = SESSION.call("/api/nodes")
-    matrix = SESSION.call("/api/flow-matrix")
-    groups = sorted({g for n in nodes for g in n["groups"]})
-    zones = len(groups) + (1 if any(not n["groups"] for n in nodes) else 0)
-    ghosts = sum(max(len(n["groups"]) - 1, 0) for n in nodes)
-    rows = [(f, t) for f, ts in matrix["groups"].items() for t in ts]
-    anyzone = any("*" in (f, t) for f, t in rows)
-    known = {g.lower() for g in groups} | ({"*"} if anyzone else set())
-    arrows = len([1 for f, t in rows if f.lower() != t.lower() and f.lower() in known and t.lower() in known])
-    opened = len([g for g in groups if g in matrix["runnerGroups"]])
-    zones += 1 if anyzone else 0
+    topo = SESSION.call("/api/nodes/topology")
+    names = {n["name"] for n in nodes}
+    expected_edges = len([e for e in topo["edges"] if e["from"] in names and e["to"] in names and e.get("pipelines")])
     browser.console.clear()
     browser.js("location.hash = '#/nodes?view=map'")
     count = lambda sel: browser.js(f"document.querySelectorAll({json.dumps(sel)}).length")
-    drawn = browser.wait_for(f"document.querySelectorAll('.map .map-zone').length === {zones}"
-                             f" && document.querySelectorAll('svg.map-arrows > path').length === {arrows}", 20)
-    tiles, ghost, shown, open_ = count(".map-tile:not(.ghost)"), count(".map-tile.ghost"), count("svg.map-arrows > path"), count(".map-zone .chip.open")
+    drawn = browser.wait_for(f"!!document.getElementById('map-stage') && document.querySelectorAll('.map-node-card').length === {len(nodes)}"
+                             f" && document.querySelectorAll('#map-topo-edges .map-edge-g').length === {expected_edges}", 20)
+    cards, shown = count(".map-node-card"), count("#map-topo-edges .map-edge-g")
     shot = browser.shot(os.path.join(OUT, "app-nodes-map.png"))
-    ok = drawn and tiles == len(nodes) and ghost == ghosts and open_ == opened and not page_errors(browser)
-    # A zone's name leads to the Groups view filtered on it, and the mode stays in the address.
-    if ok and groups:
-        browser.js("document.querySelector('button.map-name[data-zone-group]:not([data-zone-group=\\'\\'])').click()")
-        ok = browser.wait_for("location.hash.startsWith('#/nodes') && location.hash.includes('group=') && !!document.querySelector('.grp')", 20)
-    report(ok, "map", f"{zones} zones, {tiles} tiles, {ghost} ghosts, {shown} arrows ({len(rows)} matrix rows), {open_} open", shot)
+    ok = drawn and cards == len(nodes) and shown == expected_edges and not page_errors(browser)
+    phys = 0
+    if ok:
+        browser.js("document.querySelector('[data-link-mode=\"physical\"]')?.click()")
+        ok = browser.wait_for("document.querySelector('[data-link-mode=\"physical\"]')?.getAttribute('aria-pressed') === 'true'", 10)
+        phys = count("#map-topo-edges .map-edge-g")
+        browser.js("document.querySelector('[data-link-mode=\"logical\"]')?.click()")
+        ok = ok and browser.wait_for("document.querySelector('[data-link-mode=\"logical\"]')?.getAttribute('aria-pressed') === 'true'", 10)
+    if ok and nodes:
+        browser.js("document.querySelector('.map-node-card')?.click()")
+        focused = browser.wait_for("!!document.querySelector('.map-node-card.focus') && !!document.querySelector('[data-map-reset]')", 10)
+        browser.js("document.querySelector('[data-map-reset]')?.click()")
+        reset = browser.wait_for("!document.querySelector('.map-node-card.focus')", 10)
+        ok = ok and focused and reset and not page_errors(browser)
+    report(ok, "map", f"{cards} nodes, {shown} logical links, {phys} physical links", shot)
 
 
 def library_page(browser):
@@ -268,7 +273,7 @@ def library_page(browser):
             SESSION.call(f"/api/deployments/{probe}", None, "DELETE")
     pid = entries[0]["id"]
     browser.js(f"document.querySelector('.lib-list a[href=\"#/library/{pid}\"]').click()")
-    opened = browser.wait_for("document.querySelectorAll('.xbox').length > 0 && !!document.getElementById('x-run') && !!document.getElementById('x-deploy') && document.getElementById('x-deploy').closest('.card').contains(document.getElementById('x-lanes'))", 20)
+    opened = browser.wait_for("(document.querySelectorAll('#p-canvas .dcard').length > 0 || document.querySelectorAll('.xbox').length > 0) && !!document.getElementById('x-run') && !!document.getElementById('x-deploy') && document.getElementById('x-deploy').closest('.card').contains(document.getElementById('p-canvas') || document.getElementById('x-lanes'))", 20)
     gone = browser.js("!document.querySelector('#nav a[data-view=\"distribution\"]')")
     errors = page_errors(browser)
     report(not wrong and opened and gone and not errors, "library row actions and page",
@@ -296,11 +301,14 @@ def cursors_card(browser):
         SESSION.call(route, {"type": "integer", "value": "4242"}, "PUT")
         browser.console.clear()
         browser.js(f"location.hash = {json.dumps('#/library/' + pid)}")
-        card = ("(() => { const h = [...document.querySelectorAll('h2')].find(h => h.textContent === 'Cursors'); const row = h && h.closest('.card')"
+        tab_ready = browser.wait_for("!!document.querySelector('[data-lower-tab=\"cursors\"]')", 20)
+        if tab_ready:
+            browser.js("document.querySelector('[data-lower-tab=\"cursors\"]').click()")
+        card = ("(() => { const body = document.querySelector('.pipe-lower-body'); const row = body && body"
                 f".querySelector('tr:has([data-cursor-set={json.dumps(alias)}])'); return !!row && row.textContent.includes('4242')"
                 f" && !!row.querySelector('[data-cursor-set={json.dumps(alias)}]:not([disabled])')"
                 f" && !!row.querySelector('[data-cursor-reset={json.dumps(alias)}]:not([disabled])'); }})()")
-        listed = browser.wait_for(card, 20)
+        listed = tab_ready and browser.wait_for(card, 20)
         errors = page_errors(browser)
         shot = browser.shot(os.path.join(OUT, "app-library-cursors.png"))
         report(listed and not errors, "cursors card", f"{pid}/{alias} listed with its value, Set value and Reset" if listed else
@@ -332,9 +340,12 @@ def no_designer(browser):
                          " design: !![...document.querySelectorAll('a, button')].find(e => /^design$/i.test(e.textContent.trim())),"
                          " creation: !!document.querySelector('[data-new], [data-import]')})")
     browser.js(f"location.hash = '#/library/{entries[0]['id']}'")
-    browser.wait_for("!!document.getElementById('x-job')", 20)
+    yaml_tab = browser.wait_for("!!document.querySelector('[data-lower-tab=\"yaml\"]')", 20)
+    if yaml_tab:
+        browser.js("document.querySelector('[data-lower-tab=\"yaml\"]').click()")
+    yaml_ready = yaml_tab and browser.wait_for("!!document.getElementById('x-job')", 20)
     on_page = browser.js("({design: !![...document.querySelectorAll('a, button')].find(e => /^design$/i.test(e.textContent.trim())),"
-                         " editable: !!document.querySelector('#x-job').closest('textarea')})")
+                         " editable: !!document.querySelector('#x-job')?.closest('textarea')})") if yaml_ready else {"missing_yaml": True}
     browser.js("location.hash = '#/designer'")
     time.sleep(0.5)
     # An address that names no view is unknown to the page: its title says so and no navigation entry is active.
@@ -360,15 +371,18 @@ def waiting_card(browser):
                 time.sleep(0.5)
             browser.console.clear()
             browser.js("location.hash = '#/nodes'")
-            browser.js("location.hash = '#/access'")
+            browser.js("location.hash = '#/identities'")
             row = f"document.querySelector('[data-pending={json.dumps(CLIENT)}]')"
             shown = seen and browser.wait_for(f"!!{row}", 20)
+            # #/access stays an alias to Identities.
+            browser.js("location.hash = '#/access'")
+            alias_ok = shown and browser.wait_for(f"!!{row}", 20)
             card = browser.js(f"({{heading: [...document.querySelectorAll('h2')].some(h => h.textContent.startsWith('Waiting for approval')),"
                               f" text: ({row}?.textContent || '').includes({json.dumps(name)}) && ({row}?.textContent || '').includes({json.dumps(description)}),"
-                              f" markup: {row}?.querySelectorAll('b, img').length ?? -1, ran: window.__enrolled === 1}})") if shown else {}
+                              f" markup: {row}?.querySelectorAll('b, img').length ?? -1, ran: window.__enrolled === 1}})") if alias_ok else {}
             shot = browser.shot(os.path.join(OUT, "app-waiting.png"))
             errors = page_errors(browser)
-            ok = bool(shown) and card.get("heading") and card.get("text") and card.get("markup") == 0 and not card.get("ran") and not errors
+            ok = bool(alias_ok) and card.get("heading") and card.get("text") and card.get("markup") == 0 and not card.get("ran") and not errors
             report(ok, "waiting for approval", f"host seen={seen} card={card}" + (f"  errors: {errors}" if errors else ""), shot)
     finally:
         forget(SESSION.call)

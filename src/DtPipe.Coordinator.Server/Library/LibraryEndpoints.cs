@@ -85,7 +85,7 @@ internal static class LibraryEndpoints
         // is the one a launch would pick at this moment. edgeProtections judges each edge of a deployable plan by the rule arming
         // applies (Launch.EdgeProtections); the page shows it and never compares levels itself. missingFlows is what the matrix
         // lacks for the edges it refused, pair of groups by pair (RightsStore.MissingFlows), which the page offers to allow as it is.
-        api.MapGet("/library/{id}/plan", async (string id, PipelineLibrary library, AutoPlacer placer, BrickCatalog bricks, DeploymentManager deployments, RightsStore rights, CancellationToken ct) =>
+        api.MapGet("/library/{id}/plan", async (string id, PipelineLibrary library, AutoPlacer placer, BrickCatalog bricks, DeploymentManager deployments, RightsStore rights, ILoggerFactory loggerFactory, CancellationToken ct) =>
         {
             var doc = await library.GetAsync(id, ct);
             if (doc is null) return Results.NotFound(new { error = $"'{id}' is not in the library." });
@@ -97,7 +97,11 @@ internal static class LibraryEndpoints
                 var decomposed = new DesignService(bricks.AsLookup()).Decompose(doc.Yaml);
                 if (decomposed.Model.Steps.Count > 0) design = decomposed.Model;
             }
-            catch (Exception) { }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger("DtPipe.Coordinator.Server.Library.LibraryEndpoints")
+                    .LogDebug(ex, "Could not decompose library pipeline '{Pipeline}' into design cards.", id);
+            }
             return Results.Ok(new { plan = launch.Plan, armable = LibraryArming.Armable(launch.Plan.Deployable, doc.BindingProblems), runner = launch.Runner, bricks = placer.BrickAliases(doc.Yaml), offers = placer.Offers(doc.Yaml), edgeProtections = launch.EdgeProtections ?? [], missingFlows, design });
         });
         // The edges of a job text the library need not hold, judged as a launch would judge them now (Launch.EdgeProtections, the rule

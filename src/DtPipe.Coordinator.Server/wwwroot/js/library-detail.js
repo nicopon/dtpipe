@@ -1,11 +1,11 @@
 // A library pipeline's page: unified read-only Studio canvas with node/runner placement envelopes,
 // edge protection and row-count overlays, contextual inspector (brick modes, SQL, transformers, on-demand preview),
 // and tabbed lower panels for launch parameters, recent runs, cursors, YAML/fragments, and versions.
-import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, csvTable, cursorOrigin, cursorProblems, cursorQuery, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, nodeColor, plural, protectionOf, rowsCrossed, runHref, runStateLabel, store, tagOf, toast, valuesLine } from "./core.js";
+import { $, ROWS_CROSSED_HINT, api, apiPage, causeKindChip, causeLine, csvTable, cursorOrigin, cursorProblems, cursorQuery, deploymentOf, duration, esc, fmt, info, isActive, lastRunOf, nodeColor, plural, rowsCrossed, runHref, runStateLabel, store, tagOf, toast, valuesLine } from "./core.js";
 import { crumbs } from "./crumbs.js";
 import { CARD_H, CARD_W, autoLayoutSteps, renderGraphCanvas, renderTransformerChain } from "./pipeline-canvas.js";
 import { deploymentChip, statusChip } from "./pipeline-status.js";
-import { drawLanes, fragmentJobs, legendFor, planProblems } from "./placement.js";
+import { drawLanes, edgeProtectionMark, fragmentJobs, legendFor, planProblems } from "./placement.js";
 
 let host = null;
 let id = null;
@@ -69,9 +69,22 @@ export function mount(el, params) {
   host.addEventListener("change", onChange);
   host.addEventListener("input", onInput);
   keyHandler = (e) => {
-    if (e.key === "Escape" && zoomStep && host?.isConnected) {
+    if (!host?.isConnected) return;
+    if (e.key === "Escape" && zoomStep) {
       zoomStep = null;
       render();
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && host.contains(e.target)) {
+      if (e.target.matches?.(".dcard")) {
+        e.preventDefault();
+        selectedAlias = e.target.dataset.alias;
+        render();
+      } else if (e.target.matches?.(".chain-item")) {
+        e.preventDefault();
+        selectedTransformerIdx = Number(e.target.dataset.t);
+        render();
+      }
     }
   };
   document.addEventListener("keydown", keyHandler);
@@ -199,11 +212,18 @@ function onChange(e) {
 
 // ------------------------------------------------------------------ canvas & inspector
 
-function ensureLayout(steps) {
-  const key = JSON.stringify(steps.map((s) => [s.alias, s.from || [], s.ref || []]));
+function isRunnerFragment(f) {
+  if (!f) return false;
+  if (runner && f.node === runner) return true;
+  const node = store.nodes.find((x) => x.name === f.node);
+  return node?.role === "Runner";
+}
+
+function ensureLayout(steps, fragOfStep) {
+  const key = JSON.stringify(steps.map((s) => [s.alias, s.from || [], s.ref || [], fragOfStep.get(s.alias)?.name || ""]));
   if (cachedLayout && cachedLayoutKey === key) return cachedLayout;
   cachedLayoutKey = key;
-  cachedLayout = autoLayoutSteps(steps);
+  cachedLayout = autoLayoutSteps(steps, { groupKey: (s) => fragOfStep.get(s.alias)?.name || "" });
   return cachedLayout;
 }
 
@@ -221,10 +241,7 @@ function stepToFragmentMap() {
       frag = (plan.fragments || []).find((f) => f.node === nodeName);
     }
     if (!frag && !s.brick) {
-      frag = (plan.fragments || []).find((f) => {
-        const n = store.nodes.find((x) => x.name === f.node);
-        return n?.role === "Runner";
-      });
+      frag = (plan.fragments || []).find(isRunnerFragment);
     }
     if (frag) map.set(s.alias, frag);
   }
@@ -251,8 +268,7 @@ function computeEnvelopes(steps, layout, fragOfStep) {
       maxY = Math.max(maxY, pos.y + CARD_H);
     }
     if (!Number.isFinite(minX)) continue;
-    const node = store.nodes.find((n) => n.name === frag.node);
-    const isRunner = node?.role === "Runner";
+    const isRunner = isRunnerFragment(frag);
     out.push({
       x: minX - 18,
       y: minY - 30,
@@ -268,9 +284,9 @@ function computeEnvelopes(steps, layout, fragOfStep) {
   return out;
 }
 
-function describeDesignCard(step) {
+function describeDesignCard(step, fragOfStep) {
   const brick = step.brick ? store.bricks.find((b) => b.key === step.brick) : null;
-  const frag = stepToFragmentMap().get(step.alias);
+  const frag = fragOfStep.get(step.alias);
   let subtitle = "";
   if (brick) subtitle = `${brick.title || brick.id} · ${brick.node}`;
   else if (step.brick) subtitle = step.brick;
@@ -305,24 +321,24 @@ function edgeOverlayBuilder(fragOfStep, run, running, runMatches) {
     const fa = fragOfStep.get(fromAlias);
     const fb = fragOfStep.get(toAlias);
     if (!fa || !fb || fa.name === fb.name) return null;
-    const planEdge = (plan.edges || []).find((e) => e.producerFragment === fa.name && e.consumerFragment === fb.name);
+    const planEdge = (plan.edges || []).find((e) => e.producerFragment === fa.name && e.producerAlias === fromAlias && e.consumerFragment === fb.name)
+      || (plan.edges || []).find((e) => e.producerFragment === fa.name && e.consumerFragment === fb.name);
     if (!planEdge) return null;
     if (!planEdge.allowed) {
       return { cls: "forbidden", badge: "refused", badgeTone: "bad", title: "Refused by the flow matrix" };
     }
-    const j = protByPair.get(`${fa.name}|${fb.name}`);
-    if (j?.refusal) {
-      return { cls: "broken", badge: "cannot join", badgeTone: "bad", title: j.refusal };
+    const mark = edgeProtectionMark(protByPair.get(`${fa.name}|${fb.name}`));
+    if (mark?.kind === "broken") {
+      return { cls: "broken", badge: mark.word, badgeTone: "bad", title: mark.title };
     }
-    const level = protectionOf(j?.protection);
-    const sealed = level?.sealed === true;
-    const c = counts.find((x) => x.producerFragment === fa.name && x.consumerFragment === fb.name);
+    const c = counts.find((x) => x.producerFragment === fa.name && x.producerAlias === fromAlias && x.consumerFragment === fb.name)
+      || counts.find((x) => x.producerFragment === fa.name && x.consumerFragment === fb.name);
     const countText = c ? `${fmt(c.sent)} → ${fmt(c.received)}` : "";
-    const badge = [sealed ? "🔒" : "", countText || (sealed ? level.text : "")].filter(Boolean).join(" ");
-    const title = [sealed ? `Protected (${level.text})` : "", countText ? `Last run: ${countText}` : ""].filter(Boolean).join(" · ");
+    const protLabel = mark ? (mark.kind === "sealed" ? `🔒 ${countText || mark.word}` : (countText ? `${mark.word} · ${countText}` : mark.word)) : countText;
+    const title = [mark?.title || "", countText ? `Last run: ${countText}` : ""].filter(Boolean).join(" · ");
     return {
       cls: `network${running ? " flowing" : ""}`,
-      badge: badge || null,
+      badge: protLabel || null,
       badgeTone: c ? (c.sent === c.received ? "ok" : "bad") : "",
       title: title || "Network edge between nodes",
     };
@@ -342,7 +358,7 @@ function applyCanvasScale() {
 function fitPipelineCanvas() {
   const canvas = $("p-canvas");
   if (!canvas || !design?.steps?.length) return;
-  const layout = ensureLayout(design.steps);
+  const layout = ensureLayout(design.steps, stepToFragmentMap());
   let right = 0, bottom = 0;
   for (const s of design.steps) {
     const pos = layout[s.alias];
@@ -459,8 +475,8 @@ function drawPipelineCanvas(run, running, runMatches) {
   const inner = $("p-inner");
   const svgEl = $("p-svg");
   if (!inner || !svgEl) return;
-  const layout = ensureLayout(design.steps);
   const fragOfStep = stepToFragmentMap();
+  const layout = ensureLayout(design.steps, fragOfStep);
   const envelopes = computeEnvelopes(design.steps, layout, fragOfStep);
   const problems = new Set((doc.bindingProblems || []).map((p) => p.alias));
 
@@ -471,7 +487,7 @@ function drawPipelineCanvas(run, running, runMatches) {
     problems,
     readOnly: true,
     envelopes,
-    describeCard: describeDesignCard,
+    describeCard: (step) => describeDesignCard(step, fragOfStep),
     edgeMeta: edgeOverlayBuilder(fragOfStep, run, running, runMatches),
     minWidth: 720,
     minHeight: 360,
@@ -502,8 +518,13 @@ function render() {
   const firstLine = (doc.yaml || "").split(/\r?\n/, 1)[0];
   const title = firstLine.startsWith("#") ? firstLine.replace(/^#+\s*/, "").trim() : "";
   const crumbHtml = title ? `${esc(title)} <span class="mono muted">${esc(id)}</span>` : `<span class="mono">${esc(id)}</span>`;
-  const typing = host.contains(document.activeElement) ? document.activeElement.dataset.cursorValue : undefined;
-  const typingParam = host.contains(document.activeElement) ? document.activeElement.dataset.paramValue : undefined;
+  const active = host.contains(document.activeElement) ? document.activeElement : null;
+  const typing = active?.dataset?.cursorValue;
+  const typingParam = active?.dataset?.paramValue;
+  const focusedCardAlias = active?.matches?.(".dcard") ? active.dataset.alias : null;
+  const focusedChainIdx = active?.matches?.(".chain-item") ? active.dataset.t : null;
+  const prevCanvas = $("p-canvas");
+  const canvasScroll = prevCanvas ? [prevCanvas.scrollLeft, prevCanvas.scrollTop] : null;
 
   const hasParams = (plan.parameters ?? []).length > 0;
   const hasCursors = !!(cursors?.length || cursorError);
@@ -571,10 +592,14 @@ function render() {
     </section>`;
 
   drawPipelineCanvas(run, running, runMatches);
+  const nextCanvas = $("p-canvas");
+  if (nextCanvas && canvasScroll) { nextCanvas.scrollLeft = canvasScroll[0]; nextCanvas.scrollTop = canvasScroll[1]; }
   const paramInput = typingParam === undefined ? null : [...host.querySelectorAll("[data-param-value]")].find((i) => i.dataset.paramValue === typingParam);
   if (paramInput?.tagName === "INPUT") { paramInput.focus(); paramInput.setSelectionRange(paramInput.value.length, paramInput.value.length); }
   const input = typing === undefined ? null : [...host.querySelectorAll("input[data-cursor-value]")].find((i) => i.dataset.cursorValue === typing);
   if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  else if (focusedCardAlias) host.querySelector(`.dcard[data-alias="${CSS.escape(focusedCardAlias)}"]`)?.focus({ preventScroll: true });
+  else if (focusedChainIdx !== null) host.querySelector(`.chain-item[data-t="${CSS.escape(focusedChainIdx)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderLowerTab() {

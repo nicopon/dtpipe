@@ -5,7 +5,7 @@
 // page's policy forbids inline script and style, and every value is set as text.
 
 import { $, api, el, fill, info, mark, plural, status, tabOf, tagOf, targetOf } from "./dom.js";
-import { CARD_H, CARD_W, KIND_LABEL, PORT_IN_Y, PORT_REF_Y, autoLayoutSteps, drawGraphEdges, portPoint as canvasPortPoint, renderGraphCanvas, renderTransformerChain } from "./pipeline-canvas.js";
+import { CARD_H, CARD_W, KIND_LABEL, autoLayoutSteps, drawGraphEdges, portPoint as canvasPortPoint, renderGraphCanvas, renderTransformerChain } from "./pipeline-canvas.js";
 import { KEPT_TABS } from "./prefs.js";
 import { flush, invalidate, onZone } from "./render.js";
 import { sequence, state } from "./state.js";

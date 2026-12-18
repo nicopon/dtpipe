@@ -21,7 +21,7 @@ public sealed record NodeTopologyView(IReadOnlyList<TopologyEdge> Edges, IReadOn
 /// </summary>
 public sealed class NodeTopology
 {
-    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deployments"];
+    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deploy", "deployments"];
 
     private readonly PipelineLibrary _library;
     private readonly NodeInventory _inventory;
@@ -108,29 +108,44 @@ public sealed class NodeTopology
             }
         }
 
-        var (doc, _, runnerGroups) = _rights.View();
+        var (doc, _, _) = _rights.View();
         var nodes = _inventory.Snapshot();
         var groupsByNode = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
-        foreach (var identity in doc.Identities.Where(i => i.IsNode && i.Enabled))
-            groupsByNode[identity.Name] = identity.Groups.ToHashSet(StringComparer.Ordinal);
-        foreach (var node in nodes)
-            groupsByNode.TryAdd(node.Name, node.Groups.ToHashSet(StringComparer.Ordinal));
-
+        var runnerNames = new HashSet<string>(StringComparer.Ordinal);
         var runnerGroupSets = new List<IReadOnlySet<string>>();
-        foreach (var identity in doc.Identities.Where(i => i.IsNode && i.Enabled && i.Runner))
-            runnerGroupSets.Add(identity.Groups.ToHashSet(StringComparer.Ordinal));
-        foreach (var node in nodes.Where(n => n.Role == NodeRole.Runner))
+        foreach (var identity in doc.Identities.Where(i => i.IsNode && i.Enabled))
         {
-            if (groupsByNode.TryGetValue(node.Name, out var g)) runnerGroupSets.Add(g);
+            var set = identity.Groups.ToHashSet(StringComparer.Ordinal);
+            groupsByNode[identity.Name] = set;
+            if (identity.Runner)
+            {
+                runnerNames.Add(identity.Name);
+                runnerGroupSets.Add(set);
+            }
         }
-        if (runnerGroups.Count > 0)
-            runnerGroupSets.Add(runnerGroups);
+        foreach (var node in nodes)
+        {
+            if (!groupsByNode.TryGetValue(node.Name, out var set))
+            {
+                set = node.Groups.ToHashSet(StringComparer.Ordinal);
+                groupsByNode[node.Name] = set;
+            }
+            // A host not flagged Runner in the rights may still run as a runner with explicit matrix rows;
+            // its group set stays separate from any other runner's.
+            if (node.Role == NodeRole.Runner && !runnerNames.Contains(node.Name))
+                runnerGroupSets.Add(set);
+        }
 
         bool DirectAllowed(string from, string to) =>
-            groupsByNode.TryGetValue(from, out var fg) && groupsByNode.TryGetValue(to, out var tg) && _rights.CanSend(fg, tg);
+            string.Equals(from, to, StringComparison.Ordinal)
+            || (groupsByNode.TryGetValue(from, out var fg) && groupsByNode.TryGetValue(to, out var tg) && _rights.CanSend(fg, tg));
 
+        // Origin closure: a flow crossing a runner still carries the source node's groups to the sink node
+        // (PlanBuilder), so the sink must accept the source's groups beside each hop through one runner.
         bool ViaRunnerAllowed(string from, string to) =>
-            groupsByNode.TryGetValue(from, out var fg) && groupsByNode.TryGetValue(to, out var tg)
+            groupsByNode.TryGetValue(from, out var fg)
+            && groupsByNode.TryGetValue(to, out var tg)
+            && _rights.CanSend(fg, tg)
             && runnerGroupSets.Any(rg => _rights.CanSend(fg, rg) && _rights.CanSend(rg, tg));
 
         var edges = byEdge
@@ -148,15 +163,18 @@ public sealed class NodeTopology
             })
             .ToList();
 
-        var dataNodes = nodes.Where(n => n.Role != NodeRole.Runner).OrderBy(n => n.Name, StringComparer.Ordinal).ToList();
+        var dataNodes = nodes
+            .Where(n => !runnerNames.Contains(n.Name) && n.Role != NodeRole.Runner)
+            .OrderBy(n => n.Name, StringComparer.Ordinal)
+            .ToList();
         var matrixEdges = new List<TopologyMatrixEdge>();
         foreach (var a in dataNodes)
         {
-            var fg = a.Groups.ToHashSet(StringComparer.Ordinal);
+            var fg = groupsByNode[a.Name];
             foreach (var b in dataNodes)
             {
                 if (string.Equals(a.Name, b.Name, StringComparison.Ordinal)) continue;
-                var tg = b.Groups.ToHashSet(StringComparer.Ordinal);
+                var tg = groupsByNode[b.Name];
                 if (_rights.CanSend(fg, tg))
                     matrixEdges.Add(new TopologyMatrixEdge(a.Name, b.Name));
             }

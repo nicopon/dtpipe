@@ -17,7 +17,6 @@ const CAPABILITY_TITLES = {
   "raw-fragments": "Accepts fragments that are not its own bricks (set by its owner).",
   "brick-cursors": "Says what each of its bricks does with a cursor.",
 };
-const ANY = "*";         // the matrix's word for every group, drawn as the pseudo zone "any group"
 const YAML_WORDS = new Set(["true", "false", "null", "yes", "no", "on", "off", "y", "n", "~"]);
 
 let host = null;
@@ -33,6 +32,9 @@ let topoError = "";
 let mapCurrentPos = new Map();
 let mapTargetPos = new Map();
 let mapStartPos = new Map();
+let mapCardEls = new Map();
+let mapEdgeEls = new Map();
+let mapPillEls = new Map();
 let mapAnimStart = 0;
 let mapRafId = 0;
 let resizeHandler = null;
@@ -78,6 +80,9 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   mapCurrentPos = new Map();
   mapTargetPos = new Map();
   mapStartPos = new Map();
+  mapCardEls = new Map();
+  mapEdgeEls = new Map();
+  mapPillEls = new Map();
   for (const key of Object.keys(previews)) delete previews[key];
   S.roomy = store.nodes.length <= SMALL_PAGE;
   S.view = ["bricks", "map"].includes(query.get("view")) ? query.get("view") : "groups";
@@ -112,9 +117,16 @@ export function mount(el, params = [], query = new URLSearchParams()) {
   resizeHandler = () => { if (S.view === "map") requestAnimationFrame(() => animateMap(true)); };
   window.addEventListener("resize", resizeHandler);
   keyHandler = (e) => {
-    if (e.key !== "Escape" || S.view !== "map" || !host?.isConnected) return;
-    if (S.selEdge) { S.selEdge = ""; render(); animateMap(); }
-    else if (S.mapFocus) { S.mapFocus = ""; S.mapHistory = []; render(); animateMap(); }
+    if (S.view !== "map" || !host?.isConnected) return;
+    if (e.key === "Escape") {
+      if (S.selEdge) { S.selEdge = ""; render(); }
+      else if (S.mapFocus) { S.mapFocus = ""; S.mapHistory = []; render(); }
+      return;
+    }
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.(".map-node-card") && host.contains(e.target)) {
+      e.preventDefault();
+      focusMapNode(e.target.dataset.mapNode);
+    }
   };
   document.addEventListener("keydown", keyHandler);
   render();
@@ -127,6 +139,9 @@ export function leave() {
   if (keyHandler) document.removeEventListener("keydown", keyHandler);
   resizeHandler = null;
   keyHandler = null;
+  mapCardEls = new Map();
+  mapEdgeEls = new Map();
+  mapPillEls = new Map();
   topoSeq++;
   host = null;
 }
@@ -458,7 +473,6 @@ const MAP_CARD_W = 172;
 const MAP_CARD_H = 66;
 const MAP_SMALL_W = 142;
 const MAP_SMALL_H = 44;
-const SVG = "http://www.w3.org/2000/svg";
 
 async function loadTopology() {
   const mine = ++topoSeq;
@@ -486,16 +500,27 @@ function activeMapEdges(visibleNodes) {
     if (!byKey.has(key)) byKey.set(key, { key, from, to, pipelines: [], matrixAllowed, unused });
     const entry = byKey.get(key);
     entry.matrixAllowed = entry.matrixAllowed && matrixAllowed;
-    if (pipeline) entry.pipelines.push(pipeline);
+    if (pipeline && !entry.pipelines.some((x) => x.id === pipeline.id)) entry.pipelines.push(pipeline);
+  };
+
+  const runnerOpen = new Set(store.runnerGroups || []);
+  const allowsHop = (fromGroups, toGroups) => {
+    if (!fromGroups?.length || !toGroups?.length) return false;
+    const matrix = store.matrix || {};
+    const anyTargets = matrix["*"] || [];
+    return fromGroups.every((f) => toGroups.every((t) =>
+      runnerOpen.has(f) || runnerOpen.has(t)
+      || (matrix[f] || []).some((x) => x === "*" || x.toLowerCase() === t.toLowerCase())
+      || (t !== "*" && anyTargets.some((x) => x.toLowerCase() === t.toLowerCase()))));
   };
 
   const pickRunner = (fromNode, toNode) => {
     const online = runners.filter((r) => r.online);
     const pool = online.length ? online : runners;
     if (!pool.length) return null;
-    const fg = new Set(fromNode?.groups || []);
-    const tg = new Set(toNode?.groups || []);
-    return pool.find((r) => r.groups.some((g) => fg.has(g) || tg.has(g))) || pool[0];
+    const openRunner = pool.find((r) => (r.groups || []).some((g) => runnerOpen.has(g)));
+    if (openRunner) return openRunner;
+    return pool.find((r) => allowsHop(fromNode?.groups, r.groups) && allowsHop(r.groups, toNode?.groups)) || pool[0];
   };
 
   for (const edge of topology.edges) {
@@ -706,9 +731,12 @@ function borderIntersect(box, target) {
   return { x: cx + dx * t, y: cy + dy * t };
 }
 
-function buildMapCards(shownNodes, targetPos) {
+function buildMapScene(shownNodes, edges, targetPos) {
   const container = host?.querySelector("#map-topo-nodes");
-  if (!container) return;
+  const svgEdges = host?.querySelector("#map-topo-edges");
+  const pillsEl = host?.querySelector("#map-topo-pills");
+  if (!container || !svgEdges || !pillsEl) return;
+
   container.innerHTML = shownNodes.map((n) => {
     const p = targetPos.get(n.name);
     const compact = p?.zone === "dock";
@@ -717,7 +745,7 @@ function buildMapCards(shownNodes, targetPos) {
     const runner = isRunner(n);
     const bricks = bricksOf(n);
     return `
-      <div class="map-node-card ${isFocus ? "focus" : ""} ${isSel ? "sel" : ""} ${n.online ? "" : "offline"} ${compact ? "compact" : ""}" data-map-node="${esc(n.name)}" tabindex="0" role="button" aria-label="Focus ${esc(n.name)}">
+      <div class="map-node-card ${isFocus ? "focus" : ""} ${isSel ? "sel" : ""} ${n.online ? "" : "offline"} ${compact ? "compact" : ""}" data-map-node="${esc(n.name)}" tabindex="0" aria-label="Focus ${esc(n.name)}">
         <div class="map-node-head">
           <span class="nm"><span class="dot ${dotOf(n)}"></span><span class="mono strong">${mark(n.name)}</span></span>
           <span class="chip">${runner ? "runner" : esc(n.groups[0] || "no group")}</span>
@@ -728,16 +756,50 @@ function buildMapCards(shownNodes, targetPos) {
         </div>`}
       </div>`;
   }).join("");
+
+  mapCardEls = new Map();
+  for (const card of container.querySelectorAll("[data-map-node]")) {
+    mapCardEls.set(card.dataset.mapNode, card);
+  }
+
+  const focus = S.mapFocus;
+  const edgeSvg = [];
+  const pillHtml = [];
+  for (const e of edges) {
+    const touchesFocus = !focus || e.from === focus || e.to === focus;
+    const isHot = S.hoverEdge === e.key || S.selEdge === e.key;
+    const tone = e.unused ? "dim" : e.health;
+    const width = e.unused ? 1.4 : Math.min(4.2, 1.8 + Math.log2(e.pipelines.length + 1));
+    const stateCls = isHot ? "hot" : !touchesFocus ? "quiet" : "";
+
+    edgeSvg.push(`<g class="map-edge-g ${stateCls}" data-edge-g="${esc(e.key)}">
+      <path class="map-edge-line ${tone} ${e.unused ? "unused" : ""}" stroke-width="${isHot ? width + 1.4 : width}" marker-end="url(#map-arrow-${tone})"/>
+      <path class="map-edge-hit" data-edge-key="${esc(e.key)}"/>
+    </g>`);
+
+    if (!e.unused && touchesFocus) {
+      pillHtml.push(`<button type="button" class="edge-pill ${tone} ${isHot ? "hot" : ""}" data-edge-key="${esc(e.key)}" aria-label="${esc(`${e.from} to ${e.to}: ${plural(e.pipelines.length, "pipeline")}`)}">${e.pipelines.length}</button>`);
+    }
+  }
+
+  svgEdges.innerHTML = edgeSvg.join("");
+  pillsEl.innerHTML = pillHtml.join("");
+
+  mapEdgeEls = new Map();
+  for (const g of svgEdges.querySelectorAll("[data-edge-g]")) {
+    const line = g.querySelector(".map-edge-line");
+    const hit = g.querySelector(".map-edge-hit");
+    if (line && hit) mapEdgeEls.set(g.dataset.edgeG, { line, hit });
+  }
+  mapPillEls = new Map();
+  for (const pill of pillsEl.querySelectorAll("[data-edge-key]")) {
+    mapPillEls.set(pill.dataset.edgeKey, pill);
+  }
 }
 
 function drawMapFrame(shownNodes, edges, posMap) {
-  const nodesEl = host?.querySelector("#map-topo-nodes");
-  const svgEdges = host?.querySelector("#map-topo-edges");
-  const pillsEl = host?.querySelector("#map-topo-pills");
-  if (!nodesEl || !svgEdges || !pillsEl) return;
-
   for (const n of shownNodes) {
-    const card = nodesEl.querySelector(`[data-map-node="${CSS.escape(n.name)}"]`);
+    const card = mapCardEls.get(n.name);
     const p = posMap.get(n.name);
     if (!card || !p) continue;
     card.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
@@ -746,14 +808,11 @@ function drawMapFrame(shownNodes, edges, posMap) {
     card.style.opacity = String(p.opacity);
   }
 
-  const edgeSvg = [];
-  const pillHtml = [];
-  const focus = S.mapFocus;
-
   for (const e of edges) {
     const ba = posMap.get(e.from);
     const bb = posMap.get(e.to);
-    if (!ba || !bb) continue;
+    const els = mapEdgeEls.get(e.key);
+    if (!ba || !bb || !els) continue;
     const ca = { x: ba.x + ba.w / 2, y: ba.y + ba.h / 2 };
     const cb = { x: bb.x + bb.w / 2, y: bb.y + bb.h / 2 };
     const dx = cb.x - ca.x, dy = cb.y - ca.y;
@@ -763,26 +822,17 @@ function drawMapFrame(shownNodes, edges, posMap) {
     const p = borderIntersect(ba, midCtrl);
     const q = borderIntersect(bb, midCtrl);
     const d = `M${p.x.toFixed(1)},${p.y.toFixed(1)} Q${midCtrl.x.toFixed(1)},${midCtrl.y.toFixed(1)} ${q.x.toFixed(1)},${q.y.toFixed(1)}`;
-    const midPt = { x: 0.25 * p.x + 0.5 * midCtrl.x + 0.25 * q.x, y: 0.25 * p.y + 0.5 * midCtrl.y + 0.25 * q.y };
+    els.line.setAttribute("d", d);
+    els.hit.setAttribute("d", d);
 
-    const touchesFocus = !focus || e.from === focus || e.to === focus;
-    const isHot = S.hoverEdge === e.key || S.selEdge === e.key;
-    const tone = e.unused ? "dim" : e.health;
-    const width = e.unused ? 1.4 : Math.min(4.2, 1.8 + Math.log2(e.pipelines.length + 1));
-    const stateCls = isHot ? "hot" : !touchesFocus ? "quiet" : "";
-
-    edgeSvg.push(`<g class="map-edge-g ${stateCls}" data-edge-g="${esc(e.key)}">
-      <path class="map-edge-line ${tone} ${e.unused ? "unused" : ""}" d="${d}" stroke-width="${isHot ? width + 1.4 : width}" marker-end="url(#map-arrow-${tone})"/>
-      <path class="map-edge-hit" data-edge-key="${esc(e.key)}" d="${d}"/>
-    </g>`);
-
-    if (!e.unused && touchesFocus) {
-      pillHtml.push(`<button type="button" class="edge-pill ${tone} ${isHot ? "hot" : ""}" data-edge-key="${esc(e.key)}" style="left:${midPt.x.toFixed(1)}px; top:${midPt.y.toFixed(1)}px;" aria-label="${esc(`${e.from} to ${e.to}: ${plural(e.pipelines.length, "pipeline")}`)}">${e.pipelines.length}</button>`);
+    const pill = mapPillEls.get(e.key);
+    if (pill) {
+      const midX = 0.25 * p.x + 0.5 * midCtrl.x + 0.25 * q.x;
+      const midY = 0.25 * p.y + 0.5 * midCtrl.y + 0.25 * q.y;
+      pill.style.left = `${midX.toFixed(1)}px`;
+      pill.style.top = `${midY.toFixed(1)}px`;
     }
   }
-
-  svgEdges.innerHTML = edgeSvg.join("");
-  pillsEl.innerHTML = pillHtml.join("");
 }
 
 function setHoveredEdge(edgeKey) {
@@ -813,10 +863,22 @@ function animateMap(instant = false) {
   const shownNodes = store.nodes.filter(nodeMatches);
   const edges = activeMapEdges(shownNodes);
   mapTargetPos = computeMapLayout(shownNodes, edges, stage);
-  buildMapCards(shownNodes, mapTargetPos);
+  buildMapScene(shownNodes, edges, mapTargetPos);
 
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (instant || reduceMotion || mapCurrentPos.size === 0) {
+  let moved = false;
+  if (!instant && !reduceMotion && mapCurrentPos.size > 0) {
+    for (const [name, target] of mapTargetPos.entries()) {
+      const prev = mapCurrentPos.get(name);
+      if (prev && (Math.abs(prev.x - target.x) > 0.5 || Math.abs(prev.y - target.y) > 0.5
+          || Math.abs(prev.w - target.w) > 0.5 || Math.abs(prev.h - target.h) > 0.5
+          || Math.abs(prev.opacity - target.opacity) > 0.01)) {
+        moved = true;
+        break;
+      }
+    }
+  }
+  if (!moved) {
     mapCurrentPos = new Map(mapTargetPos);
     drawMapFrame(shownNodes, edges, mapCurrentPos);
     return;
@@ -857,13 +919,22 @@ function onMapHover(e) {
   setHoveredEdge(target ? target.dataset.edgeKey : "");
 }
 
+function focusMapNode(name) {
+  if (S.mapFocus === name) { S.mapFocus = ""; S.mapHistory = []; }
+  else {
+    if (S.mapFocus) S.mapHistory.push(S.mapFocus);
+    S.mapFocus = name;
+  }
+  S.selEdge = "";
+  render();
+}
+
 function onDblClick(e) {
   if (S.view !== "map") return;
   const card = e.target instanceof Element ? e.target.closest("[data-map-node]") : null;
   if (!card) return;
   Object.assign(S, { sel: card.dataset.mapNode, selEdge: "", brick: "", tab: "overview", ...freshBrick() });
   change();
-  requestAnimationFrame(() => animateMap());
 }
 
 function edgeDrawer() {
@@ -1315,20 +1386,8 @@ async function onClick(e) {
   }
   if ((el = at("[data-select]"))) { Object.assign(S, { sel: el.dataset.select, selEdge: "", brick: "", tab: "overview", ...freshBrick() }); return change(); }
   if ((el = at("[data-map-node]"))) {
-    const name = el.dataset.mapNode;
-    if (S.mapFocus === name) { S.mapFocus = ""; S.mapHistory = []; }
-    else {
-      if (S.mapFocus) S.mapHistory.push(S.mapFocus);
-      S.mapFocus = name;
-    }
-    S.selEdge = "";
-    return render();
-  }
-  if ((el = at("[data-zone-group]"))) {
-    S.view = "groups";
-    S.group = el.dataset.zoneGroup;
-    S.limit = PAGE;
-    return change();
+    focusMapNode(el.dataset.mapNode);
+    return;
   }
   if ((el = at("[data-group]"))) { S.group = flip(S.group, el.dataset.group); S.limit = PAGE; return change(); }
   if ((el = at("[data-has]"))) { toggleOf(S.has, el.dataset.has); S.limit = PAGE; return change(); }

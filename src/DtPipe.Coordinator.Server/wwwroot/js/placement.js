@@ -44,7 +44,7 @@ const lockIcon = (kind) => `<svg class="edge-lock ${kind}" viewBox="0 0 12 14" w
 // How one edge is marked, from the server's judgment of its pair of fragments: broken when the server refuses it, with its sentence;
 // sealed when it holds it at a level that seals; a level this page has no word for in the server's own word. An edge held in clear,
 // one the server leaves unknown (no level and no refusal) and one it judged not at all have no mark and are drawn as they always were.
-function markOf(judgment) {
+export function edgeProtectionMark(judgment) {
   if (!judgment) return null;
   if (typeof judgment.refusal === "string" && judgment.refusal) return { kind: "broken", word: "cannot join", title: judgment.refusal };
   const level = protectionOf(judgment.protection);
@@ -59,7 +59,7 @@ function marksOf(plan, edgeProtections) {
   const pair = (producer, consumer) => JSON.stringify([producer, consumer]);
   const judged = new Map();
   for (const j of Array.isArray(edgeProtections) ? edgeProtections : []) if (j) judged.set(pair(j.producerFragment, j.consumerFragment), j);
-  return plan.edges.map((e) => (e.allowed ? markOf(judged.get(pair(e.producerFragment, e.consumerFragment))) : null));
+  return plan.edges.map((e) => (e.allowed ? edgeProtectionMark(judged.get(pair(e.producerFragment, e.consumerFragment))) : null));
 }
 
 // The legend of the plan's edges: it names a lock only when the diagram draws one.

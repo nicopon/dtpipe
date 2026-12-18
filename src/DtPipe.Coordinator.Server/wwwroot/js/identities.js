@@ -1,6 +1,6 @@
 // Identities: who connects to this coordinator. Verified by a key this coordinator makes or by the IdP it trusts,
 // a node's name and groups, a person's role, keys, pending hosts waiting for approval, and the identity audit.
-import { api, can, esc, info, plural, store, toast } from "./core.js";
+import { api, can, esc, info, isFlowAudit, plural, setPendingCount, store, toast } from "./core.js";
 
 let host = null;
 let rights = null;
@@ -63,7 +63,7 @@ async function load() {
     ]);
     if (page !== visit) return;
     rights = read;
-    store.pendingCount = Array.isArray(read.pending) ? read.pending.length : 0;
+    setPendingCount(Array.isArray(read.pending) ? read.pending.length : 0);
     if (Array.isArray(list)) pipelineIds = list.map((p) => p.id).sort();
     await Promise.all([...openKeys].map(listKeys));
   } catch (e) { toast(e.message); return; }
@@ -164,10 +164,6 @@ function renderIdentityTable(kind, items) {
       </tr>${keysRow(i, columns)}`).join("");
   return `<table><tr><th>client</th><th>verified by</th>${summary.heads.map((h) => `<th>${h}</th>`).join("")}<th>description</th><th>state</th><th></th></tr>
       ${rows || `<tr><td colspan="${columns}" class="hint">${items.length ? "No matching identity." : `No ${kind} configured yet.`}</td></tr>`}</table>`;
-}
-
-function isFlowAudit(entry) {
-  return /\bmatrix\b|\bflow\b|\bedges?\b/i.test(entry.change || "");
 }
 
 function render() {

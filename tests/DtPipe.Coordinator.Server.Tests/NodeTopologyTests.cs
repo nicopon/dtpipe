@@ -95,4 +95,76 @@ public sealed class NodeTopologyTests : IDisposable
         Assert.True(refreshed.Edges.Single(e => e.From == "node-b" && e.To == "node-a").MatrixAllowed);
         Assert.Contains(refreshed.MatrixEdges, m => m.From == "node-b" && m.To == "node-a");
     }
+
+    [Fact]
+    public async Task Via_Runner_Pipeline_Enforces_Origin_Closure_And_Does_Not_Merge_Runners()
+    {
+        await SetupNodesAsync();
+        var library = _host.Services.GetRequiredService<PipelineLibrary>();
+        var bus = _host.Services.GetRequiredService<EventBus>();
+
+        // dw -> crm is forbidden even though runner is flagged Runner (open to all groups).
+        await library.SaveAsync("reverse-via-runner",
+            "src:\n  input: brick:node-b/scores\nmid:\n  from: src\n  transformers:\n    - type: null\nsnk:\n  from: mid\n  output: brick:node-a/feedback\n",
+            "save", Ct);
+        bus.Publish("library", new { });
+
+        var view = await _admin.GetFromJsonAsync<NodeTopologyView>("/api/nodes/topology", Web, Ct);
+        Assert.NotNull(view);
+        var edge = Assert.Single(view.Edges, e => e.From == "node-b" && e.To == "node-a");
+        Assert.True(Assert.Single(edge.Pipelines).ViaRunner);
+        Assert.False(edge.MatrixAllowed);
+    }
+
+    [Fact]
+    public async Task Unflagged_Runners_With_Disjoint_Group_Rules_Cannot_Combine_To_Allow_A_Flow()
+    {
+        foreach (var id in new[]
+        {
+            new IdentityBody("a", "node-a", "A", ["crm"], true),
+            new IdentityBody("b", "node-b", "B", ["dw"], true),
+            new IdentityBody("r1", "runner-1", "R1", ["run-a"], true, Runner: false),
+            new IdentityBody("r2", "runner-2", "R2", ["run-b"], true, Runner: false),
+        })
+        {
+            using var res = await _admin.PostAsJsonAsync("/api/rights/identities", id, Web, Ct);
+            res.EnsureSuccessStatusCode();
+        }
+        // crm -> dw is allowed, crm -> run-a is allowed, run-b -> dw is allowed, but NO single runner allows both hops.
+        using var matrix = await _admin.PutAsJsonAsync("/api/rights/matrix", new
+        {
+            matrix = new Dictionary<string, string[]>
+            {
+                ["crm"] = ["dw", "run-a"],
+                ["run-b"] = ["dw"],
+            }
+        }, Web, Ct);
+        matrix.EnsureSuccessStatusCode();
+
+        var inventory = _host.Services.GetRequiredService<NodeInventory>();
+        var srcA = TestBricks.Announced("users", BrickKind.Source, """{"input":"sqlite:a"}""", "Users");
+        var snkB = TestBricks.Announced("users_out", BrickKind.Sink, """{"output":"sqlite:b"}""", "Users Out");
+        inventory.Announced("node-a", "a", new NodeAnnouncement("node-a", "", [], NodeRole.Data, [srcA]), ["crm"]);
+        inventory.Announced("node-b", "b", new NodeAnnouncement("node-b", "", [], NodeRole.Data, [snkB]), ["dw"]);
+        inventory.Announced("runner-1", "r1", new NodeAnnouncement("runner-1", "", [], NodeRole.Runner, []), ["run-a"]);
+        inventory.Announced("runner-2", "r2", new NodeAnnouncement("runner-2", "", [], NodeRole.Runner, []), ["run-b"]);
+
+        var library = _host.Services.GetRequiredService<PipelineLibrary>();
+        var bus = _host.Services.GetRequiredService<EventBus>();
+        await library.SaveAsync("via-runner",
+            "src:\n  input: brick:node-a/users\nmid:\n  from: src\n  transformers:\n    - type: null\nsnk:\n  from: mid\n  output: brick:node-b/users_out\n",
+            "save", Ct);
+        bus.Publish("library", new { });
+
+        var view = await _admin.GetFromJsonAsync<NodeTopologyView>("/api/nodes/topology", Web, Ct);
+        Assert.NotNull(view);
+        var edge = Assert.Single(view.Edges, e => e.From == "node-a" && e.To == "node-b");
+        Assert.False(edge.MatrixAllowed);
+    }
+
+    [Fact]
+    public void Topology_Cache_Subjects_Include_Deploy_Events()
+    {
+        Assert.Contains("deploy", NodeTopology.Subjects);
+    }
 }
