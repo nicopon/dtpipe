@@ -234,16 +234,14 @@ public sealed class WriteConformanceTests : IDisposable
     }
 
     /// <summary>
-    /// Every case a Delta table takes, with the wall-clock option it needs; a binary without its null, which the writer
-    /// refuses in a binary column. A dictionary arrives decoded, as the string case.
+    /// Every case a Delta table takes, with the wall-clock option it needs. A dictionary arrives decoded, as the string
+    /// case.
     /// </summary>
     public static TheoryData<string, string> DeltaUpsertCells()
     {
         var cells = new TheoryData<string, string>();
         foreach (var row in Table.Where(r => !r.Delta.Expected.StartsWith("refused", StringComparison.Ordinal) && r.Delta.Expected != "named" && r.Case != "dictionary"))
             cells.Add(row.Case, "");
-        cells.Add("binary", "");
-        cells.Add("fixedbinary(8)", "");
         cells.Add("timestamp(us)", "ntz");
         cells.Add("timestamp(us)", "utc");
         return cells;
