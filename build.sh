@@ -99,6 +99,10 @@ if [ -f "$RELEASE_DIR/DtPipe$EXT" ]; then
     mv "$RELEASE_DIR/dtpipe$EXT.rename" "$RELEASE_DIR/dtpipe$EXT"
 fi
 chmod +x "$RELEASE_DIR/dtpipe$EXT"
+# The binary carries EngineeredWood's assemblies and those of the packages it uses: keep their notices beside it.
+mkdir -p "$RELEASE_DIR/licenses/EngineeredWood"
+cp artifacts/engineered-wood/LICENSE "$RELEASE_DIR/licenses/EngineeredWood/"
+cp THIRD-PARTY-NOTICES.md "$RELEASE_DIR/"
 
 echo "----------------------------------------"
 echo "  Verifying binary integrity..."

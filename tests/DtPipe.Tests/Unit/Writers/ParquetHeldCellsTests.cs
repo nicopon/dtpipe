@@ -22,7 +22,8 @@ public sealed class ParquetHeldCellsTests : IDisposable
 
     public static TheoryData<string> Cases() => new()
     {
-        "time under a list", "time under a struct", "decimal under a list", "text under a list", "seconds under a struct", "key of a map",
+        "time under a list", "time under a struct", "decimal under a list", "text under a list", "seconds under a struct",
+        "key of a map", "key of a map under a list", "key of a map under a struct",
     };
 
     [Theory]
@@ -37,8 +38,39 @@ public sealed class ParquetHeldCellsTests : IDisposable
     // A count of seconds under a null parent is not here: the encoder multiplies every cell of the column, null parent or not.
     public static TheoryData<string> UnderNullParent() => new()
     {
-        "time under a list", "time under a struct", "decimal under a list", "text under a list", "key of a map",
+        "time under a list", "time under a struct", "decimal under a list", "text under a list",
+        "key of a map", "key of a map under a list", "key of a map under a struct",
     };
+
+    [Fact]
+    public async Task A_Sliced_Nested_Map_Refuses_Only_Null_Keys_Inside_The_Slice()
+    {
+        // Row 0 holds a map with a null key; row 1 holds a valid map. Slicing to row 1 leaves row 0 unread.
+        var mapType = new MapType(new Field("key", StringType.Default, false), new Field("value", Int32Type.Default, true));
+        var listType = new ListType(new Field("item", mapType, true));
+
+        var keys = new StringArray(
+            2,
+            new ArrowBuffer.Builder<int>().Append(0).Append(0).Append(1).Build(),
+            new ArrowBuffer("a"u8.ToArray()),
+            new ArrowBuffer.BitmapBuilder().Append(false).Append(true).Build(),
+            nullCount: 1);
+        var values = Array(Int32Type.Default, 2, Bytes(new[] { 1, 2 }));
+        var entries = new StructArray(mapType.KeyValueType, 2, [keys, values], ArrowBuffer.Empty, 0);
+        var mapOffsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(2).Build();
+        var maps = new MapArray(mapType, 2, mapOffsets, entries, ArrowBuffer.Empty, 0);
+        var listOffsets = new ArrowBuffer.Builder<int>().Append(0).Append(1).Append(2).Build();
+        using var whole = new ListArray(listType, 2, listOffsets, maps, ArrowBuffer.Empty, 0);
+
+        var field = new Field("v", listType, true);
+        var goodSlice = ArrowArrayFactory.SliceShared(whole, 1, 1);
+        await WriteAsync(field, goodSlice, false);
+        Assert.True(File.Exists(Path.Combine(_dir, "out.parquet")));
+
+        var badSlice = ArrowArrayFactory.SliceShared(whole, 0, 1);
+        var refusal = await Assert.ThrowsAsync<ArrowValueException>(() => WriteAsync(field, badSlice, false));
+        Assert.Equal("v", refusal.Column.Split('.')[0]);
+    }
 
     [Theory]
     [MemberData(nameof(UnderNullParent))]
@@ -102,16 +134,35 @@ public sealed class ParquetHeldCellsTests : IDisposable
             case "key of a map":
                 {
                     var map = new MapType(new Field("key", StringType.Default, false), new Field("value", Int32Type.Default, true));
-                    // A key given as null: its validity bit is clear.
-                    var keys = new StringArray(1, new ArrowBuffer.Builder<int>().Append(0).Append(0).Build(), ArrowBuffer.Empty,
-                        new ArrowBuffer.BitmapBuilder().Append(false).Build(), nullCount: 1);
-                    var values = Array(Int32Type.Default, 1, Bytes<int>(1));
-                    var entries = new StructArray(map.KeyValueType, 1, [keys, values], ArrowBuffer.Empty, 0);
-                    return (new Field("v", map, true), new MapArray(map, 1, offsets, entries, validity, nulls), false);
+                    return (new Field("v", map, true), NullKeyMap(map, validity, nulls, offsets), false);
+                }
+            case "key of a map under a list":
+                {
+                    var map = new MapType(new Field("key", StringType.Default, false), new Field("value", Int32Type.Default, true));
+                    var list = new ListType(new Field("item", map, true));
+                    var inner = NullKeyMap(map, ArrowBuffer.Empty, 0, offsets);
+                    return (new Field("v", list, true), new ListArray(list, 1, offsets, inner, validity, nulls), false);
+                }
+            case "key of a map under a struct":
+                {
+                    var map = new MapType(new Field("key", StringType.Default, false), new Field("value", Int32Type.Default, true));
+                    var structure = new StructType([new Field("m", map, true)]);
+                    var inner = NullKeyMap(map, ArrowBuffer.Empty, 0, offsets);
+                    return (new Field("v", structure, true), new StructArray(structure, 1, [inner], validity, nulls), false);
                 }
             default:
                 throw new ArgumentOutOfRangeException(nameof(name));
         }
+    }
+
+    private static MapArray NullKeyMap(MapType map, ArrowBuffer validity, int nulls, ArrowBuffer offsets)
+    {
+        // A key given as null: its validity bit is clear.
+        var keys = new StringArray(1, new ArrowBuffer.Builder<int>().Append(0).Append(0).Build(), ArrowBuffer.Empty,
+            new ArrowBuffer.BitmapBuilder().Append(false).Build(), nullCount: 1);
+        var values = Array(Int32Type.Default, 1, Bytes<int>(1));
+        var entries = new StructArray(map.KeyValueType, 1, [keys, values], ArrowBuffer.Empty, 0);
+        return new MapArray(map, 1, offsets, entries, validity, nulls);
     }
 
     private static IArrowArray Array(IArrowType type, int length, ArrowBuffer values)

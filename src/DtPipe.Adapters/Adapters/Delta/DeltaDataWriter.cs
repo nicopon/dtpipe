@@ -535,6 +535,12 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
 
         public async ValueTask AddAsync(RecordBatch batch, CancellationToken ct)
         {
+            if (batch.Length == 0)
+            {
+                batch.Dispose();
+                return;
+            }
+
             DataFile file;
             try
             {

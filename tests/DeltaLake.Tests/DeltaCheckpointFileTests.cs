@@ -137,6 +137,72 @@ public sealed class DeltaCheckpointFileTests : IDisposable
             .Should().Contain($"'{store.Location}'").And.Contain("'add.stats_parsed.minValues.amount'");
     }
 
+    [Fact]
+    public async Task A_Checkpoint_Commits_Each_Output_Before_Disposing_Its_Stream()
+    {
+        var table = DeltaFixtures.CopyTo("checkpointed", _dir);
+        var local = new LocalDeltaStore(table);
+        File.Delete(Path.Combine(table, "_delta_log", "_last_checkpoint"));
+        var snapshot = await DeltaLogReplay.ReadLatestAsync(local, Ct);
+        var store = new CommitBeforeDisposeStore(local);
+
+        await DeltaCheckpointWriter.WriteAsync(store, snapshot!, DateTimeOffset.UtcNow, Ct);
+
+        store.CommittedKeys.Should().Contain(DeltaLogFile.VersionPrefix(snapshot!.Version) + ".checkpoint.parquet")
+            .And.Contain(DeltaLogFile.LastCheckpointKey);
+    }
+
+    private sealed class CommitBeforeDisposeStore(IDeltaStore inner) : IDeltaStore
+    {
+        public List<string> CommittedKeys { get; } = [];
+        public string Location => inner.Location;
+        public IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string? startFrom = null, CancellationToken ct = default)
+            => inner.ListAsync(prefix, startFrom, ct);
+        public Task<byte[]?> ReadAllBytesAsync(string key, CancellationToken ct = default) => inner.ReadAllBytesAsync(key, ct);
+        public DeltaStoreInput OpenRead(string key) => inner.OpenRead(key);
+        public Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct = default)
+            => inner.CreateIfAbsentAsync(key, content, ct);
+        public Task DeleteAsync(string key, CancellationToken ct = default) => inner.DeleteAsync(key, ct);
+        public DeltaStoreOutput OpenWrite(string key) => new GuardedOutput(key, inner.OpenWrite(key), CommittedKeys);
+
+        private sealed class GuardedOutput(string key, DeltaStoreOutput inner, List<string> committed) : DeltaStoreOutput
+        {
+            private GuardedStream? _stream;
+
+            public override Stream Open() => _stream = new GuardedStream(inner.Open());
+
+            public override async ValueTask CommitAsync(CancellationToken ct = default)
+            {
+                if (_stream is { Disposed: true })
+                    throw new ObjectDisposedException(nameof(GuardedStream), $"'{key}' was disposed before CommitAsync.");
+                await inner.CommitAsync(ct).ConfigureAwait(false);
+                committed.Add(key);
+            }
+
+            public override ValueTask AbandonAsync() => inner.AbandonAsync();
+            public override void Discard() => inner.Discard();
+        }
+
+        private sealed class GuardedStream(Stream inner) : Stream
+        {
+            public bool Disposed { get; private set; }
+            public override bool CanRead => false;
+            public override bool CanSeek => inner.CanSeek;
+            public override bool CanWrite => !Disposed;
+            public override long Length => inner.Length;
+            public override long Position { get => inner.Position; set => inner.Position = value; }
+            public override void Flush() => inner.Flush();
+            public override Task FlushAsync(CancellationToken ct) => inner.FlushAsync(ct);
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+            public override void SetLength(long value) => inner.SetLength(value);
+            public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+            public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default) => inner.WriteAsync(buffer, ct);
+            protected override void Dispose(bool disposing) { Disposed = true; if (disposing) inner.Dispose(); base.Dispose(disposing); }
+            public override async ValueTask DisposeAsync() { Disposed = true; await inner.DisposeAsync().ConfigureAwait(false); }
+        }
+    }
+
     private const string PartitionedCheckpoint = "_delta_log/00000000000000000000.checkpoint.parquet";
 
     // The bytes of one cell of the given width, little-endian, repeated for each of the checkpoint's five rows.

@@ -62,7 +62,7 @@ fi
 # The real path: through a symbolic link (macOS /var), MSBuild takes a project reference for a second project, and the
 # Parquet package then depends on neither Core nor Expressions.
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
-STAGE="$FEED.partial"
+STAGE="$FEED.partial.$$"
 trap 'rm -rf "$WORK" "$STAGE"' EXIT
 
 echo "EngineeredWood $VERSION: building commit $COMMIT from $FROM..."

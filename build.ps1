@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $ScriptDir = $PSScriptRoot
 Write-Host "Script Directory: $ScriptDir"
@@ -107,6 +107,12 @@ $ExePath = Join-Path $ReleaseDir ("DtPipe" + $Ext)
 if (Test-Path $ExePath) {
     Rename-Item -Path $ExePath -NewName ("dtpipe" + $Ext) -Force
 }
+
+# The binary carries EngineeredWood's assemblies and those of the packages it uses: keep their notices beside it.
+$LicenseDir = Join-Path $ReleaseDir "licenses\EngineeredWood"
+New-Item -ItemType Directory -Force -Path $LicenseDir | Out-Null
+Copy-Item "artifacts\engineered-wood\LICENSE" -Destination $LicenseDir -Force
+Copy-Item "THIRD-PARTY-NOTICES.md" -Destination $ReleaseDir -Force
 
 Write-Host "----------------------------------------" -ForegroundColor Cyan
 Write-Host "  Verifying binary integrity..." -ForegroundColor Cyan

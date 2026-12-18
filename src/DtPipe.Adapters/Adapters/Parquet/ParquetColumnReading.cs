@@ -48,8 +48,8 @@ internal sealed class ParquetColumnReading
             throw Refused(column.Name, ArrowTypeMap.Spell(announced.DataType));
 
         var rebuilt = HoldsDecimal256(stored.DataType);
-        if (rebuilt && HoldsMap(stored.DataType))
-            throw Refused(column.Name, "a map next to a decimal of more than 38 digits");
+        if (rebuilt && !ArrowTypeMap.HasAppender(announced.DataType))
+            throw Refused(column.Name, ArrowTypeMap.Spell(announced.DataType));
 
         return new ParquetColumnReading(
             rebuilt ? How.Rebuilt : ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
@@ -74,7 +74,12 @@ internal sealed class ParquetColumnReading
                 for (var row = 0; row < length; row++) nulls.AppendNull();
                 return nulls.Build();
             case How.Retyped:
-                read = ParquetArrays.Retyped(array, Announced.DataType);
+                try { read = ParquetArrays.Retyped(array, Announced.DataType); }
+                catch
+                {
+                    array.Dispose();
+                    throw;
+                }
                 break;
             case How.Rebuilt:
                 try { read = ParquetArrays.Rebuilt(array, _stored, Announced); }
@@ -194,15 +199,6 @@ internal sealed class ParquetColumnReading
         ListType list => HoldsDecimal256(list.ValueDataType),
         FixedSizeListType list => HoldsDecimal256(list.ValueDataType),
         StructType structure => structure.Fields.Any(f => HoldsDecimal256(f.DataType)),
-        _ => false
-    };
-
-    private static bool HoldsMap(IArrowType type) => type switch
-    {
-        MapType => true,
-        ListType list => HoldsMap(list.ValueDataType),
-        FixedSizeListType list => HoldsMap(list.ValueDataType),
-        StructType structure => structure.Fields.Any(f => HoldsMap(f.DataType)),
         _ => false
     };
 }

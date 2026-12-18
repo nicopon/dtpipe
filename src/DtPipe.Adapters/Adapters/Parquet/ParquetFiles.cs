@@ -18,6 +18,7 @@ internal sealed class StreamRandomAccessFile(FileStream stream) : IRandomAccessF
 
     public ValueTask<IMemoryOwner<byte>> ReadAsync(FileRange range, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var buffer = PooledBufferAllocator.Default.Allocate(checked((int)range.Length));
         try
         {
@@ -90,6 +91,13 @@ internal sealed class ObjectRandomAccessFile(PinnedObject source, int pieceBytes
         var buffer = PooledBufferAllocator.Default.Allocate(checked((int)range.Length));
         try
         {
+            if (buffer.Memory.Length <= pieceBytes)
+            {
+                if (buffer.Memory.Length > 0)
+                    await FetchAsync(range.Offset, buffer.Memory, cancellationToken).ConfigureAwait(false);
+                return buffer;
+            }
+
             var pieces = new List<Task>();
             for (var start = 0; start < buffer.Memory.Length; start += pieceBytes)
             {

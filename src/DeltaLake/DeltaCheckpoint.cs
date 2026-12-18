@@ -30,8 +30,29 @@ public static class DeltaCheckpoint
 
     public static async IAsyncEnumerable<DeltaAction> ReadAsync(IDeltaStore store, string key, [EnumeratorCancellation] CancellationToken ct)
     {
-        await foreach (var (line, row) in ReadLinesAsync(store, key, ct).ConfigureAwait(false))
-            yield return DeltaLogJson.ReadAction(line.Span, key, row);
+        await using var stream = await store.OpenRead(key).OpenReadAsync(ct).ConfigureAwait(false);
+        using var file = new StreamRandomAccessFile(stream);
+        await using var reader = new ParquetFileReader(file, ownsFile: false, ReadOptions);
+
+        var column = new ColumnPath(store.Location, key);
+        var buffer = new ArrayBufferWriter<byte>();
+        using var writer = new Utf8JsonWriter(buffer);
+        var row = 0;
+        await foreach (var batch in reader.ReadAllAsync(cancellationToken: ct).ConfigureAwait(false))
+        {
+            using (batch)
+            {
+                for (var i = 0; i < batch.Length; i++)
+                {
+                    row++;
+                    buffer.Clear();
+                    writer.Reset(buffer);
+                    WriteRow(writer, batch, i, column);
+                    writer.Flush();
+                    yield return DeltaLogJson.ReadAction(buffer.WrittenSpan, key, row);
+                }
+            }
+        }
     }
 
     /// <summary>The JSON line each row of the checkpoint stands for, with its number, from 1.</summary>
@@ -48,30 +69,33 @@ public static class DeltaCheckpoint
         {
             using (batch)
             {
-                var fields = batch.Schema.FieldsList;
                 for (var i = 0; i < batch.Length; i++)
                 {
                     row++;
                     var buffer = new ArrayBufferWriter<byte>();
                     using (var writer = new Utf8JsonWriter(buffer))
-                    {
-                        // A row leaves out its null columns, which are the actions it is not.
-                        writer.WriteStartObject();
-                        for (var at = 0; at < fields.Count; at++)
-                        {
-                            var array = batch.Column(at);
-                            if (array.IsNull(i)) continue;
-                            writer.WritePropertyName(fields[at].Name);
-                            column.Enter(fields[at].Name);
-                            WriteValue(writer, array, i, column);
-                            column.Leave();
-                        }
-                        writer.WriteEndObject();
-                    }
+                        WriteRow(writer, batch, i, column);
                     yield return (buffer.WrittenMemory, row);
                 }
             }
         }
+    }
+
+    // A row leaves out its null columns, which are the actions it is not.
+    private static void WriteRow(Utf8JsonWriter writer, RecordBatch batch, int index, ColumnPath column)
+    {
+        var fields = batch.Schema.FieldsList;
+        writer.WriteStartObject();
+        for (var at = 0; at < fields.Count; at++)
+        {
+            var array = batch.Column(at);
+            if (array.IsNull(index)) continue;
+            writer.WritePropertyName(fields[at].Name);
+            column.Enter(fields[at].Name);
+            WriteValue(writer, array, index, column);
+            column.Leave();
+        }
+        writer.WriteEndObject();
     }
 
     private static void WriteValue(Utf8JsonWriter writer, IArrowArray array, int index, ColumnPath column)
@@ -129,11 +153,13 @@ public static class DeltaCheckpoint
     private static void WriteMap(Utf8JsonWriter writer, MapArray map, int index, ColumnPath column)
     {
         var keys = map.Keys;
+        if (keys is not StringArray keyStrings)
+            throw column.NoJsonForm(keys.Data.DataType);
         var values = map.Values;
         writer.WriteStartObject();
         for (int at = map.ValueOffsets[index], end = map.ValueOffsets[index + 1]; at < end; at++)
         {
-            writer.WritePropertyName(((StringArray)keys).GetString(at));
+            writer.WritePropertyName(keyStrings.GetString(at));
             WriteValue(writer, values, at, column);
         }
         writer.WriteEndObject();

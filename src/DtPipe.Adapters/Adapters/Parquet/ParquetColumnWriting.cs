@@ -34,8 +34,8 @@ internal sealed class ParquetColumnWriting
         _announced = announced;
         _holds = holds;
         _file = ToFile(announced, announced.Name);
-        _judges = HeldCells.Judges(announced.DataType) || Any(announced, IsJudgedLeaf);
         _holdsMap = Any(announced, f => f.DataType is MapType);
+        _judges = HeldCells.Judges(announced.DataType) || Any(announced, IsJudgedLeaf) || _holdsMap;
         _holdsBool8 = Any(announced, ArrowTypeMap.IsBool8);
     }
 
@@ -104,8 +104,12 @@ internal sealed class ParquetColumnWriting
             built.Add(cells);
         }
 
-        if (_judges) HeldCells.Require(cells, _announced.Name, JudgeLeaf);
-        if (_holdsMap) RequireKeys(cells, _announced.Name);
+        if (_judges) HeldCells.Require(cells, _announced.Name, JudgeLeaf, requireMapKeys: _holdsMap);
+
+        // Nested types and extensions construct a distinct file type in ToFile, so ReferenceEquals matches only flat
+        // columns whose storage already carries the file's exact Arrow type.
+        if (!_holdsBool8 && ReferenceEquals(cells.Data.DataType, _file.DataType))
+            return cells;
 
         return ArrowArrayFactory.BuildArray(ToFileData(cells.Data, _announced, _file));
     }
@@ -205,38 +209,6 @@ internal sealed class ParquetColumnWriting
                 const long limit = long.MaxValue / 1000;
                 if (HeldCells.FirstOutside(moments, start, count, -limit, limit) is not null)
                     throw new ArrowValueException(column, moments.Data.DataType, "outside what a millisecond count holds");
-                break;
-        }
-    }
-
-    // A map's key is required in the file, wherever the map stands. A row that is null holds no entry to read.
-    private static void RequireKeys(IArrowArray cells, string column)
-    {
-        switch (cells)
-        {
-            case MapArray map:
-                var keys = map.Keys;
-                if (keys.NullCount > 0)
-                {
-                    var offsets = map.ValueOffsets;
-                    for (var row = 0; row < map.Length; row++)
-                    {
-                        if (map.IsNull(row)) continue;
-                        for (var i = offsets[row]; i < offsets[row + 1]; i++)
-                            if (keys.IsNull(i)) throw new ArrowValueException(column, map.Data.DataType, "a null key");
-                    }
-                }
-                RequireKeys(keys, column);
-                RequireKeys(map.Values, column);
-                break;
-            case ListArray list:
-                RequireKeys(list.Values, column);
-                break;
-            case FixedSizeListArray list:
-                RequireKeys(list.Values, column);
-                break;
-            case StructArray structure:
-                foreach (var field in structure.Fields) RequireKeys(field, column);
                 break;
         }
     }

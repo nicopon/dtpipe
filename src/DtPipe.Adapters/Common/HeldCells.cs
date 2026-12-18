@@ -38,8 +38,10 @@ internal static class HeldCells
     /// <param name="cells">The column's cells.</param>
     /// <param name="column">The column's name, as a refusal names it.</param>
     /// <param name="also">What a format judges besides, at every leaf of the walk.</param>
+    /// <param name="requireMapKeys">True when a map's keys cannot be null (Parquet requires every map key).</param>
     /// <exception cref="ArrowValueException">It names <paramref name="column"/>, never the value.</exception>
-    public static void Require(IArrowArray cells, string column, Leaf? also = null) => RequireRun(cells, 0, cells.Length, column, also);
+    public static void Require(IArrowArray cells, string column, Leaf? also = null, bool requireMapKeys = false)
+        => RequireRun(cells, 0, cells.Length, column, also, requireMapKeys);
 
     /// <summary>The position of the first cell that is not null and lies outside the two bounds, null when there is none.</summary>
     internal static int? FirstOutside<T>(PrimitiveArray<T> cells, int start, int count, T first, T last)
@@ -67,7 +69,7 @@ internal static class HeldCells
                 throw new ArrowValueException(column, texts.Data.DataType, "not valid UTF-8");
     }
 
-    private static void RequireRun(IArrowArray cells, int start, int count, string column, Leaf? also)
+    private static void RequireRun(IArrowArray cells, int start, int count, string column, Leaf? also, bool requireMapKeys)
     {
         if (count == 0) return;
 
@@ -85,18 +87,23 @@ internal static class HeldCells
             case FixedSizeBinaryArray numbers when PrecisionOf(numbers.Data.DataType) is { } precision:
                 RequireDigits(numbers, start, count, precision, column);
                 break;
-            // A map is a list of its entries.
+            // Before ListArray: a map derives from it, and its ListArray.Values holds the entries struct.
+            case MapArray map:
+                if (requireMapKeys && map.Keys.NullCount > 0)
+                    RequireNonNullKeys(map, start, count, column);
+                RequireElements(map, ((ListArray)map).Values, i => map.ValueOffsets[i], start, count, column, also, requireMapKeys);
+                break;
             case ListArray lists:
-                RequireElements(lists, lists.Values, i => lists.ValueOffsets[i], start, count, column, also);
+                RequireElements(lists, lists.Values, i => lists.ValueOffsets[i], start, count, column, also, requireMapKeys);
                 break;
             case FixedSizeListArray lists:
                 var size = ((FixedSizeListType)lists.Data.DataType).ListSize;
-                RequireElements(lists, lists.Values, i => (lists.Offset + i) * size, start, count, column, also);
+                RequireElements(lists, lists.Values, i => (lists.Offset + i) * size, start, count, column, also, requireMapKeys);
                 break;
             // A struct's children are already cut to the struct's own rows.
             case StructArray structure:
                 foreach (var field in structure.Fields)
-                    RequireElements(structure, field, i => i, start, count, column, also);
+                    RequireElements(structure, field, i => i, start, count, column, also, requireMapKeys);
                 break;
             default:
                 also?.Invoke(cells, start, count, column);
@@ -104,14 +111,28 @@ internal static class HeldCells
         }
     }
 
+    private static void RequireNonNullKeys(MapArray map, int start, int count, string column)
+    {
+        var keys = map.Keys;
+        var offsets = map.ValueOffsets;
+        var end = start + count;
+        for (var row = start; row < end; row++)
+        {
+            if (map.IsNull(row)) continue;
+            for (var i = offsets[row]; i < offsets[row + 1]; i++)
+                if (keys.IsNull(i)) throw new ArrowValueException(column, map.Data.DataType, "a null key");
+        }
+    }
+
     // All the elements of a run of parents at once when none is null; else those of each run of non-null parents,
     // since none reads what lies under a null one.
-    private static void RequireElements(IArrowArray parents, IArrowArray elements, Func<int, int> firstOf, int start, int count, string column, Leaf? also)
+    private static void RequireElements(
+        IArrowArray parents, IArrowArray elements, Func<int, int> firstOf, int start, int count, string column, Leaf? also, bool requireMapKeys)
     {
         var end = start + count;
         if (parents.NullCount == 0)
         {
-            RequireRun(elements, firstOf(start), firstOf(end) - firstOf(start), column, also);
+            RequireRun(elements, firstOf(start), firstOf(end) - firstOf(start), column, also, requireMapKeys);
             return;
         }
 
@@ -120,7 +141,7 @@ internal static class HeldCells
             if (parents.IsNull(i)) continue;
             var last = i;
             while (last + 1 < end && parents.IsValid(last + 1)) last++;
-            RequireRun(elements, firstOf(i), firstOf(last + 1) - firstOf(i), column, also);
+            RequireRun(elements, firstOf(i), firstOf(last + 1) - firstOf(i), column, also, requireMapKeys);
             i = last;
         }
     }

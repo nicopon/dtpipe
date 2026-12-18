@@ -104,23 +104,26 @@ public static partial class DeltaCheckpointWriter
         if (current is not null && current.Version >= snapshot.Version) return;
 
         var key = DeltaLogFile.VersionPrefix(snapshot.Version) + ".checkpoint.parquet";
+        var withStats = !string.Equals(Setting(snapshot.Metadata, "delta.checkpoint.writeStatsAsJson"), "false", StringComparison.OrdinalIgnoreCase);
         var rows = 0;
         var output = new CountingOutput(store.OpenWrite(key));
         try
         {
             await using (var stream = output.Open())
             {
-                await using var writer = new ParquetFileWriter(new StreamSequentialFile(stream), ownsFile: false, WriteOptions);
-                writer.DeclareSchema(Schema);
-                foreach (var chunk in Rows(snapshot, now).Chunk(BatchRows))
+                await using (var writer = new ParquetFileWriter(new StreamSequentialFile(stream), ownsFile: false, WriteOptions))
                 {
-                    using var batch = Batch(chunk);
-                    await writer.WriteBatchAsync(batch, ct).ConfigureAwait(false);
-                    rows += chunk.Length;
+                    writer.DeclareSchema(Schema);
+                    foreach (var chunk in Rows(snapshot, now).Chunk(BatchRows))
+                    {
+                        using var batch = Batch(chunk, withStats);
+                        await writer.WriteBatchAsync(batch, ct).ConfigureAwait(false);
+                        rows += chunk.Length;
+                    }
+                    await writer.CloseAsync(ct).ConfigureAwait(false);
                 }
-                await writer.CloseAsync(ct).ConfigureAwait(false);
+                await output.CommitAsync(ct).ConfigureAwait(false);
             }
-            await output.CommitAsync(ct).ConfigureAwait(false);
         }
         catch
         {
@@ -151,33 +154,36 @@ public static partial class DeltaCheckpointWriter
         try
         {
             await using (var stream = output.Open())
+            {
                 await stream.WriteAsync(buffer.WrittenMemory, ct).ConfigureAwait(false);
-            await output.CommitAsync(ct).ConfigureAwait(false);
+                await stream.FlushAsync(ct).ConfigureAwait(false);
+                await output.CommitAsync(ct).ConfigureAwait(false);
+            }
         }
         catch
         {
             await output.AbandonAsync().ConfigureAwait(false);
+            output.Discard();
             throw;
         }
     }
 
-    private static IEnumerable<CheckpointRow> Rows(DeltaSnapshot snapshot, DateTimeOffset now)
+    private static IEnumerable<DeltaAction> Rows(DeltaSnapshot snapshot, DateTimeOffset now)
     {
         var metadata = snapshot.Metadata;
-        var withStats = !string.Equals(Setting(metadata, "delta.checkpoint.writeStatsAsJson"), "false", StringComparison.OrdinalIgnoreCase);
 
-        yield return new CheckpointRow { Protocol = ProtocolRow.From(snapshot.Protocol) };
-        yield return new CheckpointRow { MetaData = MetaDataRow.From(metadata) };
+        yield return new DeltaAction { Protocol = snapshot.Protocol };
+        yield return new DeltaAction { Metadata = metadata };
         foreach (var transaction in snapshot.Transactions.Values)
-            yield return new CheckpointRow { Txn = new TxnRow { AppId = transaction.AppId, Version = transaction.Version, LastUpdated = transaction.LastUpdated } };
+            yield return new DeltaAction { Transaction = transaction };
         foreach (var domain in snapshot.Domains.Values)
-            yield return new CheckpointRow { DomainMetadata = new DomainRow { Domain = domain.Domain, Configuration = domain.Configuration, Removed = false } };
+            yield return new DeltaAction { DomainMetadata = domain };
         foreach (var file in snapshot.Files.Values)
-            yield return new CheckpointRow { Add = AddRow.From(file, withStats) };
+            yield return new DeltaAction { Add = file };
 
         var expiry = now.ToUnixTimeMilliseconds() - (long)RetentionOf(metadata).TotalMilliseconds;
         foreach (var tombstone in snapshot.Tombstones.Values.Where(t => t.DeletionTimestamp > expiry))
-            yield return new CheckpointRow { Remove = RemoveRow.From(tombstone) };
+            yield return new DeltaAction { Remove = tombstone };
     }
 
     // The pages and encodings a reader of any age takes, and no schema of ours in the file: Spark, delta-rs and every
@@ -228,18 +234,18 @@ public static partial class DeltaCheckpointWriter
         .Field(new Field("domainMetadata", DomainType, true))
         .Build();
 
-    private static RecordBatch Batch(CheckpointRow[] rows)
+    private static RecordBatch Batch(DeltaAction[] rows, bool withStats)
     {
         var adds = rows.Select(r => r.Add).ToArray();
         var removes = rows.Select(r => r.Remove).ToArray();
-        var metadata = rows.Select(r => r.MetaData).ToArray();
+        var metadata = rows.Select(r => r.Metadata).ToArray();
         IArrowArray[] columns =
         [
-            Group(TxnType, rows.Select(r => r.Txn).ToArray(),
+            Group(TxnType, rows.Select(r => r.Transaction).ToArray(),
                 t => Strings(t, x => x.AppId), t => Longs(t, x => x.Version), t => Longs(t, x => x.LastUpdated)),
             Group(AddType, adds,
                 t => Strings(t, x => x.Path), t => Maps(t, x => x.PartitionValues), t => Longs(t, x => x.Size), t => Longs(t, x => x.ModificationTime),
-                t => Bools(t, x => x.DataChange), t => Strings(t, x => x.Stats), t => Maps(t, x => x.Tags), t => DeletionVectors(t, x => x.DeletionVector),
+                t => Bools(t, x => x.DataChange), t => Strings(t, x => withStats ? x.Stats : null), t => Maps(t, x => x.Tags), t => DeletionVectors(t, x => x.DeletionVector),
                 t => Longs(t, x => x.BaseRowId), t => Longs(t, x => x.DefaultRowCommitVersion)),
             Group(RemoveType, removes,
                 t => Strings(t, x => x.Path), t => Longs(t, x => x.DeletionTimestamp), t => Bools(t, x => x.DataChange),
@@ -250,14 +256,17 @@ public static partial class DeltaCheckpointWriter
                 t => Group(FormatType, t.Select(x => x?.Format).ToArray(), f => Strings(f, x => x.Provider), f => Maps(f, x => x.Options)),
                 t => Strings(t, x => x.SchemaString), t => Lists(t, x => x.PartitionColumns), t => Longs(t, x => x.CreatedTime), t => Maps(t, x => x.Configuration)),
             Group(ProtocolType, rows.Select(r => r.Protocol).ToArray(),
-                t => Ints(t, x => x.MinReaderVersion), t => Ints(t, x => x.MinWriterVersion), t => Lists(t, x => x.ReaderFeatures), t => Lists(t, x => x.WriterFeatures)),
+                t => Ints(t, x => x.MinReaderVersion), t => Ints(t, x => x.MinWriterVersion),
+                // A version 3 reader and a version 7 writer name their features, even none: a null there would say the table has no list.
+                t => Lists(t, x => x.MinReaderVersion >= 3 ? x.ReaderFeatures ?? [] : null),
+                t => Lists(t, x => x.MinWriterVersion >= 7 ? x.WriterFeatures ?? [] : null)),
             Group(DomainType, rows.Select(r => r.DomainMetadata).ToArray(),
-                t => Strings(t, x => x.Domain), t => Strings(t, x => x.Configuration), t => Bools(t, x => x.Removed)),
+                t => Strings(t, x => x.Domain), t => Strings(t, x => x.Configuration), t => Bools(t, _ => false)),
         ];
         return new RecordBatch(Schema, columns, rows.Length);
     }
 
-    private static StructArray DeletionVectors<T>(T?[] items, Func<T, DeletionVectorRow?> get) where T : class
+    private static StructArray DeletionVectors<T>(T?[] items, Func<T, DeltaDeletionVector?> get) where T : class
         => Group(DeletionVectorType, items.Select(i => i is null ? null : get(i)).ToArray(),
             t => Strings(t, x => x.StorageType), t => Strings(t, x => x.PathOrInlineDv), t => Ints(t, x => x.Offset),
             t => Ints(t, x => x.SizeInBytes), t => Longs(t, x => x.Cardinality));
@@ -266,8 +275,14 @@ public static partial class DeltaCheckpointWriter
     private static StructArray Group<T>(StructType type, T?[] items, params Func<T?[], IArrowArray>[] columns) where T : class
     {
         var valid = new ArrowBuffer.BitmapBuilder(items.Length);
-        foreach (var item in items) valid.Append(item is not null);
-        return new StructArray(type, items.Length, columns.Select(c => c(items)).ToArray(), valid.Build(), items.Count(i => i is null));
+        var nulls = 0;
+        foreach (var item in items)
+        {
+            var present = item is not null;
+            valid.Append(present);
+            if (!present) nulls++;
+        }
+        return new StructArray(type, items.Length, columns.Select(c => c(items)).ToArray(), valid.Build(), nulls);
     }
 
     private static StringArray Strings<T>(T?[] items, Func<T, string?> get) where T : class
@@ -283,7 +298,7 @@ public static partial class DeltaCheckpointWriter
 
     private static Int64Array Longs<T>(T?[] items, Func<T, long?> get) where T : class
     {
-        var builder = new Int64Array.Builder();
+        var builder = new Int64Array.Builder().Reserve(items.Length);
         foreach (var item in items)
         {
             var value = item is null ? null : get(item);
@@ -294,7 +309,7 @@ public static partial class DeltaCheckpointWriter
 
     private static Int32Array Ints<T>(T?[] items, Func<T, int?> get) where T : class
     {
-        var builder = new Int32Array.Builder();
+        var builder = new Int32Array.Builder().Reserve(items.Length);
         foreach (var item in items)
         {
             var value = item is null ? null : get(item);
@@ -305,7 +320,7 @@ public static partial class DeltaCheckpointWriter
 
     private static BooleanArray Bools<T>(T?[] items, Func<T, bool?> get) where T : class
     {
-        var builder = new BooleanArray.Builder();
+        var builder = new BooleanArray.Builder().Reserve(items.Length);
         foreach (var item in items)
         {
             var value = item is null ? null : get(item);
@@ -314,9 +329,9 @@ public static partial class DeltaCheckpointWriter
         return builder.Build();
     }
 
-    private static ListArray Lists<T>(T?[] items, Func<T, List<string>?> get) where T : class
+    private static ListArray Lists<T>(T?[] items, Func<T, IReadOnlyList<string>?> get) where T : class
     {
-        var offsets = new ArrowBuffer.Builder<int>();
+        var offsets = new ArrowBuffer.Builder<int>().Reserve(items.Length + 1);
         var valid = new ArrowBuffer.BitmapBuilder(items.Length);
         var values = new StringArray.Builder();
         offsets.Append(0);
@@ -340,9 +355,9 @@ public static partial class DeltaCheckpointWriter
         return new ListArray(StringList, items.Length, offsets.Build(), values.Build(), valid.Build(), nulls);
     }
 
-    private static MapArray Maps<T>(T?[] items, Func<T, Dictionary<string, string?>?> get) where T : class
+    private static MapArray Maps<T>(T?[] items, Func<T, IReadOnlyDictionary<string, string?>?> get) where T : class
     {
-        var offsets = new ArrowBuffer.Builder<int>();
+        var offsets = new ArrowBuffer.Builder<int>().Reserve(items.Length + 1);
         var valid = new ArrowBuffer.BitmapBuilder(items.Length);
         var keys = new StringArray.Builder();
         var values = new StringArray.Builder();
@@ -379,148 +394,4 @@ public static partial class DeltaCheckpointWriter
     [GeneratedRegex(@"(?<n>\d+(?:\.\d+)?)\s*(?<unit>week|day|hour|minute|second|millisecond)s?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex IntervalPart();
-
-    /// <summary>One row of the checkpoint: the one action it stands for is set, every other column is null.</summary>
-    internal sealed class CheckpointRow
-    {
-        public TxnRow? Txn { get; set; }
-        public AddRow? Add { get; set; }
-        public RemoveRow? Remove { get; set; }
-        public MetaDataRow? MetaData { get; set; }
-        public ProtocolRow? Protocol { get; set; }
-        public DomainRow? DomainMetadata { get; set; }
-    }
-
-    internal sealed class TxnRow
-    {
-        public string? AppId { get; set; }
-        public long? Version { get; set; }
-        public long? LastUpdated { get; set; }
-    }
-
-    internal sealed class DomainRow
-    {
-        public string? Domain { get; set; }
-        public string? Configuration { get; set; }
-        public bool? Removed { get; set; }
-    }
-
-    internal sealed class ProtocolRow
-    {
-        public int? MinReaderVersion { get; set; }
-        public int? MinWriterVersion { get; set; }
-        public List<string>? ReaderFeatures { get; set; }
-        public List<string>? WriterFeatures { get; set; }
-
-        public static ProtocolRow From(DeltaProtocol protocol) => new()
-        {
-            MinReaderVersion = protocol.MinReaderVersion,
-            MinWriterVersion = protocol.MinWriterVersion,
-            // A version 3 reader and a version 7 writer name their features, even none: a null there would say the table has no list.
-            ReaderFeatures = protocol.MinReaderVersion >= 3 ? [.. protocol.ReaderFeatures ?? []] : null,
-            WriterFeatures = protocol.MinWriterVersion >= 7 ? [.. protocol.WriterFeatures ?? []] : null,
-        };
-    }
-
-    internal sealed class FormatRow
-    {
-        public string? Provider { get; set; }
-        public Dictionary<string, string?>? Options { get; set; }
-    }
-
-    internal sealed class MetaDataRow
-    {
-        public string? Id { get; set; }
-        public string? Name { get; set; }
-        public string? Description { get; set; }
-        public FormatRow? Format { get; set; }
-        public string? SchemaString { get; set; }
-        public List<string>? PartitionColumns { get; set; }
-        public long? CreatedTime { get; set; }
-        public Dictionary<string, string?>? Configuration { get; set; }
-
-        public static MetaDataRow From(DeltaMetadata metadata) => new()
-        {
-            Id = metadata.Id,
-            Name = metadata.Name,
-            Description = metadata.Description,
-            Format = new FormatRow { Provider = metadata.Format.Provider, Options = new Dictionary<string, string?>(metadata.Format.Options) },
-            SchemaString = metadata.SchemaString,
-            PartitionColumns = [.. metadata.PartitionColumns],
-            CreatedTime = metadata.CreatedTime,
-            Configuration = new Dictionary<string, string?>(metadata.Configuration),
-        };
-    }
-
-    internal sealed class DeletionVectorRow
-    {
-        public string? StorageType { get; set; }
-        public string? PathOrInlineDv { get; set; }
-        public int? Offset { get; set; }
-        public int? SizeInBytes { get; set; }
-        public long? Cardinality { get; set; }
-
-        public static DeletionVectorRow? From(DeltaDeletionVector? vector) => vector is null ? null : new()
-        {
-            StorageType = vector.StorageType,
-            PathOrInlineDv = vector.PathOrInlineDv,
-            Offset = vector.Offset,
-            SizeInBytes = vector.SizeInBytes,
-            Cardinality = vector.Cardinality,
-        };
-    }
-
-    internal sealed class AddRow
-    {
-        public string? Path { get; set; }
-        public Dictionary<string, string?>? PartitionValues { get; set; }
-        public long? Size { get; set; }
-        public long? ModificationTime { get; set; }
-        public bool? DataChange { get; set; }
-        public string? Stats { get; set; }
-        public Dictionary<string, string?>? Tags { get; set; }
-        public DeletionVectorRow? DeletionVector { get; set; }
-        public long? BaseRowId { get; set; }
-        public long? DefaultRowCommitVersion { get; set; }
-
-        public static AddRow From(DeltaAddFile file, bool withStats) => new()
-        {
-            Path = file.Path,
-            PartitionValues = new Dictionary<string, string?>(file.PartitionValues),
-            Size = file.Size,
-            ModificationTime = file.ModificationTime,
-            DataChange = file.DataChange,
-            Stats = withStats ? file.Stats : null,
-            Tags = file.Tags is null ? null : new Dictionary<string, string?>(file.Tags),
-            DeletionVector = DeletionVectorRow.From(file.DeletionVector),
-            BaseRowId = file.BaseRowId,
-            DefaultRowCommitVersion = file.DefaultRowCommitVersion,
-        };
-    }
-
-    internal sealed class RemoveRow
-    {
-        public string? Path { get; set; }
-        public long? DeletionTimestamp { get; set; }
-        public bool? DataChange { get; set; }
-        public bool? ExtendedFileMetadata { get; set; }
-        public Dictionary<string, string?>? PartitionValues { get; set; }
-        public long? Size { get; set; }
-        public DeletionVectorRow? DeletionVector { get; set; }
-        public long? BaseRowId { get; set; }
-        public long? DefaultRowCommitVersion { get; set; }
-
-        public static RemoveRow From(DeltaRemoveFile file) => new()
-        {
-            Path = file.Path,
-            DeletionTimestamp = file.DeletionTimestamp,
-            DataChange = file.DataChange,
-            ExtendedFileMetadata = file.ExtendedFileMetadata,
-            PartitionValues = file.PartitionValues is null ? null : new Dictionary<string, string?>(file.PartitionValues),
-            Size = file.Size,
-            DeletionVector = DeletionVectorRow.From(file.DeletionVector),
-            BaseRowId = file.BaseRowId,
-            DefaultRowCommitVersion = file.DefaultRowCommitVersion,
-        };
-    }
 }

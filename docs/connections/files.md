@@ -52,18 +52,16 @@ integer are refused before the file exists.
 
 ### Pages for a smaller file
 
-The pages are version 1, with plain integers and booleans, which every reader takes. Version 2 pages
-make the file 25 to 30 % smaller at the same speed on the set measured. Write them when every reader
-of the fleet is up to date: a dtpipe up to 1.26 refuses a V2 file, with an error, when it holds a
-boolean, a timestamp, a date, a decimal of 18 digits or fewer, an 8-bit integer or a list.
+Write version 2 pages when every reader of the fleet is up to date:
 
 ```bash
 dtpipe -i "pg:…" -q "SELECT * FROM orders" -o orders.parquet --parquet-pages V2
 ```
 
-In YAML the key is `pages`, under `provider-options` -> `parquet-writer`. Under both profiles an
-older dtpipe still reads a nanosecond timestamp or time at the microsecond and refuses a struct, a
-map or a list of text. A dtpipe after 1.26 reads the files of every release, whatever the pages.
+By default dtpipe writes version 1 pages (`V1Plain`), which every reader takes. Version 2 pages make
+files 25 to 30 % smaller at the same speed on the set measured; in YAML the key is `pages`, under
+`provider-options` -> `parquet-writer`. For compatibility with older dtpipe releases, see
+[REFERENCE.md](../../REFERENCE.md#collection-columns).
 
 ## Text columns are text until you say otherwise
 
