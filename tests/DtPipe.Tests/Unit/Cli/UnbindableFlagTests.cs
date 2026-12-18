@@ -151,7 +151,8 @@ public class UnbindableFlagTests
 
         Assert.Contains("--strategy", ex.Message);
         Assert.Contains("'parquet' writer", ex.Message);
-        Assert.Contains("takes no options at all", ex.Message);
+        Assert.Contains("nothing binds it", ex.Message);
+        Assert.Contains("--parquet-pages", ex.Message);
     }
 
     /// <summary>A flag the reader carries, written after -o, is misplaced — say which way to move it.</summary>

@@ -142,6 +142,16 @@ dtpipe -i "pg:…" -q "SELECT id, created_at FROM orders" -o delta:./lake/orders
 Into an existing table, the column decides. A `timestamp_ntz` column takes it without the option,
 and a `timestamp` column only with `utc`. An option the column contradicts is refused.
 
+## Pages of the data files
+
+The data files are Parquet with version 1 pages, plain integers and booleans, which every reader of
+Delta takes. `--parquet-pages V2` (YAML: `pages`, under `provider-options` -> `delta`) writes
+version 2 pages, which DuckDB, delta-rs, Spark and the other readers of Delta take too, in files 25
+to 30 % smaller at the same speed: choose it when every reader of the fleet is up to date. A dtpipe
+up to 1.26 refuses such a file, with an error, when it holds a boolean, a timestamp, a date, a
+decimal of 18 digits or fewer, an 8-bit integer or a list. A checkpoint is always written as version
+1 with plain encodings, whatever the option, since every reader and every node reads it.
+
 ## Two runs at once
 
 Two runs that append to one table at the same time both succeed, one version each. Any other

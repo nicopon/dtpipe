@@ -459,9 +459,14 @@ dtpipe -i events.jsonl \
 **Parquet writes a timestamp as a 64-bit integer, never as INT96**, and a time of day as it is, each
 in the unit of its column (seconds, which Parquet has no unit for, go as milliseconds). A timestamp
 with a time zone is an instant (`isAdjustedToUTC`); one without is a wall clock. A NULL binary stays
-NULL, and the pages and encodings are the plain ones every Parquet reader takes. An older dtpipe
-reads such a file but for a nanosecond timestamp or time, which it reads at the microsecond, and a
-struct, a map or a list of text, which it refuses.
+NULL. The pages are version 1, with plain integers and booleans, which every reader takes.
+`--parquet-pages V2` (YAML: `pages`) writes version 2 pages, with delta-binary-packed integers and
+run-length booleans, in files 25 to 30 % smaller at the same speed: choose it when every reader of
+the fleet is up to date. DuckDB, pyarrow, pandas, polars, Spark, delta-rs, sling and ingestr read
+both. **A dtpipe up to 1.26 refuses a V2 file loudly** when it holds a boolean, a timestamp, a date,
+a decimal of 18 digits or fewer, an 8-bit integer or a list. Under both profiles an older dtpipe
+reads a nanosecond timestamp or time at the microsecond, and refuses a struct, a map or a list of
+text.
 
 A **source** column whose type the reader cannot map at all — a PostgreSQL `point` — is refused
 when the schema is built, rather than read as something else. Cast it in your query: `col::json`,
@@ -502,6 +507,7 @@ DuckDB.
 | `--duck-init` | `"LOAD azure"` | **(DuckDB only)** SQL executed after connection open. See [Value Resolution](#value-resolution) |
 | `--delta-wall-clock` | `ntz` | **(Delta only)** How a timestamp without a time zone is stored: `ntz` or `utc`. See [Delta Lake](#delta-lake) |
 | `--delta-version` | `12` | **(Delta reader only)** Reads the table as this version left it. See [Delta Lake](#delta-lake) |
+| `--parquet-pages` | `V1Plain` | **(Parquet and Delta writers)** The pages of the file: `V1Plain` (default), which every reader takes, or `V2`, smaller files a dtpipe up to 1.26 cannot read. See [Collection columns](#collection-columns) and [Delta Lake](#delta-lake) |
 
 > `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
 > file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
@@ -1208,6 +1214,13 @@ no option, a column the run creates is refused, naming it:
 | `utc` | `timestamp`: the same digits, read as UTC. A reinterpretation: `09:00` is stored as `09:00 UTC`, whatever zone the source meant | Refused: the column holds wall clocks | Written as UTC |
 
 An instant into an existing `timestamp_ntz` column is refused.
+
+`--parquet-pages` (YAML: `pages`) says how the data files are encoded: `V1Plain`, the default,
+writes version 1 pages with plain integers and booleans, which every reader takes; `V2` writes
+version 2 pages, in files 25 to 30 % smaller at the same speed, for a fleet whose readers are all up
+to date. A dtpipe up to 1.26 refuses a V2 file, with an error, when it holds a boolean, a timestamp,
+a date, a decimal of 18 digits or fewer, an 8-bit integer or a list. A checkpoint is always version
+1 with plain encodings, whatever the option.
 
 **Names and features.** Without column mapping, a column name holds none of the characters
 space `,` `;` `{` `}` `(` `)` `=`, tab and newline, and two names that differ only by case are

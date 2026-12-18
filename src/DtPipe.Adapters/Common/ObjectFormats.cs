@@ -35,7 +35,8 @@ internal static class ObjectFormats
         WriterOptionsType = typeof(ParquetWriterOptions),
         OpenReader = (input, _, _, services) =>
             new ParquetStreamReader(input, services.GetService<ILogger<ParquetStreamReader>>()),
-        OpenWriter = (output, _, _) => new ParquetDataWriter(output),
+        OpenWriter = (output, _, registry) =>
+            new ParquetDataWriter(output, pages: registry.Get<ParquetWriterOptions>().Pages),
     };
 
     private static readonly ObjectFormat Csv = new()

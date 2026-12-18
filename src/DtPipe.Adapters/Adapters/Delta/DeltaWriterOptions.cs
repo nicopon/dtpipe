@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Attributes;
 using DtPipe.Core.Options;
 
@@ -23,7 +24,8 @@ namespace DtPipe.Adapters.Delta;
                 "and a table that uses a feature dtpipe does not honor (column mapping, CHECK constraints, generated or identity columns, row tracking, among others), named in the message. " +
                 "The refusals of the table, of its columns and of the key's columns come before anything is written, and --dry-run gives them in the same words; a null key, a key given twice and the memory bound are found by the run alone. " +
                 "Two runs that commit to one table at once: an Append retries on the next version when the other changed neither the schema nor the protocol; any other strategy fails, naming the version that won. " +
-                "Hooks (--pre-exec and the others) are not supported. In YAML, use 'provider-options' -> 'delta' to set 'strategy', 'key' and 'wall-clock'. " +
+                "Hooks (--pre-exec and the others) are not supported. In YAML, use 'provider-options' -> 'delta' to set 'strategy', 'key', 'wall-clock' and 'pages'. " +
+                "The data files are Parquet version 1 pages with plain integers and booleans by default, which every reader takes; --parquet-pages V2 writes version 2 pages, files 25 to 30 % smaller, for a fleet whose readers are all up to date: a dtpipe up to 1.26 refuses a boolean, a timestamp, a date, a decimal of 18 digits or fewer, an 8-bit integer or a list of a V2 file. The checkpoints are always version 1 with plain encodings. " +
                 "To read a Delta table, use the 'delta' reader: -i delta:<directory>.",
     examples: new[] {
         "main:\n  input: \"<adapter-prefix>:<source>\"\n  output: \"delta:lake/sales\"\n  provider-options:\n    delta:\n      strategy: \"Append\"\n      wall-clock: \"Ntz\"",
@@ -42,6 +44,9 @@ public sealed class DeltaWriterOptions : IWriterOptions, IKeyAwareOptions
 
     [ComponentOption("--delta-wall-clock", Description = "How a timestamp without a time zone is stored: Ntz keeps it as a wall clock (timestamp_ntz), Utc stores its digits as a UTC instant (timestamp). Required to create such a column")]
     public DeltaWallClock? WallClock { get; set; }
+
+    [ComponentOption("--parquet-pages", Description = "How the pages of the data files are encoded: V1Plain (default), which every reader takes, or V2, smaller files that a dtpipe up to 1.26 cannot read for a boolean, a timestamp, a date, a decimal of 18 digits or fewer, an 8-bit integer or a list. The checkpoints are always V1Plain")]
+    public ParquetPageProfile? Pages { get; set; }
 }
 
 /// <summary>What a run does to a Delta table. Each creates the table when it does not exist, an Upsert and an Ignore only when the run has rows.</summary>

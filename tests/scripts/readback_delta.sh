@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# readback_delta.sh [--spark] — a third party reads back the Delta tables dtpipe writes.
+# readback_delta.sh [--spark] [--pages V2|V1Plain] — a third party reads back the Delta tables dtpipe writes.
 #
 # dtpipe writes tables into a temporary directory: every type its writer takes, a wall clock under each option, a
 # Truncate then a Recreate, a run with no row, an Upsert, an Ignore and a DeleteThenInsert, and four processes
 # appending at once. delta-rs (Python `deltalake`, in
 # the pinned image generate_delta_fixtures.sh uses) reads each one back: its version, protocol, types and rows, and a
 # filter that skips files by their statistics. With --spark, Spark with Delta Lake reads them too.
+#
+# --pages writes the data files of every table in that profile (--parquet-pages); the default is the writer's own.
 #
 # Local only, played by the dtpipe-prepush skill: it needs a container engine and the network to install deltalake,
 # which build.yml's validators have neither of, so its name keeps it out of their validate_*.sh loop.
@@ -22,11 +24,15 @@ DTPIPE="${DTPIPE:-$ROOT_DIR/dist/release/dtpipe}"
 require_dtpipe "$DTPIPE"
 
 SPARK=false
-case "${1:-}" in
-    "") ;;
-    --spark) SPARK=true ;;
-    *) echo "usage: $0 [--spark]" >&2; exit 2 ;;
-esac
+PAGES=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --spark) SPARK=true; shift ;;
+        --pages) [ $# -ge 2 ] || { echo "usage: $0 [--spark] [--pages V2|V1Plain]" >&2; exit 2; }
+                 PAGES=(--parquet-pages "$2"); shift 2 ;;
+        *) echo "usage: $0 [--spark] [--pages V2|V1Plain]" >&2; exit 2 ;;
+    esac
+done
 
 PYTHON_IMAGE="docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
 DELTALAKE_VERSION="1.2.1"
@@ -42,7 +48,7 @@ export DTPIPE_NO_TUI=1
 write() {
     local table="$1" query="$2"
     shift 2
-    "$DTPIPE" -i duck::memory: --query "$query" -o "delta:$WORK/$table" "$@" --no-stats > "$WORK/run.log" 2>&1 \
+    "$DTPIPE" -i duck::memory: --query "$query" -o "delta:$WORK/$table" "$@" ${PAGES[@]+"${PAGES[@]}"} --no-stats > "$WORK/run.log" 2>&1 \
         || { cat "$WORK/run.log"; echo "dtpipe failed writing '$table'." >&2; exit 1; }
 }
 
@@ -107,7 +113,7 @@ write concurrent "SELECT 4000::BIGINT AS id"
 pids=()
 for k in 0 1 2 3; do
     "$DTPIPE" -i duck::memory: --query "SELECT range AS id FROM range($((k * 1000)), $(((k + 1) * 1000)))" \
-        -o "delta:$WORK/concurrent" --no-stats > "$WORK/concurrent-$k.log" 2>&1 &
+        -o "delta:$WORK/concurrent" ${PAGES[@]+"${PAGES[@]}"} --no-stats > "$WORK/concurrent-$k.log" 2>&1 &
     pids+=($!)
 done
 for k in 0 1 2 3; do

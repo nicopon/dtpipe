@@ -19,8 +19,11 @@ public sealed class ParquetFileShapeTests : IDisposable
     }
 
     private async Task WriteAsync(IReadOnlyList<PipeColumnInfo> columns, params RecordBatch[] batches)
+        => await WriteAsync(null, columns, batches);
+
+    private async Task WriteAsync(ParquetPageProfile? pages, IReadOnlyList<PipeColumnInfo> columns, params RecordBatch[] batches)
     {
-        await using var writer = new ParquetDataWriter(_path);
+        await using var writer = new ParquetDataWriter(_path, pages);
         await writer.InitializeAsync(columns);
         foreach (var batch in batches) await writer.WriteRecordBatchAsync(batch);
         await writer.CompleteAsync();
@@ -99,11 +102,11 @@ public sealed class ParquetFileShapeTests : IDisposable
     }
 
     /// <summary>
-    /// A file is read by a node still on the release before the encoder changed: the pages and encodings of booleans,
-    /// moments, decimals and lists are the plain ones.
+    /// A file written in the V1Plain profile is read by a node still on the release before the encoder changed: the
+    /// pages and encodings of booleans, moments, decimals and lists are the plain ones.
     /// </summary>
     [Fact]
-    public async Task A_File_Reads_Through_Parquet_Net()
+    public async Task A_V1Plain_File_Reads_Through_Parquet_Net()
     {
         var flags = new BooleanArray.Builder().Append(true).AppendNull().Append(false).Build();
         var moments = Moments(TimeUnit.Microsecond, null, 1_000_000, 2_000_000, 3_000_000);
@@ -114,7 +117,7 @@ public sealed class ParquetFileShapeTests : IDisposable
         var fields = new[] { new Field("flag", flags.Data.DataType, true), new Field("moment", moments.Data.DataType, true),
             new Field("amount", decimals.Data.DataType, true), new Field("list", lists.Data.DataType, true) };
 
-        await WriteAsync(fields.Select(f => new PipeColumnInfo(f)).ToList(), new RecordBatch(new Schema(fields, null), [flags, moments, decimals, lists], 3));
+        await WriteAsync(ParquetPageProfile.V1Plain, fields.Select(f => new PipeColumnInfo(f)).ToList(), new RecordBatch(new Schema(fields, null), [flags, moments, decimals, lists], 3));
 
         await using var stream = File.OpenRead(_path);
         await using var reader = await ParquetReader.CreateAsync(stream);

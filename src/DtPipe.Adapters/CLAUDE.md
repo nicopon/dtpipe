@@ -252,10 +252,17 @@ publishes.
 - **A cell the file would store as given is judged first** (`HeldCells`: a time outside a day, a decimal past its
   precision, a text that is not UTF-8, a count of seconds the millisecond cannot hold, a null map key), naming the
   column.
-- **Pages are version 1 with plain integers and booleans**, the encodings an older reader takes; the types it has no
-  form for (nested columns) or reads at the microsecond (nanoseconds) are a matter of the types, not of the pages. A row group closes at `RowGroupMaxBytes` of estimated encoded size or at the library's row limit.
+- **The pages are a profile the option names** (`ParquetPageProfile`, `--parquet-pages`, on `parquet:` and on the data
+  files of `delta:`): `V1Plain`, the default, is version 1 pages with plain integers and booleans, as DuckDB, sling,
+  pyarrow, Spark and delta-rs write them; `V2` is the library's own pages and encodings, an option that shrinks the
+  file. A dtpipe up to 1.26 refuses a `V2` file for a boolean, a timestamp, a date, a decimal of 18 digits or fewer, an
+  8-bit integer and a list (its decoder has no form for them): the profile is the way out, never a conversion.
+  Nanoseconds read at the microsecond under both, a matter of the types and not of the pages. **A checkpoint is
+  `V1Plain` whatever the option** (`DeltaCheckpointWriter`): every node and engine reads it. A row group closes at
+  `RowGroupMaxBytes` of estimated encoded size or at the library's row limit.
 
-`[CI: WriteConformanceTests, ParquetNestedWriteTests, ParquetHeldCellsTests, ParquetFileShapeTests, ParquetMergedBranchTests]`
+`[CI: WriteConformanceTests, ParquetNestedWriteTests, ParquetHeldCellsTests, ParquetFileShapeTests,
+ParquetPageProfileTests, ParquetMergedBranchTests]` `[local: readback_delta.sh --spark --pages V2]`
 `[unchecked: an EngineeredWood type outside the folder]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)

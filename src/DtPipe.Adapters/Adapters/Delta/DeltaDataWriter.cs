@@ -85,6 +85,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     private readonly IDeltaStore _store;
     private readonly DeltaWriteStrategy _strategy;
     private readonly DeltaWallClock? _wallClock;
+    private readonly ParquetPageProfile? _pages;
     private readonly string? _key;
     private readonly long _rowGroupBytes;
     private readonly long _targetFileBytes;
@@ -126,6 +127,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         _store = store;
         _strategy = options.Strategy ?? DeltaWriteStrategy.Append;
         _wallClock = options.WallClock;
+        _pages = options.Pages;
         _key = options.Key;
         _rowGroupBytes = rowGroupBytes;
         _targetFileBytes = targetFileBytes;
@@ -574,7 +576,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             var key = $"part-{writer._written.Count:D5}-{Guid.NewGuid()}-c000.snappy.parquet";
             writer._written.Add(key);
             var output = new CountingOutput(writer._store.OpenWrite(key));
-            var parquet = new ParquetDataWriter(output.AsWriterOutput(), writer._rowGroupBytes);
+            var parquet = new ParquetDataWriter(output.AsWriterOutput(), writer._rowGroupBytes, writer._pages);
             var file = new DataFile(key, output, parquet, new DeltaFileStats(writer._plan!.Schema));
             try
             {

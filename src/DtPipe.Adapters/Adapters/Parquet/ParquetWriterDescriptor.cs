@@ -18,6 +18,6 @@ public class ParquetWriterDescriptor : IProviderDescriptor<IDataWriter>
     public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider)
     {
         var opt = (ParquetWriterOptions)options;
-        return new ParquetDataWriter(connectionString);
+        return new ParquetDataWriter(connectionString, opt.Pages);
     }
 }

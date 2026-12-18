@@ -18,6 +18,7 @@ set with the `dtpipe-prepush` skill, which derives it the same way. A new
 validator declares a database need by sourcing that file; never add an exclusion list.
 `readback_delta.sh` and `maintenance_delta.sh` need a container engine and the network, which declare no
 database, so their names keep them out of the `validate_*.sh` loop and `dtpipe-prepush` runs them by name.
+A change to the pages of a Parquet file replays `readback_delta.sh --spark --pages V2` beside the default run.
 
 **Run them before pushing any change to an adapter, a dialect, a type mapping or a cursor.** A green
 CI says nothing about them. `[unchecked]`

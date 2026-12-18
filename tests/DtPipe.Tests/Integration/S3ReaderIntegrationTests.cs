@@ -47,7 +47,8 @@ public class S3ReaderIntegrationTests
         var path = Path.Combine(Path.GetTempPath(), $"dtpipe-s3-{Guid.NewGuid():N}.parquet");
         try
         {
-            await using (var writer = new ParquetDataWriter(path))
+            // Plain integers, which compress no further: the file has to outgrow a window.
+            await using (var writer = new ParquetDataWriter(path, ParquetPageProfile.V1Plain))
             {
                 await writer.InitializeAsync(columns);
                 // One row group per 100,000 rows, so a large file is read by seeking between them.

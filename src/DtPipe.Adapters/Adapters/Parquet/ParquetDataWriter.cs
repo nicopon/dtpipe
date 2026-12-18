@@ -23,6 +23,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
     private readonly WriterOutput _output;
     private readonly long _rowGroupMaxBytes;
+    private readonly ParquetPageProfile _pages;
     private Stream? _outputStream;
 
     private ParquetFileWriter? _writer;
@@ -32,23 +33,26 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
     private Schema? _writtenFrom;
     private bool _firstBatchChecked;
 
-    public ParquetDataWriter(string outputPath)
+    public ParquetDataWriter(string outputPath, ParquetPageProfile? pages = null)
         : this(WriterOutput.ForLocalFile(
             outputPath,
             createDirectory: true,
             requireRedirectedStdio: true,
             redirectedStdioError: "Refusing to write binary Parquet data to the console. Redirect output with > or use a file path.",
             defaultFileName: "export.parquet",
-            defaultExtension: ".parquet"))
+            defaultExtension: ".parquet"),
+            pages: pages)
     {
     }
 
     /// <param name="output">Where the file goes.</param>
     /// <param name="rowGroupMaxBytes">The estimated encoded size at which a row group closes.</param>
-    internal ParquetDataWriter(WriterOutput output, long rowGroupMaxBytes = RowGroupMaxBytes)
+    /// <param name="pages">The pages and encodings of the file; <see cref="ParquetWriterOptions.DefaultPages"/> when none.</param>
+    internal ParquetDataWriter(WriterOutput output, long rowGroupMaxBytes = RowGroupMaxBytes, ParquetPageProfile? pages = null)
     {
         _output = output;
         _rowGroupMaxBytes = rowGroupMaxBytes;
+        _pages = pages ?? ParquetWriterOptions.DefaultPages;
     }
 
     public bool RequiresTargetInspection => false;
@@ -104,6 +108,25 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
         }
     }
 
+    /// <summary>
+    /// The library's own pages and encodings for <see cref="ParquetPageProfile.V2"/>; version 1 pages with plain
+    /// integers and booleans for <see cref="ParquetPageProfile.V1Plain"/>, which a reader of any age takes.
+    /// </summary>
+    private ParquetWriteOptions WriteOptions() => _pages switch
+    {
+        // The file carries no schema of ours: another reader reads the Parquet one.
+        ParquetPageProfile.V2 => new ParquetWriteOptions { WriteArrowSchema = false, RowGroupMaxBytes = _rowGroupMaxBytes },
+        ParquetPageProfile.V1Plain => new ParquetWriteOptions
+        {
+            WriteArrowSchema = false,
+            RowGroupMaxBytes = _rowGroupMaxBytes,
+            DataPageVersion = DataPageVersion.V1,
+            IntegerEncoding = IntegerEncoding.Plain,
+            BooleanEncoding = BooleanEncoding.Plain,
+        },
+        _ => throw new InvalidOperationException($"Unknown Parquet page profile {_pages}."),
+    };
+
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
         _columns = columns;
@@ -115,16 +138,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
         _schema = new Schema(columns.Select(ParquetColumnWriting.FileField).ToList(), null);
         _outputStream = _output.Open();
-        _writer = new ParquetFileWriter(new StreamSequentialFile(_outputStream), ownsFile: false, new ParquetWriteOptions
-        {
-            // The file carries no schema of ours: another reader reads the Parquet one.
-            WriteArrowSchema = false,
-            RowGroupMaxBytes = _rowGroupMaxBytes,
-            // The plain pages and encodings a reader of any age takes, the types a column holds left aside.
-            DataPageVersion = DataPageVersion.V1,
-            IntegerEncoding = IntegerEncoding.Plain,
-            BooleanEncoding = BooleanEncoding.Plain,
-        });
+        _writer = new ParquetFileWriter(new StreamSequentialFile(_outputStream), ownsFile: false, WriteOptions());
         _writer.DeclareSchema(_schema);
         return default;
     }
