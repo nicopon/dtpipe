@@ -147,3 +147,7 @@ See [EXTENDING.md](../../EXTENDING.md) for a full walkthrough.
 
 ## License
 MIT
+
+This package carries the assemblies of [EngineeredWood](https://github.com/clast-project/engineered-wood), its Parquet
+reader and writer, under the Apache License 2.0; its license is in `licenses/EngineeredWood/` of the package. The
+`Clast.*` packages it depends on are Apache-2.0 too.

@@ -50,7 +50,8 @@
     <ProjectReference Include="../DtPipe.Core/DtPipe.Core.csproj" />
     <ProjectReference Include="../DtPipe.Adapters/DtPipe.Adapters.csproj" />
     <!-- Direct: the adapters' reference to DeltaLake does not flow (PrivateAssets, so their package names no DeltaLake
-         package), and an assembly the host's deps.json does not list is never loaded. -->
+         package), and an assembly the host's deps.json does not list is never loaded. EngineeredWood, private to the
+         adapters too, reaches this host through DeltaLake's reference. -->
     <ProjectReference Include="../DeltaLake/DeltaLake.csproj" />
     <ProjectReference Include="../DtPipe.Adapters.Shared/DtPipe.Adapters.Shared.csproj" />
     <ProjectReference Include="..\DtPipe.Processors\DtPipe.Processors.csproj" />

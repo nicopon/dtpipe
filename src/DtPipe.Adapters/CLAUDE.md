@@ -211,6 +211,11 @@ reads or writes a table without judging its features]`
 
 ## Parquet goes through EngineeredWood
 
+**The package carries EngineeredWood**, which comes from a pinned commit no nuget.org release holds (root `CLAUDE.md`,
+Build): the reference is `PrivateAssets="all"`, its three assemblies ship in `lib/` and its license under `licenses/`,
+and the packages they use are declared here. A host gets EngineeredWood through `DeltaLake`, whose reference must stay
+not private. `[unchecked: a nuspec that names EngineeredWood]`
+
 `ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/`**: a column
 is the field `ParquetColumnReading` announces, never one of its types (a UUID is a `FixedSizeBinary(16)` tagged
 `arrow.uuid`, a list's element is `item`). A local file arrives as the stream `ReaderInput` opens, read through its
