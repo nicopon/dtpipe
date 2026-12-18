@@ -34,6 +34,9 @@ jobs:
         with:
           dotnet-version: '10.0.403'
 
+      - name: EngineeredWood packages
+        uses: ./.github/actions/engineered-wood
+
       - name: Check C# formatting
         run: bash tests/scripts/format_csharp.sh --verify
 
@@ -73,6 +76,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
+
+      - name: EngineeredWood packages
+        uses: ./.github/actions/engineered-wood
 
       - name: Build the binary under test
         run: |
@@ -150,6 +156,8 @@ jobs:
         with:
           dotnet-version: '10.0.403'
 
+      - name: EngineeredWood packages
+        uses: ./.github/actions/engineered-wood
 
       - name: Restore dependencies
         run: dotnet restore

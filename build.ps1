@@ -60,6 +60,9 @@ if (Test-Path $ReleaseDir) {
 }
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
+# The EngineeredWood packages every build restores: one recipe, a bash script (Git for Windows brings bash).
+bash tools/engineered-wood/pack_feed.sh; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 # ============================================================
 # Run Tests
 # ============================================================

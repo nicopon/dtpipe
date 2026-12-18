@@ -78,6 +78,12 @@ DEBUG=1 dtpipe --input … --output …                 # per-branch logging to 
 `DtPipe.Tests` plus every other `tests/*/*.Tests.csproj`, discovered rather than listed. Prefer the
 `dtpipe-test` skill for a targeted run.
 
+**EngineeredWood comes from a pinned commit, not nuget.org**: `tools/engineered-wood/pack_feed.sh` packs the commit
+`EngineeredWood.props` names (how to move it is said there) into `artifacts/engineered-wood`, which `nuget.config` maps
+`EngineeredWood.*` to. Every build script, CI job (`.github/actions/engineered-wood`) and the Dockerfile run it first; a
+published version replaces the recipe, that feed and their calls. `[CI: build.yml, release.yml — the action before each
+build]` `[unchecked: a build script that skips it]`
+
 A script declares each command it runs on the host with `require_tools`
 (`tests/scripts/lib/require.sh`), never one it runs in a container: the prepush gate reads those
 lines to check the host before anything starts.

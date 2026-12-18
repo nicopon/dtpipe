@@ -56,7 +56,7 @@
     <PackageReference Include="Oracle.ManagedDataAccess.Core" Version="23.26.401" />
     <!-- SqlClient and Oracle bring this transitively; pinned above the versions with a known advisory (NuGet audit is an error here). -->
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
-    <PackageReference Include="EngineeredWood.Parquet" Version="[0.5.0-dtpipe.1]" />
+    <PackageReference Include="EngineeredWood.Parquet" Version="[$(EngineeredWoodVersion)]" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
 

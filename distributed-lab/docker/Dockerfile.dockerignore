@@ -1,6 +1,7 @@
 # The build context is the repository root: send only what the Dockerfile copies.
 *
 !Directory.Build.props
+!tools/engineered-wood/EngineeredWood.props
 !src/
 !distributed-lab/Lab.Coordinator/
 !distributed-lab/Lab.NodeHost/

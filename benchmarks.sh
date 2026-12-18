@@ -22,6 +22,7 @@ echo "=== DtPipe Benchmarks (BenchmarkDotNet) ==="
 # so BenchmarkDotNet receives --filter and * as distinct arguments. A single quoted string
 # "${@:---filter *}" collapses into one token, which the BDN parser rejects as unknown.
 [ $# -eq 0 ] && set -- --filter '*'
+bash "$SCRIPT_DIR/tools/engineered-wood/pack_feed.sh"
 dotnet run --project "$SCRIPT_DIR/tests/DtPipe.Benchmarks/" -c Release -- "$@"
 
 echo ""

@@ -18,6 +18,7 @@ export DTPIPE_CONFORMANCE_MYSQL="$MYSQL"
 export DTPIPE_CONFORMANCE_MSSQL="$MSSQL"
 export DTPIPE_CONFORMANCE_ORA="$ORA"
 
+bash "$ROOT_DIR/tools/engineered-wood/pack_feed.sh"
 dotnet test "$ROOT_DIR/tests/DtPipe.Tests/DtPipe.Tests.csproj" \
     --filter "FullyQualifiedName~Integration.Conformance" \
     --verbosity quiet --nologo

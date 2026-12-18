@@ -12,7 +12,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="EngineeredWood.Parquet" Version="[0.5.0-dtpipe.1]" />
+    <PackageReference Include="EngineeredWood.Parquet" Version="[$(EngineeredWoodVersion)]" />
   </ItemGroup>
 
 </Project>

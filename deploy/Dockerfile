@@ -25,9 +25,19 @@
 # be writable by that uid. Another uid works if it can write /state and /tmp; the runner's applies
 # no network rules, since installing them needs the start as root.
 
+# The EngineeredWood packages dtpipe restores, built from the commit tools/engineered-wood pins into the feed nuget.config
+# names: the host's feed never enters the build context. The coordinator does not use them.
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS engineered-wood
+WORKDIR /src
+COPY tests/scripts/lib/require.sh tests/scripts/lib/
+COPY tools/engineered-wood/ tools/engineered-wood/
+RUN --mount=type=cache,id=dtpipe-nuget,target=/root/.nuget/packages,sharing=locked \
+    bash tools/engineered-wood/pack_feed.sh
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS source
 WORKDIR /src
-COPY Directory.Build.props ./
+COPY Directory.Build.props nuget.config ./
+COPY tools/engineered-wood/EngineeredWood.props tools/engineered-wood/
 COPY src/ src/
 ARG SOURCE_REVISION=""
 RUN if [ -z "$SOURCE_REVISION" ]; then \
@@ -41,6 +51,7 @@ RUN if [ -z "$SOURCE_REVISION" ]; then \
 FROM source AS dtpipe-build
 ARG TARGETARCH
 ARG SOURCE_REVISION=""
+COPY --from=engineered-wood /src/artifacts/engineered-wood artifacts/engineered-wood
 RUN --mount=type=cache,id=dtpipe-nuget,target=/root/.nuget/packages,sharing=locked \
     rid="linux-$([ "$TARGETARCH" = arm64 ] && echo arm64 || echo x64)" \
     && dotnet publish src/DtPipe/DtPipe.csproj -c Release -r "$rid" --self-contained true \

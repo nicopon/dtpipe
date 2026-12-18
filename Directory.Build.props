@@ -22,6 +22,9 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
+  <!-- The EngineeredWood packages: their version, and the feed tools/engineered-wood/pack_feed.sh builds them into. -->
+  <Import Project="tools/engineered-wood/EngineeredWood.props" />
+
   <!-- Prevent test and internal projects from being packed into NuGet -->
   <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('.Tests')) Or $(MSBuildProjectName.EndsWith('.Benchmarks')) Or '$(MSBuildProjectName)' == 'RunExport'">
     <IsPackable>false</IsPackable>

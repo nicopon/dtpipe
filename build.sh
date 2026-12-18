@@ -81,6 +81,7 @@ mkdir -p "$RELEASE_DIR"
 # discovered test project runs on a tree where dist/release/ was just removed above.
 echo ""
 echo -e "${YELLOW}Building Release (single-file)...${NC}"
+bash tools/engineered-wood/pack_feed.sh
 dotnet restore src/DtPipe/DtPipe.csproj -r "$RID"
 dotnet publish src/DtPipe/DtPipe.csproj -c Release \
     -r "$RID" \

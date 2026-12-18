@@ -1,0 +1,29 @@
+<Project>
+  <!--
+    The EngineeredWood packages dtpipe builds against, and the one place that names them. No release on nuget.org carries the
+    commit dtpipe needs, so pack_feed.sh builds this commit of this repository into the feed below, which nuget.config maps
+    EngineeredWood.* to. Directory.Build.props imports this file; a project references the packages at exactly
+    $(EngineeredWoodVersion).
+
+    The version ends with the commit's short id, and pack_feed.sh refuses one that does not: a NuGet cache serves a version
+    it has seen once, whatever commit it was built from. To move to another commit, change the commit and the version's
+    suffix together, then run pack_feed.sh; CI and the images fetch the commit from the repository named here, so it must
+    be pushed there first. A change to the recipe that changes the packages of the same commit takes another version as
+    well, with the same suffix (0.5.0-dtpipe.2.<short id>).
+  -->
+  <PropertyGroup>
+    <EngineeredWoodRepository>https://github.com/nicopon/engineered-wood.git</EngineeredWoodRepository>
+    <EngineeredWoodCommit>cb5756d4f9091e3b22bf062c24f942645fe8d165</EngineeredWoodCommit>
+    <EngineeredWoodVersion>0.5.0-dtpipe.cb5756d</EngineeredWoodVersion>
+    <EngineeredWoodFeed>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'artifacts', 'engineered-wood'))</EngineeredWoodFeed>
+  </PropertyGroup>
+
+  <!-- Restore names the script rather than failing on a feed that is missing, or that holds another commit's packages. -->
+  <Target Name="RequireEngineeredWoodFeed" BeforeTargets="CollectPackageReferences">
+    <ItemGroup>
+      <_EngineeredWoodReference Include="@(PackageReference)" Condition="$([System.String]::Copy('%(Identity)').StartsWith('EngineeredWood.'))" />
+    </ItemGroup>
+    <Error Condition="'@(_EngineeredWoodReference)' != '' And !Exists('$(EngineeredWoodFeed)EngineeredWood.Parquet.$(EngineeredWoodVersion).nupkg')"
+           Text="EngineeredWood $(EngineeredWoodVersion) is not in $(EngineeredWoodFeed): run tools/engineered-wood/pack_feed.sh, which builds it from the pinned commit." />
+  </Target>
+</Project>
