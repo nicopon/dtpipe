@@ -827,7 +827,9 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 > **A writer that types its columns types them by the first branch of a `--merge`.** A value of
 > another branch that its column does not keep exactly (more decimals or integer digits, digits
 > below its time unit) stops the run at that value, naming the column and both types; a value the
-> column keeps is written. Rows already written stay. Cast the column to one type in each branch.
+> column keeps is written. What stays depends on the target: SQLite keeps the rows already written,
+> DuckDB none (a run there writes all or nothing), and a Parquet file is left incomplete and
+> unreadable. Cast the column to one type in each branch.
 
 > **An alias list is comma-separated; repeating a flag never adds to it.** Repetition has one
 > meaning in this grammar — `-i` and `--from` open a new branch — so `--from a --from b`

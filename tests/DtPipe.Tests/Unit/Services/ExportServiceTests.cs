@@ -207,6 +207,60 @@ public class ExportServiceTests
             refused.Message);
     }
 
+    /// <summary>A writer that takes its first batch and refuses the type of the next, with its target already open.</summary>
+    private sealed class RefusingAtASecondBatchWriter : IDataWriter
+    {
+        private int _batches;
+
+        public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
+
+        public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default)
+        {
+            var field = batch.Schema.FieldsList[0];
+            batch.Dispose();
+            if (++_batches == 1) return ValueTask.CompletedTask;
+            throw new ColumnTypeRefusedException("test-target",
+                [new ColumnTypeRefusal(field, [Apache.Arrow.Types.Int64Type.Default])], "the writer's own words");
+        }
+
+        public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_Writer_Refusing_At_A_Later_Batch_Does_Not_Say_Nothing_Was_Written()
+    {
+        var mockReader = new Mock<IStreamReader>();
+        var columns = new List<PipeColumnInfo> { new("a", typeof(uint), true) };
+        mockReader.Setup(r => r.OpenAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockReader.Setup(r => r.Columns).Returns(columns);
+        mockReader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+                  .Returns(() => TwoBatches(columns));
+        mockReader.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _mockReaderFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
+        _mockReaderFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(mockReader.Object);
+
+        _mockWriterFactory.Setup(f => f.ComponentName).Returns("test-target");
+        _mockWriterFactory.Setup(f => f.OptionsType).Returns(typeof(EmptyOptions));
+        _mockWriterFactory.Setup(f => f.Create(It.IsAny<OptionsRegistry>())).Returns(new RefusingAtASecondBatchWriter());
+
+        var refused = await Assert.ThrowsAsync<ColumnTypeRefusedException>(() => _service.RunExportAsync(
+            new PipelineOptions { NoStats = true }, "test-source", "target-path", CancellationToken.None,
+            new List<IDataTransformer>(), _mockReaderFactory.Object, _mockWriterFactory.Object, new OptionsRegistry()));
+
+        Assert.DoesNotContain("nothing was written", refused.Message);
+        Assert.StartsWith("The test-target writer cannot write this column as it arrives, and the run stopped:", refused.Message);
+
+        static async IAsyncEnumerable<Apache.Arrow.RecordBatch> TwoBatches(List<PipeColumnInfo> columns)
+        {
+            await Task.Yield();
+            foreach (var value in new[] { 1u, 2u })
+                await foreach (var batch in StatedRowsReader.Batches(columns, new object?[] { value }))
+                    yield return batch;
+        }
+    }
+
     /// <summary>
     /// A run that fails reports its own fault, and its writer is disposed: a reader whose dispose throws
     /// neither takes the fault's place nor keeps the writer from its dispose, which is where a target

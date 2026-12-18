@@ -13,14 +13,18 @@ namespace DtPipe.Engine;
 /// </summary>
 internal static class ColumnTypeAdvice
 {
-    public static ColumnTypeRefusedException Refuse(string writer, IReadOnlyList<ColumnTypeRefusal> refusals)
-        => new(writer, refusals, Compose(writer, refusals));
+    /// <param name="beforeTheTarget">
+    /// True for the gate's refusal, asked before the target is opened, so nothing was written; false for a refusal a writer
+    /// rendered at a batch, when the target is open and what it already took is for the target to say.
+    /// </param>
+    public static ColumnTypeRefusedException Refuse(string writer, IReadOnlyList<ColumnTypeRefusal> refusals, bool beforeTheTarget = true)
+        => new(writer, refusals, Compose(writer, refusals, beforeTheTarget));
 
-    public static string Compose(string writer, IReadOnlyList<ColumnTypeRefusal> refusals)
+    public static string Compose(string writer, IReadOnlyList<ColumnTypeRefusal> refusals, bool beforeTheTarget = true)
     {
         var lines = new List<string>
         {
-            $"The {writer} writer cannot write {(refusals.Count == 1 ? "this column" : $"these {refusals.Count} columns")} as {(refusals.Count == 1 ? "it arrives" : "they arrive")}, and nothing was written:"
+            $"The {writer} writer cannot write {(refusals.Count == 1 ? "this column" : $"these {refusals.Count} columns")} as {(refusals.Count == 1 ? "it arrives" : "they arrive")}, and {(beforeTheTarget ? "nothing was written" : "the run stopped")}:"
         };
 
         var casts = new List<string>();

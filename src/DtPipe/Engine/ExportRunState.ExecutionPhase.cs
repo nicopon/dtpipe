@@ -416,10 +416,11 @@ internal sealed partial class ExportRunState
                 Observer.LogError(hookEx);
             }
 
-            // A writer that refused at its first batch says what it refused; the advice is the engine's.
+            // A writer that refused at a batch, whichever one, says what it refused; the advice is the engine's. The target is
+            // open by then, so the text does not claim that nothing was written.
             for (var e = ex; e is not null; e = e.InnerException)
                 if (e is ColumnTypeRefusedException refused)
-                    throw ColumnTypeAdvice.Refuse(WriterFactory.ComponentName, refused.Refusals);
+                    throw ColumnTypeAdvice.Refuse(WriterFactory.ComponentName, refused.Refusals, beforeTheTarget: false);
 
             if (UnfitValue(ex) is { } unfit)
                 throw ColumnValueRefusedException.Unfit(
