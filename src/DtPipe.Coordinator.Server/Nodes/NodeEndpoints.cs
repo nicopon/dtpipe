@@ -22,6 +22,7 @@ internal static class NodeEndpoints
     public static void MapNodes(this RouteGroupBuilder api, RouteGroupBuilder designer)
     {
         api.MapGet("/nodes", (NodeInventory inventory) => inventory.Snapshot());
+        api.MapGet("/nodes/topology", (NodeTopology topology, CancellationToken ct) => topology.ReadAsync(ct));
         api.MapGet("/bricks", (BrickCatalog bricks) => bricks.List());
 
         // What dtpipe studio reads of the bricks: the catalog, and what each branch of a job is. A job names a brick by

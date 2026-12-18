@@ -18,6 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Content Include="..\shared\pipeline-canvas\pipeline-canvas.js" Link="wwwroot\js\pipeline-canvas.js" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\shared\pipeline-canvas\pipeline-canvas.css" Link="wwwroot\pipeline-canvas.css" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="DtPipe.Coordinator.Server.Tests" />
   </ItemGroup>
 

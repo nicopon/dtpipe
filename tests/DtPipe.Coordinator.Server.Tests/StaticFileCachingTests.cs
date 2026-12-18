@@ -11,18 +11,21 @@ public sealed class StaticFileCachingTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    [Fact]
-    public async Task A_Static_File_Is_Revalidated_By_Its_ETag_Before_A_Browser_Reuses_It()
+    [Theory]
+    [InlineData("/styles.css")]
+    [InlineData("/pipeline-canvas.css")]
+    [InlineData("/js/pipeline-canvas.js")]
+    public async Task A_Static_File_Is_Revalidated_By_Its_ETag_Before_A_Browser_Reuses_It(string path)
     {
         using var host = new CoordinatorHost();
         var client = host.Anonymous();
 
-        using var served = await client.GetAsync("/styles.css", Ct);
+        using var served = await client.GetAsync(path, Ct);
         Assert.Equal(HttpStatusCode.OK, served.StatusCode);
         Assert.Equal("no-cache", served.Headers.CacheControl?.ToString());
         var etag = Assert.IsType<System.Net.Http.Headers.EntityTagHeaderValue>(served.Headers.ETag);
 
-        using var revalidation = new HttpRequestMessage(HttpMethod.Get, "/styles.css");
+        using var revalidation = new HttpRequestMessage(HttpMethod.Get, path);
         revalidation.Headers.IfNoneMatch.Add(etag);
         using var unchanged = await client.SendAsync(revalidation, Ct);
         Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);

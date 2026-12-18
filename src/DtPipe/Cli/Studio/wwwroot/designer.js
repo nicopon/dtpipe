@@ -4,17 +4,11 @@
 // (POST /api/design/decompose); this page never writes YAML itself. Built with DOM calls only: the
 // page's policy forbids inline script and style, and every value is set as text.
 
-import { $, api, el, fill, info, mark, plural, status, svg, tabOf, tagOf, targetOf } from "./dom.js";
+import { $, api, el, fill, info, mark, plural, status, tabOf, tagOf, targetOf } from "./dom.js";
+import { CARD_H, CARD_W, KIND_LABEL, PORT_IN_Y, PORT_REF_Y, autoLayoutSteps, drawGraphEdges, portPoint as canvasPortPoint, renderGraphCanvas, renderTransformerChain } from "./pipeline-canvas.js";
 import { KEPT_TABS } from "./prefs.js";
 import { flush, invalidate, onZone } from "./render.js";
 import { sequence, state } from "./state.js";
-
-const CARD_W = 210;
-const CARD_H = 114;
-// A wire ends on a port's centre. The ports are positioned from the card's padding box (below its
-// 4px top border) in studio.css: .port.in/.out top 27px and .port.ref top 59px, each 14px tall.
-const PORT_IN_Y = 4 + 27 + 7;
-const PORT_REF_Y = 4 + 59 + 7;
 
 // The transformer types the page offers, each with the shape its YAML takes (REFERENCE.md,
 // "Transformer YAML reference"). dtpipe validates the result: a sample runs it.
@@ -30,8 +24,6 @@ const TRANSFORMERS = {
   window: { hint: "options: count, script", mapping: "line", value: "" },
   project: { hint: "options: project \"a,b\", drop \"c\", rename \"Old:New\"", mapping: null, value: null },
 };
-
-const KIND_LABEL = { source: "source", sink: "output", transform: "transform", sql: "sql", merge: "merge", branch: "branch" };
 
 // The panels' sizes, kept across visits.
 const SIZE_LIMITS = { pal: [160, 420], insp: [240, 640], drawer: [210, 640], agent: [260, 720] };
@@ -489,22 +481,7 @@ function selectCard(alias) {
 }
 
 function autoLayout(render = true) {
-  const byAlias = Object.fromEntries(cards.model.steps.map((s) => [s.alias, s]));
-  const depth = {};
-  const depthOf = (s, seen = new Set()) => {
-    if (depth[s.alias] !== undefined) return depth[s.alias];
-    if (seen.has(s.alias)) return 0;
-    seen.add(s.alias);
-    const d = [...s.from, ...s.ref].filter((a) => byAlias[a]).reduce((m, a) => Math.max(m, depthOf(byAlias[a], seen) + 1), 0);
-    return (depth[s.alias] = d);
-  };
-  cards.model.steps.forEach((s) => depthOf(s));
-  const rows = {};
-  for (const s of cards.model.steps) {
-    const d = depth[s.alias];
-    const row = rows[d] = (rows[d] ?? -1) + 1;
-    cards.model.layout[s.alias] = { x: 30 + d * (CARD_W + 70), y: 30 + row * (CARD_H + 36) };
-  }
+  cards.model.layout = autoLayoutSteps(cards.model.steps);
   if (render) touch({ recompose: false });
 }
 
@@ -542,34 +519,16 @@ function removeTransformer(step, i) {
   if (cards.zoom) cards.selected = { alias: step.alias, t: step.transformers.length ? Math.min(i, step.transformers.length - 1) : undefined };
 }
 
-function transformerSummary(t) {
-  const parts = [...Object.keys(t.mappings || {}), ...Object.entries(t.options || {}).map(([k, v]) => `${k}: ${v ?? ""}`)];
-  return parts.join(", ").slice(0, 70) || "nothing set yet";
-}
-
 function renderChain() {
   const view = $("d-chain");
   const step = cards.zoom ? stepOf(cards.zoom) : null;
   if (!view || !step) return;
-  const link = () => el("span", { class: "chain-link" });
-  const items = (step.transformers || []).flatMap((t, i) => [
-    link(),
-    el("div", { class: `chain-item ${cards.selected?.t === i ? "selected" : ""}`, "data-t": i, tabindex: "0", title: "Select to edit it in the inspector" },
-      el("div", { class: "chain-type" }, el("span", { class: "idx" }, i + 1), t.type),
-      el("div", { class: "chain-sub" }, transformerSummary(t))),
-  ]);
-  fill(view,
-    el("nav", { class: "crumbs" },
-      el("a", { href: "#", "data-crumb": true, title: "Back to the job (Esc)" }, state.job?.path || "Job"), el("span", { class: "sep" }, "›"), el("b", {}, step.alias)),
-    el("div", { class: "chain" },
-      el("div", { class: "chain-end" }, el("span", { class: "kind" }, "input"),
-        step.from.length ? step.from.map((a) => el("code", {}, a)) : el("span", { class: "hint" }, "not wired")),
-      items,
-      link(),
-      el("button", { class: "chain-add", "data-chain-add": true, title: "Add a transformer at the end of the chain" }, "+ transformer"),
-      link(),
-      el("div", { class: "chain-end" }, el("span", { class: "kind" }, "output"), el("code", {}, step.alias))),
-    step.transformers?.length ? null : el("p", { class: "hint" }, "No transformer yet: the step passes its input through unchanged."));
+  renderTransformerChain(view, {
+    step,
+    crumbRootLabel: state.job?.path || "Job",
+    selectedIndex: cards.selected?.t,
+    readOnly: false,
+  });
 }
 
 // ---------------------------------------------------------------- rendering
@@ -589,8 +548,8 @@ function renderShell() {
           seg("d-scale-fit", "Fit", "Scale the canvas so every step shows")),
         hooks.toolbar?.() || null)),
     el("div", { class: "designer-body" },
-      el("div", { class: "canvas card", id: "d-canvas" },
-        el("div", { class: "canvas-inner", id: "d-inner" }, svg("svg", { id: "d-svg" })),
+      el("div", { class: "canvas pc-canvas card", id: "d-canvas" },
+        el("div", { class: "canvas-inner", id: "d-inner" }, document.createElementNS("http://www.w3.org/2000/svg", "svg")),
         el("div", { class: "chain-view", id: "d-chain", hidden: true })),
       el("aside", { class: "inspector card", id: "d-inspector" }),
       el("div", { class: "split split-col split-insp", "data-split": "insp", role: "separator", "aria-orientation": "vertical", "aria-label": "Resize the inspector", tabindex: "0" }),
@@ -870,83 +829,43 @@ function renderCanvas() {
   // The cards are drawn again; a card or a tool of one that holds the focus gets it back.
   const held = document.activeElement?.closest?.(".dcard") ? document.activeElement : null;
   const heldAt = held ? { alias: held.closest(".dcard").dataset.alias, tool: held.dataset.cardTool ?? null, self: held.classList.contains("dcard") } : null;
-  inner.querySelectorAll(".dcard, .canvas-empty").forEach((c) => c.remove());
-  let width = 900, height = 520;
-  for (const step of cards.model.steps) {
-    const pos = cards.model.layout[step.alias] || { x: 20, y: 20 };
-    const { subtitle, branch, runnerRefusal, brick } = cardInfo(step);
-    const card = el("div", {
-      class: `dcard kind-${step.kind} ${cards.selected?.alias === step.alias ? "selected" : ""} ${problems.has(step.alias) ? "problem" : ""} ${runnerRefusal ? "runner-refusal" : ""}`,
-      title: runnerRefusal, "aria-description": runnerRefusal,
-      "data-alias": step.alias, tabindex: "0", role: "group", "aria-label": `${KIND_LABEL[step.kind] || step.kind} ${step.alias}`,
-      "aria-current": cards.selected?.alias === step.alias ? "true" : null,
-    },
-      el("div", { class: "dcard-head" }, el("span", { class: "kind" }, KIND_LABEL[step.kind] || step.kind), el("span", { class: "alias" }, step.alias)),
-      step.kind === "transform" ? el("button", { class: "dcard-zoom", title: "Zoom into the transformers (or double-click the step)", "aria-label": `Zoom into ${step.alias}` }, "⌕") : null,
-      hooks.cardTools?.(step.alias) || null,
-      el("div", { class: `dcard-sub${brick ? " one-line" : ""}`, title: brick ? subtitle : null }, subtitle),
-      brick ? brickLines(brick) : null,
-      hooks.cardBadge?.(step.alias) || null,
-      el("div", { class: "dcard-branch", title: branch || null }, branch),
-      step.kind !== "source" ? el("span", { class: "port in", "data-port": "in", title: step.kind === "merge" ? "inputs (several)" : "input" }) : null,
-      step.kind === "sql" ? [el("span", { class: "port ref", "data-port": "ref", title: "joined inputs (ref)" }), el("span", { class: "port-label ref" }, "ref")] : null,
-      step.kind !== "sink" ? el("span", { class: "port out", "data-port": "out", title: "output: drag to an input" }) : null);
-    card.style.left = `${pos.x}px`;
-    card.style.top = `${pos.y}px`;
-    inner.appendChild(card);
-    width = Math.max(width, pos.x + CARD_W + 200);
-    height = Math.max(height, pos.y + CARD_H + 160);
-  }
+  let canvasSvg = /** @type {SVGSVGElement | null} */ (inner.querySelector(":scope > svg"));
+  if (canvasSvg && !canvasSvg.id) canvasSvg.id = "d-svg";
+  renderGraphCanvas(inner, canvasSvg, {
+    steps: cards.model.steps,
+    layout: cards.model.layout,
+    selectedAlias: cards.selected?.alias || null,
+    selectedEdge: cards.selected?.edge || null,
+    problems,
+    readOnly: false,
+    describeCard: cardInfo,
+    extraLines: (_step, info) => (info.brick ? brickLines(info.brick) : null),
+    cardTools: hooks.cardTools,
+    cardBadge: hooks.cardBadge,
+    emptyHint: "Drag sources, steps and outputs here from Steps, on the left.",
+  });
   if (heldAt && (heldAt.self || heldAt.tool)) {
     const card = `.dcard[data-alias="${CSS.escape(heldAt.alias)}"]`;
     /** @type {HTMLElement | null} */ (inner.querySelector(heldAt.self ? card : `${card} [data-card-tool="${CSS.escape(heldAt.tool)}"]`))?.focus();
   }
-  inner.style.width = `${width}px`;
-  inner.style.height = `${height}px`;
-  drawEdges();
-  if (!cards.model.steps.length) inner.appendChild(el("p", { class: "canvas-empty hint" }, "Drag sources, steps and outputs here from Steps, on the left."));
 }
 
 function portPoint(alias, port) {
-  const pos = cards.model.layout[alias] || { x: 0, y: 0 };
-  if (port === "out") return { x: pos.x + CARD_W, y: pos.y + PORT_IN_Y };
-  return { x: pos.x, y: pos.y + (port === "ref" ? PORT_REF_Y : PORT_IN_Y) };
+  return canvasPortPoint(cards.model.layout, alias, port);
 }
-
-const curve = (a, b) => { const m = Math.max(40, (b.x - a.x) / 2); return `M${a.x},${a.y} C${a.x + m},${a.y} ${b.x - m},${b.y} ${b.x},${b.y}`; };
 
 function drawEdges(temp) {
   const canvasSvg = $("d-svg");
   const inner = $("d-inner");
-  if (!canvasSvg) return;
-  canvasSvg.setAttribute("width", String(inner.offsetWidth));
-  canvasSvg.setAttribute("height", String(inner.offsetHeight));
-  const parts = [];
-  let selectedHit = null;
-  for (const step of cards.model.steps) {
-    for (const [port, list] of [["in", step.from], ["ref", step.ref]]) {
-      for (const from of list) {
-        if (!stepOf(from)) continue;
-        const isSel = cards.selected?.edge && cards.selected.edge.from === from && cards.selected.edge.to === step.alias && cards.selected.edge.port === port;
-        const d = curve(portPoint(from, "out"), portPoint(step.alias, port));
-        const hit = svg("path", { class: "dedge-hit", "data-from": from, "data-to": step.alias, "data-port": port, d });
-        parts.push(svg("path", { class: `dedge ${port} ${isSel ? "selected" : ""}`, d }), hit);
-        if (isSel) selectedHit = hit;
-      }
-    }
-  }
-  if (temp) parts.push(svg("path", { class: "dedge temp", d: curve(temp.a, temp.b) }));
-  fill(canvasSvg, ...parts);
-
-  // The selected wire carries its own delete button, at its middle.
-  inner.querySelector(".edge-delete")?.remove();
-  if (selectedHit && !temp) {
-    const mid = selectedHit.getPointAtLength(selectedHit.getTotalLength() / 2);
-    const button = el("button", { class: "edge-delete", "aria-label": "Remove this wire", title: "Remove this wire (Delete)" }, "×");
-    button.style.left = `${mid.x}px`;
-    button.style.top = `${mid.y}px`;
-    inner.appendChild(button);
-  }
+  if (!canvasSvg || !inner) return;
+  drawGraphEdges(canvasSvg, inner, {
+    steps: cards.model.steps,
+    layout: cards.model.layout,
+    byAlias: new Set(cards.model.steps.map((s) => s.alias)),
+    selectedEdge: cards.selected?.edge || null,
+    readOnly: false,
+    tempEdge: temp || null,
+  });
 }
 
 // ---------------------------------------------------------------- canvas interaction

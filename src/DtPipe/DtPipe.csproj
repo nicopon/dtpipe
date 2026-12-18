@@ -94,6 +94,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Cli/Studio/wwwroot/**" LogicalName="studio/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../shared/pipeline-canvas/pipeline-canvas.js" LogicalName="studio/pipeline-canvas.js" />
+    <EmbeddedResource Include="../shared/pipeline-canvas/pipeline-canvas.css" LogicalName="studio/pipeline-canvas.css" />
   </ItemGroup>
 
   <ItemGroup>

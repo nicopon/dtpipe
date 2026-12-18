@@ -77,6 +77,7 @@ public sealed class RouteTableTests
         "GET /api/library/{id}/plan [reader]",
         "GET /api/me [signed-in]",
         "GET /api/nodes [reader]",
+        "GET /api/nodes/topology [reader]",
         "GET /api/rights [reader]",
         "GET /api/rights/identities/{id}/keys [reader > admin]",
         "GET /api/runs [reader]",

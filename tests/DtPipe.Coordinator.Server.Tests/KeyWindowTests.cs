@@ -24,7 +24,7 @@ public sealed class KeyWindowTests
             $"src/DtPipe.Coordinator.Server/wwwroot not found walking up from {AppContext.BaseDirectory}");
     }
 
-    private static string Access() => File.ReadAllText(Path.Combine(Pages(), "js", "access.js"));
+    private static string Access() => File.ReadAllText(Path.Combine(Pages(), "js", "identities.js"));
 
     private static string LineAt(string text, int index)
     {
@@ -40,7 +40,7 @@ public sealed class KeyWindowTests
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"/keys\b"))
             .Select(Path.GetFileName);
 
-        Assert.Equal(["access.js"], asking);
+        Assert.Equal(["identities.js"], asking);
     }
 
     [Fact]

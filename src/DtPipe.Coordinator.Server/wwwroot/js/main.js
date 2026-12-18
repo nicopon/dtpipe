@@ -5,9 +5,10 @@ import * as library from "./library.js";
 import * as runs from "./runs.js";
 import * as cursors from "./cursors.js";
 import * as events from "./events.js";
-import * as access from "./access.js";
+import * as identities from "./identities.js";
+import * as flows from "./flows.js";
 
-const views = { nodes, library, runs, cursors, events, access };
+const views = { nodes, library, runs, cursors, events, identities, flows };
 
 let current = null;
 
@@ -15,9 +16,11 @@ function route() {
   // The segments after the view are its parameters; a `?…` ending the address is its query.
   const { name, params, query } = parseAddress(location.hash);
   // An address that names no view says so: the library is the page of an empty address only.
-  const known = Object.hasOwn(views, name);
-  const unknown = name && !known;
-  const view = known ? name : "library";
+  // #/access redirects cleanly to Identities.
+  const resolved = name === "access" ? "identities" : name;
+  const known = Object.hasOwn(views, resolved);
+  const unknown = resolved && !known;
+  const view = known ? resolved : "library";
   if (current?.leave && current.leave() === false) return;
   // A fresh element per visit: a view's listeners never outlive it.
   const host = document.createElement("div");
@@ -33,6 +36,16 @@ function route() {
   }
   window.scrollTo(0, 0);
   renderBadge();
+  renderPendingBadge();
+}
+
+function renderPendingBadge() {
+  const el = $("pending-badge");
+  if (!el) return;
+  const n = store.pendingCount || 0;
+  el.hidden = n === 0;
+  el.textContent = n > 99 ? "99+" : String(n);
+  el.title = `${n} host${n === 1 ? "" : "s"} waiting for approval`;
 }
 
 // The Events tab counts the errors and the warnings that arrived since the view was last open; the view marks them seen while it is.
@@ -69,6 +82,7 @@ subscribe((kind) => {
   renderPills();
   current?.update?.(kind);
   renderBadge();
+  renderPendingBadge();
 });
 
 // What the person's role does not allow is disabled as a view draws it, and says so.
@@ -88,5 +102,6 @@ start().then(() => {
   }
   $("me").textContent = `${store.me.email || store.me.name} · ${store.me.roles[0] || "no role"}`;
   renderPills();
+  renderPendingBadge();
   route();
 }).catch((e) => toast(`The page failed to start: ${e.message}`));

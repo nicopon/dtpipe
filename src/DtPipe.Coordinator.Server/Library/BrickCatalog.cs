@@ -40,6 +40,26 @@ public sealed class BrickCatalog(NodeInventory inventory)
     /// <summary>The reference a job makes to <paramref name="brick"/>: all the coordinator holds of the branch a node composes for it.</summary>
     public YamlMappingNode BranchOf(BrickView brick) => JobYaml.CloneBranch(Resolve().First(r => r.View.Key == brick.Key).Branch);
 
+    /// <summary>Exposes this catalog as <see cref="IBrickLookup"/> for <see cref="DesignService.Decompose"/>.</summary>
+    public IBrickLookup AsLookup() => new CatalogLookup(this);
+
+    private sealed class CatalogLookup(BrickCatalog catalog) : IBrickLookup
+    {
+        public DesignBrick? Find(string key) => catalog.Find(key) is { } v
+            ? new DesignBrick(v.Key, KindOf(v.Kind), v.Node, v.Version, v.Title, v.Online)
+            : null;
+
+        public YamlMappingNode BranchOf(DesignBrick brick) => catalog.Find(brick.Key) is { } v
+            ? catalog.BranchOf(v)
+            : throw new InvalidOperationException($"No brick '{brick.Key}' is on offer.");
+
+        public DesignBrick? Match(YamlMappingNode branch) =>
+            BrickRef.Of("_", branch) is { } r && Find(r.Key) is { } brick
+            && brick.Kind == (r.IsSink ? StepKinds.Sink : StepKinds.Source)
+                ? brick
+                : null;
+    }
+
     private List<Resolved> Resolve()
     {
         var resolved = new List<Resolved>();

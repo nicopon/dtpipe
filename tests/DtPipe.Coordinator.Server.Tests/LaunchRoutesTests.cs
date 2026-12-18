@@ -97,6 +97,9 @@ public sealed class LaunchRoutesTests : IDisposable
 
         Assert.Equal("node-a", Assert.Single(answer.GetProperty("offers").GetProperty("a").EnumerateArray()).GetString());
         Assert.Equal(["orders@node-a", "orders@runner"], answer.GetProperty("plan").GetProperty("fragments").EnumerateArray().Select(f => f.GetProperty("name").GetString()).Order());
+        var designSteps = answer.GetProperty("design").GetProperty("steps").EnumerateArray().ToList();
+        Assert.Equal(2, designSteps.Count);
+        Assert.Equal("node-a/customers", designSteps.Single(s => s.GetProperty("alias").GetString() == "a").GetProperty("brick").GetString());
         Assert.Equal(history, (await library.HistoryAsync("orders", Ct)).Count);
         Assert.False(Directory.Exists(Path.Combine(_host.StateDirectory, "library", "pipelines", "orders", "distributed")));
     }

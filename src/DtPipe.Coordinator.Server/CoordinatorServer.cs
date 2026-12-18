@@ -94,6 +94,7 @@ public static class CoordinatorServer
             services.GetService<ILogger<NodeRequests>>(),
             services.GetRequiredService<CoordinatorServerOptions>().ReadsPerReplica));
         builder.Services.AddSingleton<BrickCatalog>();
+        builder.Services.AddSingleton<NodeTopology>();
         builder.Services.AddSingleton<CursorKeeper>();
         builder.Services.AddSingleton<PlanBuilder>();
         builder.Services.AddSingleton<AutoPlacer>();

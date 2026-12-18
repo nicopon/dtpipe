@@ -120,6 +120,8 @@ public sealed class StudioServer : IAsyncDisposable
         ["/studio.js"] = ("studio/studio.js", "text/javascript; charset=utf-8"),
         ["/dom.js"] = ("studio/dom.js", "text/javascript; charset=utf-8"),
         ["/designer.js"] = ("studio/designer.js", "text/javascript; charset=utf-8"),
+        ["/pipeline-canvas.js"] = ("studio/pipeline-canvas.js", "text/javascript; charset=utf-8"),
+        ["/pipeline-canvas.css"] = ("studio/pipeline-canvas.css", "text/css; charset=utf-8"),
         ["/coordinator.js"] = ("studio/coordinator.js", "text/javascript; charset=utf-8"),
         ["/state.js"] = ("studio/state.js", "text/javascript; charset=utf-8"),
         ["/render.js"] = ("studio/render.js", "text/javascript; charset=utf-8"),

@@ -18,6 +18,7 @@ export const store = {
   streamBlocked: false,
   httpKeys: false, // this coordinator exchanges identity keys over plain HTTP
   me: null,       // { name, email, roles }: who is signed in, and what the server lets them do
+  pendingCount: 0,
 };
 
 const listeners = new Set();
@@ -428,6 +429,19 @@ export function refreshHealth() {
   }, 300);
 }
 
+let pendingTimer = null;
+export function refreshPending() {
+  if (!can("admin")) { store.pendingCount = 0; return; }
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(async () => {
+    try {
+      const r = await api("/api/rights");
+      store.pendingCount = Array.isArray(r.pending) ? r.pending.length : 0;
+      emit("pending");
+    } catch { /* next event retries */ }
+  }, 250);
+}
+
 // What a page calls a run's state. The key is the word the server sends and what the pages' styles and tests read;
 // a state with no entry shows as received.
 const RUN_STATE_LABEL = { cancelled: "stopped" };
@@ -540,6 +554,7 @@ async function resync() {
 export async function start() {
   const [me, info] = await Promise.all([api("/api/me"), api("/api/info")]);
   Object.assign(store, { me, httpKeys: info.httpKeys, version: info.version });
+  refreshPending();
   // ?static renders once without the live stream (a headless browser waits on it forever).
   if (new URLSearchParams(location.search).has("static")) {
     Object.assign(store, await readState());
@@ -646,6 +661,7 @@ function onEvent({ type, data, at, seq, boot, replay }) {
       bricksTimer = setTimeout(refreshBricks, 300);
       emit("nodes");
       refreshHealth();
+      refreshPending();
       break;
     case "deployments": store.deployments = data; emit("deployments"); refreshHealth(); break;
     case "run": onRun(data); break;
@@ -665,6 +681,7 @@ function onEvent({ type, data, at, seq, boot, replay }) {
     case "rights":
       api("/api/flow-matrix").then((m) => { store.matrix = m.groups; store.runnerGroups = m.runnerGroups ?? []; emit("rights"); }).catch(() => emit("rights"));
       refreshHealth();
+      refreshPending();
       break;
   }
 }

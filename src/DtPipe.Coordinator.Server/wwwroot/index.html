@@ -6,6 +6,7 @@
   <title>dtpipe coordinator</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="pipeline-canvas.css">
   <link rel="stylesheet" href="app.css">
 </head>
 <body class="app">
@@ -18,7 +19,8 @@
       <a href="#/runs" data-view="runs">Runs</a>
       <a href="#/cursors" data-view="cursors">Cursors</a>
       <a href="#/events" data-view="events">Events<span id="events-badge" class="count" hidden></span></a>
-      <a href="#/access" data-view="access">Access</a>
+      <a href="#/identities" data-view="identities">Identities<span id="pending-badge" class="count warn" hidden></span></a>
+      <a href="#/flows" data-view="flows">Flows</a>
     </nav>
     <div class="status">
       <span id="conn" class="pill off">disconnected</span>

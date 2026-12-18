@@ -1,0 +1,125 @@
+/* Shared pipeline DAG canvas and transformer-chain styles for dtpipe studio and the coordinator. */
+
+.pc-canvas {
+  --pc-panel: var(--panel, var(--surface, #ffffff));
+  --pc-panel-2: var(--code, var(--surface-2, #f1f2f4));
+  --pc-line: var(--line, var(--border, #dde1e7));
+  --pc-ink: var(--ink, var(--text, #1c2330));
+  --pc-muted: var(--muted, #637083);
+  --pc-accent: var(--accent, #2f6fde);
+  --pc-good: var(--good, var(--ok, #1f8a4c));
+  --pc-warn: var(--warn, #b7791f);
+  --pc-bad: var(--bad, #c53030);
+  --pc-wire: var(--wire, var(--muted, #8a93a3));
+  --pc-network: var(--network, var(--accent, #2f6fde));
+  --pc-source: var(--source, #0c7a64);
+  --pc-sink: var(--sink, #2f6fdb);
+  --pc-step: var(--step, #5f6878);
+  padding: 0;
+  overflow: auto;
+  position: relative;
+  background: radial-gradient(circle, var(--pc-line) 1px, transparent 1px) 0 0 / 20px 20px, var(--pc-panel);
+}
+.pc-canvas .canvas-inner { position: relative; min-width: 100%; min-height: 100%; touch-action: none; transform-origin: 0 0; }
+.pc-canvas .canvas-inner > svg { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.pc-canvas .canvas-empty { position: absolute; left: 30px; top: 30px; }
+
+.pc-envelope {
+  --pc-env-color: var(--pc-muted);
+  position: absolute;
+  border: 1.5px dashed var(--pc-env-color);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pc-env-color) 6%, transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+.pc-envelope.runner { border-style: dotted; }
+.pc-envelope-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 4px 10px; font-size: 12px; color: var(--pc-env-color); font-weight: 700;
+}
+.pc-envelope-sub { font-weight: 500; color: var(--pc-muted); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+.dcard {
+  position: absolute; width: 210px; height: 114px; background: var(--pc-panel); border: 1px solid var(--pc-line);
+  border-top: 4px solid var(--kind, var(--pc-step)); border-radius: 8px; box-shadow: var(--shadow, 0 1px 3px rgba(0, 0, 0, .08));
+  font-size: 12.5px; cursor: move; user-select: none; z-index: 1;
+}
+.dcard.readonly { cursor: pointer; }
+.dcard.selected { outline: 2px solid var(--pc-accent); outline-offset: 1px; }
+.dcard:focus-visible { outline: 2px solid var(--pc-ink); outline-offset: 3px; }
+.dcard.runner-refusal { border-color: var(--pc-warn); border-style: dashed; }
+.dcard.problem { border-color: var(--pc-bad); }
+.dcard.kind-source { --kind: var(--pc-source); }
+.dcard.kind-sink { --kind: var(--pc-sink); }
+.dcard.kind-transform, .dcard.kind-sql, .dcard.kind-merge, .dcard.kind-branch { --kind: var(--pc-step); }
+
+.dcard-head { display: flex; gap: 6px; align-items: baseline; padding: 4px 10px 0; }
+.dcard-head .kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--pc-muted); }
+.dcard-head .alias { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dcard.kind-transform .dcard-head { padding-right: 32px; }
+.pc-mode-chip {
+  margin-left: auto; font-size: 11px; padding: 0 5px; border-radius: 4px;
+  background: var(--pc-panel-2); color: var(--pc-muted); font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+.pc-mode-chip.changed { background: color-mix(in srgb, var(--pc-warn) 22%, transparent); color: var(--pc-warn); font-weight: 700; }
+
+.dcard-sub { padding: 2px 10px; color: var(--pc-muted); height: 31px; overflow: hidden; line-height: 1.3; font-size: 11.5px; overflow-wrap: anywhere; }
+.dcard-sub.one-line { height: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcard-marks { display: flex; gap: 6px; align-items: center; padding: 2px 10px 0; min-height: 18px; }
+.dcard-params { display: flex; gap: 4px; flex-wrap: nowrap; overflow: hidden; padding: 2px 10px 0; }
+.dcard-branch { padding: 0 58px 0 10px; height: 16px; line-height: 16px; font-size: 11px; color: var(--kind); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dcard.kind-sql .dcard-branch { margin-left: 32px; padding-left: 0; }
+.dcard-zoom {
+  position: absolute; top: 3px; right: 6px; width: 24px; height: 22px; padding: 0; border: none; background: transparent;
+  color: var(--pc-muted); cursor: pointer; font-size: 15px;
+}
+.dcard-zoom:hover { color: var(--pc-accent); }
+
+.port {
+  position: absolute; width: 14px; height: 14px; border-radius: 50%; background: var(--pc-panel);
+  border: 2px solid var(--pc-accent); cursor: crosshair;
+}
+.dcard.readonly .port { cursor: default; }
+.port.out { right: -8px; top: 27px; }
+.port.in { left: -8px; top: 27px; }
+.port.ref { left: -8px; top: 59px; border-color: var(--pc-warn); }
+.port-label.ref { position: absolute; left: 10px; top: 58px; font-size: 10px; line-height: 14px; color: var(--pc-warn); }
+
+.dedge { fill: none; stroke: var(--pc-wire); stroke-width: 2; }
+.dedge.ref { stroke: var(--pc-warn); stroke-dasharray: 5 4; }
+.dedge.selected { stroke: var(--pc-accent); stroke-width: 3; }
+.dedge.temp { stroke: var(--pc-accent); stroke-dasharray: 4 4; }
+.dedge.network { stroke: var(--pc-network); stroke-dasharray: 7 5; }
+.dedge.forbidden, .dedge.broken { stroke: var(--pc-bad); stroke-dasharray: 3 4; }
+.dedge.flowing { animation: pcFlow .6s linear infinite; }
+@keyframes pcFlow { to { stroke-dashoffset: -12; } }
+@media (prefers-reduced-motion: reduce) { .dedge.flowing { animation: none; } }
+
+.pc-edge-badge { pointer-events: all; cursor: default; }
+.pc-edge-badge rect { fill: var(--pc-panel); stroke: var(--pc-network); stroke-width: 1.2; }
+.pc-edge-badge text { font-size: 11px; font-weight: 600; fill: var(--pc-network); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.pc-edge-badge.bad rect { stroke: var(--pc-bad); }
+.pc-edge-badge.bad text { fill: var(--pc-bad); }
+.pc-edge-badge.ok rect { stroke: var(--pc-good); }
+.pc-edge-badge.ok text { fill: var(--pc-good); }
+
+/* Linear transformer chain zoom view */
+.chain-view { padding: 14px 18px; min-height: 100%; }
+.chain-view .crumbs { display: flex; gap: 8px; align-items: baseline; margin-bottom: 18px; }
+.chain-view .crumbs a { color: var(--pc-accent, var(--accent)); text-decoration: none; }
+.chain-view .crumbs .sep { color: var(--pc-muted, var(--muted)); }
+.chain { display: flex; align-items: center; flex-wrap: wrap; row-gap: 16px; }
+.chain-link { width: 28px; height: 0; border-top: 2px solid var(--pc-wire, var(--muted)); flex: none; }
+.chain-end { padding: 6px 10px; border: 1px dashed var(--pc-line, var(--border)); border-radius: 8px; font-size: 12.5px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; max-width: 220px; }
+.chain-end .kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--pc-muted, var(--muted)); }
+.chain-item {
+  width: 190px; padding: 6px 10px 8px; background: var(--pc-panel, var(--surface)); border: 1px solid var(--pc-line, var(--border));
+  border-top: 4px solid var(--pc-step, var(--muted)); border-radius: 8px; box-shadow: var(--shadow, 0 1px 3px rgba(0, 0, 0, .08));
+  font-size: 12.5px; cursor: pointer;
+}
+.chain-item:hover { border-color: var(--pc-accent, var(--accent)); }
+.chain-item.selected { outline: 2px solid var(--pc-accent, var(--accent)); outline-offset: 1px; }
+.chain-type { font-weight: 700; display: flex; gap: 6px; align-items: baseline; }
+.chain-type .idx { font-weight: 400; font-size: 11px; color: var(--pc-muted, var(--muted)); }
+.chain-sub { color: var(--pc-muted, var(--muted)); font-size: 11.5px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
