@@ -70,4 +70,5 @@ single machine holds every connection string: [docs/distributed.md](./docs/distr
 
 ## License
 
-MIT
+MIT. dtpipe also carries EngineeredWood, under the Apache License 2.0, and the packages it depends
+on: their notices are in [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md).

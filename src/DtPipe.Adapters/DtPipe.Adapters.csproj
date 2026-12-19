@@ -37,10 +37,10 @@
 
   <!-- EngineeredWood is built from a pinned commit no release on nuget.org carries (tools/engineered-wood), so this package
        declares no dependency on it: PrivateAssets keeps it out of the nuspec, IncludeEngineeredWood puts its three
-       assemblies in lib/ and its license under licenses/, and the packages they use are declared here, since a private
-       reference carries none of them: each at the version this project resolves, never below the one EngineeredWood's
-       packages name (System.IO.Hashing is AWSSDK.Core's). A project that loads the adapters gets EngineeredWood through
-       DeltaLake, whose reference is not private. -->
+       assemblies in lib/, its license goes under licenses/ and THIRD-PARTY-NOTICES.md at the root, and the packages
+       they use are declared here, since a private reference carries none of them: each at the version this project
+       resolves, never below the one EngineeredWood's packages name (System.IO.Hashing is AWSSDK.Core's). A project that
+       loads the adapters gets EngineeredWood through DeltaLake, whose reference is not private. -->
   <ItemGroup>
     <PackageReference Include="EngineeredWood.Parquet" Version="[$(EngineeredWoodVersion)]" PrivateAssets="all" />
     <PackageReference Include="Apache.Arrow.Operations" Version="23.0.0" />
@@ -53,6 +53,7 @@
     <PackageReference Include="System.IO.Hashing" Version="11.0.0" />
     <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
     <None Include="$(EngineeredWoodFeed)LICENSE" Pack="true" PackagePath="licenses/EngineeredWood/" Visible="false" />
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 
   <Target Name="IncludeEngineeredWood" DependsOnTargets="ResolveReferences">

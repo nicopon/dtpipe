@@ -16,7 +16,8 @@
 #   runner        the official runner: `dtpipe node --runner`, with dtpipe in /usr/local/bin, behind
 #                 deploy/runner-entrypoint.sh, which restricts its traffic first (DTPIPE_EGRESS_ALLOW)
 #   runtime       the base of the coordinator and of with-dtpipe: ASP.NET Core, curl for health checks, the unprivileged user
-#   with-dtpipe   runtime plus the dtpipe binary: the base of the runner, and of any host that runs fragments
+#   with-dtpipe   runtime plus the dtpipe binary and its notices (/usr/local/share/dtpipe): the base of the runner,
+#                 and of any host that runs fragments
 #
 # Every process that serves or runs a pipeline runs as 1654:1654 (the `app` user of the .NET base
 # images), and every HTTP service listens on 8080. The runner's image alone starts as root: its entry
@@ -81,6 +82,9 @@ FROM runtime AS with-dtpipe
 ARG SOURCE_REVISION=""
 LABEL org.opencontainers.image.revision=${SOURCE_REVISION:-unknown}
 COPY --from=dtpipe-build --chmod=755 /out/dtpipe /usr/local/bin/dtpipe
+# The binary carries EngineeredWood's assemblies and those of the packages it uses: their notices and its license with it.
+COPY THIRD-PARTY-NOTICES.md /usr/local/share/dtpipe/
+COPY --from=engineered-wood /src/artifacts/engineered-wood/LICENSE /usr/local/share/dtpipe/licenses/EngineeredWood/
 ENV DOTNET_BUNDLE_EXTRACT_BASE_DIR=/tmp/.net
 
 FROM runtime AS coordinator

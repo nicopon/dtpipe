@@ -2,6 +2,7 @@
 *
 !Directory.Build.props
 !nuget.config
+!THIRD-PARTY-NOTICES.md
 !src/
 !tools/engineered-wood/
 !tests/scripts/lib/require.sh

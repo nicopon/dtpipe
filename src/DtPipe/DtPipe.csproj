@@ -46,6 +46,13 @@
     <None Include="../../README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <!-- The tool carries EngineeredWood's assemblies and those of the packages it uses, so it carries their notices and
+       EngineeredWood's license too, as the adapters' package does. -->
+  <ItemGroup>
+    <None Include="../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="$(EngineeredWoodFeed)LICENSE" Pack="true" PackagePath="licenses/EngineeredWood/" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="../DtPipe.Core/DtPipe.Core.csproj" />
     <ProjectReference Include="../DtPipe.Adapters/DtPipe.Adapters.csproj" />

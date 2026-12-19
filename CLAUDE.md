@@ -84,6 +84,10 @@ DEBUG=1 dtpipe --input … --output …                 # per-branch logging to 
 published version replaces the recipe, that feed and their calls. `[CI: build.yml, release.yml — the action before each
 build]` `[unchecked: a build script that skips it]`
 
+**What ships EngineeredWood's assemblies ships its license and `THIRD-PARTY-NOTICES.md`**: a package, an archive or an
+image that carries them, the binary included, carries the feed's `LICENSE` as `licenses/EngineeredWood/LICENSE` and the
+notices beside it, since the Apache License 2.0 travels with every copy. `[unchecked]`
+
 A script declares each command it runs on the host with `require_tools`
 (`tests/scripts/lib/require.sh`), never one it runs in a container: the prepush gate reads those
 lines to check the host before anything starts.

@@ -139,6 +139,11 @@ jobs:
             -p:DebugType=none \
             -p:DebugSymbols=false \
             -o ./dist/release
+          # The binary carries EngineeredWood's assemblies and those of the packages it uses: the archive carries their
+          # notices and EngineeredWood's license beside it.
+          mkdir -p ./dist/release/licenses/EngineeredWood
+          cp artifacts/engineered-wood/LICENSE ./dist/release/licenses/EngineeredWood/
+          cp THIRD-PARTY-NOTICES.md ./dist/release/
 
       - name: Prepare artifact (Unix)
         if: "!contains(matrix.platform, 'windows')"
@@ -156,14 +161,14 @@ jobs:
         if: "!contains(matrix.platform, 'windows')"
         run: |
           cd ./dist/release
-          tar -czf ${{ matrix.artifact }}.tar.gz dtpipe
+          tar -czf ${{ matrix.artifact }}.tar.gz dtpipe THIRD-PARTY-NOTICES.md licenses
 
       - name: Create archive (Windows)
         if: contains(matrix.platform, 'windows')
         shell: pwsh
         run: |
           cd ./dist/release
-          Compress-Archive -Path dtpipe.exe -DestinationPath ${{ matrix.artifact }}.zip
+          Compress-Archive -Path dtpipe.exe, THIRD-PARTY-NOTICES.md, licenses -DestinationPath ${{ matrix.artifact }}.zip
 
       # The coordinator is a folder, not a file: its pages and the native SQLite library sit beside the executable. Its
       # archive holds the folder `coordinator/`, with `dtpipe-coordinator` in it, and needs git on the PATH of the machine
