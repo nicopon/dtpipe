@@ -126,8 +126,12 @@ public sealed class CoordinatorServerOptions
 
     /// <summary>
     /// How many runs of distinct pipelines with disjoint sink bricks may share a data node at once
-    /// (<c>Coordinator:Runs:MaxPerDataNode</c>, from 1 to <see cref="MaxMaxRunsPerDataNode"/>). Runs of the same pipeline,
-    /// or writing to the same sink brick, stay serialized first come first served. A value outside that range stops the start.
+    /// (<c>Coordinator:Runs:MaxPerDataNode</c>, from 1 to <see cref="MaxMaxRunsPerDataNode"/>). Keep it no higher
+    /// than each data node's <c>DtPipeNode:MaxRuns</c>. Runs of the same pipeline, writing to the same sink brick,
+    /// or requiring whole-node exclusivity (unknown brick, binding without brick, raw YAML fragment) stay serialized
+    /// first come first served. Exclusivity keys on brick identity rather than underlying physical URI or table, so
+    /// distinct brick ids referencing the same target (including incremental readers with cursors) are not mutually excluded.
+    /// A value outside that range stops the start.
     /// </summary>
     public int MaxRunsPerDataNode { get; init; } = DefaultMaxRunsPerDataNode;
 

@@ -112,23 +112,7 @@ public static class CoordinatorServer
             services.GetRequiredService<CoordinatorServerOptions>().RunsKeptPerPipeline));
         builder.Services.AddSingleton(services => new MonitorRunLimits(services.GetRequiredService<CoordinatorServerOptions>().MonitorRunsPerMinute));
         builder.Services.AddSingleton<OrphanRuns>();
-        builder.Services.AddSingleton(services => new DeploymentManager(
-            services.GetRequiredService<NodeInventory>(),
-            services.GetRequiredService<INodeLink>(),
-            services.GetRequiredService<IRunOrchestrator>(),
-            services.GetRequiredService<ReplicaAdmission>(),
-            services.GetRequiredService<IFlowControlService>(),
-            services.GetRequiredService<RightsStore>(),
-            services.GetRequiredService<EventBus>(),
-            services.GetRequiredService<RunJournal>(),
-            services.GetRequiredService<AutoPlacer>(),
-            services.GetRequiredService<BrickCatalog>(),
-            services.GetRequiredService<BindingVerifier>(),
-            services.GetRequiredService<IJobSource>(),
-            services.GetRequiredService<IDeploymentStore>(),
-            services.GetRequiredService<ILogger<DeploymentManager>>(),
-            services.GetRequiredService<CursorKeeper>(),
-            services.GetRequiredService<CoordinatorServerOptions>().MaxRunsPerDataNode));
+        builder.Services.AddSingleton<DeploymentManager>();
         builder.Services.AddSingleton<LibraryArming>();
         builder.Services.AddSingleton<PipelineHealth>();
         return server;

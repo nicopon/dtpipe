@@ -554,9 +554,13 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `[CI: RunQueueTests]` `[unchecked: the lock itself]`
 - **Bounded concurrency per data node, first come first served.** `RunDispatch` decides, at each
   enqueue and each finish, which waiting runs `RunQueue` sends. `Coordinator:Runs:MaxPerDataNode`
-  (default 1, from 1 to 64) caps concurrent runs per data node; runs of the same pipeline, or sharing
-  an exclusive resource (a sink brick, or a brick absent from the catalog, fail-closed), never overlap.
-  Source bricks may be read concurrently when the node's cap allows. A run's data nodes are the nodes its deployment's bindings name
+  (default 1, from 1 to 64; keep it no higher than each data node's `MaxRuns`) caps concurrent runs per data node;
+  runs of the same pipeline, or sharing a sink brick, never overlap. A binding without a brick, a brick absent from
+  the inventory snapshot, or a fixed-plan fragment without brick composition (raw YAML) holds whole-node exclusivity
+  (`ExclusiveNodes`, true fail-closed). Source bricks may be read concurrently when the node's cap allows.
+  Exclusivity keys on brick identity (`node/brick`), not underlying physical URI or table: distinct brick ids pointing
+  at the same target (including incremental readers with cursors) are not mutually excluded when `MaxPerDataNode > 1`.
+  A run's data nodes are the nodes its deployment's bindings name
   (a fixed plan's, its fragments' nodes) that the inventory does not list as runners; a node it does not know counts
   (fail-closed). A run holds them from being sent until it finishes, and is never sent twice. Its plan is computed afterwards, and
   a plan that reaches a data node the run does not hold is refused (`RunDispatch.Unheld`). A runner never counts, so its fragments of two runs share

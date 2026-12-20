@@ -44,15 +44,16 @@ public sealed class DeploymentManager
         NodeInventory inventory, INodeLink link, IRunOrchestrator orchestrator, ReplicaAdmission admission,
         IFlowControlService flowControl, RightsStore rights, EventBus bus, RunJournal journal,
         AutoPlacer placer, BrickCatalog bricks, BindingVerifier verifier, IJobSource jobs, IDeploymentStore store, ILogger<DeploymentManager> logger,
-        CursorKeeper? cursors = null, int maxRunsPerDataNode = CoordinatorServerOptions.DefaultMaxRunsPerDataNode)
+        CursorKeeper? cursors = null, CoordinatorServerOptions? options = null)
     {
         var ledger = new DeploymentLedger();
         var planner = new LaunchPlanner(placer, bricks, inventory, admission, rights);
         _planner = planner;
         _deployments = new DeploymentService(
-            ledger, inventory, link, admission, new PlanRegistry(flowControl), planner, verifier, new DeploymentStore(store, logger), jobs, bus, logger, bricks);
+            ledger, inventory, link, admission, new PlanRegistry(flowControl), planner, verifier, new DeploymentStore(store, logger), jobs, bus, logger);
         Cursors = cursors ?? new CursorKeeper(new MemoryCursorStore(), bricks, Microsoft.Extensions.Logging.Abstractions.NullLogger<CursorKeeper>.Instance);
-        _runs = new RunQueue(ledger, _deployments, planner, inventory, orchestrator, bus, journal, Cursors, logger, maxRunsPerDataNode);
+        _runs = new RunQueue(ledger, _deployments, planner, inventory, orchestrator, bus, journal, Cursors, logger,
+            options?.MaxRunsPerDataNode ?? CoordinatorServerOptions.DefaultMaxRunsPerDataNode);
         _faults = new FaultInjection(ledger, inventory, link);
     }
 

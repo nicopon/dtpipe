@@ -9,12 +9,16 @@ public sealed class RunDispatchTests
 {
     private static IReadOnlySet<string> Nodes(params string[] nodes) => nodes.ToHashSet(StringComparer.Ordinal);
 
-    private static RunDispatch.Waiting Run(string id, params string[] nodes) => new(id, Nodes(nodes));
+    private static RunDispatch.ResourceClaim Sent(params string[] nodes) =>
+        new("", Nodes(nodes), new HashSet<string>(StringComparer.Ordinal));
+
+    private static RunDispatch.WaitingClaim Run(string id, params string[] nodes) =>
+        new(id, new RunDispatch.ResourceClaim(id, Nodes(nodes), new HashSet<string>(StringComparer.Ordinal)));
 
     [Fact]
     public void Runs_on_disjoint_data_nodes_all_start()
     {
-        var start = RunDispatch.Startable([Nodes("node-1")], [Run("r2", "node-2"), Run("r3", "node-3", "node-4")]);
+        var start = RunDispatch.Startable([Sent("node-1")], [Run("r2", "node-2"), Run("r3", "node-3", "node-4")]);
 
         Assert.Equal(["r2", "r3"], start);
     }
@@ -22,7 +26,7 @@ public sealed class RunDispatchTests
     [Fact]
     public void A_run_waits_while_a_run_sent_uses_one_of_its_data_nodes()
     {
-        var start = RunDispatch.Startable([Nodes("node-1", "node-4")], [Run("r2", "node-2", "node-4")]);
+        var start = RunDispatch.Startable([Sent("node-1", "node-4")], [Run("r2", "node-2", "node-4")]);
 
         Assert.Empty(start);
     }
@@ -39,7 +43,7 @@ public sealed class RunDispatchTests
     [Fact]
     public void An_older_waiting_run_holds_its_nodes_against_younger_ones()
     {
-        var start = RunDispatch.Startable([Nodes("node-1")], [Run("r1", "node-1", "node-2"), Run("r2", "node-2"), Run("r3", "node-3")]);
+        var start = RunDispatch.Startable([Sent("node-1")], [Run("r1", "node-1", "node-2"), Run("r2", "node-2"), Run("r3", "node-3")]);
 
         Assert.Equal(["r3"], start);
     }
@@ -52,7 +56,9 @@ public sealed class RunDispatchTests
         var second = RunDispatch.DataNodes(Plan("node-2", "runner-1"), roles);
 
         Assert.Equal(Nodes("node-1"), first);
-        Assert.Equal(["r2"], RunDispatch.Startable([first], [new RunDispatch.Waiting("r2", second)]));
+        Assert.Equal(["r2"], RunDispatch.Startable(
+            [new RunDispatch.ResourceClaim("p1", first, new HashSet<string>(StringComparer.Ordinal))],
+            [new RunDispatch.WaitingClaim("r2", new RunDispatch.ResourceClaim("p2", second, new HashSet<string>(StringComparer.Ordinal)))]));
     }
 
     [Fact]
@@ -72,8 +78,8 @@ public sealed class RunDispatchTests
         var held = RunDispatch.DataNodes(["node-1", "node-1", "runner-1", "node-9"], roles);
 
         Assert.Equal(Nodes("node-1", "node-9"), held);
-        Assert.Empty(RunDispatch.Startable([held], [Run("r2", "node-9")]));
-        Assert.Equal(["r2"], RunDispatch.Startable([held], [Run("r2", "node-2")]));
+        Assert.Empty(RunDispatch.Startable([new RunDispatch.ResourceClaim("p1", held, new HashSet<string>(StringComparer.Ordinal))], [Run("r2", "node-9")]));
+        Assert.Equal(["r2"], RunDispatch.Startable([new RunDispatch.ResourceClaim("p1", held, new HashSet<string>(StringComparer.Ordinal))], [Run("r2", "node-2")]));
     }
 
     /// <summary>The plan computed after the run was sent must stay inside what the run holds: another data node is refused, closed by default.</summary>
@@ -147,6 +153,37 @@ public sealed class RunDispatchTests
         };
 
         var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 1);
+
+        Assert.Equal(["r4"], started);
+    }
+
+    [Fact]
+    public void Sent_Exclusive_Node_Blocks_Disjoint_Brick_Runs_Even_With_Higher_MaxPerDataNode()
+    {
+        var sent = new[] { new RunDispatch.ResourceClaim("p1", Nodes("n1"), new HashSet<string>(), Nodes("n1")) };
+        var waiting = new[]
+        {
+            Claim("r2", "p2", ["n1"], "n1/s2"),
+            Claim("r3", "p3", ["n2"], "n2/s3"),
+        };
+
+        var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 4);
+
+        Assert.Equal(["r3"], started);
+    }
+
+    [Fact]
+    public void Waiting_Exclusive_Node_Waits_For_Active_Run_And_Prevents_Starvation_By_Younger_Run()
+    {
+        var sent = new[] { new RunDispatch.ResourceClaim("p1", Nodes("n1"), Nodes("n1/s1")) };
+        var waiting = new[]
+        {
+            new RunDispatch.WaitingClaim("r2", new RunDispatch.ResourceClaim("p2", Nodes("n1"), new HashSet<string>(), Nodes("n1"))),
+            Claim("r3", "p3", ["n1"], "n1/s3"),
+            Claim("r4", "p4", ["n2"], "n2/s4"),
+        };
+
+        var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 4);
 
         Assert.Equal(["r4"], started);
     }

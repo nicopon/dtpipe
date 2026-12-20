@@ -11,19 +11,18 @@ namespace DtPipe.Coordinator.Server.Runs;
 /// </summary>
 public static class RunDispatch
 {
-    public sealed record Waiting(string RunId, IReadOnlySet<string> DataNodes);
-
-    public sealed record ResourceClaim(string PipelineId, IReadOnlySet<string> DataNodes, IReadOnlySet<string> ExclusiveResources);
+    /// <summary>
+    /// What a run claims on data nodes. <see cref="ExclusiveResources"/> are sink bricks that cannot overlap across runs.
+    /// <see cref="ExclusiveNodes"/> are data nodes where the run requires full exclusive access (fail-closed when a brick
+    /// kind is unknown, a binding names no brick, or a fragment runs raw YAML).
+    /// </summary>
+    public sealed record ResourceClaim(
+        string PipelineId,
+        IReadOnlySet<string> DataNodes,
+        IReadOnlySet<string> ExclusiveResources,
+        IReadOnlySet<string>? ExclusiveNodes = null);
 
     public sealed record WaitingClaim(string RunId, ResourceClaim Claim);
-
-    /// <summary>The runs of <paramref name="waiting"/>, oldest first, that start now under a limit of one run per data node.</summary>
-    public static IReadOnlyList<string> Startable(IEnumerable<IReadOnlySet<string>> sent, IReadOnlyList<Waiting> waiting)
-    {
-        var sentClaims = sent.Select((nodes, i) => new ResourceClaim($"__sent_{i}", nodes, Empty)).ToList();
-        var waitingClaims = waiting.Select((w, i) => new WaitingClaim(w.RunId, new ResourceClaim($"__wait_{i}_{w.RunId}", w.DataNodes, Empty))).ToList();
-        return Startable(sentClaims, waitingClaims, maxPerDataNode: 1);
-    }
 
     /// <summary>
     /// The runs of <paramref name="waiting"/>, oldest first, that start now while allowing up to <paramref name="maxPerDataNode"/>
@@ -38,6 +37,7 @@ public static class RunDispatch
 
         var runningPipelines = new HashSet<string>(StringComparer.Ordinal);
         var runningExclusive = new HashSet<string>(StringComparer.Ordinal);
+        var runningExclusiveNodes = new HashSet<string>(StringComparer.Ordinal);
         var nodeLoad = new Dictionary<string, int>(StringComparer.Ordinal);
         var blockedNodes = new HashSet<string>(StringComparer.Ordinal);
 
@@ -45,6 +45,7 @@ public static class RunDispatch
         {
             if (claim.PipelineId.Length > 0) runningPipelines.Add(claim.PipelineId);
             runningExclusive.UnionWith(claim.ExclusiveResources);
+            if (claim.ExclusiveNodes is { Count: > 0 } exNodes) runningExclusiveNodes.UnionWith(exNodes);
             foreach (var node in claim.DataNodes)
                 nodeLoad[node] = nodeLoad.GetValueOrDefault(node) + 1;
         }
@@ -55,33 +56,37 @@ public static class RunDispatch
             var claim = item.Claim;
             var pipelineBusy = claim.PipelineId.Length > 0 && runningPipelines.Contains(claim.PipelineId);
             var exclusiveBusy = claim.ExclusiveResources.Overlaps(runningExclusive);
-            var nodeBusy = claim.DataNodes.Any(n => blockedNodes.Contains(n) || nodeLoad.GetValueOrDefault(n) >= maxPerDataNode);
+            var wantsExclusiveNode = claim.ExclusiveNodes is { Count: > 0 } exNodes
+                && exNodes.Any(n => nodeLoad.GetValueOrDefault(n) > 0 || blockedNodes.Contains(n));
+            var nodeBusy = wantsExclusiveNode
+                || claim.DataNodes.Any(n => blockedNodes.Contains(n) || runningExclusiveNodes.Contains(n) || nodeLoad.GetValueOrDefault(n) >= maxPerDataNode);
 
             if (!pipelineBusy && !exclusiveBusy && !nodeBusy)
             {
                 start.Add(item.RunId);
                 if (claim.PipelineId.Length > 0) runningPipelines.Add(claim.PipelineId);
                 runningExclusive.UnionWith(claim.ExclusiveResources);
+                if (claim.ExclusiveNodes is { Count: > 0 } claimedEx) runningExclusiveNodes.UnionWith(claimedEx);
                 foreach (var node in claim.DataNodes)
                     nodeLoad[node] = nodeLoad.GetValueOrDefault(node) + 1;
             }
             else
             {
                 // Keep FIFO ordering: an older waiting run reserves its pipeline and exclusive resources,
-                // and blocks any data node where it waited for capacity so younger runs never starve it.
+                // and blocks any data node where it waited for capacity (or exclusive ownership) so younger runs never starve it.
                 if (claim.PipelineId.Length > 0) runningPipelines.Add(claim.PipelineId);
                 runningExclusive.UnionWith(claim.ExclusiveResources);
                 if (nodeBusy)
                 {
                     foreach (var node in claim.DataNodes)
                         blockedNodes.Add(node);
+                    if (claim.ExclusiveNodes is { Count: > 0 } waitedEx)
+                        blockedNodes.UnionWith(waitedEx);
                 }
             }
         }
         return start;
     }
-
-    private static readonly HashSet<string> Empty = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The nodes of a plan's fragments, runners excepted. A node the inventory does not know is a

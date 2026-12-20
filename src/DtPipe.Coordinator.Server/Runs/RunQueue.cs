@@ -11,10 +11,10 @@ public sealed record LaunchedRun(RunView Run, bool Replayed);
 
 /// <summary>
 /// The runs: queued, sent to the coordinator's own <see cref="IRunOrchestrator"/>, which places, launches, wires and
-/// judges, and journaled as they go; this class only asks. A run is sent once no run already sent, and no older run
-/// still waiting, uses one of its data nodes (<see cref="RunDispatch"/>): runs on disjoint data nodes are in flight
-/// together, and a runner never counts. A run sent holds its data nodes until it finishes. A run is journaled when it is queued,
-/// when it starts and when it ends.
+/// judges, and journaled as they go; this class only asks. A run is sent once <see cref="RunDispatch"/> admits it:
+/// up to <c>maxPerDataNode</c> distinct pipelines with disjoint sink bricks may share a data node, while same-pipeline runs,
+/// shared sink bricks, and whole-node exclusive claims stay serialized first come first served; a runner never counts.
+/// A run sent holds its claim until it finishes. A run is journaled when it is queued, when it starts and when it ends.
 /// </summary>
 internal sealed class RunQueue
 {
@@ -275,14 +275,20 @@ internal sealed class RunQueue
     private void Dispatch()
     {
         var roles = new Dictionary<string, NodeRole>(StringComparer.Ordinal);
-        foreach (var node in _inventory.Snapshot()) roles[node.Name] = node.Role;
+        var brickKinds = new Dictionary<string, BrickKind>(StringComparer.Ordinal);
+        foreach (var node in _inventory.Snapshot())
+        {
+            roles[node.Name] = node.Role;
+            foreach (var brick in node.Bricks)
+                brickKinds[$"{node.Name}/{brick.Id}"] = brick.Kind;
+        }
 
         var start = new List<Ticket>();
         lock (_ledger.Lock)
         {
             // A run whose pipeline is gone holds nothing: it is sent at once and refused.
             var waiting = _ledger.Queued.Select(t => (Ticket: t, Claim: _ledger.Deployments.GetValueOrDefault(t.View.PipelineId!) is { } d
-                ? _deployments.HeldResources(d, roles)
+                ? _deployments.HeldResources(d, roles, brickKinds)
                 : new RunDispatch.ResourceClaim(t.View.PipelineId ?? "", new HashSet<string>(), new HashSet<string>()))).ToList();
             var startable = RunDispatch.Startable(
                 _ledger.Sent.Select(t => t.Claim),

@@ -41,10 +41,19 @@ internal static class TestDeployments
         var bricks = new BrickCatalog(inventory);
         var requests = new NodeRequests(inventory, new NoHub());
         var planner = new PlanBuilder(inventory, bricks, new PlanRegistry(flow), rights);
+        var effectiveOptions = maxRunsPerDataNode == options.MaxRunsPerDataNode
+            ? options
+            : new CoordinatorServerOptions
+            {
+                StateDir = options.StateDir,
+                Audience = options.Audience,
+                UiClientId = options.UiClientId,
+                MaxRunsPerDataNode = maxRunsPerDataNode,
+            };
         return new DeploymentManager(
             inventory, link, runs, admission, flow, rights, bus, journal, new AutoPlacer(bricks, inventory, planner, rights), bricks,
             verifier?.Invoke(bricks, requests) ?? new BindingVerifier(bricks, requests), jobs ?? new FakeJobs(), store ?? MemoryDeploymentStore.At(options.StateDir), NullLogger<DeploymentManager>.Instance,
             new CursorKeeper(cursors ?? new MemoryCursorStore(), bricks, NullLogger<CursorKeeper>.Instance),
-            maxRunsPerDataNode);
+            effectiveOptions);
     }
 }

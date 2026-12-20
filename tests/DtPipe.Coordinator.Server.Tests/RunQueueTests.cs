@@ -3,9 +3,11 @@ using System.Text.Json;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
+using DtPipe.Jobs.Coordinator;
 using DtPipe.Jobs;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -126,14 +128,14 @@ public sealed class RunQueueTests : IDisposable
     private static BrickInfo Brick() => TestBricks.Announced("src", BrickKind.Source, """{"input":"sqlite:a"}""", "source");
 
     /// <summary>One replica of the node <paramref name="name"/>, its TransportR client registered under the node's subject.</summary>
-    private async Task<ReplicaKey> ReplicaAsync(string name, NodeRole role = NodeRole.Data, BrickInfo[]? bricks = null)
+    private async Task<ReplicaKey> ReplicaAsync(string name, NodeRole role = NodeRole.Data, BrickInfo[]? bricks = null, string[]? capabilities = null)
     {
         var client = Guid.NewGuid();
         var subject = "node-" + name;
         await _state.SaveClientAsync(new ClientRegistration(client, "data-" + name, ["crm"], null, null, DateTime.UtcNow, Subject: subject));
         var announcement = new NodeAnnouncement(
             name, "", [], role, role == NodeRole.Data ? bricks ?? [Brick()] : [],
-            InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
+            Capabilities: capabilities, InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
         var connection = $"c-{name}-{Interlocked.Increment(ref _connections)}";
         _connectionsOf.GetOrAdd(name, _ => []).Add(connection);
         var key = _registry.Announce(connection, subject, announcement, ["crm"], () => { });
@@ -1007,5 +1009,105 @@ public sealed class RunQueueTests : IDisposable
         _runs.End(p2.RunId, RunOutcome.Succeeded);
         _runs.End(q1.RunId, RunOutcome.Succeeded);
         await UntilAsync(() => deployments.Queue.Count == 0, "all runs to finish");
+    }
+
+    [Fact]
+    public async Task Single_Node_Zero_Edge_Fixed_Plans_Sharing_A_Sink_Brick_Stay_Serialized_Under_MaxRunsPerDataNode()
+    {
+        var deployments = TestDeployments.Create(
+            _inventory, _link, _runs, new ReplicaAdmission(_registry, _state), new RightsFlowControl(_rights), _rights, _bus,
+            MemoryRunStore.Journal(_options), _options, _jobs, maxRunsPerDataNode: 2);
+        var sink = TestBricks.Announced("shared-snk", BrickKind.Sink, """{"output":"sqlite:shared"}""", "sink");
+        await ReplicaAsync("n", bricks: [Brick(), sink]);
+
+        DistributionPlan ZeroEdgePlan(string pipeline)
+        {
+            FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk", FragmentUnitKind.Sink, "shared-snk", "src")];
+            var fragment = new PlannedFragment(
+                $"{pipeline}@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Brick(), sink])),
+                [], ["src", "snk"], FragmentForm.Bricks, Composition: units);
+            return new DistributionPlan("plan-" + pipeline, pipeline, [], [fragment], [], [], [], null);
+        }
+
+        await deployments.DeployAsync(ZeroEdgePlan("p"), "test", CancellationToken.None);
+        await deployments.DeployAsync(ZeroEdgePlan("q"), "test", CancellationToken.None);
+
+        var p1 = deployments.Enqueue("p");
+        var q1 = deployments.Enqueue("q");
+
+        await UntilAsync(() => deployments.Queue.Any(r => r.RunId == p1.RunId && r.State == RunState.Running), "p1 running");
+        Assert.False(_runs.Saw(q1.RunId));
+        Assert.Equal(RunState.Queued, deployments.Queue.Single(r => r.RunId == q1.RunId).State);
+
+        _runs.End(p1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Any(r => r.RunId == q1.RunId && r.State == RunState.Running), "q1 after p1");
+        _runs.End(q1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Count == 0, "all runs done");
+    }
+
+    [Fact]
+    public async Task Raw_Yaml_Fragment_On_Data_Node_Is_Exclusive_Under_MaxRunsPerDataNode()
+    {
+        var deployments = TestDeployments.Create(
+            _inventory, _link, _runs, new ReplicaAdmission(_registry, _state), new RightsFlowControl(_rights), _rights, _bus,
+            MemoryRunStore.Journal(_options), _options, _jobs, maxRunsPerDataNode: 2);
+        var sink2 = TestBricks.Announced("snk2", BrickKind.Sink, """{"output":"sqlite:b2"}""", "sink");
+        await ReplicaAsync("n", bricks: [Brick(), sink2], capabilities: [NodeAnnouncement.RawFragments]);
+
+        var rawFragment = new PlannedFragment(
+            "p@n", "n", ["crm"], "a:\n  input: generate:1\n  output: csv:out.csv\n", FragmentJob.VersionOf("a:\n  input: generate:1\n  output: csv:out.csv\n"),
+            [], [], FragmentForm.Job, Composition: null);
+        FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new("snk2", FragmentUnitKind.Sink, "snk2", "src")];
+        var brickFragment = new PlannedFragment(
+            "q@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Brick(), sink2])),
+            [], ["src", "snk2"], FragmentForm.Bricks, Composition: units);
+
+        await deployments.DeployAsync(new DistributionPlan("plan-p", "p", [], [rawFragment], [], [], [], null), "test", CancellationToken.None);
+        await deployments.DeployAsync(new DistributionPlan("plan-q", "q", [], [brickFragment], [], [], [], null), "test", CancellationToken.None);
+
+        var p1 = deployments.Enqueue("p");
+        var q1 = deployments.Enqueue("q");
+
+        await UntilAsync(() => deployments.Queue.Any(r => r.RunId == p1.RunId && r.State == RunState.Running), "p1 running");
+        Assert.False(_runs.Saw(q1.RunId));
+        Assert.Equal(RunState.Queued, deployments.Queue.Single(r => r.RunId == q1.RunId).State);
+
+        _runs.End(p1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Any(r => r.RunId == q1.RunId && r.State == RunState.Running), "q1 after p1");
+        _runs.End(q1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Count == 0, "all runs done");
+    }
+
+    [Fact]
+    public void Armed_Deployment_With_Unknown_Brick_Holds_Exclusive_Node_Fail_Closed()
+    {
+        var bricks = new BrickCatalog(_inventory);
+        var admission = new ReplicaAdmission(_registry, _state);
+        var flow = new RightsFlowControl(_rights);
+        var registry = new PlanRegistry(flow);
+        var planner = new PlanBuilder(_inventory, bricks, registry, _rights);
+        var service = new DeploymentService(
+            new DeploymentLedger(), _inventory, _link, admission, registry,
+            new LaunchPlanner(new AutoPlacer(bricks, _inventory, planner, _rights), bricks, _inventory, admission, _rights),
+            new BindingVerifier(bricks, new NodeRequests(_inventory, null!)),
+            new DeploymentStore(MemoryDeploymentStore.At(_options.StateDir), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance),
+            _jobs, _bus, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        var deployment = new Deployment
+        {
+            PipelineId = "armed-missing",
+            Armed = new ArmedDeployment(
+                "armed-missing", "1234567890", "job-sha", null,
+                new Dictionary<string, Binding>(StringComparer.Ordinal) { ["dst"] = new("n", "missing-brick") },
+                DateTimeOffset.UtcNow, "test"),
+            Origin = "library",
+            DeployedAt = DateTimeOffset.UtcNow,
+        };
+        var claim = service.HeldResources(
+            deployment,
+            new Dictionary<string, NodeRole>(StringComparer.Ordinal) { ["n"] = NodeRole.Data },
+            new Dictionary<string, BrickKind>(StringComparer.Ordinal));
+
+        Assert.NotNull(claim.ExclusiveNodes);
+        Assert.Contains("n", claim.ExclusiveNodes);
     }
 }
