@@ -20,7 +20,8 @@ Open `http://coordinator.localtest.me:8080` and sign in with the printed admin k
 goes on from there, and says what to do when that name does not resolve.
 
 Set `DTPIPE_VERSION` to pick a published tag (default `latest`), or `DTPIPE_COORDINATOR_IMAGE` and
-`DTPIPE_RUNNER_IMAGE` to use locally built images.
+`DTPIPE_RUNNER_IMAGE` to use locally built images. The runner reaches only the recipe's network: set
+`DTPIPE_SUBNET` when the subnet `compose.yaml` gives it overlaps a network of the host.
 
 ## Building from source
 
