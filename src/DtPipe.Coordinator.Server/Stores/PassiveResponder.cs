@@ -10,15 +10,22 @@ namespace DtPipe.Coordinator.Server.Stores;
 /// </summary>
 internal sealed class PassiveResponder : IAsyncDisposable
 {
-    /// <summary>What <c>/healthz</c> answers, and with it every other answer's text.</summary>
+    /// <summary>What <c>/healthz</c> answers, and with it every other answer's text while waiting for the database.</summary>
     public const string State = "passive";
+
+    /// <summary>What <c>/healthz</c> answers once the database lock is held and the coordinator is initializing.</summary>
+    public const string StartingState = "starting";
 
     /// <summary>The seconds a refused client is told to wait: what a node waits between its tries anyway, a few seconds.</summary>
     public const int RetryAfterSeconds = 5;
 
     private readonly WebApplication _app;
+    private volatile bool _starting;
 
     private PassiveResponder(WebApplication app) => _app = app;
+
+    /// <summary>Switches responses from passive (waiting for the database) to starting (lock held, initializing).</summary>
+    public void MarkStarting() => _starting = true;
 
     /// <summary>Listens where the host's <paramref name="configuration"/> says the host will.</summary>
     public static async Task<PassiveResponder> StartAsync(IConfiguration configuration)
@@ -29,18 +36,22 @@ internal sealed class PassiveResponder : IAsyncDisposable
         builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
         builder.Services.AddSingleton<IHostLifetime, NoLifetime>();
         var app = builder.Build();
+        var responder = new PassiveResponder(app);
         app.Run(context =>
         {
             var path = context.Request.Path;
             if (path == "/livez") return Task.CompletedTask;
+            var starting = responder._starting;
             context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
             context.Response.ContentType = "text/plain";
-            if (path == "/healthz") return context.Response.WriteAsync(State);
+            if (path == "/healthz") return context.Response.WriteAsync(starting ? StartingState : State);
             context.Response.Headers.RetryAfter = RetryAfterSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return context.Response.WriteAsync($"This coordinator is {State}: another holds its database.");
+            return context.Response.WriteAsync(starting
+                ? "This coordinator is starting."
+                : $"This coordinator is {State}: another holds its database.");
         });
         await app.StartAsync();
-        return new PassiveResponder(app);
+        return responder;
     }
 
     public async ValueTask DisposeAsync()

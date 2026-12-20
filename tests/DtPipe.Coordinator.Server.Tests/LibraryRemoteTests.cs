@@ -289,6 +289,18 @@ public sealed class LibraryRemoteTests : IDisposable
     }
 
     [Theory]
+    [InlineData(45, "http.lowSpeedTime=45")]
+    [InlineData(3, "http.lowSpeedTime=10")]
+    public void Remote_low_speed_timeout_scales_with_configured_timeout_with_ten_second_floor(int timeoutSeconds, string expected)
+    {
+        var library = Open(State($"ls-{timeoutSeconds}"), new LibraryRemoteSettings(_bare) { Timeout = TimeSpan.FromSeconds(timeoutSeconds) });
+
+        var psi = library.Prepare(["fetch"], remote: true);
+
+        Assert.Contains(expected, psi.ArgumentList);
+    }
+
+    [Theory]
     [InlineData("https://ann:pw@git.example/lib.git")]
     [InlineData("https://git.example/lib.git?token=x")]
     [InlineData("ssh://git@git.example/lib.git")]

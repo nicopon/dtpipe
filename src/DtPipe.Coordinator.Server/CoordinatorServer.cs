@@ -131,6 +131,7 @@ public static class CoordinatorServer
         // routes are mapped, and what no one answers is the host's own start, until its server listens.
         await using var responder = await PassiveResponder.StartAsync(app.Configuration);
         app.Services.GetRequiredService<SqlDatabase>();
+        responder.MarkStarting();
         return await MapAsync(app);
     }
 

@@ -86,6 +86,34 @@ public sealed class PassiveCoordinatorTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await activeHttp.GetAsync("/healthz", Ct)).StatusCode);
     }
 
+    [Fact]
+    public async Task PassiveResponder_Switches_From_Passive_To_Starting_When_Marked()
+    {
+        var port = FreePort();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["urls"] = $"http://127.0.0.1:{port}" })
+            .Build();
+        await using var responder = await PassiveResponder.StartAsync(config);
+        using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+
+        using var passiveHealth = await http.GetAsync("/healthz", Ct);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, PassiveResponder.State),
+            (passiveHealth.StatusCode, await passiveHealth.Content.ReadAsStringAsync(Ct)));
+        using var passiveBody = await http.GetAsync("/", Ct);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "This coordinator is passive: another holds its database."),
+            (passiveBody.StatusCode, await passiveBody.Content.ReadAsStringAsync(Ct)));
+
+        responder.MarkStarting();
+
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/livez", Ct)).StatusCode);
+        using var startingHealth = await http.GetAsync("/healthz", Ct);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, PassiveResponder.StartingState),
+            (startingHealth.StatusCode, await startingHealth.Content.ReadAsStringAsync(Ct)));
+        using var startingBody = await http.GetAsync("/", Ct);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, "This coordinator is starting."),
+            (startingBody.StatusCode, await startingBody.Content.ReadAsStringAsync(Ct)));
+    }
+
     // The active one leaves as a killed process does, as far as the database sees: its session ends. A node's reconnection is stood
     // for by what a node asks first: a token, then the node channel's negotiation.
     [Theory]

@@ -433,7 +433,7 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
             await TryGitAsync(["update-ref", "-d", TrackingRef], NoCancel);
             return null;
         }
-        Report("fetch", probe.TimedOut ? fetch : probe);
+        Report("fetch", probe.ExitCode == 0 || probe.TimedOut ? fetch : probe);
         throw new StoreUnavailableException(probe.TimedOut
             ? $"The library's remote ({remote.Url}) did not answer within {remote.Timeout.TotalSeconds:0.#} s, so nothing was saved."
             : $"The library's remote ({remote.Url}) could not be reached, or refused the credentials, so nothing was saved. The coordinator's log has git's reason.");
@@ -549,9 +549,12 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         foreach (var arg in new[] { "-c", $"safe.directory={_root}", "-c", "user.name=dtpipe-coordinator", "-c", "user.email=coordinator@localhost", "-c", "commit.gpgsign=false", "-c", "core.quotepath=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false" })
             psi.ArgumentList.Add(arg);
         if (remote)
+        {
             // Never a prompt, never a helper's stored credential, and a transfer that stalls ends on its own before the timeout does.
-            foreach (var arg in new[] { "-c", "credential.helper=", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=10" })
+            var lowSpeedTime = Math.Max(10, (int)Math.Ceiling(_remote!.Timeout.TotalSeconds));
+            foreach (var arg in new[] { "-c", "credential.helper=", "-c", "http.lowSpeedLimit=1000", "-c", $"http.lowSpeedTime={lowSpeedTime}" })
                 psi.ArgumentList.Add(arg);
+        }
         foreach (var arg in args) psi.ArgumentList.Add(arg);
         psi.Environment.Remove("GIT_DIR");
         psi.Environment.Remove("GIT_WORK_TREE");
