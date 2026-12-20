@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions.Dag;
+using DtPipe.Core.Infrastructure.Runtime;
 using DtPipe.Processors.DuckDB;
 using DuckDB.NET.Data;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -90,6 +91,116 @@ public class DuckDBSqlProcessorEdgesOnlyTests
         var threads = await ScalarAsync(Processor(Registry(("main", 1)), "SELECT current_setting('threads')::BIGINT AS n FROM main", "main"));
 
         Assert.Equal(Environment.ProcessorCount, threads);
+    }
+
+    [Fact]
+    public async Task It_Sets_Memory_Limit_From_Budget_And_Removes_Its_Spill_Directory_On_Dispose()
+    {
+        var baseDir = Directory.CreateTempSubdirectory("dtpipe-run-temp-");
+        try
+        {
+            string? spillDir = null;
+            using (RunTempDirectory.Arm(baseDir.FullName))
+            {
+                var processor = Processor(
+                    Registry(("main", 1)),
+                    "SELECT current_setting('temp_directory') AS dir, current_setting('memory_limit') AS mem FROM main",
+                    "main");
+                await processor.OpenAsync(TestContext.Current.CancellationToken);
+                await foreach (var batch in processor.ReadRecordBatchesAsync(TestContext.Current.CancellationToken))
+                {
+                    using (batch)
+                    {
+                        if (batch.Length == 0) continue;
+                        spillDir = ((StringArray)batch.Column(0)).GetString(0);
+                        var mem = ((StringArray)batch.Column(1)).GetString(0);
+                        Assert.NotNull(spillDir);
+                        Assert.StartsWith(baseDir.FullName, spillDir);
+                        Assert.True(Directory.Exists(spillDir));
+                        Assert.False(string.IsNullOrWhiteSpace(mem));
+                    }
+                }
+                await processor.DisposeAsync();
+            }
+
+            Assert.NotNull(spillDir);
+            Assert.False(Directory.Exists(spillDir));
+        }
+        finally
+        {
+            baseDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Single_Ref_Under_EdgesOnly_Is_Materialized_As_ReScannable_Temp_Table()
+    {
+        var registry = Registry(("main", 2), ("lookup", 3));
+
+        var count = await ScalarAsync(Processor(
+            registry,
+            "SELECT (SELECT count(*) FROM lookup) + (SELECT count(*) FROM lookup) + count(*) AS n FROM main",
+            "main",
+            ["lookup"]));
+
+        Assert.Equal(8, count);
+    }
+
+    [Fact]
+    public async Task Single_Ref_With_Arrow_Uuid_Survives_Temp_Table_Materialization()
+    {
+        var uuidField = new Field(
+            "uid",
+            new FixedSizeBinaryType(16),
+            nullable: false,
+            new[] { new KeyValuePair<string, string>("ARROW:extension:name", "arrow.uuid") });
+        var uuidSchema = new Schema([uuidField], null);
+        var expectedGuid = new Guid("550e8400-e29b-41d4-a716-446655440000");
+
+        var mock = new Mock<IMemoryChannelRegistry>();
+        var mainCh = Channel.CreateUnbounded<RecordBatch>();
+        mainCh.Writer.TryWrite(new RecordBatch(IdSchema, [new Int64Array.Builder().Append(1).Build()], 1));
+        mainCh.Writer.Complete();
+        mock.Setup(r => r.WaitForArrowChannelSchemaAsync("main", It.IsAny<CancellationToken>())).ReturnsAsync(IdSchema);
+        mock.Setup(r => r.GetArrowChannel("main")).Returns((mainCh, IdSchema));
+
+        var refCh = Channel.CreateUnbounded<RecordBatch>();
+        var bytes = new byte[16];
+        expectedGuid.TryWriteBytes(bytes, bigEndian: true, out _);
+        var uidBuilder = new Apache.Arrow.Serialization.Reflection.FixedSizeBinaryArrayBuilder(16);
+        uidBuilder.Append(bytes);
+        refCh.Writer.TryWrite(new RecordBatch(uuidSchema, [uidBuilder.Build()], 1));
+        refCh.Writer.Complete();
+        mock.Setup(r => r.WaitForArrowChannelSchemaAsync("lookup", It.IsAny<CancellationToken>())).ReturnsAsync(uuidSchema);
+        mock.Setup(r => r.GetArrowChannel("lookup")).Returns((refCh, uuidSchema));
+
+        await using var processor = Processor(mock.Object, "SELECT uid FROM lookup LIMIT 1", "main", ["lookup"]);
+        await processor.OpenAsync(TestContext.Current.CancellationToken);
+        var outField = Assert.Single(processor.Schema!.FieldsList);
+        Assert.IsType<FixedSizeBinaryType>(outField.DataType);
+        Assert.Equal("arrow.uuid", outField.Metadata!["ARROW:extension:name"]);
+
+        await foreach (var batch in processor.ReadRecordBatchesAsync(TestContext.Current.CancellationToken))
+        {
+            using (batch)
+            {
+                var col = batch.Column(0);
+                var data = col.Data.Buffers[1].Span.Slice(0, 16);
+                Assert.Equal(bytes, data.ToArray());
+            }
+        }
+    }
+
+    [Fact]
+    public void CanMaterializeAsTempTable_Allows_Uuid_And_Rejects_Unhandled_Extensions()
+    {
+        var uuid = new Schema([new Field("u", new FixedSizeBinaryType(16), true,
+            new[] { new KeyValuePair<string, string>("ARROW:extension:name", "arrow.uuid") })], null);
+        var json = new Schema([new Field("j", StringType.Default, true,
+            new[] { new KeyValuePair<string, string>("ARROW:extension:name", "arrow.json") })], null);
+
+        Assert.True(DuckDBSqlProcessor.CanMaterializeAsTempTable(uuid));
+        Assert.False(DuckDBSqlProcessor.CanMaterializeAsTempTable(json));
     }
 
     [Fact]

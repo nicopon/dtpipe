@@ -42,6 +42,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
     private volatile bool _inPrepare;
     private int _activePrepareBinds;
     private int _initCount;
+    private volatile bool _refBatchesDisposed;
     private bool _disposed;
 
     private DuckDbArrowTableSource(
@@ -351,6 +352,9 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
     {
         if (_isRef)
         {
+            if (_refBatchesDisposed)
+                return null;
+
             while (state.RefBatchIndex < _refBatches!.Count)
             {
                 var current = _refBatches[state.RefBatchIndex];
@@ -388,6 +392,20 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         return state.StreamCurrentBatch;
     }
 
+    /// <summary>
+    /// Disposes the in-memory <c>--ref</c> Arrow batches after they have been materialized into a
+    /// DuckDB <c>TEMP TABLE</c>, keeping the table function registration alive until connection close.
+    /// </summary>
+    public void ReleaseRefBatches()
+    {
+        if (!_isRef || _refBatchesDisposed || _refBatches is null)
+            return;
+
+        _refBatchesDisposed = true;
+        foreach (var batch in _refBatches)
+            batch.Dispose();
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -398,11 +416,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
         DisposeNativeResources();
 
-        if (_refBatches is not null)
-        {
-            foreach (var batch in _refBatches)
-                batch.Dispose();
-        }
+        ReleaseRefBatches();
     }
 
     private void DisposeNativeResources()
