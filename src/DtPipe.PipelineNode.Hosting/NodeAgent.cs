@@ -89,7 +89,14 @@ internal sealed class NodeAgent : BackgroundService
             ? new ReadWorkers(_dtpipePath, _stateDir, _environment, _logger)
             : null;
         _standbyPool = _options.WarmStandby
-            ? new FragmentStandbyPool(_dtpipePath, _stateDir, _environment, _policy == FragmentPolicy.AnyFragment, _logger)
+            ? new FragmentStandbyPool(
+                _dtpipePath,
+                _policy == FragmentPolicy.AnyFragment ? _stateDir : null,
+                _environment,
+                _policy == FragmentPolicy.AnyFragment,
+                _logger,
+                isIdle: () => _runs is null || _runs.Count == 0,
+                maxRuns: _options.MaxRuns)
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);

@@ -162,17 +162,6 @@ public sealed class FragmentRun : IAsyncDisposable
         };
     }
 
-    /// <summary>Short and random, never a readable composed name (alias + run id): on Unix the pipe is a
-    /// socket under the host's temp directory, and a long <c>TMPDIR</c> (macOS routinely runs ~60
-    /// characters) already leaves little of the 104-character <c>sun_path</c> budget spare. The path is
-    /// given whole, since a bare name resolves under the temp directory of whoever opens it and the
-    /// child's is its run directory. A Windows pipe lives in one namespace, which no temp directory changes.</summary>
-    private static string NewPipeName()
-    {
-        var name = Guid.NewGuid().ToString("N")[..10];
-        return OperatingSystem.IsWindows() ? name : Path.Combine(Path.GetTempPath(), "dtpipe-" + name);
-    }
-
     private static (Process Child, Dictionary<string, NamedPipeServerStream> Pipes, Task<IReadOnlyList<string>> StderrTail) LaunchChild(
         FragmentLaunch options, ILogger logger)
     {
@@ -188,7 +177,7 @@ public sealed class FragmentRun : IAsyncDisposable
 
         foreach (var edge in inbound.Skip(1))
         {
-            var pipeName = NewPipeName();
+            var pipeName = DtPipeProgram.NewPipeName();
             pipes[edge.Alias] = new NamedPipeServerStream(pipeName, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
             // AliasBindingApplier prepends its own 'arrow:' to this location - adding it here too
             // would double it into 'arrow:arrow:pipe://...' and fail closed with "file not found".
@@ -196,7 +185,7 @@ public sealed class FragmentRun : IAsyncDisposable
         }
         foreach (var edge in outbound.Skip(1))
         {
-            var pipeName = NewPipeName();
+            var pipeName = DtPipeProgram.NewPipeName();
             pipes[edge.Alias] = new NamedPipeServerStream(pipeName, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
             bindOutputPairs.Add($"{edge.Alias}=pipe://{pipeName}");
         }
@@ -228,27 +217,14 @@ public sealed class FragmentRun : IAsyncDisposable
 
             if (process is null)
             {
-                var psi = new ProcessStartInfo
-                {
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                };
-                DtPipeProgram.Apply(psi, options.DtPipeExecutable);
-                if (options.EdgesOnly) EdgesOnlyEnvironment.Restrict(psi.Environment);
-                foreach (var (name, value) in options.ChildEnvironment ?? new Dictionary<string, string>())
-                    psi.Environment[name] = value;
+                var psi = DtPipeProgram.CreateFragmentStartInfo(
+                    options.DtPipeExecutable,
+                    options.EdgesOnly,
+                    options.ChildEnvironment,
+                    options.EdgesOnly ? options.RunDirectory : null);
                 if (options.RunDirectory is { } runDirectory)
                 {
-                    // A single-file dtpipe extracts its native libraries under the temp directory where nothing else says where
-                    // (Windows, or Unix with no HOME): pinned to the host's, so a run directory does not extract them for each run.
-                    string? Variable(string name) => psi.Environment.TryGetValue(name, out var value) ? value : null;
-                    if (string.IsNullOrEmpty(Variable(BundleExtractDir))
-                        && (OperatingSystem.IsWindows() || string.IsNullOrEmpty(Variable("HOME"))))
-                        psi.Environment[BundleExtractDir] = Path.Combine(Path.GetTempPath(), ".net");
                     foreach (var name in new[] { "TMPDIR", "TEMP", "TMP" }) psi.Environment[name] = runDirectory;
-                    if (options.EdgesOnly) psi.WorkingDirectory = runDirectory;
                 }
                 foreach (var arg in args) psi.ArgumentList.Add(arg);
 
@@ -581,8 +557,6 @@ public sealed class FragmentRun : IAsyncDisposable
         RemoveRunDirectory(_options);
         return ValueTask.CompletedTask;
     }
-
-    private const string BundleExtractDir = "DOTNET_BUNDLE_EXTRACT_BASE_DIR";
 
     private static void RemoveRunDirectory(FragmentLaunch options)
     {

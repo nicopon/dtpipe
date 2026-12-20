@@ -216,9 +216,17 @@ none. One node per process, which is one replica of its node's identity; a secon
 - **A run's parameter values reach the data node's child alone, judged by the node's own declarations.** `BrickHost` announces each
   brick's declaration whole in `BrickInfo.Parameters`. `ReplicaRuns` judges `LaunchRequest.Parameters` against the declarations of the
   bricks it composed the job from (`FragmentParameters.Refusal`: a name no brick declares, a value its type refuses, each a refused
-  launch by name) and gives them to the child as `DTPIPE_PARAMETERS`, a JSON object, in a copy of the child's environment: never the
-  node's own, which would reach every run beside it. A runner (`--edges-only`) and a fragment written as a job take no value: the
-  launch is refused. A value is no part of a version. `[CI: PipelineNode.Tests ParameterLaunchTests; Hosting.Tests BrickPreviewTests]`
+  launch by name) and gives them to cold-started children as `DTPIPE_PARAMETERS`, a JSON object, in a copy of the child's environment:
+  never the node's own, which would reach every run beside it. For a pre-warmed standby (`FragmentStandbyPool`), per-run parameters and
+  cursor overrides travel over the dedicated control pipe instead of the standby's process environment. A runner (`--edges-only`) and a
+  fragment written as a job take no value: the launch is refused. A value is no part of a version. `[CI: PipelineNode.Tests ParameterLaunchTests; Hosting.Tests BrickPreviewTests]`
+- **An idle node keeps at most one pre-warmed, single-use `dtpipe fragment-standby` process when `DtPipeNodeOptions.WarmStandby` is enabled (default `true`).**
+  `FragmentStandbyPool` builds its `ProcessStartInfo` through `DtPipeProgram.CreateFragmentStartInfo`, leaving the working directory unset on
+  data nodes so relative brick paths resolve against the host's directory just like cold starts; runners warm in `_stateDir` and switch to the
+  run directory on claim. A claimed standby executes one fragment and exits; re-warming waits until no run is active, and `DisposeAsync` cancels
+  any in-flight warm-up so no child outlives the host. If the first warm-up fails protocol negotiation (an older binary), the pool logs once
+  and uses cold starts thereafter; a failure after a prior ready standby does not disable it permanently. When `MaxRuns > 1`, both cold starts
+  and standbys receive `DTPIPE_MAX_RUNS` so DuckDB divides the container quota across concurrent fragments. `[CI: Hosting.Tests FragmentStandbyPoolTests; DtPipe.Tests FragmentStandbyTests]`
 - **A run ends in one place: it is reported, then thrown away.** `ReplicaRuns` runs a fragment to completion,
   sends `Exited`, and drops the run with its child and its job file. A report the coordinator does not know
   the connection of, or that cannot be delivered, is held and sent once after the next announcement it

@@ -50,6 +50,62 @@ public static class DtPipeProgram
     private const int PathNotFound = 3;
     private const int InvalidDirectory = 267;
 
+    /// <summary>Environment variable pinning single-file native bundle extraction outside per-run temp directories.</summary>
+    public const string BundleExtractDir = "DOTNET_BUNDLE_EXTRACT_BASE_DIR";
+
+    /// <summary>
+    /// Short, random pipe name. On Unix the pipe is a socket under the host's temp directory, keeping
+    /// the path well under the 104-character <c>sun_path</c> limit and independent of a child's temp directory.
+    /// </summary>
+    public static string NewPipeName(string prefix = "")
+    {
+        var name = prefix + Guid.NewGuid().ToString("N")[..10];
+        return OperatingSystem.IsWindows() ? name : Path.Combine(Path.GetTempPath(), "dtpipe-" + name);
+    }
+
+    /// <summary>
+    /// Pins <see cref="BundleExtractDir"/> to the host's temp directory when a single-file binary would otherwise
+    /// extract native libraries under each run's temporary directory (Windows, or Unix without <c>HOME</c>).
+    /// </summary>
+    public static void PinBundleExtractDir(IDictionary<string, string?> environment)
+    {
+        var existing = environment.TryGetValue(BundleExtractDir, out var value) ? value : null;
+        var home = environment.TryGetValue("HOME", out var homeValue) ? homeValue : null;
+        if (string.IsNullOrEmpty(existing) && (OperatingSystem.IsWindows() || string.IsNullOrEmpty(home)))
+            environment[BundleExtractDir] = Path.Combine(Path.GetTempPath(), ".net");
+    }
+
+    /// <summary>
+    /// Builds the <see cref="ProcessStartInfo"/> shared by cold-started fragments and pre-warmed standbys.
+    /// Leaves <see cref="ProcessStartInfo.WorkingDirectory"/> unset when <paramref name="workingDirectory"/> is null or blank
+    /// so a data node's child inherits the host's working directory.
+    /// </summary>
+    public static ProcessStartInfo CreateFragmentStartInfo(
+        string dtpipeExecutable,
+        bool edgesOnly,
+        IReadOnlyDictionary<string, string>? environment,
+        string? workingDirectory = null)
+    {
+        var psi = new ProcessStartInfo
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        Apply(psi, dtpipeExecutable);
+        if (edgesOnly) EdgesOnlyEnvironment.Restrict(psi.Environment);
+        if (environment is not null)
+        {
+            foreach (var (name, value) in environment)
+                psi.Environment[name] = value;
+        }
+        PinBundleExtractDir(psi.Environment);
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+            psi.WorkingDirectory = workingDirectory;
+        return psi;
+    }
+
     internal static string NotStarted(ProcessStartInfo start)
     {
         if (!string.IsNullOrEmpty(start.WorkingDirectory) && !Directory.Exists(start.WorkingDirectory))

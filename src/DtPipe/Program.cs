@@ -36,7 +36,12 @@ class Program
 {
     private static int _cancelKeyHooked;
 
-    internal static async Task<int> Main(string[] args)
+    internal static Task<int> Main(string[] args) => RunAsync(args);
+
+    internal static async Task<int> RunAsync(
+        string[] args,
+        string? standbyCursor = null,
+        IReadOnlyDictionary<string, string>? standbyParameters = null)
     {
         System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = System.Globalization.CultureInfo.InvariantCulture;
@@ -121,17 +126,28 @@ class Program
             var lexer = new PipelineLexer(registry);
             var parsedPipeline = lexer.Parse(args);
             // Armed before the conversion, which reads and resolves a --job file, and held to the end of the run.
-            // Preserve values already armed by a fragment standby when the command line omits the flag.
+            // Main() always arms null when flags are omitted so ambient AsyncLocal scopes never leak into it.
             using var cursorFrom = parsedPipeline.Globals.CursorFrom is not null
                 ? DtPipe.Cli.Incremental.CursorOverride.Arm(parsedPipeline.Globals.CursorFrom)
-                : null;
+                : standbyCursor is { Length: > 0 }
+                    ? DtPipe.Cli.Incremental.CursorOverride.Arm(standbyCursor, DtPipe.Cli.Incremental.CursorOverride.Variable)
+                    : DtPipe.Cli.Incremental.CursorOverride.Arm(null);
             using var runInputs = DtPipe.Cli.Expressions.RunInputs.Arm();
             var parameterValues = DtPipe.Cli.Expressions.ParameterOverride.Parse(parsedPipeline.Globals.Params);
             if (parameterValues is { Count: > 0 } && string.IsNullOrEmpty(parsedPipeline.Globals.JobFile))
                 throw new InvalidOperationException("--params gives values to the parameters of a job file (--job): a command line declares none.");
-            using var parameters = parameterValues is { Count: > 0 }
-                ? DtPipe.Cli.Expressions.ParameterOverride.Arm(parameterValues)
-                : null;
+            IReadOnlyDictionary<string, string>? effectiveParameters = null;
+            if (parameterValues is { Count: > 0 } && standbyParameters is { Count: > 0 })
+            {
+                var merged = new Dictionary<string, string>(standbyParameters, StringComparer.Ordinal);
+                foreach (var (name, value) in parameterValues) merged[name] = value;
+                effectiveParameters = merged;
+            }
+            else if (parameterValues is { Count: > 0 })
+                effectiveParameters = parameterValues;
+            else if (standbyParameters is { Count: > 0 })
+                effectiveParameters = standbyParameters;
+            using var parameters = DtPipe.Cli.Expressions.ParameterOverride.Arm(effectiveParameters);
             using var edgesOnly = parsedPipeline.Globals.EdgesOnly ? DtPipe.Cli.Expressions.EdgesOnlyScope.Arm() : null;
             var secretsManager = serviceProvider.GetRequiredService<DtPipe.Cli.Security.ISecretsManager>();
             var (jobs, dag, contexts) = PipelineToJobConverter.Convert(

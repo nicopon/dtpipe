@@ -95,4 +95,56 @@ public class FragmentIsolationTests : IDisposable
         var bound = seen["ARG"][seen["ARG"].IndexOf("--bind-input") + 1];
         Assert.StartsWith("b=pipe://" + Path.GetTempPath(), bound);
     }
+
+    [Fact]
+    public async Task A_Prewarmed_Child_Preserves_Data_Node_Cwd_And_Uses_Run_Directory_For_Runner()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        foreach (var edgesOnly in new[] { false, true })
+        {
+            var record = Path.Combine(_dir.FullName, $"prewarm-{edgesOnly}.txt");
+            var runDirectory = Path.Combine(_dir.FullName, $"prewarm-run-{edgesOnly}");
+            var script = Path.Combine(_dir.FullName, $"prewarm-{edgesOnly}.sh");
+            await File.WriteAllTextAsync(script,
+                "#!/bin/sh\n"
+                + $"echo \"PWD=$(pwd -P)\" >> '{record}'\n"
+                + $"echo DONE= >> '{record}'\n",
+                TestContext.Current.CancellationToken);
+            File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+            var launch = new FragmentLaunch
+            {
+                DtPipeExecutable = script,
+                FragmentJobPath = Path.Combine(_dir.FullName, "job.yaml"),
+                Edges = [new EdgeBinding("a", EdgeDirection.Inbound)],
+                RunDirectory = runDirectory,
+                EdgesOnly = edgesOnly,
+                StartPrewarmed = args =>
+                {
+                    var psi = DtPipeProgram.CreateFragmentStartInfo(
+                        script, edgesOnly, null, edgesOnly ? runDirectory : null);
+                    foreach (var a in args) psi.ArgumentList.Add(a);
+                    var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
+                    DtPipeProgram.Start(proc);
+                    return proc;
+                },
+            };
+
+            await using (var run = new FragmentRun(launch, NullLogger.Instance))
+            {
+                run.Launch();
+                var deadline = DateTime.UtcNow.AddSeconds(20);
+                while (DateTime.UtcNow < deadline && !(File.Exists(record) && File.ReadAllText(record).Contains("DONE=")))
+                    await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
+
+            var pwd = File.ReadAllLines(record).First(l => l.StartsWith("PWD="))[4..];
+            var runReal = new DirectoryInfo(runDirectory).FullName;
+            if (edgesOnly)
+                Assert.EndsWith(Path.GetFileName(runReal), pwd);
+            else
+                Assert.NotEqual(runReal, pwd);
+            Assert.False(Directory.Exists(runDirectory));
+        }
+    }
 }

@@ -21,63 +21,24 @@ internal static class FragmentStandby
 
     internal static async Task<int> ServeAsync(string pipeName, bool edgesOnly, CancellationToken ct)
     {
+        string? line;
         try
         {
-            string? line;
-            await using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+            await using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                {
-                    connectCts.CancelAfter(ConnectTimeout);
-                    await pipe.ConnectAsync(connectCts.Token);
-                }
-
-                await WarmAsync(edgesOnly, ct);
-
-                await using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { NewLine = "\n" };
-                using var reader = new StreamReader(pipe, new UTF8Encoding(false), leaveOpen: true);
-                await writer.WriteLineAsync(Line(new FragmentStandbyReady(FragmentStandbyProtocol.Version)));
-                await writer.FlushAsync(ct);
-
-                line = await reader.ReadLineAsync(ct);
+                connectCts.CancelAfter(ConnectTimeout);
+                await pipe.ConnectAsync(connectCts.Token);
             }
 
-            if (string.IsNullOrWhiteSpace(line))
-                return 0;
+            await WarmAsync(edgesOnly, ct);
 
-            FragmentStandbyLaunch? launch;
-            try
-            {
-                launch = JsonSerializer.Deserialize<FragmentStandbyLaunch>(line, Json);
-            }
-            catch (JsonException)
-            {
-                await Console.Error.WriteLineAsync("[ERROR] fragment-standby: invalid launch message.");
-                return 2;
-            }
+            await using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { NewLine = "\n" };
+            using var reader = new StreamReader(pipe, new UTF8Encoding(false), leaveOpen: true);
+            await writer.WriteLineAsync(Line(new FragmentStandbyReady(FragmentStandbyProtocol.Version)));
+            await writer.FlushAsync(ct);
 
-            if (launch is null || launch.Args.Count == 0)
-            {
-                await Console.Error.WriteLineAsync("[ERROR] fragment-standby: launch message carried no arguments.");
-                return 2;
-            }
-
-            var effectiveArgs = new List<string>(launch.Args);
-            if (edgesOnly && !effectiveArgs.Contains("--edges-only", StringComparer.Ordinal))
-                effectiveArgs.Add("--edges-only");
-
-            if (launch.RunDirectory is { Length: > 0 } runDir)
-            {
-                Directory.CreateDirectory(runDir);
-                if (edgesOnly)
-                    Directory.SetCurrentDirectory(runDir);
-            }
-
-            using var tempDir = RunTempDirectory.Arm(launch.RunDirectory);
-            using var cursor = launch.CursorOverride is { Length: > 0 } cv ? DtPipe.Cli.Incremental.CursorOverride.Arm(cv) : null;
-            using var parameters = launch.Parameters is { Count: > 0 } pv ? DtPipe.Cli.Expressions.ParameterOverride.Arm(pv) : null;
-
-            return await Program.Main([.. effectiveArgs]);
+            line = await reader.ReadLineAsync(ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -88,6 +49,56 @@ internal static class FragmentStandby
             // Host closed or removed the control pipe before claiming this standby.
             return 0;
         }
+
+        if (string.IsNullOrWhiteSpace(line))
+            return 0;
+
+        FragmentStandbyLaunch? launch;
+        try
+        {
+            launch = JsonSerializer.Deserialize<FragmentStandbyLaunch>(line, Json);
+        }
+        catch (JsonException)
+        {
+            await Console.Error.WriteLineAsync("[ERROR] fragment-standby: invalid launch message.");
+            return 2;
+        }
+
+        if (launch is null || launch.Args.Count == 0)
+        {
+            await Console.Error.WriteLineAsync("[ERROR] fragment-standby: launch message carried no arguments.");
+            return 2;
+        }
+
+        var first = launch.Args[0];
+        if (first.Equals(FragmentStandbyProtocol.Command, StringComparison.OrdinalIgnoreCase)
+            || first.Equals(ReadWorkerProtocol.Command, StringComparison.OrdinalIgnoreCase))
+        {
+            await Console.Error.WriteLineAsync($"[ERROR] fragment-standby: '{first}' cannot run inside a standby.");
+            return 2;
+        }
+
+        var effectiveArgs = new List<string>(launch.Args);
+        if (edgesOnly && !effectiveArgs.Contains("--edges-only", StringComparer.Ordinal))
+            effectiveArgs.Add("--edges-only");
+
+        if (launch.RunDirectory is { Length: > 0 } runDir)
+        {
+            try
+            {
+                Directory.CreateDirectory(runDir);
+                if (edgesOnly)
+                    Directory.SetCurrentDirectory(runDir);
+            }
+            catch (Exception ex)
+            {
+                await Console.Error.WriteLineAsync($"[ERROR] fragment-standby: {ex.Message}");
+                return 1;
+            }
+        }
+
+        using var tempDir = RunTempDirectory.Arm(launch.RunDirectory);
+        return await Program.RunAsync([.. effectiveArgs], launch.CursorOverride, launch.Parameters);
     }
 
     private static async Task WarmAsync(bool edgesOnly, CancellationToken ct)

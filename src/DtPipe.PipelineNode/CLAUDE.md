@@ -60,7 +60,9 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   under `--edges-only` with the host's environment cut to what `EdgesOnlyEnvironment` keeps (`DtPipeCommand` does the same
   for a check run under the flag); a data node's child keeps the host's working directory, against which its bricks'
   relative paths resolve, and its whole environment. Where a single-file dtpipe would extract its native libraries under the
-  temp directory (Windows, or Unix with no `HOME`), `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's. `[CI: FragmentIsolationTests]` `[local: FragmentIsolationTests, run on Windows]`
+  temp directory (Windows, or Unix with no `HOME`), `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's (`DtPipeProgram.CreateFragmentStartInfo` / `PinBundleExtractDir`).
+  `FragmentLaunch.StartPrewarmed` optionally supplies an already-started standby process; `FragmentRun` uses it with the same pipe setup,
+  stream-rupture cancellation and run-directory cleanup. `[CI: FragmentIsolationTests]` `[local: FragmentIsolationTests, run on Windows]`
 - **Cancel by stream rupture, never by signal.** The first fault ruptures the child at once
   (`Rupture`: stdin and every pipe closed, a kill after the grace period), never after the relays
   finish - an outbound relay reading a child with nothing to write finishes only when the kill closes

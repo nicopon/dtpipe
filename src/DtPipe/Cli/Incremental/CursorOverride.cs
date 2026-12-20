@@ -14,24 +14,24 @@ public static class CursorOverride
 
     private static readonly string? FromProcess = NonBlank(Environment.GetEnvironmentVariable(Variable));
 
-    private static readonly AsyncLocal<string?> Armed = new();
+    private static readonly AsyncLocal<(string Value, string Origin)?> Armed = new();
 
     /// <summary>Gives <paramref name="value"/> to every cursor resolved inside the returned scope; null gives none.</summary>
-    public static IDisposable Arm(string? value)
+    public static IDisposable Arm(string? value, string? origin = null)
     {
         var previous = Armed.Value;
-        Armed.Value = NonBlank(value);
+        Armed.Value = NonBlank(value) is { } clean ? (clean, origin ?? "--cursor-from") : null;
         return new Restorer(previous);
     }
 
-    internal static string? Value => Armed.Value ?? FromProcess;
+    internal static string? Value => Armed.Value?.Value ?? FromProcess;
 
     /// <summary>Where <see cref="Value"/> comes from, as a run's output names it: the flag or the variable; null when none is given.</summary>
-    internal static string? Origin => Armed.Value is not null ? "--cursor-from" : FromProcess is not null ? Variable : null;
+    internal static string? Origin => Armed.Value?.Origin ?? (FromProcess is not null ? Variable : null);
 
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
-    private sealed class Restorer(string? previous) : IDisposable
+    private sealed class Restorer((string Value, string Origin)? previous) : IDisposable
     {
         private bool _disposed;
 

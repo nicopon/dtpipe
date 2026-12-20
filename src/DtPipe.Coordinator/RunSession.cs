@@ -223,33 +223,44 @@ internal sealed class RunSession
         }
     }
 
-    /// <summary>Opens every declared edge in parallel and hands both ends their transfer, stopping on the first failure in declaration order.</summary>
+    private const int MaxConcurrentEdgeWires = 8;
+
+    /// <summary>
+    /// Opens declared edges with bounded concurrency and hands both ends their transfer.
+    /// Counts every edge that completed wiring before picking the outcome, and prioritizes unreachable
+    /// fragments over wiring failures in declaration order.
+    /// </summary>
     private async Task WireEdgesAsync()
     {
         if (Spec.Edges.Count == 0) return;
 
         using var wireAbort = CancellationTokenSource.CreateLinkedTokenSource(Abort.Token);
-        var attempts = await Task.WhenAll(Spec.Edges.Select(edge => WireOneEdgeAsync(edge, wireAbort)));
+        using var gate = new SemaphoreSlim(MaxConcurrentEdgeWires, MaxConcurrentEdgeWires);
+        var attempts = await Task.WhenAll(Spec.Edges.Select(edge => WireOneEdgeAsync(edge, wireAbort, gate)));
 
+        // Pass 1: record every edge that completed wiring so teardown matches the nodes' view of Wire requests.
         foreach (var attempt in attempts)
         {
-            switch (attempt.Kind)
-            {
-                case EdgeWireKind.Wired:
-                    _wiredEdgesByFragment[attempt.Edge.ProducerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ProducerFragment) + 1;
-                    _wiredEdgesByFragment[attempt.Edge.ConsumerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ConsumerFragment) + 1;
-                    break;
-                case EdgeWireKind.Cancelled:
-                    break;
-                case EdgeWireKind.Unreachable:
-                    _lostFragment ??= _fragmentNames.First(f => _placed[f] == attempt.UnreachableReplica);
-                    Abort.Cancel();
-                    return;
-                case EdgeWireKind.Failed:
-                    _wiringFailure ??= WiringFailureOf(attempt.Edge, attempt.Failure!);
-                    Abort.Cancel();
-                    return;
-            }
+            if (attempt.Kind != EdgeWireKind.Wired) continue;
+            _wiredEdgesByFragment[attempt.Edge.ProducerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ProducerFragment) + 1;
+            _wiredEdgesByFragment[attempt.Edge.ConsumerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ConsumerFragment) + 1;
+        }
+
+        // Pass 2: a lost/unreachable fragment outranks a wiring failure.
+        var unreachable = attempts.FirstOrDefault(a => a.Kind == EdgeWireKind.Unreachable);
+        if (unreachable is not null)
+        {
+            _lostFragment ??= _fragmentNames.First(f => _placed[f] == unreachable.UnreachableReplica);
+            Abort.Cancel();
+            return;
+        }
+
+        // Pass 3: report the first wiring failure in declaration order.
+        var failed = attempts.FirstOrDefault(a => a.Kind == EdgeWireKind.Failed);
+        if (failed is not null)
+        {
+            _wiringFailure ??= WiringFailureOf(failed.Edge, failed.Failure!);
+            Abort.Cancel();
         }
     }
 
@@ -257,12 +268,16 @@ internal sealed class RunSession
 
     private sealed record EdgeWireAttempt(RunEdge Edge, EdgeWireKind Kind, ReplicaKey? UnreachableReplica = null, Exception? Failure = null);
 
-    private async Task<EdgeWireAttempt> WireOneEdgeAsync(RunEdge edge, CancellationTokenSource wireAbort)
+    private async Task<EdgeWireAttempt> WireOneEdgeAsync(RunEdge edge, CancellationTokenSource wireAbort, SemaphoreSlim gate)
     {
         if (wireAbort.IsCancellationRequested) return new EdgeWireAttempt(edge, EdgeWireKind.Cancelled);
 
+        var entered = false;
         try
         {
+            await gate.WaitAsync(wireAbort.Token);
+            entered = true;
+
             var producer = _chosen[edge.ProducerFragment];
             var consumer = _chosen[edge.ConsumerFragment];
             var transferId = await _services.TransferInitiator.InitTransferAsync(
@@ -270,9 +285,19 @@ internal sealed class RunSession
                 TimeSpan.FromMilliseconds(_services.Options.TransferTimeoutMs), wireAbort.Token);
             lock (_openTransfers) _openTransfers.Add(transferId);
 
-            await Task.WhenAll(
+            var both = Task.WhenAll(
                 WireAsync(_placed[edge.ProducerFragment], edge.ProducerFragment, edge.ProducerAlias, transferId, wireAbort.Token),
                 WireAsync(_placed[edge.ConsumerFragment], edge.ConsumerFragment, edge.ConsumerAlias, transferId, wireAbort.Token));
+            try
+            {
+                await both;
+            }
+            catch
+            {
+                if (both.Exception?.InnerExceptions.OfType<ReplicaUnreachableException>().FirstOrDefault() is { } lost)
+                    throw lost;
+                throw;
+            }
             return new EdgeWireAttempt(edge, EdgeWireKind.Wired);
         }
         catch (OperationCanceledException) when (wireAbort.IsCancellationRequested)
@@ -286,6 +311,11 @@ internal sealed class RunSession
         }
         catch (Exception ex)
         {
+            // Ignore secondary failures triggered after a sibling already aborted wiring.
+            var alreadyAborted = wireAbort.IsCancellationRequested;
+            if (alreadyAborted)
+                return new EdgeWireAttempt(edge, EdgeWireKind.Cancelled);
+
             // InitTransferAsync's documented failure modes (unknown client, expired
             // token, unauthorized, unreachable, handshake timeout) name neither party
             // in the exception itself, and neither fragment is known to have gone
@@ -294,6 +324,10 @@ internal sealed class RunSession
             _services.Logger.LogWarning(ex, "Wiring edge {Producer}->{Consumer} failed", edge.ProducerFragment, edge.ConsumerFragment);
             wireAbort.Cancel();
             return new EdgeWireAttempt(edge, EdgeWireKind.Failed, Failure: ex);
+        }
+        finally
+        {
+            if (entered) gate.Release();
         }
     }
 

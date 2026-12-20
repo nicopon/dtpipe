@@ -70,8 +70,9 @@ internal static class ReadWorker
         if (first == "[suggest]" || first == "--version") return $"'{first}' is not a read.";
         if (JobService.IsSubcommandName(first) && !AllowedSubcommands.Contains(first, StringComparer.OrdinalIgnoreCase))
             return $"'{first}' is not a read: the worker serves a pipeline, inspect and contract.";
-        if (first.Equals(ReadWorkerProtocol.Command, StringComparison.OrdinalIgnoreCase))
-            return $"'{ReadWorkerProtocol.Command}' cannot start itself.";
+        if (first.Equals(ReadWorkerProtocol.Command, StringComparison.OrdinalIgnoreCase)
+            || first.Equals(FragmentStandbyProtocol.Command, StringComparison.OrdinalIgnoreCase))
+            return $"'{first}' cannot start inside a read worker.";
 
         if (args.Any(a => a == "--edges-only")) return "--edges-only is not served by a worker: it needs a process of its own.";
         if (args.FirstOrDefault(IsStandardStream) is { } stream)

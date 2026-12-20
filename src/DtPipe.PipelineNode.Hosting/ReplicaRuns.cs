@@ -171,6 +171,8 @@ internal sealed class ReplicaRuns : IAsyncDisposable
 
         // A runner's child gets none of the node's variables: its job is a designer's text, and a runner hosts no data to name.
         IReadOnlyDictionary<string, string> environment = _edgesOnly ? new Dictionary<string, string>() : _environment;
+        if (_maxRuns > 1)
+            environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { ["DTPIPE_MAX_RUNS"] = _maxRuns.ToString(System.Globalization.CultureInfo.InvariantCulture) };
         if (request.Cursor is { } cursor)
         {
             if (CursorValues.Refusal(cursor.Type, cursor.Value) is { } refusal)

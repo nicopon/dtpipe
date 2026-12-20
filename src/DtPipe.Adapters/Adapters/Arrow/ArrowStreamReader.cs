@@ -89,9 +89,23 @@ public class ArrowAdapterStreamReader : IStreamReader
         {
             _probe = new ArrowStreamTerminationProbe(_inputStream);
             _arrowReader = new Apache.Arrow.Ipc.ArrowStreamReader(_probe, CodecFactory);
+            // Reading the Arrow IPC schema can block synchronously on a live pipe or STDIN until bytes arrive
+            // or the stream closes. Wait on ct and close the stream on cancellation so DAG abort cannot deadlock.
+            ct.ThrowIfCancellationRequested();
+            Schema? schema;
+            try
+            {
+                schema = await Task.Run(() => _arrowReader.Schema).WaitAsync(ct);
+            }
+            catch (OperationCanceledException)
+            {
+                try { _inputStream?.Dispose(); } catch { }
+                _inputStream = null;
+                throw;
+            }
             // The Arrow reader answers a stream that ends before its first message with no schema, not with a fault.
-            var schema = _arrowReader.Schema
-                ?? throw new EndOfStreamException(
+            if (schema is null)
+                throw new EndOfStreamException(
                     $"Arrow stream '{Source}' is truncated: it ends before its schema, so the producer " +
                     "closed it or died before it wrote anything.");
             Schema = ArrowDictionaries.Decode(schema);
@@ -132,7 +146,17 @@ public class ArrowAdapterStreamReader : IStreamReader
         {
             while (true)
             {
-                var batch = await _arrowReader.ReadNextRecordBatchAsync(ct);
+                RecordBatch? batch;
+                try
+                {
+                    batch = await _arrowReader.ReadNextRecordBatchAsync(ct).AsTask().WaitAsync(ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    try { _inputStream?.Dispose(); } catch { }
+                    _inputStream = null;
+                    throw;
+                }
                 if (batch is null)
                 {
                     EnsureStreamEnded();

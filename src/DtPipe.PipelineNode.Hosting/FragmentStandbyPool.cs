@@ -20,33 +20,41 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
     internal static readonly TimeSpan IdleCheck = TimeSpan.FromMinutes(1);
     internal static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(30);
     internal static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(2);
-    private const string BundleExtractDir = "DOTNET_BUNDLE_EXTRACT_BASE_DIR";
+    private const int StderrTailLines = 5;
 
     private readonly string _dtpipe;
-    private readonly string _workingDirectory;
+    private readonly string? _workingDirectory;
     private readonly IReadOnlyDictionary<string, string> _environment;
     private readonly bool _edgesOnly;
     private readonly ILogger _logger;
+    private readonly Func<bool>? _isIdle;
+    private readonly int _maxRuns;
 
     private readonly object _gate = new();
+    private readonly CancellationTokenSource _disposeCts = new();
     private Standby? _ready;
     private Task? _warming;
     private Timer? _idleTimer;
     private bool _disposed;
+    private bool _everSucceeded;
     private int _unavailable;
 
     public FragmentStandbyPool(
         string dtpipe,
-        string workingDirectory,
+        string? workingDirectory,
         IReadOnlyDictionary<string, string> environment,
         bool edgesOnly,
-        ILogger logger)
+        ILogger logger,
+        Func<bool>? isIdle = null,
+        int maxRuns = 0)
     {
         _dtpipe = dtpipe;
         _workingDirectory = workingDirectory;
         _environment = environment;
         _edgesOnly = edgesOnly;
         _logger = logger;
+        _isIdle = isIdle;
+        _maxRuns = maxRuns;
     }
 
     public bool Unavailable => Volatile.Read(ref _unavailable) != 0;
@@ -56,7 +64,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
     {
         lock (_gate)
         {
-            if (_disposed || Unavailable || _ready is not null || (_warming is { IsCompleted: false }))
+            if (_disposed || Unavailable || _ready is not null || (_warming is { IsCompleted: false })
+                || (_isIdle is not null && !_isIdle()))
                 return;
             _idleTimer ??= new Timer(_ => RetireIfIdle(), null, IdleCheck, IdleCheck);
             _warming = Task.Run(WarmAsync);
@@ -93,6 +102,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             var bytes = Encoding.UTF8.GetBytes(payload);
             standby.ControlPipe.Write(bytes);
             standby.ControlPipe.Flush();
+            if (OperatingSystem.IsWindows())
+                standby.ControlPipe.WaitForPipeDrain();
             standby.ControlPipe.Dispose();
             return standby.Process;
         }
@@ -106,41 +117,25 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
 
     private async Task WarmAsync()
     {
-        var pipeName = NewControlPipeName();
+        var pipeName = DtPipeProgram.NewPipeName("sb-");
         NamedPipeServerStream? controlPipe = null;
         Process? process = null;
         try
         {
+            if (_disposeCts.IsCancellationRequested) return;
+
             controlPipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
 
-            var psi = new ProcessStartInfo
-            {
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-            };
-            DtPipeProgram.Apply(psi, _dtpipe);
-            if (_edgesOnly)
-            {
-                EdgesOnlyEnvironment.Restrict(psi.Environment);
-            }
-            else
-            {
-                foreach (var (name, value) in _environment)
-                    psi.Environment[name] = value;
-            }
+            var psi = DtPipeProgram.CreateFragmentStartInfo(
+                _dtpipe,
+                _edgesOnly,
+                _edgesOnly ? null : _environment,
+                _workingDirectory);
             // Per-run values travel over the control pipe, never through the standby's process environment.
             psi.Environment.Remove(ParameterValues.Variable);
             psi.Environment.Remove(FragmentCursors.OverrideVariable);
-
-            if (string.IsNullOrEmpty(psi.Environment.TryGetValue(BundleExtractDir, out var bundleDir) ? bundleDir : null)
-                && (OperatingSystem.IsWindows() || string.IsNullOrEmpty(psi.Environment.TryGetValue("HOME", out var home) ? home : null)))
-            {
-                psi.Environment[BundleExtractDir] = Path.Combine(Path.GetTempPath(), ".net");
-            }
-            if (!string.IsNullOrWhiteSpace(_workingDirectory))
-                psi.WorkingDirectory = _workingDirectory;
+            if (_maxRuns > 1)
+                psi.Environment["DTPIPE_MAX_RUNS"] = _maxRuns.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
             psi.ArgumentList.Add(Command);
             psi.ArgumentList.Add(pipeName);
@@ -150,13 +145,15 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             process = new Process { StartInfo = psi, EnableRaisingEvents = true };
             DtPipeProgram.Start(process);
 
-            using var timeout = new CancellationTokenSource(ReadyTimeout);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+            timeout.CancelAfter(ReadyTimeout);
             var connected = controlPipe.WaitForConnectionAsync(timeout.Token);
             var exited = process.WaitForExitAsync(timeout.Token);
             if (await Task.WhenAny(connected, exited) == exited)
             {
                 await exited;
-                MarkUnavailable($"the standby exited with code {process.ExitCode} before connecting to its control pipe");
+                var stderr = await ReadExitedStderrTailAsync(process);
+                HandleWarmFailure($"the standby exited with code {process.ExitCode} before connecting to its control pipe{FormatStderr(stderr)}");
                 CleanupFailed(process, controlPipe);
                 return;
             }
@@ -177,7 +174,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
 
             if (ready?.Protocol != FragmentStandbyProtocol.Version)
             {
-                MarkUnavailable("the standby exited or did not speak protocol version 1");
+                var stderr = process.HasExited ? await ReadExitedStderrTailAsync(process) : "";
+                HandleWarmFailure($"the standby exited or did not speak protocol version {FragmentStandbyProtocol.Version}{FormatStderr(stderr)}");
                 CleanupFailed(process, controlPipe);
                 return;
             }
@@ -186,7 +184,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             var installed = false;
             lock (_gate)
             {
-                if (!_disposed && _ready is null)
+                _everSucceeded = true;
+                if (!_disposed && _ready is null && (_isIdle is null || _isIdle()))
                 {
                     _ready = standby;
                     installed = true;
@@ -197,7 +196,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         }
         catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
-            _logger.LogDebug("Fragment standby did not become ready within {Timeout}s", ReadyTimeout.TotalSeconds);
+            if (!_disposeCts.IsCancellationRequested)
+                _logger.LogDebug("Fragment standby did not become ready within {Timeout}s", ReadyTimeout.TotalSeconds);
             CleanupFailed(process, controlPipe);
         }
         catch (Exception ex)
@@ -207,12 +207,44 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         }
     }
 
-    private void MarkUnavailable(string reason)
+    private void HandleWarmFailure(string reason)
     {
-        if (Interlocked.Exchange(ref _unavailable, 1) == 0)
-            _logger.LogWarning("the dtpipe at {DtPipe} did not start a fragment standby; fragments use cold starts (DtPipeNode__WarmStandby): {Reason}",
-                _dtpipe, reason);
+        bool everSucceeded;
+        lock (_gate) everSucceeded = _everSucceeded;
+        if (!everSucceeded)
+        {
+            if (Interlocked.Exchange(ref _unavailable, 1) == 0)
+                _logger.LogWarning("the dtpipe at {DtPipe} did not start a fragment standby; fragments use cold starts (DtPipeNode__WarmStandby): {Reason}",
+                    _dtpipe, reason);
+        }
+        else
+        {
+            _logger.LogWarning("Pre-warmed fragment standby failed; next idle cycle will retry: {Reason}", reason);
+        }
     }
+
+    // Read only after the standby has exited so we never compete with FragmentRun.DrainStderrAsync on a live process.
+    private static async Task<string> ReadExitedStderrTailAsync(Process process)
+    {
+        try
+        {
+            using var bound = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+            var tail = new Queue<string>(StderrTailLines);
+            while (await process.StandardError.ReadLineAsync(bound.Token) is { } line)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                if (tail.Count == StderrTailLines) tail.Dequeue();
+                tail.Enqueue(line.Trim());
+            }
+            return string.Join(" | ", tail);
+        }
+        catch (Exception)
+        {
+            return "";
+        }
+    }
+
+    private static string FormatStderr(string stderr) => stderr.Length == 0 ? "" : $": {stderr}";
 
     private void RetireIfIdle()
     {
@@ -244,18 +276,14 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             _idleTimer = null;
         }
         if (timer is not null) await timer.DisposeAsync();
+        _disposeCts.Cancel();
         ready?.StopAndDispose(ShutdownGrace);
         if (warming is not null)
         {
             try { await warming.WaitAsync(ShutdownGrace); }
             catch (Exception) { /* shutting down */ }
         }
-    }
-
-    private static string NewControlPipeName()
-    {
-        var name = "sb-" + Guid.NewGuid().ToString("N")[..10];
-        return OperatingSystem.IsWindows() ? name : Path.Combine(Path.GetTempPath(), "dtpipe-" + name);
+        _disposeCts.Dispose();
     }
 
     private static void CleanupFailed(Process? process, NamedPipeServerStream? pipe)

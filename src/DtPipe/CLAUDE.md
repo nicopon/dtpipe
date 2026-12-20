@@ -90,6 +90,18 @@ one of their types reached through another assembly's signature.
   poses session state, or a pool setting that skips the reset, breaks this.**
   `[CI: ReadWorkerTests]` `[unchecked: a driver's reset, read in its documentation]`
 
+### The fragment standby
+
+- **`dtpipe fragment-standby <pipe> [--edges-only]` is a single-use pre-warmed fragment process.** Hidden like `read-worker`:
+  neither help nor completion lists it. `FragmentStandby` (`Cli/Worker/`) and `FragmentStandbyProtocol` (`DtPipe.Jobs`) connect
+  over a dedicated named pipe so stdin and stdout remain reserved for primary `arrow:-` edges. It warms component discovery
+  (and DuckDB under `--edges-only`), writes `{"protocol":1}`, reads one `FragmentStandbyLaunch`, creates `RunDirectory`
+  (switching the working directory there only under `--edges-only`), arms `RunTempDirectory`, and runs `Program.RunAsync`
+  with the launch's cursor override (reported as `DTPIPE_CURSOR_OVERRIDE`) and parameter values. `Program.Main` always arms
+  `null` when flags are omitted so ambient `AsyncLocal` scopes never leak into it. Handshake I/O errors exit 0 (host closed
+  before claiming); run-directory or launch errors exit non-zero (1 or 2). Both `ReadWorker` and `FragmentStandby` refuse to
+  nest either hidden command. `[CI: FragmentStandbyTests]`
+
 ## Options
 
 Provider wiring: `ComponentCatalog.Discover` finds every descriptor and factory of the four
