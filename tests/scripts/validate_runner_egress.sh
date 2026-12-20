@@ -8,11 +8,13 @@ set -uo pipefail
 #
 # Two coordinators stand in for any server, on a network of their own: the runner's list allows the first only. Checked: dtpipe
 # runs as 1654 with no capability, its bounding set empty and no_new_privs set, and a user other than root cannot change the
-# rules; out, the listed address answers and the other is refused at once; a name of the network resolves; nothing comes in,
+# rules; out, the listed address answers and the other is refused at once; a name of the network resolves, through a resolver
+# open on port 53 alone when it is off the loopback (Podman's); nothing comes in,
 # where a runner without a list answers; IPv6 the same, when the network has it; DuckDB and a file read make no connection;
 # a list the runner cannot apply stops its start. An end-to-end key given as @path, in a file of root's alone, is read by the
 # entry point before the privileges go: the runner starts sealed and says its key id, never the key; dtpipe cannot read the file;
-# a missing file, then an empty one, stop the start. Needs a Docker host that grants NET_ADMIN, and no network beyond it.
+# a missing file, then an empty one, stop the start. Needs a Docker or Podman host that grants NET_ADMIN, and no
+# network beyond it.
 
 : "${DTPIPE_RUNNER_IMAGE:?set DTPIPE_RUNNER_IMAGE to an image of the runner target of deploy/Dockerfile}"
 : "${DTPIPE_COORDINATOR_IMAGE:?set DTPIPE_COORDINATOR_IMAGE to an image of the coordinator target of deploy/Dockerfile}"
@@ -85,7 +87,14 @@ check "out: the listed coordinator answers" [ "$(curl_rc "$P-runner" "http://$P-
 START=$(date +%s)
 check "out: the other server is refused" [ "$(curl_rc "$P-runner" "http://$P-other:8080/livez")" = 7 ]
 check "out: refused at once, not after a timeout" [ $(($(date +%s) - START)) -lt 3 ]
-check "dns: a name of the network resolves (Docker's resolver, on the loopback)" sh -c "docker exec -u 1654 '$P-runner' getent hosts '$P-other' >/dev/null"
+check "dns: a name of the network resolves (the engine's resolver)" sh -c "docker exec -u 1654 '$P-runner' getent hosts '$P-other' >/dev/null"
+# Docker's resolver is on the loopback, which the rules open whole; any other is open on port 53 alone.
+RESOLVER=$(docker exec "$P-runner" sed -n 's/^nameserver[[:space:]]*\([0-9.]*\)$/\1/p' /etc/resolv.conf | grep -v '^127\.' | head -n 1)
+if [ -n "$RESOLVER" ]; then
+    RESOLVER_RULES=$(docker exec "$P-runner" iptables -S OUTPUT | grep -F -- "-d $RESOLVER/32")
+    check "dns: the resolver $RESOLVER is open on port 53 alone" \
+        sh -c "[ -n '$RESOLVER_RULES' ] && ! printf '%s\n' '$RESOLVER_RULES' | grep -qv -- '--dport 53'"
+fi
 check "in: nothing reaches the runner (a timeout)" [ "$(curl_rc "$P-other" "http://$P-runner:8080/")" = 28 ]
 check "in: a runner without a list is reached (refused by its closed port)" [ "$(curl_rc "$P-other" "http://$P-open:8080/")" = 7 ]
 check "a runner without a list warns" sh -c "docker logs '$P-open' 2>&1 | grep -q '^\[WARN\] DTPIPE_EGRESS_ALLOW is empty'"

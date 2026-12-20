@@ -10,8 +10,10 @@
 # With a list, the start fails unless every rule is installed and read back: a runner that cannot apply its list never runs as
 # though it did. The rules, for IPv4, and for IPv6 whenever the kernel has it: every chain drops by default; the loopback is open
 # both ways (`arrow:` reaches the node's pipes there, and Docker's resolver listens at 127.0.0.11); so are the replies to a
-# connection the runner opened, and IPv6 neighbour discovery; out, the masks; any other connection out is rejected, so it fails
-# at once rather than after a timeout, and any other ICMP dropped. Nothing comes in but those replies.
+# connection the runner opened, and IPv6 neighbour discovery; out, the masks, and port 53 of each resolver /etc/resolv.conf names
+# off the loopback (Podman's listens on the network's gateway), so names resolve on any engine without the rest of the resolver's
+# address; any other connection out is rejected, so it fails at once rather than after a timeout, and any other ICMP dropped.
+# Nothing comes in but those replies.
 #
 # Root is needed only here, with NET_ADMIN for the rules, to read a key file that is root's alone, and with SETUID, SETGID and
 # SETPCAP to leave it: dtpipe runs with every capability dropped, the bounding set emptied and no_new_privs set, so it can
@@ -75,10 +77,22 @@ for cap in $need; do
 done
 [ -z "$missing" ] || error "started as root, the runner needs NET_ADMIN to install its rules and SETUID, SETGID and SETPCAP to start dtpipe as $worker with no capability; it lacks:$missing. Add them to the container (cap_add), or start it as another user with DTPIPE_EGRESS_RULES=off."
 
-# $1: iptables or ip6tables; $2: -A to install, -C to check; $3: the masks. The same list does both, so what is checked is what
-# was installed.
+# The resolvers /etc/resolv.conf names, by family, read once so that the rules installed and the rules checked name the same ones.
+# One on the loopback adds nothing: the loopback is open.
+dns4=''
+dns6=''
+for server in $(sed -n 's/^[[:space:]]*nameserver[[:space:]]\{1,\}\([^[:space:]%]*\).*/\1/p' /etc/resolv.conf 2>/dev/null); do
+    case "$server" in
+        127.* | ::1) ;;
+        *:*) dns6="$dns6 $server" ;;
+        *) dns4="$dns4 $server" ;;
+    esac
+done
+
+# $1: iptables or ip6tables; $2: -A to install, -C to check; $3: the masks; $4: the resolvers. The same lists do both, so what is
+# checked is what was installed.
 apply() {
-    tool=$1 op=$2 masks=$3
+    tool=$1 op=$2 masks=$3 resolvers=$4
     rule INPUT -i lo -j ACCEPT
     rule INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
     rule OUTPUT -o lo -j ACCEPT
@@ -91,6 +105,10 @@ apply() {
     fi
     for mask in $masks; do
         rule OUTPUT -d "$mask" -j ACCEPT
+    done
+    for server in $resolvers; do
+        rule OUTPUT -d "$server" -p udp --dport 53 -j ACCEPT
+        rule OUTPUT -d "$server" -p tcp --dport 53 -j ACCEPT
     done
     # ICMP outside the list falls to the policy: the kernel's own IPv6 router solicitations and multicast reports are not
     # connections, and the REJECT rule counts nothing else.
@@ -119,8 +137,8 @@ install() {
         out=$("$tool" -w -P "$chain" DROP 2>&1) || error "$tool cannot set the $chain policy (DTPIPE_EGRESS_ALLOW is set): $out"
         out=$("$tool" -w -F "$chain" 2>&1) || error "$tool cannot empty the $chain chain: $out"
     done
-    apply "$tool" -A "$2"
-    apply "$tool" -C "$2"
+    apply "$tool" -A "$2" "$3"
+    apply "$tool" -C "$2" "$3"
     for chain in INPUT FORWARD OUTPUT; do
         "$tool" -w -S "$chain" 2>/dev/null | grep -qx -- "-P $chain DROP" || error "$tool does not report the $chain policy as DROP."
     done
@@ -131,9 +149,9 @@ if [ "$rules" = off ]; then
 elif [ -z "$allow" ]; then
     warn "$empty_warning"
 else
-    install iptables "$v4"
+    install iptables "$v4" "$dns4"
     if [ -e /proc/net/if_inet6 ]; then
-        install ip6tables "$v6"
+        install ip6tables "$v6" "$dns6"
     elif [ -n "$v6" ]; then
         warn "DTPIPE_EGRESS_ALLOW names IPv6 masks and the kernel has no IPv6: they are not installed, and the runner has no IPv6 traffic."
     fi

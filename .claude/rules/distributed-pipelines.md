@@ -186,8 +186,9 @@ the control plane, over each replica's node channel; TransportR carries the data
   cite this rule and never restate it. `[local: lab.sh stack restart-check, on PostgreSQL always and on SQLite at the trigger]`
   `[unchecked: that the trigger names every file that can break SQLite]`
 - **The runner's image starts as root, its `dtpipe` never does.** `deploy/runner-entrypoint.sh` installs the rules of
-  `DTPIPE_EGRESS_ALLOW` (CIDR masks, comma-separated: out, the masks and the loopback; in, nothing but replies), reads them
-  back, then starts `dtpipe node --runner` through `setpriv` as `1654:1654` with no capability, an empty bounding set and
+  `DTPIPE_EGRESS_ALLOW` (CIDR masks, comma-separated: out, the masks, the loopback and port 53 of the resolvers
+  `/etc/resolv.conf` names; in, nothing but replies), reads them back, then starts `dtpipe node --runner` through `setpriv` as
+  `1654:1654` with no capability, an empty bounding set and
   `no_new_privs`. A list it cannot apply stops the start; an empty list or `DTPIPE_EGRESS_RULES=off` installs nothing and warns.
   The rules take addresses, never names: a name resolved once is a rule that outlives the address. Every other image, the
   coordinator's, keeps `USER 1654:1654`. **A step never reads the runner's identity**: a client secret given as `@path` is
@@ -196,8 +197,8 @@ the control plane, over each replica's node channel; TransportR carries the data
   dumpable (`NotDumpable`, Linux) before it starts a step, so a step, under the same user, reads neither its environment nor its
   memory. The runner's state directory, the other runs' jobs and spill files included, stays that user's.
   `[local: validate_runner_egress.sh, on the images of a checkout]`
-  `[unchecked: a Linux Docker host, Kubernetes; DNS through Docker's resolver, which the rules cannot see; the key's owner and
-  the runner's dumpability]`
+  `[unchecked: a Linux Docker host, Kubernetes; the names the container's resolver answers, which the rules cannot see; the key's
+  owner and the runner's dumpability]`
 - **A key is never stored, logged, returned or compared but as its hash, and the hash never leaves the store.** The call that
   makes a key is the only answer that carries it, and a key the deployment gives (`Coordinator:Bootstrap`) is read once and hashed;
   the rights keep its SHA-256, which no route answers, and no log carries the key, a part of it or its hash. A presented key is

@@ -77,7 +77,7 @@ docker run -d --init --cap-add NET_ADMIN \
 
 | Mode | Configuration | Behavior |
 |:---|:---|:---|
-| Restricted egress (recommended) | `DTPIPE_EGRESS_ALLOW=<CIDR,...>` | Allows outbound only to listed CIDRs (coordinator + IdP) and loopback; inbound replies only. Requires `NET_ADMIN` (plus `SETUID`, `SETGID`, `SETPCAP` if `cap_drop: ALL`). Startup fails if rules cannot be applied |
+| Restricted egress (recommended) | `DTPIPE_EGRESS_ALLOW=<CIDR,...>` | Allows outbound only to listed CIDRs (coordinator + IdP), loopback, and port 53 of the container's DNS resolvers; inbound replies only. Requires `NET_ADMIN` (plus `SETUID`, `SETGID`, `SETPCAP` if `cap_drop: ALL`). Startup fails if rules cannot be applied |
 | No in-container rules | `DTPIPE_EGRESS_ALLOW` empty | Drops to `1654` without `NET_ADMIN`, logs a warning, installs no rules |
 | External policy (Kubernetes) | `DTPIPE_EGRESS_RULES=off` | Enforces no rules; pair with a Kubernetes `NetworkPolicy` and `allowPrivilegeEscalation: false` with no capabilities |
 
@@ -86,8 +86,8 @@ Pitfalls:
 - `DTPIPE_EGRESS_ALLOW` accepts IPv4/IPv6 CIDR masks only, not DNS hostnames; list the coordinator
   and identity provider subnets or fixed IPs.
 - A Docker bridge subnet mask includes the host gateway and every port published on the host.
-- Docker's embedded DNS on `127.0.0.11` still resolves external names even when egress to their IPs
-  is blocked.
+- The container's DNS resolver (Docker's on `127.0.0.11`, Podman's on the network gateway) still
+  resolves external names even when egress to their IPs is blocked.
 - `docker exec` runs as root with container capabilities; restrict `docker exec` access.
 
 ## Sealing the data plane
