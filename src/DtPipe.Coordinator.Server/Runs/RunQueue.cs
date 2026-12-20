@@ -27,13 +27,14 @@ internal sealed class RunQueue
     private readonly RunJournal _journal;
     private readonly CursorKeeper _cursors;
     private readonly ILogger _logger;
+    private readonly int _maxPerDataNode;
 
     public RunQueue(
         DeploymentLedger ledger, DeploymentService deployments, LaunchPlanner planner, NodeInventory inventory, IRunOrchestrator orchestrator,
-        EventBus bus, RunJournal journal, CursorKeeper cursors, ILogger logger)
+        EventBus bus, RunJournal journal, CursorKeeper cursors, ILogger logger, int maxPerDataNode = 1)
     {
-        (_ledger, _deployments, _planner, _inventory, _orchestrator, _bus, _journal, _cursors, _logger) =
-            (ledger, deployments, planner, inventory, orchestrator, bus, journal, cursors, logger);
+        (_ledger, _deployments, _planner, _inventory, _orchestrator, _bus, _journal, _cursors, _logger, _maxPerDataNode) =
+            (ledger, deployments, planner, inventory, orchestrator, bus, journal, cursors, logger, maxPerDataNode);
     }
 
     /// <summary>The oldest run in flight, else the next waiting, else the last finished: of one pipeline, or of any.</summary>
@@ -280,13 +281,16 @@ internal sealed class RunQueue
         lock (_ledger.Lock)
         {
             // A run whose pipeline is gone holds nothing: it is sent at once and refused.
-            var waiting = _ledger.Queued.Select(t => (Ticket: t, Nodes: _ledger.Deployments.GetValueOrDefault(t.View.PipelineId!) is { } d
-                ? _deployments.HeldNodes(d, roles) : new HashSet<string>())).ToList();
+            var waiting = _ledger.Queued.Select(t => (Ticket: t, Claim: _ledger.Deployments.GetValueOrDefault(t.View.PipelineId!) is { } d
+                ? _deployments.HeldResources(d, roles)
+                : new RunDispatch.ResourceClaim(t.View.PipelineId ?? "", new HashSet<string>(), new HashSet<string>()))).ToList();
             var startable = RunDispatch.Startable(
-                _ledger.Sent.Select(t => t.Held), waiting.Select(w => new RunDispatch.Waiting(w.Ticket.View.RunId, w.Nodes)).ToList());
-            foreach (var (ticket, nodes) in waiting.Where(w => startable.Contains(w.Ticket.View.RunId)))
+                _ledger.Sent.Select(t => t.Claim),
+                waiting.Select(w => new RunDispatch.WaitingClaim(w.Ticket.View.RunId, w.Claim)).ToList(),
+                _maxPerDataNode);
+            foreach (var (ticket, claim) in waiting.Where(w => startable.Contains(w.Ticket.View.RunId)))
             {
-                ticket.Held = nodes;
+                ticket.Claim = claim;
                 _ledger.Queued.Remove(ticket);
                 _ledger.Sent.Add(ticket);
                 start.Add(ticket);

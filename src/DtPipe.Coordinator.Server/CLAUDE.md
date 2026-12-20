@@ -552,9 +552,11 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   and the dispatch) and `FaultInjection`. A decision that reads both sides, such as a deployment refused while a run of
   its pipeline is queued or in flight, is taken under the ledger's lock; give a part no lock of its own.
   `[CI: RunQueueTests]` `[unchecked: the lock itself]`
-- **One run at a time per data node, first come first served.** `RunDispatch` decides, at each
-  enqueue and each finish, which waiting runs `RunQueue` sends: one that no run already
-  sent, and no older run still waiting, shares a data node with. A run's data nodes are the nodes its deployment's bindings name
+- **Bounded concurrency per data node, first come first served.** `RunDispatch` decides, at each
+  enqueue and each finish, which waiting runs `RunQueue` sends. `Coordinator:Runs:MaxPerDataNode`
+  (default 1, from 1 to 64) caps concurrent runs per data node; runs of the same pipeline, or sharing
+  an exclusive resource (a sink brick, or a brick absent from the catalog, fail-closed), never overlap.
+  Source bricks may be read concurrently when the node's cap allows. A run's data nodes are the nodes its deployment's bindings name
   (a fixed plan's, its fragments' nodes) that the inventory does not list as runners; a node it does not know counts
   (fail-closed). A run holds them from being sent until it finishes, and is never sent twice. Its plan is computed afterwards, and
   a plan that reaches a data node the run does not hold is refused (`RunDispatch.Unheld`). A runner never counts, so its fragments of two runs share

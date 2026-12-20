@@ -118,6 +118,19 @@ public sealed class CoordinatorServerOptions
     /// </summary>
     public int ReadsPerReplica { get; init; } = DefaultReadsPerReplica;
 
+    /// <summary>What <see cref="MaxRunsPerDataNode"/> is when the setting is unset.</summary>
+    public const int DefaultMaxRunsPerDataNode = 1;
+
+    /// <summary>The most <see cref="MaxRunsPerDataNode"/> accepts.</summary>
+    public const int MaxMaxRunsPerDataNode = 64;
+
+    /// <summary>
+    /// How many runs of distinct pipelines with disjoint sink bricks may share a data node at once
+    /// (<c>Coordinator:Runs:MaxPerDataNode</c>, from 1 to <see cref="MaxMaxRunsPerDataNode"/>). Runs of the same pipeline,
+    /// or writing to the same sink brick, stay serialized first come first served. A value outside that range stops the start.
+    /// </summary>
+    public int MaxRunsPerDataNode { get; init; } = DefaultMaxRunsPerDataNode;
+
     /// <summary>
     /// Where the state lives beyond the process (<c>Coordinator:Store</c>: <c>sqlite</c>, <c>postgresql</c> or <c>sqlserver</c>); SQLite
     /// when unset.
@@ -345,6 +358,11 @@ public sealed class CoordinatorServerOptions
             && (!int.TryParse(perReplica, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out readsPerReplica)
                 || readsPerReplica is < 1 or > MaxReadsPerReplica))
             throw new InvalidOperationException($"Coordinator:Nodes:ReadsPerReplica must be a whole number from 1 to {MaxReadsPerReplica}: how many brick reads are sent to one replica of a node at a time.");
+        var maxRunsPerDataNode = DefaultMaxRunsPerDataNode;
+        if (section["Runs:MaxPerDataNode"] is { Length: > 0 } maxPerNode
+            && (!int.TryParse(maxPerNode, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out maxRunsPerDataNode)
+                || maxRunsPerDataNode is < 1 or > MaxMaxRunsPerDataNode))
+            throw new InvalidOperationException($"Coordinator:Runs:MaxPerDataNode must be a whole number from 1 to {MaxMaxRunsPerDataNode}: how many distinct pipelines may share a data node at once.");
         var required = section["DataPlane:RequiredProtection"] is { Length: > 0 } word
             ? ProtectionPolicy.Read(word) ?? throw new InvalidOperationException(
                 $"Coordinator:DataPlane:RequiredProtection must be {Quoted(ProtectionPolicy.Words)}.")
@@ -380,6 +398,7 @@ public sealed class CoordinatorServerOptions
             RunsKeptPerPipeline = runsKept,
             MonitorRunsPerMinute = monitorRuns,
             ReadsPerReplica = readsPerReplica,
+            MaxRunsPerDataNode = maxRunsPerDataNode,
             RequiredProtection = required,
         };
         // The first administrator of a server with no provider signs in with the key the deployment gave it: the server makes none.

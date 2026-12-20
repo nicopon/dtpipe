@@ -87,6 +87,88 @@ public sealed class RunDispatchTests
         Assert.Equal(["node-3"], RunDispatch.Unheld(Plan("node-3"), Nodes("node-1"), roles));
     }
 
+    private static RunDispatch.WaitingClaim Claim(string runId, string pipelineId, string[] nodes, params string[] exclusive) =>
+        new(runId, new RunDispatch.ResourceClaim(pipelineId, Nodes(nodes), Nodes(exclusive)));
+
+    [Fact]
+    public void Distinct_Pipelines_With_Disjoint_Sinks_Share_A_Data_Node_Up_To_MaxPerDataNode()
+    {
+        var waiting = new[]
+        {
+            Claim("r1", "p1", ["db", "file"], "file/s1"),
+            Claim("r2", "p2", ["db", "file"], "file/s2"),
+            Claim("r3", "p3", ["db", "file"], "file/s3"),
+        };
+
+        var started = RunDispatch.Startable([], waiting, maxPerDataNode: 2);
+
+        Assert.Equal(["r1", "r2"], started);
+    }
+
+    [Fact]
+    public void Runs_Of_The_Same_Pipeline_Stay_Serialized_Even_With_Higher_MaxPerDataNode()
+    {
+        var sent = new[] { new RunDispatch.ResourceClaim("p1", Nodes("file"), Nodes("file/s1")) };
+        var waiting = new[]
+        {
+            Claim("r2", "p1", ["file"], "file/s1"),
+            Claim("r3", "p2", ["file"], "file/s2"),
+        };
+
+        var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 4);
+
+        Assert.Equal(["r3"], started);
+    }
+
+    [Fact]
+    public void Distinct_Pipelines_Writing_To_The_Same_Sink_Brick_Stay_Serialized()
+    {
+        var sent = new[] { new RunDispatch.ResourceClaim("p1", Nodes("db"), Nodes("db/target")) };
+        var waiting = new[]
+        {
+            Claim("r2", "p2", ["db"], "db/target"),
+            Claim("r3", "p3", ["db"], "db/other"),
+        };
+
+        var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 4);
+
+        Assert.Equal(["r3"], started);
+    }
+
+    [Fact]
+    public void Older_Waiting_Run_Blocked_On_Node_Capacity_Prevents_Starvation_By_Younger_Run()
+    {
+        var sent = new[] { new RunDispatch.ResourceClaim("p1", Nodes("n1"), Nodes("n1/s1")) };
+        var waiting = new[]
+        {
+            Claim("r2", "p2", ["n1", "n2"], "n2/s2"),
+            Claim("r3", "p3", ["n2"], "n2/s3"),
+            Claim("r4", "p4", ["n3"], "n3/s4"),
+        };
+
+        var started = RunDispatch.Startable(sent, waiting, maxPerDataNode: 1);
+
+        Assert.Equal(["r4"], started);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("65")]
+    public void MaxPerDataNode_Outside_Range_Is_Refused_At_Configuration_Load(string raw)
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Coordinator:PublicUrl"] = "https://coord.example",
+                ["Coordinator:Bootstrap:AdminKey"] = "dtp_admin_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                ["Coordinator:Runs:MaxPerDataNode"] = raw,
+            })
+            .Build();
+
+        Assert.Throws<InvalidOperationException>(() => CoordinatorServerOptions.FromConfiguration(config));
+    }
+
     private static DistributionPlan Plan(params string[] nodes) => new(
         "1", "p", [],
         nodes.Select(n => new PlannedFragment($"p@{n}", n, [], "", "v", [], [], FragmentForm.Bricks)).ToList(),

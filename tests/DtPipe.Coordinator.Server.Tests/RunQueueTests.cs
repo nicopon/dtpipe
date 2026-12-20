@@ -968,4 +968,44 @@ public sealed class RunQueueTests : IDisposable
             unsubscribe();
         }
     }
+
+    [Fact]
+    public async Task With_MaxRunsPerDataNode_Two_Distinct_Pipelines_Run_Concurrently_While_Same_Pipeline_Stays_Serialized()
+    {
+        var deployments = TestDeployments.Create(
+            _inventory, _link, _runs, new ReplicaAdmission(_registry, _state), new RightsFlowControl(_rights), _rights, _bus,
+            MemoryRunStore.Journal(_options), _options, _jobs, maxRunsPerDataNode: 2);
+        var sink1 = TestBricks.Announced("snk1", BrickKind.Sink, """{"output":"sqlite:b1"}""", "sink");
+        var sink2 = TestBricks.Announced("snk2", BrickKind.Sink, """{"output":"sqlite:b2"}""", "sink");
+        await ReplicaAsync("n", bricks: [Brick(), sink1, sink2]);
+
+        static DistributionPlan SinkPlan(string pipeline, string sink, BrickInfo brick)
+        {
+            FragmentUnit[] units = [new("src", FragmentUnitKind.Source, "src"), new(sink, FragmentUnitKind.Sink, sink, "src")];
+            var fragment = new PlannedFragment(
+                $"{pipeline}@n", "n", ["crm"], "", FragmentJob.VersionOf(units, FragmentJob.VersionsOver([Brick(), brick])),
+                [], ["src", sink], FragmentForm.Bricks, Composition: units);
+            return new DistributionPlan("plan-" + pipeline, pipeline, [], [fragment], [], [], [], null);
+        }
+
+        await deployments.DeployAsync(SinkPlan("p", "snk1", sink1), "test", CancellationToken.None);
+        await deployments.DeployAsync(SinkPlan("q", "snk2", sink2), "test", CancellationToken.None);
+
+        var p1 = deployments.Enqueue("p");
+        var p2 = deployments.Enqueue("p");
+        var q1 = deployments.Enqueue("q");
+
+        await UntilAsync(
+            () => deployments.Queue.Any(r => r.RunId == p1.RunId && r.State == RunState.Running)
+                && deployments.Queue.Any(r => r.RunId == q1.RunId && r.State == RunState.Running),
+            "p1 and q1 to run concurrently");
+        Assert.False(_runs.Saw(p2.RunId));
+        Assert.Equal(RunState.Queued, deployments.Queue.Single(r => r.RunId == p2.RunId).State);
+
+        _runs.End(p1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Any(r => r.RunId == p2.RunId && r.State == RunState.Running), "p2 to run after p1");
+        _runs.End(p2.RunId, RunOutcome.Succeeded);
+        _runs.End(q1.RunId, RunOutcome.Succeeded);
+        await UntilAsync(() => deployments.Queue.Count == 0, "all runs to finish");
+    }
 }

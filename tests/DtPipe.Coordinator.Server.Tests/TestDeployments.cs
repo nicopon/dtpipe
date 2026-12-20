@@ -35,7 +35,8 @@ internal static class TestDeployments
     public static DeploymentManager Create(
         NodeInventory inventory, INodeLink link, IRunOrchestrator runs, ReplicaAdmission admission, IFlowControlService flow,
         RightsStore rights, EventBus bus, RunJournal journal, CoordinatorServerOptions options, IJobSource? jobs = null,
-        Func<BrickCatalog, NodeRequests, BindingVerifier>? verifier = null, IDeploymentStore? store = null, ICursorStore? cursors = null)
+        Func<BrickCatalog, NodeRequests, BindingVerifier>? verifier = null, IDeploymentStore? store = null, ICursorStore? cursors = null,
+        int maxRunsPerDataNode = CoordinatorServerOptions.DefaultMaxRunsPerDataNode)
     {
         var bricks = new BrickCatalog(inventory);
         var requests = new NodeRequests(inventory, new NoHub());
@@ -43,6 +44,7 @@ internal static class TestDeployments
         return new DeploymentManager(
             inventory, link, runs, admission, flow, rights, bus, journal, new AutoPlacer(bricks, inventory, planner, rights), bricks,
             verifier?.Invoke(bricks, requests) ?? new BindingVerifier(bricks, requests), jobs ?? new FakeJobs(), store ?? MemoryDeploymentStore.At(options.StateDir), NullLogger<DeploymentManager>.Instance,
-            new CursorKeeper(cursors ?? new MemoryCursorStore(), bricks, NullLogger<CursorKeeper>.Instance));
+            new CursorKeeper(cursors ?? new MemoryCursorStore(), bricks, NullLogger<CursorKeeper>.Instance),
+            maxRunsPerDataNode);
     }
 }

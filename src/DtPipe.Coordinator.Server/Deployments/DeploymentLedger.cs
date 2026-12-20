@@ -57,8 +57,10 @@ internal sealed class Ticket(RunView view)
 {
     public RunView View = view;
     public readonly CancellationTokenSource Cancel = new();
+    /// <summary>The resource claim it holds, from when it is sent until it finishes.</summary>
+    public RunDispatch.ResourceClaim Claim = new("", new HashSet<string>(), new HashSet<string>());
     /// <summary>The data nodes it holds, from when it is sent until it finishes.</summary>
-    public IReadOnlySet<string> Held = new HashSet<string>();
+    public IReadOnlySet<string> Held => Claim.DataNodes;
     /// <summary>
     /// The values that key its cursors: <c>CursorKeeper.LaunchKey</c> when it is queued, <c>CursorKeeper.RunKey</c> once its plan is
     /// made. Changed under the ledger's lock only.

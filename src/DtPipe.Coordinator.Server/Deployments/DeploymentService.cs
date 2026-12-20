@@ -33,13 +33,15 @@ internal sealed class DeploymentService
     private readonly IJobSource _jobs;
     private readonly EventBus _bus;
     private readonly ILogger _logger;
+    private readonly BrickCatalog? _bricks;
 
     public DeploymentService(
         DeploymentLedger ledger, NodeInventory inventory, INodeLink link, ReplicaAdmission admission,
-        IPlanRegistry planRegistry, LaunchPlanner planner, BindingVerifier verifier, DeploymentStore store, IJobSource jobs, EventBus bus, ILogger logger)
+        IPlanRegistry planRegistry, LaunchPlanner planner, BindingVerifier verifier, DeploymentStore store, IJobSource jobs, EventBus bus, ILogger logger,
+        BrickCatalog? bricks = null)
     {
-        (_ledger, _inventory, _link, _admission, _planRegistry, _planner, _verifier, _store, _jobs, _bus, _logger) =
-            (ledger, inventory, link, admission, planRegistry, planner, verifier, store, jobs, bus, logger);
+        (_ledger, _inventory, _link, _admission, _planRegistry, _planner, _verifier, _store, _jobs, _bus, _logger, _bricks) =
+            (ledger, inventory, link, admission, planRegistry, planner, verifier, store, jobs, bus, logger, bricks);
         // An armed deployment is an intention: it is ready as it comes back, and a run decides at admission whether it can go.
         foreach (var armed in _store.Load().OrderBy(a => a.ArmedAt))
         {
@@ -240,6 +242,47 @@ internal sealed class DeploymentService
         deployment.Armed is { } armed
             ? RunDispatch.DataNodes(armed.Bindings.Values.Select(b => b.Node), roles)
             : RunDispatch.DataNodes(deployment.Plan!, roles);
+
+    /// <summary>
+    /// The resource claim of <paramref name="deployment"/>: its pipeline id, its data nodes, and its exclusive resources.
+    /// For an armed deployment, sink bricks (and bricks absent from the catalog, fail-closed) are exclusive while source bricks
+    /// may be read concurrently. For a fixed plan, every data-node fragment with an inbound edge holds its units exclusively
+    /// (or its node when it names no unit).
+    /// </summary>
+    public RunDispatch.ResourceClaim HeldResources(Deployment deployment, IReadOnlyDictionary<string, NodeRole> roles)
+    {
+        var dataNodes = HeldNodes(deployment, roles);
+        var exclusive = new HashSet<string>(StringComparer.Ordinal);
+        if (deployment.Armed is { } armed)
+        {
+            foreach (var binding in armed.Bindings.Values)
+            {
+                if (!dataNodes.Contains(binding.Node)) continue;
+                var key = $"{binding.Node}/{binding.Brick}";
+                var kind = binding.Brick is null ? null : _bricks?.Find(key)?.Kind;
+                if (kind is null or BrickKind.Sink)
+                    exclusive.Add(binding.Brick is null ? binding.Node : key);
+            }
+        }
+        else if (deployment.Plan is { } plan)
+        {
+            var inboundFragments = plan.Edges.Select(e => e.ConsumerFragment).ToHashSet(StringComparer.Ordinal);
+            foreach (var fragment in plan.Fragments)
+            {
+                if (!dataNodes.Contains(fragment.Node) || !inboundFragments.Contains(fragment.Name)) continue;
+                if (fragment.Composition is { Count: > 0 } units && units.Any(u => u.Brick is not null))
+                {
+                    foreach (var unit in units.Where(u => u.Brick is not null))
+                        exclusive.Add($"{fragment.Node}/{unit.Brick}");
+                }
+                else
+                {
+                    exclusive.Add(fragment.Node);
+                }
+            }
+        }
+        return new RunDispatch.ResourceClaim(deployment.PipelineId, dataNodes, exclusive);
+    }
 
     /// <summary>Drops the deployment, if it is still the one registered for its pipeline.</summary>
     private void Forget(Deployment deployment)
