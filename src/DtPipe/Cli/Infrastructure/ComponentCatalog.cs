@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Expressions;
@@ -15,6 +16,8 @@ namespace DtPipe.Cli.Infrastructure;
 public sealed class ComponentCatalog
 {
     public sealed record CatalogEntry(string ComponentName, Type ImplementationType);
+
+    private static readonly ConcurrentDictionary<string, ComponentCatalog> Cache = new(StringComparer.Ordinal);
 
     private readonly Dictionary<Type, object>? _instances;
 
@@ -49,6 +52,21 @@ public sealed class ComponentCatalog
         typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).FullName!,
     };
 
+    /// <summary>
+    /// Returns a validated catalog cached per assembly set for the lifetime of the process,
+    /// avoiding repeated assembly reflection and instantiation in resident workers.
+    /// </summary>
+    public static ComponentCatalog DiscoverCached(params Assembly[] assemblies)
+    {
+        var key = string.Join("|", assemblies.Select(a => a.FullName ?? a.ManifestModule.ModuleVersionId.ToString()));
+        return Cache.GetOrAdd(key, _ =>
+        {
+            var catalog = Discover(assemblies);
+            catalog.Validate();
+            return catalog;
+        });
+    }
+
     public static ComponentCatalog Discover(params Assembly[] assemblies)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -59,45 +77,53 @@ public sealed class ComponentCatalog
         var instances = new Dictionary<Type, object>();
 
         var previewRegistry = new OptionsRegistry();
-        using var previewJsProvider = new JsEngineProvider();
+        var previewJsProvider = new Lazy<JsEngineProvider>(() => new JsEngineProvider());
         var infraNamespace = typeof(ComponentCatalog).Namespace;
 
-        foreach (var asm in assemblies)
+        try
         {
-            foreach (var type in asm.GetTypes())
+            foreach (var asm in assemblies)
             {
-                if (type.IsInterface || type.IsAbstract || type.ContainsGenericParameters) continue;
-                if (!seen.Add(type.FullName!)) continue;
-                if (ExcludedTypes.Contains(type.FullName!)) continue;
+                foreach (var type in asm.GetTypes())
+                {
+                    if (type.IsInterface || type.IsAbstract || type.ContainsGenericParameters) continue;
+                    if (!seen.Add(type.FullName!)) continue;
+                    if (ExcludedTypes.Contains(type.FullName!)) continue;
 
-                // Host-side DI wrappers (CliProviderFactory & co.) require service
-                // arguments and are registered explicitly instead — never discovered.
-                if (infraNamespace is not null
-                    && type.Namespace?.StartsWith(infraNamespace, StringComparison.Ordinal) == true
-                    && type.Name.StartsWith("Cli", StringComparison.Ordinal))
-                    continue;
+                    // Host-side DI wrappers (CliProviderFactory & co.) require service
+                    // arguments and are registered explicitly instead — never discovered.
+                    if (infraNamespace is not null
+                        && type.Namespace?.StartsWith(infraNamespace, StringComparison.Ordinal) == true
+                        && type.Name.StartsWith("Cli", StringComparison.Ordinal))
+                        continue;
 
-                if (typeof(IProviderDescriptor<IStreamReader>).IsAssignableFrom(type) && !typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
-                {
-                    var descriptor = (IProviderDescriptor<IStreamReader>)NewInstance(type);
-                    instances[type] = descriptor;
-                    readers.Add(new CatalogEntry(descriptor.ComponentName, type));
-                }
-                else if (typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
-                {
-                    var descriptor = (IProviderDescriptor<IDataWriter>)NewInstance(type);
-                    instances[type] = descriptor;
-                    writers.Add(new CatalogEntry(descriptor.ComponentName, type));
-                }
-                else if (typeof(IStreamTransformerFactory).IsAssignableFrom(type))
-                    stream.Add(new CatalogEntry(((IStreamTransformerFactory)NewInstance(type)).ComponentName, type));
-                else if (typeof(IDataTransformerFactory).IsAssignableFrom(type))
-                {
-                    var componentName = TryGetComponentName(type, previewRegistry, previewJsProvider);
-                    if (componentName != null)
-                        transformers.Add(new CatalogEntry(componentName, type));
+                    if (typeof(IProviderDescriptor<IStreamReader>).IsAssignableFrom(type) && !typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
+                    {
+                        var descriptor = (IProviderDescriptor<IStreamReader>)NewInstance(type);
+                        instances[type] = descriptor;
+                        readers.Add(new CatalogEntry(descriptor.ComponentName, type));
+                    }
+                    else if (typeof(IProviderDescriptor<IDataWriter>).IsAssignableFrom(type))
+                    {
+                        var descriptor = (IProviderDescriptor<IDataWriter>)NewInstance(type);
+                        instances[type] = descriptor;
+                        writers.Add(new CatalogEntry(descriptor.ComponentName, type));
+                    }
+                    else if (typeof(IStreamTransformerFactory).IsAssignableFrom(type))
+                        stream.Add(new CatalogEntry(((IStreamTransformerFactory)NewInstance(type)).ComponentName, type));
+                    else if (typeof(IDataTransformerFactory).IsAssignableFrom(type))
+                    {
+                        var componentName = TryGetComponentName(type, previewRegistry, previewJsProvider);
+                        if (componentName != null)
+                            transformers.Add(new CatalogEntry(componentName, type));
+                    }
                 }
             }
+        }
+        finally
+        {
+            if (previewJsProvider.IsValueCreated)
+                previewJsProvider.Value.Dispose();
         }
 
         return new ComponentCatalog(
@@ -118,7 +144,7 @@ public sealed class ComponentCatalog
     /// transformer silently missing from the catalogue. Real construction happens through
     /// <c>ActivatorUtilities</c> at DI resolution time.
     /// </summary>
-    private static string? TryGetComponentName(Type type, OptionsRegistry registry, JsEngineProvider jsProvider)
+    private static string? TryGetComponentName(Type type, OptionsRegistry registry, Lazy<JsEngineProvider> jsProvider)
     {
         var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
             .OrderByDescending(c => c.GetParameters().Length);
@@ -135,7 +161,7 @@ public sealed class ComponentCatalog
                 if (p.ParameterType == typeof(OptionsRegistry))
                     args[i] = registry;
                 else if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
-                    args[i] = jsProvider;
+                    args[i] = jsProvider.Value;
                 else if (p.ParameterType == typeof(IStringContentResolver))
                     args[i] = null;
                 else if (p.HasDefaultValue)

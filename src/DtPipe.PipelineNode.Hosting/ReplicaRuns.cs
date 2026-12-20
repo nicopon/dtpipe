@@ -52,6 +52,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
 
     // A runner's: each child runs under --edges-only, in its run directory.
     private readonly bool _edgesOnly;
+    private readonly FragmentStandbyPool? _standbyPool;
 
     // The bound on the runs held at once (0 for none), and the runs admitted under it: taken before the child starts and given back
     // when the launch fails or the run leaves _runs, so two launches handled at once cannot both take the last place.
@@ -71,10 +72,11 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         HubConnection channel, PipelineNode node, string name, string dtpipe, IReadOnlyDictionary<string, string> environment, string jobsDirectory,
         Func<FragmentSpec, (string? Yaml, string? Reason)> intake, Func<string, string, ILogger> loggerOf, ILogger logger, TimeSpan unwiredTimeout,
         bool faultInjection = false, string arrowCompression = "lz4", int? arrowCompressionLevel = null, int readChunkBytes = 262144,
-        bool edgesOnly = false, int maxRuns = 0)
+        bool edgesOnly = false, int maxRuns = 0, FragmentStandbyPool? standbyPool = null)
     {
         _edgesOnly = edgesOnly;
         _maxRuns = maxRuns;
+        _standbyPool = standbyPool;
         (_channel, _node, _name, _dtpipe, _environment, _jobsDirectory) = (channel, node, name, dtpipe, environment, jobsDirectory);
         (_intake, _loggerOf, _logger, _unwiredTimeout, _faultInjection) = (intake, loggerOf, logger, unwiredTimeout, faultInjection);
         _arrowCompression = arrowCompression;
@@ -193,6 +195,9 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         {
             if (spec.Units is not null) (yaml, cursorFiles) = FragmentCursors.Arm(yaml, _jobsDirectory, stem);
             await File.WriteAllTextAsync(jobPath, yaml, new UTF8Encoding(false));
+            var runDirectory = Path.Combine(_jobsDirectory, stem);
+            var cursorValue = request.Cursor?.Value;
+            var paramValues = request.Parameters is { Count: > 0 } pv ? pv : null;
             var launch = new FragmentLaunch
             {
                 DtPipeExecutable = _dtpipe,
@@ -201,8 +206,11 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 ArrowCompression = _arrowCompression,
                 ArrowCompressionLevel = _arrowCompressionLevel,
                 ReadChunkBytes = _readChunkBytes,
-                RunDirectory = Path.Combine(_jobsDirectory, stem),
+                RunDirectory = runDirectory,
                 EdgesOnly = _edgesOnly,
+                StartPrewarmed = _standbyPool is { } pool
+                    ? args => pool.TryClaim(args, runDirectory, cursorValue, paramValues)
+                    : null,
                 Edges = spec.Edges
                     .Select(e => new EdgeBinding(e.Alias, e.Direction == FragmentEdgeDirection.Inbound ? EdgeDirection.Inbound : EdgeDirection.Outbound))
                     .ToList(),
@@ -444,7 +452,11 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         try { await entry.Run.DisposeAsync(); } catch (Exception) { /* best-effort */ }
         TryDelete(entry.JobPath);
         foreach (var file in entry.CursorFiles.Values) TryDelete(file);
-        if (_runs.IsEmpty) Idle?.Invoke();
+        if (_runs.IsEmpty)
+        {
+            _standbyPool?.WarmInBackground();
+            Idle?.Invoke();
+        }
     }
 
     /// <summary>An orderly stop throws every run away, so no dtpipe child outlives the host.</summary>

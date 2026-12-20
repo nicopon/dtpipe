@@ -38,6 +38,12 @@ public sealed class FragmentLaunch
 
     /// <summary>The size of the chunks relayed between the child's pipes and a transfer: the node host's setting, so both default to one value.</summary>
     public int ReadChunkBytes { get; init; } = NodeClientOptions.DefaultReadChunkBytes;
+
+    /// <summary>
+    /// Optional hook returning an already-started, pre-warmed child process configured to run the supplied fragment arguments.
+    /// Returning <c>null</c> falls back to spawning a fresh child process.
+    /// </summary>
+    public Func<IReadOnlyList<string>, System.Diagnostics.Process?>? StartPrewarmed { get; init; }
 }
 
 /// <summary>

@@ -169,6 +169,13 @@ public sealed class DtPipeNodeOptions
     /// </summary>
     public BrickReadMode BrickReads { get; set; } = BrickReadMode.Worker;
 
+    /// <summary>
+    /// Keeps at most one pre-warmed, single-use <c>dtpipe fragment-standby</c> process ready while the node is idle
+    /// to cut fragment cold-start latency. Re-warms only once no run is active, and falls back to cold starts if the
+    /// configured <see cref="DtPipe"/> does not speak the standby protocol.
+    /// </summary>
+    public bool WarmStandby { get; set; } = true;
+
     public NodeOidcOptions Oidc { get; set; } = new();
 
     /// <summary>End-to-end encryption of the data plane (<c>DtPipeNode__EndToEndEncryption__Enabled</c>, …). Off by default.</summary>

@@ -201,53 +201,63 @@ public sealed class FragmentRun : IAsyncDisposable
             bindOutputPairs.Add($"{edge.Alias}=pipe://{pipeName}");
         }
 
-        var psi = new ProcessStartInfo
-        {
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        DtPipeProgram.Apply(psi, options.DtPipeExecutable);
-        if (options.EdgesOnly) EdgesOnlyEnvironment.Restrict(psi.Environment);
-        foreach (var (name, value) in options.ChildEnvironment ?? new Dictionary<string, string>())
-            psi.Environment[name] = value;
-        if (options.RunDirectory is { } runDirectory)
-        {
-            Directory.CreateDirectory(runDirectory);
-            // A single-file dtpipe extracts its native libraries under the temp directory where nothing else says where
-            // (Windows, or Unix with no HOME): pinned to the host's, so a run directory does not extract them for each run.
-            string? Variable(string name) => psi.Environment.TryGetValue(name, out var value) ? value : null;
-            if (string.IsNullOrEmpty(Variable(BundleExtractDir))
-                && (OperatingSystem.IsWindows() || string.IsNullOrEmpty(Variable("HOME"))))
-                psi.Environment[BundleExtractDir] = Path.Combine(Path.GetTempPath(), ".net");
-            foreach (var name in new[] { "TMPDIR", "TEMP", "TMP" }) psi.Environment[name] = runDirectory;
-            if (options.EdgesOnly) psi.WorkingDirectory = runDirectory;
-        }
-        psi.ArgumentList.Add("--job");
-        psi.ArgumentList.Add(options.FragmentJobPath);
-        if (options.EdgesOnly) psi.ArgumentList.Add(EdgesOnlyEnvironment.Flag);
-        if (bindInputPairs.Count > 0) { psi.ArgumentList.Add("--bind-input"); psi.ArgumentList.Add(string.Join(",", bindInputPairs)); }
-        if (bindOutputPairs.Count > 0) { psi.ArgumentList.Add("--bind-output"); psi.ArgumentList.Add(string.Join(",", bindOutputPairs)); }
+        var args = new List<string> { "--job", options.FragmentJobPath };
+        if (options.EdgesOnly) args.Add(EdgesOnlyEnvironment.Flag);
+        if (bindInputPairs.Count > 0) { args.Add("--bind-input"); args.Add(string.Join(",", bindInputPairs)); }
+        if (bindOutputPairs.Count > 0) { args.Add("--bind-output"); args.Add(string.Join(",", bindOutputPairs)); }
         // The codec applies to the fragment's 'arrow:-' boundaries: the ones bound above and the first
         // outbound edge, which rides stdout.
         if (!string.IsNullOrEmpty(options.ArrowCompression))
         {
-            psi.ArgumentList.Add("--bind-compression"); psi.ArgumentList.Add(options.ArrowCompression);
+            args.Add("--bind-compression"); args.Add(options.ArrowCompression);
             if (options.ArrowCompressionLevel is { } level)
             {
-                psi.ArgumentList.Add("--bind-compression-level");
-                psi.ArgumentList.Add(level.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                args.Add("--bind-compression-level");
+                args.Add(level.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
         }
 
-        // The fragment's own primary 'arrow:-' already means the child's own stdin/stdout, piped
-        // to this node rather than inherited (AliasBindingApplier); no binding flag is needed for
-        // it. An excess edge's 'arrow:-' is overridden above instead.
-        var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        if (options.RunDirectory is { } runDir)
+            Directory.CreateDirectory(runDir);
+
+        Process? process = null;
         try
         {
-            DtPipeProgram.Start(process);
+            if (options.StartPrewarmed is { } startPrewarmed)
+                process = startPrewarmed(args);
+
+            if (process is null)
+            {
+                var psi = new ProcessStartInfo
+                {
+                    RedirectStandardInput = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                };
+                DtPipeProgram.Apply(psi, options.DtPipeExecutable);
+                if (options.EdgesOnly) EdgesOnlyEnvironment.Restrict(psi.Environment);
+                foreach (var (name, value) in options.ChildEnvironment ?? new Dictionary<string, string>())
+                    psi.Environment[name] = value;
+                if (options.RunDirectory is { } runDirectory)
+                {
+                    // A single-file dtpipe extracts its native libraries under the temp directory where nothing else says where
+                    // (Windows, or Unix with no HOME): pinned to the host's, so a run directory does not extract them for each run.
+                    string? Variable(string name) => psi.Environment.TryGetValue(name, out var value) ? value : null;
+                    if (string.IsNullOrEmpty(Variable(BundleExtractDir))
+                        && (OperatingSystem.IsWindows() || string.IsNullOrEmpty(Variable("HOME"))))
+                        psi.Environment[BundleExtractDir] = Path.Combine(Path.GetTempPath(), ".net");
+                    foreach (var name in new[] { "TMPDIR", "TEMP", "TMP" }) psi.Environment[name] = runDirectory;
+                    if (options.EdgesOnly) psi.WorkingDirectory = runDirectory;
+                }
+                foreach (var arg in args) psi.ArgumentList.Add(arg);
+
+                // The fragment's own primary 'arrow:-' already means the child's own stdin/stdout, piped
+                // to this node rather than inherited (AliasBindingApplier); no binding flag is needed for
+                // it. An excess edge's 'arrow:-' is overridden above instead.
+                process = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                DtPipeProgram.Start(process);
+            }
         }
         catch
         {

@@ -61,6 +61,13 @@ class Program
             return await DtPipe.Cli.Worker.ReadWorker.ServeAsync(requests, protocol, CancellationToken.None);
         }
 
+        // Single-use pre-warmed fragment standby: connects over a dedicated control pipe so stdin/stdout stay reserved for arrow:-.
+        if (args.Length >= 2 && args[0] == FragmentStandbyProtocol.Command)
+        {
+            var standbyEdgesOnly = args.Length >= 3 && args[2] == "--edges-only";
+            return await DtPipe.Cli.Worker.FragmentStandby.ServeAsync(args[1], standbyEdgesOnly, CancellationToken.None);
+        }
+
         // Ctrl+C can stop a display that hid the cursor. Output redirected to a file has no cursor, and on Windows setting
         // it there throws, which would turn every Ctrl+C of a logged run into an unhandled exception. Subscribed once per
         // process: a worker enters here once per request, and each subscription would stay.
@@ -114,12 +121,17 @@ class Program
             var lexer = new PipelineLexer(registry);
             var parsedPipeline = lexer.Parse(args);
             // Armed before the conversion, which reads and resolves a --job file, and held to the end of the run.
-            using var cursorFrom = DtPipe.Cli.Incremental.CursorOverride.Arm(parsedPipeline.Globals.CursorFrom);
+            // Preserve values already armed by a fragment standby when the command line omits the flag.
+            using var cursorFrom = parsedPipeline.Globals.CursorFrom is not null
+                ? DtPipe.Cli.Incremental.CursorOverride.Arm(parsedPipeline.Globals.CursorFrom)
+                : null;
             using var runInputs = DtPipe.Cli.Expressions.RunInputs.Arm();
             var parameterValues = DtPipe.Cli.Expressions.ParameterOverride.Parse(parsedPipeline.Globals.Params);
             if (parameterValues is { Count: > 0 } && string.IsNullOrEmpty(parsedPipeline.Globals.JobFile))
                 throw new InvalidOperationException("--params gives values to the parameters of a job file (--job): a command line declares none.");
-            using var parameters = DtPipe.Cli.Expressions.ParameterOverride.Arm(parameterValues);
+            using var parameters = parameterValues is { Count: > 0 }
+                ? DtPipe.Cli.Expressions.ParameterOverride.Arm(parameterValues)
+                : null;
             using var edgesOnly = parsedPipeline.Globals.EdgesOnly ? DtPipe.Cli.Expressions.EdgesOnlyScope.Arm() : null;
             var secretsManager = serviceProvider.GetRequiredService<DtPipe.Cli.Security.ISecretsManager>();
             var (jobs, dag, contexts) = PipelineToJobConverter.Convert(
@@ -372,13 +384,12 @@ class Program
         services.AddSingleton<DtPipe.Core.Expressions.IStringContentResolver>(sp =>
             DtPipe.Cli.Expressions.CompositeStringContentResolver.Standard(sp.GetRequiredService<DtPipe.Cli.Security.ISecretsManager>()));
 
-        // Deterministic component discovery: one pass over the assemblies, no registration list.
-        var catalog = ComponentCatalog.Discover(
+        // Deterministic component discovery cached per process so resident workers pay reflection once.
+        var catalog = ComponentCatalog.DiscoverCached(
             typeof(Program).Assembly,
             typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
             typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
             typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly);
-        catalog.Validate();
         if (Environment.GetEnvironmentVariable("DTPIPE_DEBUG_CATALOG") == "1")
         {
             Console.Error.WriteLine($"[catalog] readers={catalog.Readers.Count} writers={catalog.Writers.Count} stream={catalog.StreamTransformers.Count} transformers={catalog.Transformers.Count}");

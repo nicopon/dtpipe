@@ -223,47 +223,77 @@ internal sealed class RunSession
         }
     }
 
-    /// <summary>Opens each declared edge and hands both ends their transfer, stopping at the first failure.</summary>
+    /// <summary>Opens every declared edge in parallel and hands both ends their transfer, stopping on the first failure in declaration order.</summary>
     private async Task WireEdgesAsync()
     {
-        foreach (var edge in Spec.Edges)
+        if (Spec.Edges.Count == 0) return;
+
+        using var wireAbort = CancellationTokenSource.CreateLinkedTokenSource(Abort.Token);
+        var attempts = await Task.WhenAll(Spec.Edges.Select(edge => WireOneEdgeAsync(edge, wireAbort)));
+
+        foreach (var attempt in attempts)
         {
-            if (Abort.IsCancellationRequested) break;
-
-            try
+            switch (attempt.Kind)
             {
-                var producer = _chosen[edge.ProducerFragment];
-                var consumer = _chosen[edge.ConsumerFragment];
-                var transferId = await _services.TransferInitiator.InitTransferAsync(
-                    producer.DataPlaneClientId!.Value, consumer.DataPlaneClientId!.Value,
-                    TimeSpan.FromMilliseconds(_services.Options.TransferTimeoutMs), Abort.Token);
-                _openTransfers.Add(transferId);
+                case EdgeWireKind.Wired:
+                    _wiredEdgesByFragment[attempt.Edge.ProducerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ProducerFragment) + 1;
+                    _wiredEdgesByFragment[attempt.Edge.ConsumerFragment] = _wiredEdgesByFragment.GetValueOrDefault(attempt.Edge.ConsumerFragment) + 1;
+                    break;
+                case EdgeWireKind.Cancelled:
+                    break;
+                case EdgeWireKind.Unreachable:
+                    _lostFragment ??= _fragmentNames.First(f => _placed[f] == attempt.UnreachableReplica);
+                    Abort.Cancel();
+                    return;
+                case EdgeWireKind.Failed:
+                    _wiringFailure ??= WiringFailureOf(attempt.Edge, attempt.Failure!);
+                    Abort.Cancel();
+                    return;
+            }
+        }
+    }
 
-                await WireAsync(_placed[edge.ProducerFragment], edge.ProducerFragment, edge.ProducerAlias, transferId);
-                await WireAsync(_placed[edge.ConsumerFragment], edge.ConsumerFragment, edge.ConsumerAlias, transferId);
+    private enum EdgeWireKind { Wired, Cancelled, Unreachable, Failed }
 
-                _wiredEdgesByFragment[edge.ProducerFragment] = _wiredEdgesByFragment.GetValueOrDefault(edge.ProducerFragment) + 1;
-                _wiredEdgesByFragment[edge.ConsumerFragment] = _wiredEdgesByFragment.GetValueOrDefault(edge.ConsumerFragment) + 1;
-            }
-            catch (OperationCanceledException) when (Abort.IsCancellationRequested) { break; }
-            catch (ReplicaUnreachableException ex)
-            {
-                _lostFragment ??= _fragmentNames.First(f => _placed[f] == ex.Replica);
-                Abort.Cancel();
-                break;
-            }
-            catch (Exception ex)
-            {
-                // InitTransferAsync's documented failure modes (unknown client, expired
-                // token, unauthorized, unreachable, handshake timeout) name neither party
-                // in the exception itself, and neither fragment is known to have gone
-                // quiet: the edge is the cause. The verdict carries no reason beyond the
-                // category's word (never which side or which rule); the hub's log holds the detail.
-                _services.Logger.LogWarning(ex, "Wiring edge {Producer}->{Consumer} failed", edge.ProducerFragment, edge.ConsumerFragment);
-                _wiringFailure ??= WiringFailureOf(edge, ex);
-                Abort.Cancel();
-                break;
-            }
+    private sealed record EdgeWireAttempt(RunEdge Edge, EdgeWireKind Kind, ReplicaKey? UnreachableReplica = null, Exception? Failure = null);
+
+    private async Task<EdgeWireAttempt> WireOneEdgeAsync(RunEdge edge, CancellationTokenSource wireAbort)
+    {
+        if (wireAbort.IsCancellationRequested) return new EdgeWireAttempt(edge, EdgeWireKind.Cancelled);
+
+        try
+        {
+            var producer = _chosen[edge.ProducerFragment];
+            var consumer = _chosen[edge.ConsumerFragment];
+            var transferId = await _services.TransferInitiator.InitTransferAsync(
+                producer.DataPlaneClientId!.Value, consumer.DataPlaneClientId!.Value,
+                TimeSpan.FromMilliseconds(_services.Options.TransferTimeoutMs), wireAbort.Token);
+            lock (_openTransfers) _openTransfers.Add(transferId);
+
+            await Task.WhenAll(
+                WireAsync(_placed[edge.ProducerFragment], edge.ProducerFragment, edge.ProducerAlias, transferId, wireAbort.Token),
+                WireAsync(_placed[edge.ConsumerFragment], edge.ConsumerFragment, edge.ConsumerAlias, transferId, wireAbort.Token));
+            return new EdgeWireAttempt(edge, EdgeWireKind.Wired);
+        }
+        catch (OperationCanceledException) when (wireAbort.IsCancellationRequested)
+        {
+            return new EdgeWireAttempt(edge, EdgeWireKind.Cancelled);
+        }
+        catch (ReplicaUnreachableException ex)
+        {
+            wireAbort.Cancel();
+            return new EdgeWireAttempt(edge, EdgeWireKind.Unreachable, UnreachableReplica: ex.Replica);
+        }
+        catch (Exception ex)
+        {
+            // InitTransferAsync's documented failure modes (unknown client, expired
+            // token, unauthorized, unreachable, handshake timeout) name neither party
+            // in the exception itself, and neither fragment is known to have gone
+            // quiet: the edge is the cause. The verdict carries no reason beyond the
+            // category's word (never which side or which rule); the hub's log holds the detail.
+            _services.Logger.LogWarning(ex, "Wiring edge {Producer}->{Consumer} failed", edge.ProducerFragment, edge.ConsumerFragment);
+            wireAbort.Cancel();
+            return new EdgeWireAttempt(edge, EdgeWireKind.Failed, Failure: ex);
         }
     }
 
@@ -288,9 +318,9 @@ internal sealed class RunSession
     }
 
     /// <summary>Hands one end of a transfer to the replica that runs the fragment; a replica that does not know the run or the edge is a failure of the edge.</summary>
-    private async Task WireAsync(ReplicaKey replica, string fragment, string alias, string transferId)
+    private async Task WireAsync(ReplicaKey replica, string fragment, string alias, string transferId, CancellationToken ct)
     {
-        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Abort.Token);
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bound.CancelAfter(_services.Options.LinkTimeout);
         if (!await _services.Link.WireAsync(replica, Spec.RunId, fragment, alias, transferId, bound.Token))
             throw new InvalidOperationException($"{replica} knows no edge '{alias}' of {fragment} in run {Spec.RunId}.");

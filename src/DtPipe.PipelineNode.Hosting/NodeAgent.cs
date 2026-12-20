@@ -32,6 +32,7 @@ internal sealed class NodeAgent : BackgroundService
     private readonly FragmentGate? _gate;
     private readonly DtPipeCommand _command;
     private readonly ReadWorkers? _readWorkers;
+    private readonly FragmentStandbyPool? _standbyPool;
     private string? _dtpipeVersion;
     private readonly OidcTokenClient _tokens;
     // Resolved once, at start, like the client secret: a client made later takes the same key. The client and the announcement are
@@ -86,6 +87,9 @@ internal sealed class NodeAgent : BackgroundService
         // Only the reads of the node's bricks go to workers: the version announcement and a runner's job checks keep fresh children.
         _readWorkers = _options.BrickReads == BrickReadMode.Worker
             ? new ReadWorkers(_dtpipePath, _stateDir, _environment, _logger)
+            : null;
+        _standbyPool = _options.WarmStandby
+            ? new FragmentStandbyPool(_dtpipePath, _stateDir, _environment, _policy == FragmentPolicy.AnyFragment, _logger)
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);
@@ -326,9 +330,11 @@ internal sealed class NodeAgent : BackgroundService
                 spec => FragmentIntake.JobOf(spec, _policy, _gate, _bricks.DeclaredBranch, _bricks.DeclaredVersion, _bricks.Forms),
                 (runId, fragment) => _forwarder.For(_hostLoggers, _options.Name, fragment, runId).CreateLogger(typeof(FragmentRun).FullName!),
                 _logger, _options.UnwiredRunTimeout, _options.FaultInjection, _options.ArrowCompression, _options.ArrowCompressionLevel,
-                _options.ReadChunkBytes, edgesOnly: _policy == FragmentPolicy.AnyFragment, maxRuns: _options.MaxRuns);
+                _options.ReadChunkBytes, edgesOnly: _policy == FragmentPolicy.AnyFragment, maxRuns: _options.MaxRuns,
+                standbyPool: _standbyPool);
             runs.Bind();
             _runs = runs;
+            _standbyPool?.WarmInBackground();
         }
         else
         {
@@ -491,7 +497,8 @@ internal sealed class NodeAgent : BackgroundService
         if (_runs is not null) await _runs.DisposeAsync();
         if (_node is not null) await _node.DisposeAsync();
         if (_hub is not null) await _hub.DisposeAsync();
-        // The workers' current directory is the state directory: they end before it goes.
+        // The workers' and standby's current directory is the state directory: they end before it goes.
+        if (_standbyPool is not null) await _standbyPool.DisposeAsync();
         if (_readWorkers is not null) await _readWorkers.DisposeAsync();
         // The directory belongs to this process alone, and nothing runs from it any more.
         try { Directory.Delete(_stateDir, recursive: true); } catch (Exception) { /* shutting down */ }
