@@ -96,7 +96,8 @@ internal sealed class NodeAgent : BackgroundService
                 _policy == FragmentPolicy.AnyFragment,
                 _logger,
                 isIdle: () => _runs is null || _runs.Count == 0,
-                maxRuns: _options.MaxRuns)
+                maxRuns: _options.MaxRuns,
+                temporaryRoot: _fragmentsDir)
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);

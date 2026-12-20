@@ -50,7 +50,9 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var path = WriteFakeDtPipe("sleep 30");
-        _pool = new FragmentStandbyPool(path, _dir, new Dictionary<string, string>(), edgesOnly: false, NullLogger.Instance);
+        var temporaryRoot = Path.Combine(_dir, "fragments");
+        _pool = new FragmentStandbyPool(path, _dir, new Dictionary<string, string>(), edgesOnly: false, NullLogger.Instance,
+            temporaryRoot: temporaryRoot);
 
         _pool.WarmInBackground();
         await Task.Delay(150, TestContext.Current.CancellationToken);
@@ -61,6 +63,12 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
         _pool = null;
 
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(5), $"DisposeAsync took {sw.Elapsed}");
+
+        // A standby never claimed takes its temporary directory with it.
+        var removedBy = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (DateTime.UtcNow < removedBy && Directory.EnumerateDirectories(temporaryRoot, "standby-*").Any())
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Empty(Directory.EnumerateDirectories(temporaryRoot, "standby-*"));
     }
 
     [Fact]
@@ -83,9 +91,12 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
     {
         if (OperatingSystem.IsWindows()) return;
         var record = Path.Combine(_dir, "cwd.txt");
+        var tempRecord = Path.Combine(_dir, "tmpdir.txt");
+        var temporaryRoot = Path.Combine(_dir, "fragments");
         // Write a small python helper script to speak the Unix domain socket handshake reliably.
         var script = WriteFakeDtPipe(
             $"pwd -P > '{record}'\n"
+            + $"echo \"$TMPDIR|$TEMP|$TMP\" > '{tempRecord}'\n"
             + "python3 - \"$2\" <<'PY'\n"
             + "import socket, sys\n"
             + "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
@@ -94,11 +105,12 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
             + "data = s.recv(4096)\n"
             + "s.close()\n"
             + "PY\n");
-        _pool = new FragmentStandbyPool(script, workingDirectory: null, new Dictionary<string, string>(), edgesOnly: false, NullLogger.Instance);
+        _pool = new FragmentStandbyPool(script, workingDirectory: null, new Dictionary<string, string>(), edgesOnly: false, NullLogger.Instance,
+            temporaryRoot: temporaryRoot);
 
         _pool.WarmInBackground();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        System.Diagnostics.Process? claimed = null;
+        PrewarmedChild? claimed = null;
         while (claimed is null && DateTime.UtcNow < deadline)
         {
             if (_pool.Unavailable) return; // python3 unavailable in environment
@@ -106,12 +118,17 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
             if (claimed is null) await Task.Delay(50, TestContext.Current.CancellationToken);
         }
         Assert.NotNull(claimed);
-        using (claimed)
-            await claimed.WaitForExitAsync(TestContext.Current.CancellationToken);
+        using (claimed.Process)
+            await claimed.Process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
         var expectedCwd = new DirectoryInfo(Directory.GetCurrentDirectory()).FullName.TrimEnd(Path.DirectorySeparatorChar);
         var actualCwd = (await File.ReadAllTextAsync(record, TestContext.Current.CancellationToken)).Trim();
         Assert.Equal(expectedCwd, actualCwd);
+
+        // Its temporary directory is its own, under the root the host gave, under every name.
+        Assert.StartsWith(temporaryRoot + Path.DirectorySeparatorChar, claimed.TemporaryDirectory);
+        var seen = (await File.ReadAllTextAsync(tempRecord, TestContext.Current.CancellationToken)).Trim().Split('|');
+        Assert.All(seen, value => Assert.Equal(claimed.TemporaryDirectory, value));
     }
 
     [Fact]
@@ -135,7 +152,7 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
 
         _pool.WarmInBackground();
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-        System.Diagnostics.Process? claimed = null;
+        PrewarmedChild? claimed = null;
         while (claimed is null && DateTime.UtcNow < deadline)
         {
             if (_pool.Unavailable) return; // python3 unavailable in environment
@@ -143,8 +160,8 @@ public sealed class FragmentStandbyPoolTests : IAsyncDisposable
             if (claimed is null) await Task.Delay(50, TestContext.Current.CancellationToken);
         }
         Assert.NotNull(claimed);
-        using (claimed)
-            await claimed.WaitForExitAsync(TestContext.Current.CancellationToken);
+        using (claimed.Process)
+            await claimed.Process.WaitForExitAsync(TestContext.Current.CancellationToken);
 
         _pool.WarmInBackground();
         var secondDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);

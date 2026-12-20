@@ -27,7 +27,7 @@ public sealed class FragmentStandbyTests : IDisposable
     }
 
     [Fact]
-    public async Task Standby_Announces_Ready_And_Exits_Zero_On_Eof()
+    public async Task Standby_Announces_Ready_And_Exits_One_When_The_Pipe_Closes_Without_A_Launch()
     {
         var pipeName = NewPipeName();
         await using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
@@ -44,7 +44,7 @@ public sealed class FragmentStandbyTests : IDisposable
         }
 
         server.Dispose();
-        Assert.Equal(0, await serveTask.WaitAsync(TimeSpan.FromSeconds(15)));
+        Assert.Equal(1, await serveTask.WaitAsync(TimeSpan.FromSeconds(15)));
     }
 
     [Fact]

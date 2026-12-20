@@ -97,7 +97,7 @@ public class FragmentIsolationTests : IDisposable
     }
 
     [Fact]
-    public async Task A_Prewarmed_Child_Preserves_Data_Node_Cwd_And_Uses_Run_Directory_For_Runner()
+    public async Task A_Prewarmed_Child_Preserves_Data_Node_Cwd_Uses_Run_Directory_For_Runner_And_Keeps_Its_Own_Temp_Until_The_Run_Ends()
     {
         if (OperatingSystem.IsWindows()) return;
         foreach (var edgesOnly in new[] { false, true })
@@ -105,9 +105,12 @@ public class FragmentIsolationTests : IDisposable
             var record = Path.Combine(_dir.FullName, $"prewarm-{edgesOnly}.txt");
             var runDirectory = Path.Combine(_dir.FullName, $"prewarm-run-{edgesOnly}");
             var script = Path.Combine(_dir.FullName, $"prewarm-{edgesOnly}.sh");
+            var temporary = Path.Combine(_dir.FullName, $"prewarm-temp-{edgesOnly}");
+            Directory.CreateDirectory(temporary);
             await File.WriteAllTextAsync(script,
                 "#!/bin/sh\n"
                 + $"echo \"PWD=$(pwd -P)\" >> '{record}'\n"
+                + $"echo \"TMPDIR=$TMPDIR\" >> '{record}'\n"
                 + $"echo DONE= >> '{record}'\n",
                 TestContext.Current.CancellationToken);
             File.SetUnixFileMode(script, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -123,10 +126,11 @@ public class FragmentIsolationTests : IDisposable
                 {
                     var psi = DtPipeProgram.CreateFragmentStartInfo(
                         script, edgesOnly, null, edgesOnly ? runDirectory : null);
+                    DtPipeProgram.SetTemporaryDirectory(psi.Environment, temporary);
                     foreach (var a in args) psi.ArgumentList.Add(a);
                     var proc = new System.Diagnostics.Process { StartInfo = psi, EnableRaisingEvents = true };
                     DtPipeProgram.Start(proc);
-                    return proc;
+                    return new PrewarmedChild(proc, temporary);
                 },
             };
 
@@ -138,13 +142,16 @@ public class FragmentIsolationTests : IDisposable
                     await Task.Delay(50, TestContext.Current.CancellationToken);
             }
 
-            var pwd = File.ReadAllLines(record).First(l => l.StartsWith("PWD="))[4..];
+            var lines = File.ReadAllLines(record);
+            var pwd = lines.First(l => l.StartsWith("PWD="))[4..];
+            Assert.Equal(temporary, lines.First(l => l.StartsWith("TMPDIR="))[7..]);
             var runReal = new DirectoryInfo(runDirectory).FullName;
             if (edgesOnly)
                 Assert.EndsWith(Path.GetFileName(runReal), pwd);
             else
                 Assert.NotEqual(runReal, pwd);
             Assert.False(Directory.Exists(runDirectory));
+            Assert.False(Directory.Exists(temporary));
         }
     }
 }

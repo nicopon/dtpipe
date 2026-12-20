@@ -13,6 +13,9 @@ namespace DtPipe.PipelineNode.Hosting;
 /// Each claimed standby executes exactly one fragment and exits, keeping process-level isolation,
 /// <c>--edges-only</c>, stream-rupture cancellation and <c>Kill</c> unchanged. Re-warming happens only after
 /// the node returns to idle so no standby sits in memory alongside an active run.
+/// Each standby is started with a temporary directory of its own (<c>TMPDIR</c>, <c>TEMP</c>, <c>TMP</c>), since its
+/// environment is fixed before the run it serves is known: a claimed standby hands it to <see cref="FragmentRun"/>, which
+/// removes it with the run's directory, and one never claimed removes it when it is stopped.
 /// </summary>
 internal sealed class FragmentStandbyPool : IAsyncDisposable
 {
@@ -24,6 +27,7 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
 
     private readonly string _dtpipe;
     private readonly string? _workingDirectory;
+    private readonly string _temporaryRoot;
     private readonly IReadOnlyDictionary<string, string> _environment;
     private readonly bool _edgesOnly;
     private readonly ILogger _logger;
@@ -46,7 +50,8 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         bool edgesOnly,
         ILogger logger,
         Func<bool>? isIdle = null,
-        int maxRuns = 0)
+        int maxRuns = 0,
+        string? temporaryRoot = null)
     {
         _dtpipe = dtpipe;
         _workingDirectory = workingDirectory;
@@ -55,6 +60,7 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         _logger = logger;
         _isIdle = isIdle;
         _maxRuns = maxRuns;
+        _temporaryRoot = temporaryRoot ?? Path.GetTempPath();
     }
 
     public bool Unavailable => Volatile.Read(ref _unavailable) != 0;
@@ -74,9 +80,9 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
 
     /// <summary>
     /// Claims the ready standby, sends its single launch specification over the control pipe, closes the pipe,
-    /// and returns the running process. Returns <c>null</c> without blocking when no standby is ready.
+    /// and returns the running process with its temporary directory. Returns <c>null</c> without blocking when no standby is ready.
     /// </summary>
-    public Process? TryClaim(
+    public PrewarmedChild? TryClaim(
         IReadOnlyList<string> args,
         string? runDirectory,
         string? cursorOverride,
@@ -105,7 +111,7 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             if (OperatingSystem.IsWindows())
                 standby.ControlPipe.WaitForPipeDrain();
             standby.ControlPipe.Dispose();
-            return standby.Process;
+            return new PrewarmedChild(standby.Process, standby.TemporaryDirectory);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
         {
@@ -118,12 +124,14 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
     private async Task WarmAsync()
     {
         var pipeName = DtPipeProgram.NewPipeName("sb-");
+        var temporary = Path.Combine(_temporaryRoot, "standby-" + Guid.NewGuid().ToString("N")[..10]);
         NamedPipeServerStream? controlPipe = null;
         Process? process = null;
         try
         {
             if (_disposeCts.IsCancellationRequested) return;
 
+            Directory.CreateDirectory(temporary);
             controlPipe = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
 
             var psi = DtPipeProgram.CreateFragmentStartInfo(
@@ -134,6 +142,7 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             // Per-run values travel over the control pipe, never through the standby's process environment.
             psi.Environment.Remove(ParameterValues.Variable);
             psi.Environment.Remove(FragmentCursors.OverrideVariable);
+            DtPipeProgram.SetTemporaryDirectory(psi.Environment, temporary);
             if (_maxRuns > 1)
                 psi.Environment["DTPIPE_MAX_RUNS"] = _maxRuns.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -154,7 +163,7 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
                 await exited;
                 var stderr = await ReadExitedStderrTailAsync(process);
                 HandleWarmFailure($"the standby exited with code {process.ExitCode} before connecting to its control pipe{FormatStderr(stderr)}");
-                CleanupFailed(process, controlPipe);
+                CleanupFailed(process, controlPipe, temporary);
                 return;
             }
             await connected;
@@ -176,11 +185,11 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             {
                 var stderr = process.HasExited ? await ReadExitedStderrTailAsync(process) : "";
                 HandleWarmFailure($"the standby exited or did not speak protocol version {FragmentStandbyProtocol.Version}{FormatStderr(stderr)}");
-                CleanupFailed(process, controlPipe);
+                CleanupFailed(process, controlPipe, temporary);
                 return;
             }
 
-            var standby = new Standby(process, controlPipe, Stopwatch.GetTimestamp());
+            var standby = new Standby(process, controlPipe, temporary, Stopwatch.GetTimestamp());
             var installed = false;
             lock (_gate)
             {
@@ -198,12 +207,12 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         {
             if (!_disposeCts.IsCancellationRequested)
                 _logger.LogDebug("Fragment standby did not become ready within {Timeout}s", ReadyTimeout.TotalSeconds);
-            CleanupFailed(process, controlPipe);
+            CleanupFailed(process, controlPipe, temporary);
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Could not start pre-warmed fragment standby");
-            CleanupFailed(process, controlPipe);
+            CleanupFailed(process, controlPipe, temporary);
         }
     }
 
@@ -286,20 +295,39 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
         _disposeCts.Dispose();
     }
 
-    private static void CleanupFailed(Process? process, NamedPipeServerStream? pipe)
+    private static void CleanupFailed(Process? process, NamedPipeServerStream? pipe, string temporary)
     {
         try { pipe?.Dispose(); } catch (Exception) { }
-        if (process is not null)
-        {
-            try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception) { }
-            process.Dispose();
-        }
+        if (process is not null) Kill(process);
+        RemoveDirectory(temporary);
     }
 
-    private sealed class Standby(Process process, NamedPipeServerStream controlPipe, long readyAt) : IDisposable
+    /// <summary>Ends a standby's process and waits for it: Windows keeps a directory a live process works in.</summary>
+    private static void Kill(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit((int)ShutdownGrace.TotalMilliseconds);
+            }
+        }
+        catch (Exception) { }
+        process.Dispose();
+    }
+
+    private static void RemoveDirectory(string directory)
+    {
+        try { Directory.Delete(directory, recursive: true); }
+        catch (Exception) { /* best-effort: the state directory goes with the host */ }
+    }
+
+    private sealed class Standby(Process process, NamedPipeServerStream controlPipe, string temporaryDirectory, long readyAt) : IDisposable
     {
         public Process Process { get; } = process;
         public NamedPipeServerStream ControlPipe { get; } = controlPipe;
+        public string TemporaryDirectory { get; } = temporaryDirectory;
         public long ReadyAt { get; } = readyAt;
 
         public bool HasExited
@@ -311,29 +339,31 @@ internal sealed class FragmentStandbyPool : IAsyncDisposable
             }
         }
 
+        // A standby that is not claimed takes its temporary directory with it.
         public void StopAndDispose(TimeSpan grace)
         {
             try { ControlPipe.Dispose(); } catch (Exception) { }
             try
             {
-                if (!Process.HasExited && !Process.WaitForExit((int)grace.TotalMilliseconds))
-                    Process.Kill(entireProcessTree: true);
+                if (!Process.HasExited) Process.WaitForExit((int)grace.TotalMilliseconds);
             }
             catch (Exception) { }
-            Process.Dispose();
+            Kill(Process);
+            RemoveDirectory(TemporaryDirectory);
         }
 
         public void KillAndDispose()
         {
             try { ControlPipe.Dispose(); } catch (Exception) { }
-            try { if (!Process.HasExited) Process.Kill(entireProcessTree: true); } catch (Exception) { }
-            Process.Dispose();
+            Kill(Process);
+            RemoveDirectory(TemporaryDirectory);
         }
 
         public void Dispose()
         {
             try { ControlPipe.Dispose(); } catch (Exception) { }
             Process.Dispose();
+            RemoveDirectory(TemporaryDirectory);
         }
     }
 }

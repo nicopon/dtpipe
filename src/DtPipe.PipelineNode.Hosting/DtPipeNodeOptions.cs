@@ -172,9 +172,10 @@ public sealed class DtPipeNodeOptions
     /// <summary>
     /// Keeps at most one pre-warmed, single-use <c>dtpipe fragment-standby</c> process ready while the node is idle
     /// to cut fragment cold-start latency. Re-warms only once no run is active, and falls back to cold starts if the
-    /// configured <see cref="DtPipe"/> does not speak the standby protocol.
+    /// configured <see cref="DtPipe"/> does not speak the standby protocol. Off by default (<c>DtPipeNode__WarmStandby</c> for a
+    /// host configured by its environment): the standby is a resident child the host's owner opts into.
     /// </summary>
-    public bool WarmStandby { get; set; } = true;
+    public bool WarmStandby { get; set; }
 
     public NodeOidcOptions Oidc { get; set; } = new();
 
