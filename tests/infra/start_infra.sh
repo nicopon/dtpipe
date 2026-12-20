@@ -77,14 +77,11 @@ is_db_ready() {
             return $?
              ;;
          "dtpipe-integ-oracle")
-             # Oracle free has a healthcheck script or we can use sqlplus
-            if $ENGINE_CMD exec "$container" bash -c "ls /usr/local/bin/healthcheck.sh" >/dev/null 2>&1; then
-                $ENGINE_CMD exec "$container" /usr/local/bin/healthcheck.sh >/dev/null 2>&1
-                return $?
-            else
-                $ENGINE_CMD exec "$container" sqlplus -L -S / as sysdba <<< "SELECT 1 FROM DUAL;" >/dev/null 2>&1
-                return $?
-            fi
+            # The image's own check, on its PATH: it fails until the container's initialisation (the APP_USER the
+            # tests log in as) is done and FREEPDB1 is open read write. A bare sqlplus query is no check, since
+            # sqlplus exits 0 on ORA-01034 when the instance is down.
+            $ENGINE_CMD exec "$container" healthcheck.sh >/dev/null 2>&1
+            return $?
              ;;
          "dtpipe-integ-mysql")
             $ENGINE_CMD exec "$container" mysqladmin ping -h 127.0.0.1 -u root -ppassword >/dev/null 2>&1
