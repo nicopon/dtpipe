@@ -98,8 +98,9 @@ one of their types reached through another assembly's signature.
   (and DuckDB under `--edges-only`), writes `{"protocol":1}`, reads one `FragmentStandbyLaunch`, creates `RunDirectory`
   (switching the working directory there only under `--edges-only`), arms `RunTempDirectory`, and runs `Program.RunAsync`
   with the launch's cursor override (reported as `DTPIPE_CURSOR_OVERRIDE`) and parameter values. `Program.Main` always arms
-  `null` when flags are omitted so ambient `AsyncLocal` scopes never leak into it. Handshake I/O errors exit 0 (host closed
-  before claiming); run-directory or launch errors exit non-zero (1 or 2). Both `ReadWorker` and `FragmentStandby` refuse to
+  `null` when flags are omitted so ambient `AsyncLocal` scopes never leak into it. A standby that receives no launch (the pipe
+  unreachable in time, or closed first) exits 1, never 0, since the host may have claimed it; run-directory errors exit 1 and an
+  unreadable launch 2. Both `ReadWorker` and `FragmentStandby` refuse to
   nest either hidden command. `[CI: FragmentStandbyTests]`
 
 ## Options

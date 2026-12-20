@@ -31,6 +31,8 @@ public sealed class FragmentRun : IAsyncDisposable
     private readonly FragmentLaunch _options;
     private readonly ILogger _logger;
     private Process _child = null!;
+    /// <summary>The temporary directory a pre-warmed child was started with, which goes with the run's.</summary>
+    private string? _childTemporary;
 
     /// <summary>The child's last non-empty stderr lines, complete once its stderr ends.</summary>
     private Task<IReadOnlyList<string>> _stderrTail = Task.FromResult<IReadOnlyList<string>>([]);
@@ -105,7 +107,7 @@ public sealed class FragmentRun : IAsyncDisposable
     /// <summary>Spawns the child and watches it.</summary>
     internal void Launch()
     {
-        (_child, _pipes, _stderrTail) = LaunchChild(_options, _logger);
+        (_child, _pipes, _stderrTail, _childTemporary) = LaunchChild(_options, _logger);
         ObserveChildExit();
         WatchChild();
     }
@@ -162,7 +164,7 @@ public sealed class FragmentRun : IAsyncDisposable
         };
     }
 
-    private static (Process Child, Dictionary<string, NamedPipeServerStream> Pipes, Task<IReadOnlyList<string>> StderrTail) LaunchChild(
+    private static (Process Child, Dictionary<string, NamedPipeServerStream> Pipes, Task<IReadOnlyList<string>> StderrTail, string? ChildTemporary) LaunchChild(
         FragmentLaunch options, ILogger logger)
     {
         var inbound = options.Edges.Where(e => e.Direction == EdgeDirection.Inbound).ToList();
@@ -210,10 +212,14 @@ public sealed class FragmentRun : IAsyncDisposable
             Directory.CreateDirectory(runDir);
 
         Process? process = null;
+        PrewarmedChild? prewarmed = null;
         try
         {
             if (options.StartPrewarmed is { } startPrewarmed)
-                process = startPrewarmed(args);
+            {
+                prewarmed = startPrewarmed(args);
+                process = prewarmed?.Process;
+            }
 
             if (process is null)
             {
@@ -223,9 +229,7 @@ public sealed class FragmentRun : IAsyncDisposable
                     options.ChildEnvironment,
                     options.EdgesOnly ? options.RunDirectory : null);
                 if (options.RunDirectory is { } runDirectory)
-                {
-                    foreach (var name in new[] { "TMPDIR", "TEMP", "TMP" }) psi.Environment[name] = runDirectory;
-                }
+                    DtPipeProgram.SetTemporaryDirectory(psi.Environment, runDirectory);
                 foreach (var arg in args) psi.ArgumentList.Add(arg);
 
                 // The fragment's own primary 'arrow:-' already means the child's own stdin/stdout, piped
@@ -251,7 +255,7 @@ public sealed class FragmentRun : IAsyncDisposable
         if (outbound.Count == 0)
             _ = DrainAsync(process.StandardOutput.BaseStream, logger, "stdout");
 
-        return (process, pipes, stderrTail);
+        return (process, pipes, stderrTail, prewarmed?.TemporaryDirectory);
     }
 
     /// <summary>
@@ -555,13 +559,18 @@ public sealed class FragmentRun : IAsyncDisposable
         _child.Dispose();
         foreach (var pipe in _pipes.Values) { try { pipe.Dispose(); } catch { } }
         RemoveRunDirectory(_options);
+        if (_childTemporary is { } temporary) RemoveDirectory(temporary);
         return ValueTask.CompletedTask;
     }
 
     private static void RemoveRunDirectory(FragmentLaunch options)
     {
-        if (options.RunDirectory is not { } runDirectory) return;
-        try { Directory.Delete(runDirectory, recursive: true); }
+        if (options.RunDirectory is { } runDirectory) RemoveDirectory(runDirectory);
+    }
+
+    private static void RemoveDirectory(string directory)
+    {
+        try { Directory.Delete(directory, recursive: true); }
         catch (DirectoryNotFoundException) { }
         catch (Exception) { /* best-effort: a file the child left open on Windows */ }
     }

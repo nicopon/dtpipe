@@ -40,11 +40,17 @@ public sealed class FragmentLaunch
     public int ReadChunkBytes { get; init; } = NodeClientOptions.DefaultReadChunkBytes;
 
     /// <summary>
-    /// Optional hook returning an already-started, pre-warmed child process configured to run the supplied fragment arguments.
+    /// Optional hook returning an already-started, pre-warmed child configured to run the supplied fragment arguments.
     /// Returning <c>null</c> falls back to spawning a fresh child process.
     /// </summary>
-    public Func<IReadOnlyList<string>, System.Diagnostics.Process?>? StartPrewarmed { get; init; }
+    public Func<IReadOnlyList<string>, PrewarmedChild?>? StartPrewarmed { get; init; }
 }
+
+/// <summary>
+/// A child started before its launch, and the temporary directory it was started with: its own, since it runs one fragment,
+/// and removed with the run's directory once the child has gone.
+/// </summary>
+public sealed record PrewarmedChild(System.Diagnostics.Process Process, string TemporaryDirectory);
 
 /// <summary>
 /// How a run ended: the child's exit code (1 when the fragment faulted), where the first fault came from, the rows each edge carried,

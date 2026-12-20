@@ -64,6 +64,18 @@ public static class DtPipeProgram
     }
 
     /// <summary>
+    /// Makes <paramref name="directory"/> the child's temporary directory, under every name a platform reads it by. A fragment's
+    /// child, cold or pre-warmed, gets one of its own, which goes with its run.
+    /// </summary>
+    public static void SetTemporaryDirectory(IDictionary<string, string?> environment, string directory)
+    {
+        foreach (var name in TemporaryDirectoryVariables)
+            environment[name] = directory;
+    }
+
+    private static readonly string[] TemporaryDirectoryVariables = ["TMPDIR", "TEMP", "TMP"];
+
+    /// <summary>
     /// Pins <see cref="BundleExtractDir"/> to the host's temp directory when a single-file binary would otherwise
     /// extract native libraries under each run's temporary directory (Windows, or Unix without <c>HOME</c>).
     /// </summary>

@@ -13,7 +13,8 @@ namespace DtPipe.Cli.Worker;
 /// Single-use pre-warmed fragment process. Connects to the host's control pipe so
 /// <c>Console.In</c> and <c>Console.Out</c> remain untouched for primary <c>arrow:-</c> edges,
 /// warms component discovery (and DuckDB when <c>--edges-only</c>), announces readiness,
-/// runs at most one launch specification, and exits with its exit code.
+/// runs at most one launch specification, and exits with its exit code. A standby that receives no launch exits 1, never 0:
+/// the host may have claimed it, and a fragment that ran nothing is no success.
 /// </summary>
 internal static class FragmentStandby
 {
@@ -42,16 +43,16 @@ internal static class FragmentStandby
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return 0;
+            return 130;
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException)
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException)
         {
-            // Host closed or removed the control pipe before claiming this standby.
-            return 0;
+            // The control pipe could not be reached in time, or closed before a launch arrived.
+            return 1;
         }
 
         if (string.IsNullOrWhiteSpace(line))
-            return 0;
+            return 1;
 
         FragmentStandbyLaunch? launch;
         try
