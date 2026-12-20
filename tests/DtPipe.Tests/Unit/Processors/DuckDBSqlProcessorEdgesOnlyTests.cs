@@ -204,6 +204,26 @@ public class DuckDBSqlProcessorEdgesOnlyTests
     }
 
     [Fact]
+    public void CanMaterializeAsTempTable_Recurses_Into_Nested_Types()
+    {
+        var uuidField = new Field("u", new FixedSizeBinaryType(16), true,
+            new[] { new KeyValuePair<string, string>("ARROW:extension:name", "arrow.uuid") });
+        var jsonField = new Field("j", StringType.Default, true,
+            new[] { new KeyValuePair<string, string>("ARROW:extension:name", "arrow.json") });
+
+        var nestedUuid = new Schema([
+            new Field("s", new StructType([uuidField]), true),
+            new Field("l", new ListType(uuidField), true),
+        ], null);
+        var nestedJsonStruct = new Schema([new Field("s", new StructType([jsonField]), true)], null);
+        var nestedJsonList = new Schema([new Field("l", new ListType(jsonField), true)], null);
+
+        Assert.True(DuckDBSqlProcessor.CanMaterializeAsTempTable(nestedUuid));
+        Assert.False(DuckDBSqlProcessor.CanMaterializeAsTempTable(nestedJsonStruct));
+        Assert.False(DuckDBSqlProcessor.CanMaterializeAsTempTable(nestedJsonList));
+    }
+
+    [Fact]
     public async Task It_Cannot_Turn_A_Setting_Back()
     {
         var processor = Processor(Registry(("main", 1)), "SET enable_external_access = true", "main");

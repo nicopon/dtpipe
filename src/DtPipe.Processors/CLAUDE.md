@@ -44,9 +44,12 @@ exact row count; a stream declared without one is estimated at one row, and Duck
 on it: the whole stream held in memory and no row out before its end.
 `[CI: DuckDBSqlProcessorTests — MainJoinedWithRef_StreamsBeforeMainEnds]`
 
-**The `--ref` sources are drained together, then registered one after the other.** The drains
-overlap, since the wait on the sources is the cost; registration mutates the connection and `_sources`,
-so two registrations at once race on both. `[CI: DuckDBSqlProcessorTests — RefsEndingTogether]`
+**Multiple `--ref` sources are drained together, then registered one after the other; a single `--ref` under `--edges-only` streams directly into a `TEMP TABLE`.**
+Drains overlap since wait time on sources dominates; registration mutates the connection and `_sources`, so two registrations at once race on both.
+When a drained `--ref` reaches the spill threshold (`DuckDbMemoryBudget.RefSpillThresholdBytes`), or when a single `--ref` runs under `--edges-only`, it materializes into a DuckDB `TEMP TABLE` (when `CanMaterializeAsTempTable` holds recursively, allowing `arrow.uuid` and rejecting other Arrow extensions) and releases its in-memory batches (`ReleaseRefBatches`). `[CI: DuckDBSqlProcessorTests — RefsEndingTogether; DuckDBSqlProcessorEdgesOnlyTests]`
+
+**Every processor gets a dedicated `temp_directory` removed on dispose; `--edges-only` bounds `memory_limit` from the container quota.**
+`temp_directory` is created under `RunTempDirectory.Current ?? Path.GetTempPath()` and deleted after `_conn.Dispose()`. Under `--edges-only`, `DuckDbMemoryBudget` computes `memory_limit` from `GCMemoryInfo.TotalAvailableMemoryBytes` (300 MiB reserve, 60% cap, 64 MiB floor), divided by `DTPIPE_MAX_RUNS` when sibling fragments share the container. `[CI: DuckDBSqlProcessorEdgesOnlyTests; DuckDbMemoryBudgetTests]`
 
 **The processor closes the result reader, then DuckDB, then `_sources`.** Closing `_conn` destroys all
 DuckDB scan states and drops every vector reference so the releases `CArrowArrayReleaseHook` chained

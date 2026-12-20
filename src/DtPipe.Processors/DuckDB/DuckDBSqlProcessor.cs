@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
+using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Abstractions.Dag;
@@ -87,26 +88,24 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
                 cmd.CommandText = "SET arrow_lossless_conversion = true";
                 await cmd.ExecuteNonQueryAsync(ct);
 
-                // Configure a dedicated per-processor spill directory and bound memory from what the runtime
-                // reports (container quota, not host RAM) before locking configuration or running --duck-init.
+                // Configure a dedicated per-processor spill directory before locking configuration or running --duck-init.
                 var escapedSpill = _spillDirectory.Replace("'", "''");
                 cmd.CommandText = $"SET temp_directory = '{escapedSpill}'";
                 await cmd.ExecuteNonQueryAsync(ct);
 
-                if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and var available
-                    && DuckDbMemoryBudget.ComputeMemoryLimitBytes(available) is { } limitBytes
-                    && DuckDbMemoryBudget.ComputeMemoryLimitMb(available) is { } limitMb)
-                {
-                    _memoryLimitBytes = limitBytes;
-                    cmd.CommandText = $"SET memory_limit = '{limitMb}MB'";
-                    await cmd.ExecuteNonQueryAsync(ct);
-                }
-
                 if (_edgesOnly)
                 {
                     // No file, database, extension or ATTACH: the query reads the channels its branch declares,
-                    // while DuckDB still spills to its dedicated temporary directory. The configuration is locked
-                    // so the query cannot turn a setting back.
+                    // while DuckDB still spills to its dedicated temporary directory. Memory is bounded from the
+                    // container quota divided by the configured fragment concurrency so sibling runs stay within
+                    // the cgroup budget. The configuration is locked so the query cannot turn a setting back.
+                    if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and var available
+                        && DuckDbMemoryBudget.ComputeMemoryLimitBytes(available, DuckDbMemoryBudget.ConfiguredConcurrency()) is { } limitBytes)
+                    {
+                        _memoryLimitBytes = limitBytes;
+                        cmd.CommandText = $"SET memory_limit = '{DuckDbMemoryBudget.ToMegabytes(limitBytes)}MB'";
+                        await cmd.ExecuteNonQueryAsync(ct);
+                    }
                     cmd.CommandText = "SET enable_external_access = false";
                     await cmd.ExecuteNonQueryAsync(ct);
                     cmd.CommandText = $"SET threads = {Environment.ProcessorCount}";
@@ -300,13 +299,29 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
     {
         foreach (var field in schema.FieldsList)
         {
-            if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext)
-                && !string.Equals(ext, "arrow.uuid", StringComparison.OrdinalIgnoreCase))
-            {
+            if (!CanMaterializeField(field))
                 return false;
-            }
         }
         return true;
+    }
+
+    private static bool CanMaterializeField(Field field)
+    {
+        if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext)
+            && !string.Equals(ext, "arrow.uuid", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return field.DataType switch
+        {
+            StructType s => s.Fields.All(CanMaterializeField),
+            ListType l => CanMaterializeField(l.ValueField),
+            LargeListType ll => CanMaterializeField(ll.ValueField),
+            FixedSizeListType fsl => CanMaterializeField(fsl.ValueField),
+            MapType m => CanMaterializeField(m.KeyField) && CanMaterializeField(m.ValueField),
+            _ => true,
+        };
     }
 
     internal static long EstimateBatchBytes(IEnumerable<RecordBatch> batches)

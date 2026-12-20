@@ -47,4 +47,13 @@ public class DuckDbMemoryBudgetTests
         Assert.Equal(53 * MiB, DuckDbMemoryBudget.RefSpillThresholdBytes(212 * MiB));
         Assert.Equal(1L, DuckDbMemoryBudget.RefSpillThresholdBytes(0));
     }
+
+    [Fact]
+    public void Concurrent_Runs_Divide_The_Shared_Container_Pool()
+    {
+        // 1 GiB * 60% = 644.245 MB shared pool; divided by 4 = 161 MB.
+        Assert.Equal(161L, DuckDbMemoryBudget.ComputeMemoryLimitMb(1 * GiB, concurrentRuns: 4));
+        // 512 MiB - 300 MiB = 212 MiB shared pool; 212 / 4 = 53 MiB -> floored at 64 MiB.
+        Assert.Equal(64 * MiB, DuckDbMemoryBudget.ComputeMemoryLimitBytes(512 * MiB, concurrentRuns: 4));
+    }
 }

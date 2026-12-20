@@ -894,7 +894,8 @@ its configuration locked, so a file, `ATTACH`, an extension or a `SET` is refuse
 `--duck-init` is refused outright. An `@file` value (a `--compute`, `--filter` or `--expand` script
 read from a file) and a `${{cursor://<file>}}` are refused as well, and so is a `${{NAME}}` that is
 not a value the launch gives: the step reads no file, no variable and no keyring entry of its host.
-DuckDB still spills to its temporary directory under the working directory.
+DuckDB spills to a dedicated temporary directory under the run directory (cleaned up on exit),
+and its `memory_limit` is divided by the node's `MaxRuns` (`DTPIPE_MAX_RUNS`).
 
 #### Implicit branch-split rules
 
@@ -1729,6 +1730,7 @@ in environment variables or `@path` files.
 | `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
 | `Health__MonitorRunsPerMinute` | Requests to `/health/runs` and `/health/runs/{id}` that one monitor identity is admitted per minute; the next one is refused 429 with `Retry-After`. Whole number from 1 to 6000, otherwise the start stops. Default: `30` |
 | `Nodes__ReadsPerReplica` | Brick reads (previews, samples, binding checks) the coordinator has in flight on one replica of a node; the others wait their turn at the coordinator, and a read's time limit starts when it is sent. Whole number from 1 to 64, otherwise the start stops. Keep it no higher than the node's `MaxBrickReads`. Default: `2` |
+| `Runs__MaxPerDataNode` | Distinct pipelines with disjoint sink bricks allowed concurrently on one data node (1 to 64; keep it no higher than each data node's `MaxRuns`). Same-pipeline runs, shared sink bricks, and whole-node exclusive claims stay serialized. Exclusivity keys on brick identity, not physical URI or table, so distinct brick ids sharing a target (including incremental cursors) are not mutually excluded. Default: `1` |
 | `DataPlane__RequiredProtection` | Minimum node data-plane level (`none`, `encrypted`, `encrypted-psk`). Replicas below it are marked and never scheduled |
 
 - Storage, backups, and standby setup:
@@ -1756,7 +1758,8 @@ in environment variables or `@path` files.
 | `UnwiredRunTimeout` | Timeout waiting for edge wiring after launch. Default: 5 min |
 | `FaultInjection` | `true` enables coordinator-triggered fragment kills for testing. Default: `false` |
 | `ServeBrickText` | `true` lets a designer read the text of this node's bricks, `GET /api/bricks/{node}/{id}/text`, logged under their name; a node without it refuses the read by name. Only the host's configuration sets it. Default: `false` |
-| `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited) |
+| `MaxRuns` | Maximum concurrent runs on this host (`0` = unlimited). When above `1`, children receive `DTPIPE_MAX_RUNS` to scale DuckDB's `--edges-only` memory budget |
+| `WarmStandby` | Keeps at most one pre-warmed, single-use `dtpipe fragment-standby` process ready while the node is idle to reduce cold-start latency. Re-warms only when idle; falls back to cold starts if the binary does not speak the protocol. Default: `true` |
 | `MaxBrickReads` | Maximum concurrent brick reads (previews, samples, binding checks) on this host, at least 1. A read beyond it waits for a place; one still without a place 35 s after it arrived is refused by the node's name. Default: `2` |
 | `BrickReads` | How the host runs the commands of a brick read: `Worker` (default) keeps `MaxBrickReads` resident `dtpipe` processes, started by the first read, retired after 10 minutes without one and replaced after 200 requests or a 100 MiB growth of memory; `Children` starts a new `dtpipe` for every command. A `dtpipe` that starts no worker (an older one) is reported once and reads go to children |
 | `ArrowCompression` / `ArrowCompressionLevel` | Arrow IPC codec (`none`, `lz4`, `zstd`; default `lz4`) and optional level |
