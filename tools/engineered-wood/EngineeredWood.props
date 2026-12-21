@@ -13,8 +13,8 @@
   -->
   <PropertyGroup>
     <EngineeredWoodRepository>https://github.com/nicopon/engineered-wood.git</EngineeredWoodRepository>
-    <EngineeredWoodCommit>cb5756d4f9091e3b22bf062c24f942645fe8d165</EngineeredWoodCommit>
-    <EngineeredWoodVersion>0.5.0-dtpipe.cb5756d</EngineeredWoodVersion>
+    <EngineeredWoodCommit>0aa6d845018dab925216ae81dab644e7349ea79e</EngineeredWoodCommit>
+    <EngineeredWoodVersion>0.5.0-dtpipe.0aa6d84</EngineeredWoodVersion>
     <EngineeredWoodFeed>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', '..', 'artifacts', 'engineered-wood'))</EngineeredWoodFeed>
   </PropertyGroup>
 
