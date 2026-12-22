@@ -1,5 +1,5 @@
-# The lab as a compose stack: the IdP, the lab's coordinator, four data nodes and the runner,
-# behind one proxy. Each service mounts its own directory under .stack/ and nothing else, the
+# The lab as a compose stack: the IdP, the lab's coordinator, four data nodes, the lake one of them
+# writes and the runner, behind one proxy. Each service mounts its own directory under .stack/ and nothing else, the
 # coordinator's library remote (the bare repository its library is pushed to) beside its state; no
 # service reads another's data. Configuration is the environment's.
 #
@@ -98,7 +98,7 @@ services:
       - ./docker/stack-home.html:/srv/index.html:ro
     networks:
       default:
-        aliases: [idp.localtest.me, coordinator.localtest.me, lab.localtest.me]
+        aliases: [idp.localtest.me, coordinator.localtest.me, lab.localtest.me, lake.localtest.me, lake-store.localtest.me]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "--header", "Host: lab.localtest.me", "http://127.0.0.1:${LAB_STACK_HTTP_PORT:-80}/"]
       interval: 2s
@@ -227,8 +227,38 @@ services:
   node-4:
     <<: *node
     command: [node-4]
-    environment: *node-environment
+    environment:
+      <<: *node-environment
+      # The lake of node-4 is a server here, reached directly: the variables its bricks read (nodes/node-4.json).
+      LAB_LAKE: http://lake:8181
+      LAB_LAKE_WAREHOUSE: s3://lakehouse
+      LAB_LAKE_CREDENTIAL: lab-lake:${LAB_LAKE_SECRET:-lake-lab-secret}
+      LAB_LAKE_STORE: http://lake:8333
+      LAB_LAKE_KEY: lab-lake
+      LAB_LAKE_SECRET: ${LAB_LAKE_SECRET:-lake-lab-secret}
+    depends_on:
+      coordinator: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+      lake: { condition: service_healthy }
     volumes: [./.stack/node-4:/lab/state/node-4, "./.stack/e2e:/run/lab-e2e:ro"]
+
+  # The warehouse node's lake: SeaweedFS, one process that is the Iceberg REST catalog, its OAuth2 server and the S3 store
+  # of the tables' files. The nodes reach it by its service name; the proxy gives this machine the catalog
+  # (lake.localtest.me) and the store (lake-store.localtest.me), for smoke.py and any other engine.
+  lake:
+    <<: *host-user
+    image: chrislusf/seaweedfs:4.59@sha256:99e4fa17c0e5e449e75faa67957a6216b4c342f9c5ab868474c25d5f028c3aef
+    command: [mini, -dir=/data, -tableBucket=lakehouse, -master.telemetry=false]
+    environment:
+      HOME: /tmp
+      AWS_ACCESS_KEY_ID: lab-lake
+      AWS_SECRET_ACCESS_KEY: ${LAB_LAKE_SECRET:-lake-lab-secret}
+    volumes:
+      - ./.stack/lake:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "-o", "/dev/null", "http://127.0.0.1:8181/v1/config?warehouse=s3://lakehouse"]
+      interval: 2s
+      retries: 30
 
   # The official runner, configured as any deployment would: through its environment. It holds no
   # data, so it mounts only the directory of the end-to-end key (empty on a stack in the clear), which its entry

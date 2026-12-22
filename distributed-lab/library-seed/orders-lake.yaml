@@ -1,0 +1,9 @@
+# Orders into the lake
+# The billable orders go from the sales base to an Iceberg table, upserted on order_id: another engine
+# reads the same table through the lake's catalog.
+# lab-check: iceberg:sales.orders | SELECT count(*) AS n, sum(order_id) AS ids, sum(quantity) AS quantity FROM orders
+orders:
+  input: brick:node-2/orders-billable
+lake:
+  from: orders
+  output: brick:node-4/orders-lake

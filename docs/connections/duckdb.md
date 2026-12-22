@@ -46,7 +46,7 @@ hold no constraints: create its tables without `--key`.
 ## Extensions: `--duck-init`
 
 `--duck-init` runs SQL on the DuckDB connection right after it opens. It loads extensions, which
-reach what dtpipe has no provider for: HTTP, Iceberg, spatial formats, Excel.
+reach what dtpipe has no provider for: HTTP, spatial formats, Excel.
 
 ```bash
 dtpipe -i duck::memory: \

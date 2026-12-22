@@ -23,6 +23,7 @@ dtpipe -i "pg:Host=db;Database=app;Username=app"  -o "sales.parquet"
 | [S3-compatible storage](object-storage.md) | ✅ | ✅ | `s3://`, `s3a://` |
 | [Azure Blob](object-storage.md) | ✅ | ✅ | `azure://`, `az://` |
 | [Delta Lake](delta.md) (experimental) | ✅ | ✅ | `delta:`, or a directory holding `_delta_log` |
+| [Apache Iceberg](iceberg.md) (experimental) | ✅ | ✅ | `iceberg:` |
 
 Three endpoints help with testing: `generate:N` produces N rows, `null:` discards everything, and
 `checksum:` prints a digest of what it receives. `dtpipe providers` lists what your binary carries.

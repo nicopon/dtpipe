@@ -379,7 +379,7 @@ public sealed class DeltaKeyedWriteTests : IDisposable
     {
         var table = Table();
         await AppendAsync(table, [1, "a"]);
-        var budget = 2 * DeltaKeyColumns.Footprint(DeltaKey.Of(1L), 1);
+        var budget = 2 * RowKey.Of(1L).Footprint;
 
         var run = () => RunBatchesAsync(table, DeltaWriteStrategy.Upsert, [[1, "b"], [2, "c"]], [[3, "d"]], keyBudgetBytes: budget);
 

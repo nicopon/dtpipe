@@ -26,7 +26,8 @@ For every pipeline of the first two:
   1. the witness: the unsplit job run by dtpipe alone, writing a separate warehouse file;
   2. the lab: the distributed run, through the coordinator;
   3. the verdict: outcome Succeeded, every edge's two row counts equal, and the job's
-     `# lab-check:` query returning the same row on both warehouses.
+     `# lab-check:` query returning the same row on both warehouses, or, where the check names one
+     (`iceberg:<table> | <query>`), on that table of both lakes.
 
 The replicas': node-4 carried by two hosts (LAB_REPLICAS=node-4=2), played only when named: a run names the replica
 it ran on; a replica that stops says so, is gone at once and removes its directory; one that is cut is listed disconnected,
@@ -48,7 +49,7 @@ not change: its floor is not played.
 Usage: smoke.py <lab-url> <dtpipe> <state-dir> [lab|library|rights|faults|bricks|cursor|sandbox|replicas|restart|keys|e2e] [pipeline-id-substring ...]
 A leading pass name runs that pass alone.
 Against the compose stack (`lab.sh stack smoke`, LAB_TARGET=stack) the state directory is `.stack/`: the
-witness reads the databases the nodes seeded there, the library is the coordinator's own directory, its
+witness reads the databases the nodes seeded there and the lake through the proxy, the library is the coordinator's own directory, its
 log is the container's, and the enrollment check's host is a throwaway container of the stack's `node` image.
 Exits 0 when every selected pipeline passes, 1 otherwise. Standard library only.
 """
@@ -164,7 +165,22 @@ def seeded_databases():
             node = json.load(f)
         for d in node.get("datasets", []):
             databases[d["variable"]] = os.path.join(STATE, node["name"], d["file"])
+        for setting in node.get("settings", []):
+            databases[setting["variable"]] = ""
     return databases
+
+
+def lake_of(databases):
+    """The variables that reach the lake node-4 writes: its directory, or on the stack its catalog and its store, as the
+    proxy names them for this machine (compose.yaml)."""
+    lake = {v: value for v, value in databases.items() if v.startswith("LAB_LAKE")}
+    if STACK:
+        port, secret = urllib.parse.urlsplit(URL).port, os.environ.get("LAB_LAKE_SECRET") or "lake-lab-secret"
+        suffix = f":{port}" if port else ""
+        lake.update(LAB_LAKE=f"http://lake.localtest.me{suffix}", LAB_LAKE_WAREHOUSE="s3://lakehouse",
+                    LAB_LAKE_CREDENTIAL=f"lab-lake:{secret}", LAB_LAKE_STORE=f"http://lake-store.localtest.me{suffix}",
+                    LAB_LAKE_KEY="lab-lake", LAB_LAKE_SECRET=secret)
+    return lake
 
 
 class Context:
@@ -172,15 +188,17 @@ class Context:
         self.databases = seeded_databases()
         self.warehouse = next(v for v in self.databases if "WAREHOUSE" in v)
         self.witness_db = os.path.join(STATE, "witness", "warehouse.duckdb")
+        self.lake = lake_of(self.databases)
+        self.witness_lake = {**dict.fromkeys(self.lake, ""), "LAB_LAKE": os.path.join(STATE, "witness", "lake")}
         os.makedirs(os.path.dirname(self.witness_db), exist_ok=True)
 
     def witness(self, name, yaml):
-        """The same job, unsplit, on this machine; only the warehouse differs. Returns its check query."""
+        """The same job, unsplit, on this machine; only the warehouse and the lake differ. Returns its check query."""
         check = check_of(yaml)
         if not check:
             raise RuntimeError("no `# lab-check:` query in the job header")
         yaml = expand(yaml)  # the engine never reads brick:, and the witness has no coordinator: the owners' own declarations
-        env = {**os.environ, **self.databases}
+        env = {**os.environ, **self.databases, **self.witness_lake}
         env[self.warehouse] = self.witness_db
         job = os.path.join(STATE, "witness", name + ".yaml")
         with open(job, "w") as f:
@@ -196,12 +214,28 @@ class Context:
         bad = [e for e in final["result"]["edgeCounts"] if e["sent"] is None or e["sent"] != e["received"]]
         if bad:
             raise RuntimeError(f"edge counts disagree: {bad}")
-        expected = query(f"duck:{self.witness_db}", check)
-        actual = query(f"duck:{self.databases[self.warehouse]}", check)
+        expected = self.read(check, self.witness_db, self.witness_lake)
+        actual = self.read(check, self.databases[self.warehouse], self.lake)
         if expected != actual:
             raise RuntimeError(f"check differs\n    witness: {expected}\n    lab:     {actual}")
         rows = sum(e["received"] for e in final["result"]["edgeCounts"])
         return rows, actual[1]
+
+    @staticmethod
+    def read(check, warehouse, lake):
+        """What a check answers: on a warehouse, or on the table of a lake it names, whose last part is its name in the query."""
+        if not check.startswith("iceberg:"):
+            return query(f"duck:{warehouse}", check)
+        table, sql = check.split(" | ", 1)
+        name = table.rsplit(".", 1)[-1]
+        out = subprocess.run(
+            [DTPIPE, "-i", table, "--iceberg-catalog", lake["LAB_LAKE"], "--iceberg-warehouse", lake["LAB_LAKE_WAREHOUSE"],
+             "--iceberg-credential", lake["LAB_LAKE_CREDENTIAL"], "--s3-endpoint", lake["LAB_LAKE_STORE"],
+             "--s3-access-key", lake["LAB_LAKE_KEY"], "--s3-secret-key", lake["LAB_LAKE_SECRET"], "--alias", name,
+             "--from", name, "--sql", sql, "-o", "csv:-", "--no-stats"], capture_output=True, text=True)
+        if out.returncode != 0:
+            raise RuntimeError(f"query on {table} failed: {out.stderr.strip().splitlines()[-3:]}")
+        return list(csv.reader(io.StringIO(out.stdout)))
 
 
 def selected(name):

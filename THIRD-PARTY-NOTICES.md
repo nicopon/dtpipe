@@ -10,17 +10,22 @@ Apache License 2.0, the license of every Apache-2.0 entry below.
 
 Apache License 2.0. Copyright 2025 clast-project. EngineeredWood has no NOTICE file.
 
-dtpipe carries its assemblies `EngineeredWood.Core`, `EngineeredWood.Expressions` and
-`EngineeredWood.Parquet`, unchanged, from the packages of the same names on nuget.org.
+dtpipe carries its assemblies `EngineeredWood.Avro`, `EngineeredWood.Aws`, `EngineeredWood.Core`,
+`EngineeredWood.Expressions`, `EngineeredWood.Expressions.Arrow`, `EngineeredWood.Iceberg`,
+`EngineeredWood.Iceberg.Rest`, `EngineeredWood.Iceberg.Table`, `EngineeredWood.Orc`,
+`EngineeredWood.Parquet` and `EngineeredWood.TableFormat`, unchanged, from the packages of the same
+names on nuget.org.
 
 ## The packages EngineeredWood depends on
 
 | Package | License | Copyright |
 |:---|:---|:---|
 | `Clast.Alp`, `Clast.BloomFilter`, `Clast.DatabaseDecimal`, `Clast.Fsst` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Copyright 2025 Curt Hagenlocher |
+| `Clast.Sketches` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | clast-project |
 | `Apache.Arrow.Operations` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) | Copyright 2018-2025 The Apache Software Foundation |
 | `Snappier` | [BSD-3-Clause](https://licenses.nuget.org/BSD-3-Clause) | Copyright 2011-2020, Google, Inc. and Snappier Authors |
 | `ZstdSharp.Port` | [MIT](https://licenses.nuget.org/MIT) | Copyright Oleg Stepanischev 2026 |
+| `Google.Protobuf` | [BSD-3-Clause](https://licenses.nuget.org/BSD-3-Clause) | Copyright 2015, Google Inc. |
 | `K4os.Compression.LZ4` | [MIT](https://licenses.nuget.org/MIT) | Milosz Krajewski |
 | `System.IO.Hashing` | [MIT](https://licenses.nuget.org/MIT) | © Microsoft Corporation. All rights reserved. |
 

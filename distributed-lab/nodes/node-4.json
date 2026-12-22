@@ -8,7 +8,19 @@
       "variable": "LAB_WAREHOUSE_DB",
       "file": "warehouse.duckdb",
       "description": "reporting tables, written by the pipelines"
+    },
+    {
+      "variable": "LAB_LAKE",
+      "file": "lake",
+      "description": "Iceberg catalog of the lake: a directory of the node, or a REST catalog on the stack"
     }
+  ],
+  "settings": [
+    { "variable": "LAB_LAKE_WAREHOUSE", "description": "warehouse of the lake's REST catalog" },
+    { "variable": "LAB_LAKE_CREDENTIAL", "description": "OAuth2 client of the lake's REST catalog" },
+    { "variable": "LAB_LAKE_STORE", "description": "S3 endpoint that holds the lake's files" },
+    { "variable": "LAB_LAKE_KEY", "description": "access key of that endpoint" },
+    { "variable": "LAB_LAKE_SECRET", "description": "secret key of that endpoint" }
   ],
   "bricks": [
     {
@@ -110,6 +122,28 @@
             "table": "customers_by_country",
             "strategy": "Upsert",
             "key": "customer_id"
+          }
+        }
+      }
+    },
+    {
+      "id": "orders-lake",
+      "kind": "sink",
+      "title": "sales.orders, an Iceberg table of the lake, upserted on order_id",
+      "branch": {
+        "output": "iceberg:sales.orders",
+        "provider-options": {
+          "iceberg-writer": {
+            "catalog": "${{LAB_LAKE}}",
+            "warehouse": "${{LAB_LAKE_WAREHOUSE}}",
+            "credential": "${{LAB_LAKE_CREDENTIAL}}",
+            "strategy": "Upsert",
+            "key": "order_id"
+          },
+          "s3-writer": {
+            "endpoint": "${{LAB_LAKE_STORE}}",
+            "access-key": "${{LAB_LAKE_KEY}}",
+            "secret-key": "${{LAB_LAKE_SECRET}}"
           }
         }
       }

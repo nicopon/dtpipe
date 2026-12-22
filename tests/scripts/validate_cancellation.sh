@@ -10,6 +10,7 @@ set -e
 # Case 5: a query failing mid-stream exits 1, never 0 with part of its rows.
 # Case 6: Ctrl-C during an Append into a Delta table exits 130 and adds no version to its log.
 # Case 7: Ctrl-C during an Upsert into a Delta table, while it gathers the source's keys, exits 130 the same way.
+# Case 8: Ctrl-C during an Append into an Iceberg table exits 130 and adds no version of its metadata.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -39,7 +40,7 @@ A="$ARTIFACTS_DIR"
 
 cleanup() {
     rm -f "$A"/*.csv "$A"/*.log
-    rm -rf "$A/delta"
+    rm -rf "$A/delta" "$A/iceberg"
     if [ -n "${PROC:-}" ]; then
         kill "$PROC" 2>/dev/null || true
     fi
@@ -251,6 +252,42 @@ if [ "$DATA_FILES" -ne 1 ]; then
     fail "Delta Upsert Ctrl-C: $DATA_FILES data files, expected the one of version 0"
 fi
 pass "Delta Upsert Ctrl-C: exit code 130, no version, no file left"
+
+# ----------------------------------------
+# Case 8: SIGINT during an Append into an Iceberg table
+# ----------------------------------------
+echo "--- [8] Iceberg Append Ctrl-C ---"
+rm -rf "$A/iceberg"
+"$DTPIPE" -i generate:10 -o iceberg:s.t --iceberg-catalog "$A/iceberg" --no-stats > "$A/run.log" 2>&1 \
+    || { tail -5 "$A/run.log"; fail "creating the Iceberg table"; }
+FILES="$(find "$A/iceberg" -type f | sort)"
+[ -n "$FILES" ] || fail "the Iceberg table has no file"
+launch_interruptible "$DTPIPE" -i generate:100000000000 -o iceberg:s.t --iceberg-catalog "$A/iceberg" --no-stats > "$A/iceberg.log" 2>&1 &
+PROC=$!
+# Until the run has a file of its own, under any name, so it has one to delete when the signal comes.
+for _ in $(seq 1 150); do
+    [ "$(find "$A/iceberg" -type f | sort)" != "$FILES" ] && break
+    sleep 0.2
+done
+if ! ps -p $PROC > /dev/null; then
+    tail -5 "$A/iceberg.log"
+    fail "Iceberg append finished before SIGINT could be delivered"
+fi
+kill -INT $PROC 2>/dev/null || true
+set +e
+wait_bounded $PROC
+EXIT=$?
+set -e
+PROC=""
+if [ "$EXIT" -ne 130 ]; then
+    tail -5 "$A/iceberg.log"
+    fail "Iceberg Ctrl-C: exit code $EXIT, expected 130"
+fi
+if [ "$(find "$A/iceberg" -type f | sort)" != "$FILES" ]; then
+    find "$A/iceberg" -type f | sort
+    fail "Iceberg Ctrl-C: the table's files, a version included, are not those of the first run"
+fi
+pass "Iceberg Ctrl-C: exit code 130, no version, no file left"
 
 echo ""
 echo "All cancellation checks passed."
