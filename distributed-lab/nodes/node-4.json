@@ -17,6 +17,7 @@
   ],
   "settings": [
     { "variable": "LAB_LAKE_WAREHOUSE", "description": "warehouse of the lake's REST catalog" },
+    { "variable": "LAB_LAKE_OAUTH_URI", "description": "where that catalog's OAuth2 client gets its token" },
     { "variable": "LAB_LAKE_CREDENTIAL", "description": "OAuth2 client of the lake's REST catalog" },
     { "variable": "LAB_LAKE_STORE", "description": "S3 endpoint that holds the lake's files" },
     { "variable": "LAB_LAKE_KEY", "description": "access key of that endpoint" },
@@ -136,6 +137,7 @@
           "iceberg-writer": {
             "catalog": "${{LAB_LAKE}}",
             "warehouse": "${{LAB_LAKE_WAREHOUSE}}",
+            "oauth-uri": "${{LAB_LAKE_OAUTH_URI}}",
             "credential": "${{LAB_LAKE_CREDENTIAL}}",
             "strategy": "Upsert",
             "key": "order_id"

@@ -60,8 +60,8 @@ open http://lab.localtest.me        # landing page with links, health, and test 
 | `.stack/idp/` | `idp` | Signing key (`signing-key.pem`) |
 | `.stack/coordinator/` | `coordinator` | Library clone, scratch files, and SQLite DB when `LAB_STACK_STORE=sqlite` |
 | `.stack/library.git/` | `coordinator` | Bare Git remote created on first start |
-| `.stack/postgres/` | `postgres` | Default PostgreSQL store (omitted when `LAB_STACK_STORE=sqlite`) |
-| `.stack/lake/` | `lake` | The Iceberg tables: SeaweedFS's catalog and the files of its S3 store |
+| `.stack/postgres/` | `postgres` | One database per service: the coordinator's (unless `LAB_STACK_STORE=sqlite`) and the lake catalog's |
+| `.stack/lake-store/` | `lake-store` | The files of the Iceberg tables: SeaweedFS's S3 store |
 | `.stack/node-N/` | `node-N` | Seeded database and fragment state |
 | `.stack/e2e/` | nodes & runner | Shared E2E key when `LAB_STACK_EGRESS` / `LAB_STACK_E2E=1` is set |
 
@@ -69,8 +69,10 @@ open http://lab.localtest.me        # landing page with links, health, and test 
   `coordinator.localtest.me`, `idp.localtest.me`, `lab.localtest.me`, `lake.localtest.me` and
   `lake-store.localtest.me`. Nodes connect directly to `http://coordinator:8080` and
   `http://lake:8181`.
-- **The lake:** one SeaweedFS container is the Iceberg REST catalog, its OAuth2 server and the S3
-  store of its files. `LAB_LAKE_SECRET` sets its secret, `lake-lab-secret` by default.
+- **The lake:** Lakekeeper is the Iceberg REST catalog, SeaweedFS the S3 store of its files, and the
+  IdP issues the catalog's tokens (client `lake-client`). `up` creates the catalog's database and its
+  warehouse, `lakehouse`. `LAB_LAKE_SECRET` sets the store's secret, `lake-lab-secret` by default; set
+  it before the first `up`, since the warehouse keeps the one it was created with.
 - **Store selection:** PostgreSQL is the default; set `LAB_STACK_STORE=sqlite` on a clean `.stack/`
   to test SQLite (delete `.stack/` before switching stores).
 - **Sealing:** `LAB_STACK_E2E=1 ./lab.sh stack up` generates `.stack/e2e/e2e.key` and seals every
@@ -135,10 +137,22 @@ any engine of this machine, dtpipe included:
 
 ```bash
 dtpipe -i iceberg:sales.orders \
-  --iceberg-catalog http://lake.localtest.me --iceberg-warehouse s3://lakehouse \
-  --iceberg-credential lab-lake:lake-lab-secret \
+  --iceberg-catalog http://lake.localtest.me/catalog --iceberg-warehouse lakehouse \
+  --iceberg-oauth-uri http://idp.localtest.me/connect/token \
+  --iceberg-credential lake-client:lake-client-lab-secret \
   --s3-endpoint http://lake-store.localtest.me --s3-access-key lab-lake --s3-secret-key lake-lab-secret \
   -o orders.parquet
+```
+
+Any Iceberg engine reads it the same way. The catalog hands out short-lived keys of the store, so DuckDB
+needs none of its own:
+
+```sql
+INSTALL iceberg; LOAD iceberg;
+CREATE SECRET lake (TYPE iceberg, CLIENT_ID 'lake-client', CLIENT_SECRET 'lake-client-lab-secret',
+    OAUTH2_SCOPE 'catalog', OAUTH2_SERVER_URI 'http://idp.localtest.me/connect/token');
+ATTACH 'lakehouse' AS lake (TYPE iceberg, ENDPOINT 'http://lake.localtest.me/catalog', SECRET lake);
+SELECT count(*) FROM lake.sales.orders;
 ```
 
 On the local lab the same brick writes the directory `.state/node-4/lake`, which needs no server:

@@ -32,9 +32,10 @@
 #                            also empties the library's remote. Named only
 #                        failover-check: starts a passive second coordinator (the profile failover), kills the first, waits for the
 #                            second to serve and runs smoke against it. PostgreSQL only; named only
-#   LAB_STACK_STORE=sqlite  the stack's coordinator keeps its state in .stack/coordinator and the postgres service stays out
-#                           (postgresql, the default, keeps it in that service, whose data is in .stack/postgres); a stack is made
-#                           on one store, so purge .stack/ to change it. LAB_POSTGRES_SECRET sets the database's password
+#   LAB_STACK_STORE=sqlite  the stack's coordinator keeps its state in .stack/coordinator (postgresql, the default,
+#                           keeps it in the postgres service, whose data is in .stack/postgres and which also holds the lake
+#                           catalog's); a stack is made on one store, so purge .stack/ to change it. LAB_POSTGRES_SECRET sets the
+#                           database server's password
 #   LAB_STACK_E2E=1         `stack up` seals the stack's data plane: it makes a key (openssl rand -base64 32) in .stack/e2e/key, mode 0400,
 #                           and the four data nodes and the runner read it through DtPipeNode__EndToEndEncryption__PreSharedKey=@file; the
 #                           coordinator is given neither the key nor the setting. A stack is made one way: once .stack/e2e/key exists every
@@ -406,9 +407,8 @@ status() {
 # 127.0.0.1, which the local lab's cookies hold). smoke.py is the one the local lab runs, pointed at
 # STACK_URL; LAB_TARGET=stack tells it where the stack differs.
 # The images are built from the commit HEAD names, and the services that mount .stack/ run as the user who owns it.
-# LAB_STACK_STORE=sqlite keeps the coordinator's state in its own directory and leaves the postgres service (a profile) out; the
-# default is PostgreSQL. A stack is made on one store: purge .stack/ to change it. The connection string reaches the coordinator
-# through its environment, as a secret does.
+# LAB_STACK_STORE=sqlite keeps the coordinator's state in its own directory; the default is PostgreSQL. A stack is made on one
+# store: purge .stack/ to change it. The connection string reaches the coordinator through its environment, as a secret does.
 compose() {
     local store="${LAB_STACK_STORE:-postgresql}" secret="${LAB_POSTGRES_SECRET:-coordinator-db-lab-secret}"
     [[ "$store" == postgresql || "$store" == sqlite ]] || { echo "LAB_STACK_STORE is postgresql or sqlite, not '$store'" >&2; return 1; }
@@ -420,7 +420,6 @@ compose() {
         && env ${sealed[@]+"${sealed[@]}"} \
             SOURCE_REVISION="$(git rev-parse HEAD)" LAB_UID="$(id -u)" LAB_GID="$(id -g)" LAB_STACK_STORE="$store" LAB_POSTGRES_SECRET="$secret" \
             LAB_STACK_CONNECTION="$([[ "$store" == postgresql ]] && echo "Host=postgres;Username=postgres;Password=$secret;Database=coordinator")" \
-            COMPOSE_PROFILES="$([[ "$store" == postgresql ]] && echo postgresql)" \
             docker compose "$@")
 }
 
@@ -484,8 +483,7 @@ stack() {
     case "$command" in
         up)
             # Created here, by the user, so that docker does not create them as root.
-            mkdir -p "$STACK"/{idp,coordinator,library.git,lake,node-1,node-2,node-3,node-4,e2e}
-            [[ "${LAB_STACK_STORE:-postgresql}" == sqlite ]] || mkdir -p "$STACK/postgres"
+            mkdir -p "$STACK"/{idp,coordinator,library.git,postgres,lake-store,node-1,node-2,node-3,node-4,e2e}
             # The key is the user's, mode 0400: the nodes run as the user, the runner reads it as root before it drops its privileges.
             require_container_engine
             require_tools curl python3

@@ -75,7 +75,9 @@
     <tr><td><code>idp</code></td><td>Test OpenID Connect provider: client credentials for the nodes, a sign-in form for people.</td></tr>
     <tr><td><code>coordinator</code></td><td>The control plane, with the Lab view: plans, deploys and runs pipelines, holds the library (a git repository) and the rights.</td></tr>
     <tr><td><code>node-1</code> … <code>node-4</code></td><td>Data nodes, each with its own database, seeded on first start. They serve no HTTP: their state is in the coordinator's Nodes view.</td></tr>
-    <tr><td><code>lake</code></td><td>The Iceberg tables node-4 writes: SeaweedFS, a REST catalog at <code>lake.localtest.me</code> and the S3 store of its files at <code>lake-store.localtest.me</code>.</td></tr>
+    <tr><td><code>lake</code></td><td>The catalog of the Iceberg tables node-4 writes: Lakekeeper, at <code>lake.localtest.me</code>. It takes the IdP's tokens and keeps its state in <code>postgres</code>.</td></tr>
+    <tr><td><code>lake-store</code></td><td>The S3 store of those tables' files: SeaweedFS, at <code>lake-store.localtest.me</code>.</td></tr>
+    <tr><td><code>postgres</code></td><td>One database per service: the coordinator's, unless it runs on SQLite, and the lake catalog's.</td></tr>
     <tr><td><code>runner-1</code></td><td>The official runner: holds no data, carries every step between the bricks.</td></tr>
   </table>
 

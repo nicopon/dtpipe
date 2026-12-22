@@ -34,9 +34,10 @@ public enum ClientApplication
 /// <summary>
 /// One client of the clients file. A client-credentials client needs a secret. An authorization-code
 /// client with a secret is confidential (a server-side front end); without one it is public.
-/// <see cref="Audience"/> is the service a person's access token obtained through this client is meant
-/// for (none by default), and <see cref="RefreshTokens"/> lets the client keep a person signed in
-/// (<c>offline_access</c>): both are protocol, not a right.
+/// <see cref="Audience"/> is the service an access token obtained through this client is meant for: by
+/// default none for a person's, <see cref="TrialIdpSettings.Audience"/> for a service's.
+/// <see cref="RefreshTokens"/> lets the client keep a person signed in (<c>offline_access</c>). Both are
+/// protocol, not a right.
 /// </summary>
 public sealed record ClientDefinition(
     string ClientId, ClientGrant Grant, string? Secret = null, string? DisplayName = null,
@@ -69,8 +70,8 @@ public static class ClientsFileReader
                 errors.Add($"'{client.ClientId}' uses client_credentials and has no secret.");
             if (client.Grant == ClientGrant.AuthorizationCode && client.RedirectUris is not { Count: > 0 })
                 errors.Add($"'{client.ClientId}' uses authorization_code and has no redirectUris.");
-            if (client.Grant != ClientGrant.AuthorizationCode && (client.Audience is not null || client.RefreshTokens || client.ApplicationType != ClientApplication.Web))
-                errors.Add($"'{client.ClientId}': audience, refreshTokens and applicationType belong to an authorization_code client.");
+            if (client.Grant != ClientGrant.AuthorizationCode && (client.RefreshTokens || client.ApplicationType != ClientApplication.Web))
+                errors.Add($"'{client.ClientId}': refreshTokens and applicationType belong to an authorization_code client.");
             if (client.ApplicationType == ClientApplication.Native && !string.IsNullOrEmpty(client.Secret))
                 errors.Add($"'{client.ClientId}' is native: an application on a person's machine keeps no secret.");
         }
@@ -96,6 +97,9 @@ public sealed class ClientsFileSeed(ClientRegistrar registrar, IReadOnlyList<Cli
 /// </summary>
 public sealed class ClientRegistrar(IServiceProvider services, TrialIdpSettings settings, ILogger<ClientRegistrar> logger)
 {
+    /// <summary>The scope an Iceberg client asks a token for unless told otherwise; a scope the provider does not know is refused.</summary>
+    public const string IcebergScope = "catalog";
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly HashSet<string> _stripped = new(StringComparer.Ordinal);
     private volatile IReadOnlyList<ClientDefinition> _current = [];
@@ -159,6 +163,7 @@ public sealed class ClientRegistrar(IServiceProvider services, TrialIdpSettings 
         {
             case ClientGrant.ClientCredentials:
                 descriptor.Permissions.Add(Permissions.GrantTypes.ClientCredentials);
+                descriptor.Permissions.Add(Permissions.Prefixes.Scope + IcebergScope);
                 break;
             case ClientGrant.AuthorizationCode:
                 // No consent screen: a test IdP signs a user straight into the front end that asked.
