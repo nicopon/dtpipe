@@ -18,10 +18,7 @@
   "settings": [
     { "variable": "LAB_LAKE_WAREHOUSE", "description": "warehouse of the lake's REST catalog" },
     { "variable": "LAB_LAKE_OAUTH_URI", "description": "where that catalog's OAuth2 client gets its token" },
-    { "variable": "LAB_LAKE_CREDENTIAL", "description": "OAuth2 client of the lake's REST catalog" },
-    { "variable": "LAB_LAKE_STORE", "description": "S3 endpoint that holds the lake's files" },
-    { "variable": "LAB_LAKE_KEY", "description": "access key of that endpoint" },
-    { "variable": "LAB_LAKE_SECRET", "description": "secret key of that endpoint" }
+    { "variable": "LAB_LAKE_CREDENTIAL", "description": "OAuth2 client of the lake's REST catalog" }
   ],
   "bricks": [
     {
@@ -141,11 +138,6 @@
             "credential": "${{LAB_LAKE_CREDENTIAL}}",
             "strategy": "Upsert",
             "key": "order_id"
-          },
-          "s3-writer": {
-            "endpoint": "${{LAB_LAKE_STORE}}",
-            "access-key": "${{LAB_LAKE_KEY}}",
-            "secret-key": "${{LAB_LAKE_SECRET}}"
           }
         }
       }

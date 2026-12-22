@@ -233,9 +233,6 @@ services:
       LAB_LAKE_WAREHOUSE: lakehouse
       LAB_LAKE_OAUTH_URI: http://idp.localtest.me${LAB_STACK_HTTP_PORT:+:}${LAB_STACK_HTTP_PORT:-}/connect/token
       LAB_LAKE_CREDENTIAL: lake-client:lake-client-lab-secret
-      LAB_LAKE_STORE: http://lake-store:8333
-      LAB_LAKE_KEY: lab-lake
-      LAB_LAKE_SECRET: ${LAB_LAKE_SECRET:-lake-lab-secret}
     depends_on:
       coordinator: { condition: service_healthy }
       proxy: { condition: service_healthy }

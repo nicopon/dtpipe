@@ -57,7 +57,9 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   both: `nodes/node-4.json` names `LAB_LAKE` a dataset, a directory of the node, and how a server is reached as `settings`, empty unless the
   host's environment gives them (`Lab.NodeHost`), and an empty option counts as none. `compose.yaml` gives them to `node-4` alone.
   `smoke.py`'s witness always writes a directory of its own, and a check that names a table (`iceberg:<table> | <query>`) reads it from
-  both lakes, the stack's through the proxy: an S3 signature covers the host's name, so the proxy must keep it.
+  both lakes, the stack's through the proxy: an S3 signature covers the host's name, so the proxy must keep it. No node and no
+  check holds a key of the store: the catalog hands out temporary ones, and a key given to a node
+  would hide a fault of that path.
   `[local: smoke.py library, on both labs]`
 - **On the stack, one component per role of the lake**: `lake` (Lakekeeper) is the only catalog, `lake-store` (SeaweedFS) is the S3 store and
   its STS and nothing else, `Lab.Idp` issues the tokens, `postgres` holds the catalog's database. Never turn SeaweedFS's own catalog on
