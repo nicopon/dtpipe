@@ -8,7 +8,8 @@ using Microsoft.Extensions.Logging;
 //
 //   Lab.NodeHost --config <node.json> --state <dir> --coordinator <url> --idp <url> --dtpipe <path>
 //
-// The node's databases live under <state>/<node>/ and reach its fragments as ${{VARIABLE}}. Its
+// The node's databases live under <state>/<node>/ and reach its fragments as ${{VARIABLE}}, unless this process's
+// environment gives the variable, as the stack does for a database that is a server of its own. Its
 // identity is the IdP client named in the file. LAB_NODE_SANDBOX=1 (or true) in this
 // process's environment lets it run any reader or writer, not only its bricks: the switch is the
 // host's own, never something the coordinator sends.
@@ -44,11 +45,17 @@ var node = builder.Services.AddDtPipeNode(o =>
 });
 
 // A database reaches the node's dtpipe children as ${{VARIABLE}}: the file under the node's own
-// state directory. The coordinator learns its name, never where it is.
+// state directory, or what the environment gives. The coordinator learns its name, never where it is.
 foreach (var dataset in file.GetSection("datasets").GetChildren())
 {
-    node.WithVariable(dataset["variable"]!, Path.Combine(state, name, dataset["file"]!), dataset["description"]);
+    node.WithVariable(dataset["variable"]!, Given(dataset["variable"]!) ?? Path.Combine(state, name, dataset["file"]!), dataset["description"]);
 }
+// How such a server is reached: empty, and so without effect in a brick, where the database is a file.
+foreach (var setting in file.GetSection("settings").GetChildren())
+{
+    node.WithVariable(setting["variable"]!, Given(setting["variable"]!) ?? "", setting["description"]);
+}
+static string? Given(string variable) => Environment.GetEnvironmentVariable(variable) is { Length: > 0 } value ? value : null;
 node.AddBricks(file.GetSection("bricks"));
 
 // Sandbox mode lets a lab node run a fragment that reads or writes through any reader or writer, not only

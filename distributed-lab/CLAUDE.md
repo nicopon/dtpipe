@@ -52,6 +52,12 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   `nodes/*.json`, never from the coordinator. A scenario of `pipelines/` is a plain job with a placement chosen by hand, which a
   reference cannot take, so it runs on sandbox nodes as written. A strict probe through `/api/deploy` names the bricks by id (`bricks`).
   `[local: smoke.py lab, library, bricks, sandbox]`
+- **The lake is node-4's, a directory on the local lab and the service `lake` on the stack.** The brick `orders-lake` is one text for
+  both: `nodes/node-4.json` names `LAB_LAKE` a dataset, a directory of the node, and how a server is reached as `settings`, empty unless the
+  host's environment gives them (`Lab.NodeHost`), and an empty option counts as none. `compose.yaml` gives them to `node-4` alone.
+  `smoke.py`'s witness always writes a directory of its own, and a check that names a table (`iceberg:<table> | <query>`) reads it from
+  both lakes, the stack's through the proxy: an S3 signature covers the host's name, so the proxy must keep it.
+  `[local: smoke.py library, on both labs]`
 - **`monitor-1` is the lab's supervisor**: a client of `idp-clients.json` and an identity of kind `monitor` in
   `rights-seed.json`, which reads `/health` and nothing else. A stack keeps its rights (in its store) across restarts, so
   `smoke.py bricks` adds the identity through `POST /api/rights/identities` when the rights predate the seed.

@@ -61,12 +61,16 @@ open http://lab.localtest.me        # landing page with links, health, and test 
 | `.stack/coordinator/` | `coordinator` | Library clone, scratch files, and SQLite DB when `LAB_STACK_STORE=sqlite` |
 | `.stack/library.git/` | `coordinator` | Bare Git remote created on first start |
 | `.stack/postgres/` | `postgres` | Default PostgreSQL store (omitted when `LAB_STACK_STORE=sqlite`) |
+| `.stack/lake/` | `lake` | The Iceberg tables: SeaweedFS's catalog and the files of its S3 store |
 | `.stack/node-N/` | `node-N` | Seeded database and fragment state |
 | `.stack/e2e/` | nodes & runner | Shared E2E key when `LAB_STACK_EGRESS` / `LAB_STACK_E2E=1` is set |
 
 - **Routing:** Caddy listens on port `80` (`LAB_STACK_HTTP_PORT` overrides it) and routes
-  `coordinator.localtest.me`, `idp.localtest.me`, and `lab.localtest.me`. Nodes connect directly to
-  `http://coordinator:8080`.
+  `coordinator.localtest.me`, `idp.localtest.me`, `lab.localtest.me`, `lake.localtest.me` and
+  `lake-store.localtest.me`. Nodes connect directly to `http://coordinator:8080` and
+  `http://lake:8181`.
+- **The lake:** one SeaweedFS container is the Iceberg REST catalog, its OAuth2 server and the S3
+  store of its files. `LAB_LAKE_SECRET` sets its secret, `lake-lab-secret` by default.
 - **Store selection:** PostgreSQL is the default; set `LAB_STACK_STORE=sqlite` on a clean `.stack/`
   to test SQLite (delete `.stack/` before switching stores).
 - **Sealing:** `LAB_STACK_E2E=1 ./lab.sh stack up` generates `.stack/e2e/e2e.key` and seals every
@@ -81,7 +85,7 @@ open http://lab.localtest.me        # landing page with links, health, and test 
 | `node-1` | `crm` | SQLite `crm.sqlite` | `customers` (20,000), `clients` (filled by `tools/clients_feed.sh`) |
 | `node-2` | `sales` | DuckDB `sales.duckdb` | `orders` (300,000, current year) |
 | `node-3` | `catalog` | SQLite `catalog.sqlite` | `products` (500), `legacy_orders` (100,000); `clients-business.sqlite` and `clients-individual.sqlite`, written by the clients pipelines |
-| `node-4` | `warehouse` | DuckDB `warehouse.duckdb` | Target populated by pipelines |
+| `node-4` | `warehouse` | DuckDB `warehouse.duckdb`; Iceberg tables in `lake/`, or in the stack's `lake` service | Target populated by the pipelines |
 | `runner-1` | `runner` | none | Intermediate steps (`--sql`, joins, transforms) |
 
 Each data node loads its bricks from `nodes/<node>.json` and receives its database path via an
@@ -122,6 +126,25 @@ Requires `sandbox` node mode (`./lab.sh nodes sandbox` or `LAB_NODE_SANDBOX=1`):
 
 Jobs in `pipelines/` use `# lab-place: unit=node` for preloading `/lab/` and `# lab-check: <SQL>`
 for `smoke.py` witness comparison.
+
+## Example: an Iceberg table, read by another engine
+
+`orders-lake` (`library-seed/`) upserts the billable orders of `node-2` into the Iceberg table
+`sales.orders`, through the brick `node-4/orders-lake`. On the stack, the lake's catalog serves it to
+any engine of this machine, dtpipe included:
+
+```bash
+dtpipe -i iceberg:sales.orders \
+  --iceberg-catalog http://lake.localtest.me --iceberg-warehouse s3://lakehouse \
+  --iceberg-credential lab-lake:lake-lab-secret \
+  --s3-endpoint http://lake-store.localtest.me --s3-access-key lab-lake --s3-secret-key lake-lab-secret \
+  -o orders.parquet
+```
+
+On the local lab the same brick writes the directory `.state/node-4/lake`, which needs no server:
+`--iceberg-catalog .state/node-4/lake` alone. A `.stack/` or a `.state/` made before this pipeline
+does not hold it, since a library takes its seed once: publish `library-seed/orders-lake.yaml` from
+`dtpipe studio`, or start from an empty directory.
 
 ## Example: incremental clients, one parameter, two bases
 

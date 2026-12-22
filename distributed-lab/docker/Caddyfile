@@ -16,6 +16,16 @@ http://coordinator.localtest.me:{$LAB_STACK_HTTP_PORT} {
 	reverse_proxy coordinator:8080
 }
 
+# The lake: its catalog, and the store its tables' files are in. A signed S3 request names the host it was made for, which
+# Caddy keeps.
+http://lake.localtest.me:{$LAB_STACK_HTTP_PORT} {
+	reverse_proxy lake:8181
+}
+
+http://lake-store.localtest.me:{$LAB_STACK_HTTP_PORT} {
+	reverse_proxy lake:8333
+}
+
 # The home page, and the services' health under its own origin so the page can read it.
 http://lab.localtest.me:{$LAB_STACK_HTTP_PORT} {
 	handle /health/coordinator {

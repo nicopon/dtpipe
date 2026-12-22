@@ -484,7 +484,7 @@ stack() {
     case "$command" in
         up)
             # Created here, by the user, so that docker does not create them as root.
-            mkdir -p "$STACK"/{idp,coordinator,library.git,node-1,node-2,node-3,node-4,e2e}
+            mkdir -p "$STACK"/{idp,coordinator,library.git,lake,node-1,node-2,node-3,node-4,e2e}
             [[ "${LAB_STACK_STORE:-postgresql}" == sqlite ]] || mkdir -p "$STACK/postgres"
             # The key is the user's, mode 0400: the nodes run as the user, the runner reads it as root before it drops its privileges.
             require_container_engine

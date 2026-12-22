@@ -78,6 +78,6 @@ if wants node-2; then
 fi
 
 if wants node-4; then
-    echo "node-4  warehouse.duckdb (emptied: the pipelines write it)"
-    rm -f "$STATE/node-4/warehouse.duckdb" "$STATE/node-4/warehouse.duckdb.wal"
+    echo "node-4  warehouse.duckdb, lake/ (emptied: the pipelines write them)"
+    rm -rf "$STATE/node-4/warehouse.duckdb" "$STATE/node-4/warehouse.duckdb.wal" "$STATE/node-4/lake"
 fi
