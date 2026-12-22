@@ -213,6 +213,34 @@ public sealed class IcebergDataWriterTests : IDisposable
         DataFiles(_lake, Orders).Should().HaveCount(refused is null ? 3 : 2, "a run the catalog refused leaves no file");
     }
 
+    /// <summary>
+    /// A Recreate that brings the table's own columns gives them no other id: the table keeps one schema however often it runs,
+    /// and an Append under way adds its rows after it. One that brings another column stops that Append.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Recreate_Stops_An_Append_Only_When_It_Changes_The_Columns(bool changes)
+    {
+        await RunAsync(IcebergWriteStrategy.Append, [1, "a"]);
+
+        await using (var writer = Writer(_lake, Orders, IcebergWriteStrategy.Append))
+        {
+            await writer.InitializeAsync(IdLabel);
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [2, "ours"]));
+            for (var i = 0; i < 2; i++)
+                await WriteAsync(_lake, Orders, IcebergWriteStrategy.Recreate, changes ? [.. IdLabel, new("extra", typeof(string), true)] : IdLabel,
+                    [changes ? [3, "theirs", "x"] : [3, "theirs"]]);
+
+            var complete = async () => await writer.CompleteAsync();
+            if (!changes) await complete.Should().NotThrowAsync();
+            else (await complete.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*changed the table's columns*committed nothing*");
+        }
+
+        (await RowsAsync(_lake, Orders)).Should().Equal(changes ? ["3 | theirs | x"] : ["2 | ours", "3 | theirs"]);
+        Metadata().Schemas.Should().HaveCount(changes ? 2 : 1);
+    }
+
     /// <summary>The commit was made and its answer lost: a snapshot names the run's files, so the run deletes none.</summary>
     [Theory]
     [InlineData(IcebergWriteStrategy.Append)]

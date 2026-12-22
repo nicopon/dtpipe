@@ -131,6 +131,8 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
 
 ## Pitfalls
 
+- A `Recreate` of a partitioned table leaves its former partition layout in the metadata, and
+  Microsoft Fabric converts no table that has two. For Fabric, drop the table and write it again.
 - `--dry-run` refuses a column, an option, a key column or a table in the same words as the run,
   and creates nothing. The values of the key are judged by the run alone.
 - A table in Azure or Google storage is refused, and so are the credentials a catalog hands out for

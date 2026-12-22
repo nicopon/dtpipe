@@ -1299,6 +1299,9 @@ says. A `variant`, `geometry`, `geography` or `unknown` column is refused before
 | `Upsert` | Replaces the rows whose `--key` matches a row of the source, every one of a key the table holds twice, and adds the others | Creates the table, unless the run has no row |
 | `Ignore` | Adds the rows whose `--key` the table lacks; changes no row of the table | Creates the table, unless the run has no row |
 
+A `Recreate` that brings the columns the table has, into a table without partition or sort order,
+changes the rows alone, as `Truncate` does.
+
 Hooks (`--pre-exec` and the others) are refused.
 
 **One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled commits

@@ -12,8 +12,8 @@ namespace DtPipe.Adapters.Iceberg;
 /// against, the columns written and which column of the source fills each, and the key's columns.
 /// </summary>
 /// <param name="Working">
-/// The metadata the run starts from: the table's own, or the table's under the source's columns for a Recreate. Null when
-/// there is no table yet.
+/// The metadata the run starts from: the table's own, or the table's under the source's columns for a Recreate that changes
+/// them. Null when there is no table yet.
 /// </param>
 /// <param name="Columns">The table's columns, in the table's order.</param>
 /// <param name="SourceIndex">For each of <paramref name="Columns"/>, the ordinal of the source column that fills it.</param>
@@ -70,7 +70,7 @@ internal sealed record IcebergWritePlan(
 
         if (strategy == IcebergWriteStrategy.Recreate)
         {
-            var recreated = Recreated(table, columns);
+            var recreated = IsAsRecreated(table, columns) ? table : Recreated(table, columns);
             return (new IcebergWritePlan(recreated, CurrentColumns(recreated), inOrder, []), []);
         }
 
@@ -99,6 +99,16 @@ internal sealed record IcebergWritePlan(
                     [RowGroupSize] = ParquetDataWriter.RowGroupMaxBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 }
             };
+
+    /// <summary>
+    /// Whether a Recreate would give <paramref name="table"/> what it has: the source's columns, no partition and no sort order.
+    /// It then changes the rows alone, as a Truncate does: another schema of the same columns would only give them other ids,
+    /// which refuses every Append under way and grows the table's metadata at each run.
+    /// </summary>
+    private static bool IsAsRecreated(TableMetadata table, IReadOnlyList<NestedField> columns)
+        => IcebergColumns.SameColumns(CurrentColumns(table), columns)
+            && table.PartitionSpecs.First(s => s.SpecId == table.DefaultSpecId).Fields.All(f => f.Transform == Transform.Void)
+            && table.SortOrders.First(o => o.OrderId == table.DefaultSortOrderId).Fields.Count == 0;
 
     /// <summary>
     /// <paramref name="table"/> under the source's columns, unpartitioned and unsorted: its earlier schemas stay for its

@@ -190,6 +190,24 @@ internal static class IcebergColumns
         _ => a == b
     };
 
+    /// <summary>
+    /// Whether two tables have the same columns: the same names and types in the same order, at every depth, each taking a
+    /// null where the other does. The ids and the comments are not compared.
+    /// </summary>
+    public static bool SameColumns(IReadOnlyList<Ice.NestedField> a, IReadOnlyList<Ice.NestedField> b)
+    {
+        return a.Count == b.Count && a.Zip(b).All(p =>
+            p.First.Name == p.Second.Name && p.First.IsRequired == p.Second.IsRequired && Same(p.First.Type, p.Second.Type));
+
+        static bool Same(Ice.IcebergType a, Ice.IcebergType b) => (a, b) switch
+        {
+            (Ice.ListType x, Ice.ListType y) => x.ElementRequired == y.ElementRequired && Same(x.ElementType, y.ElementType),
+            (Ice.MapType x, Ice.MapType y) => x.ValueRequired == y.ValueRequired && Same(x.KeyType, y.KeyType) && Same(x.ValueType, y.ValueType),
+            (Ice.StructType x, Ice.StructType y) => SameColumns(x.Fields, y.Fields),
+            _ => a == b
+        };
+    }
+
     /// <summary>The columns an Iceberg writer refuses, each with the types it accepts in its place.</summary>
     public static IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
         => ColumnTypeRefusals.Collect(schema, field => Writes(field) ? null : AcceptedInstead(field));
