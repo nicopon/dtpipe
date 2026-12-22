@@ -118,6 +118,9 @@ internal sealed class IcebergTables : IAsyncDisposable
 
         var properties = new Dictionary<string, string>();
         Add("credential", credential);
+        // The client renews a token by exchanging it (RFC 8693), which the server of --iceberg-oauth-uri may refuse: the run
+        // would then fail at its commit. With a credential, it asks for a new one as it asked for the first.
+        if (properties.ContainsKey("credential")) properties["token-exchange-enabled"] = "false";
         Add("token", token);
         Add("oauth2-server-uri", oauthUri);
         Add("scope", scope);
