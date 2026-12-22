@@ -237,18 +237,22 @@ else
 fi
 
 # ----------------------------------------------------------------------------
-# 6. A failing S3 write or read must never print a credential. The secret key is never sent, so the stub
-#    echoes what is: the session token and the Authorization header, which names the access key. Each case
-#    also checks that the store's own words reached the output, or an empty message would pass.
+# 6. A failing S3 or Iceberg write or read must never print a credential. The S3 secret key is never sent, so
+#    the stub echoes what is: the session token and the Authorization header, which names the access key. Under
+#    /v1/ it is an Iceberg REST catalog, which echoes the bearer token, or the client's secret in the body of a
+#    token request. Each case also checks that the server's own words reached the output, or an empty message
+#    would pass.
 # ----------------------------------------------------------------------------
 if [ -x "$DTPIPE" ]; then
     S3_ACCESS_SENTINEL="SENTINELACCESS123456"
     S3_SECRET_SENTINEL="SENTINEL_SECRET_987654321"
     S3_TOKEN_SENTINEL="SENTINEL_TOKEN_192837465"
+    CATALOG_TOKEN_SENTINEL="SENTINEL_BEARER_564738291"
+    CATALOG_SECRET_SENTINEL="SENTINEL_CLIENT_102938475"
     S3_STUB_DIR=$(mktemp -d)
     S3_STUB_PORT_FILE="$S3_STUB_DIR/port"
     python3 - "$S3_STUB_PORT_FILE" <<'PY' &
-import http.server, sys, pathlib
+import http.server, json, sys, pathlib
 from xml.sax.saxutils import escape
 
 port_file = pathlib.Path(sys.argv[1])
@@ -258,13 +262,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _refuse(self):
         length = int(self.headers.get("Content-Length", "0"))
-        if length:
-            self.rfile.read(length)
+        sent = self.rfile.read(length).decode("utf-8", "replace") if length else ""
+        if self.path.startswith("/v1/"):
+            said = "catalog-refusal auth=%s sent=%s" % (self.headers.get("Authorization"), sent)
+            self._answer("application/json", json.dumps(
+                {"error": {"message": said, "type": "ForbiddenException", "code": 403}}).encode())
+            return
         echo = "token=%s auth=%s" % (self.headers.get("x-amz-security-token"), self.headers.get("Authorization"))
         body = ('<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code>'
                 '<Message>stub-refusal %s</Message></Error>' % escape(echo)).encode()
+        self._answer("application/xml", body)
+
+    def _answer(self, content_type, body):
         self.send_response(403)
-        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
@@ -309,8 +320,8 @@ PY
         --s3-secret-key "$S3_SECRET_SENTINEL"
         --s3-session-token "$S3_TOKEN_SENTINEL")
 
-    # check_s3_failure <label> <text the output must hold> <dtpipe arguments...>
-    check_s3_failure() {
+    # check_failure <label> <text the output must hold> <dtpipe arguments...>
+    check_failure() {
         local label="$1" expected="$2" out status sentinel
         shift 2
         set +e
@@ -318,8 +329,9 @@ PY
         status=$?
         set -e
 
-        [ "$status" -ne 0 ] || fail "$label against the S3 stub unexpectedly succeeded"
-        for sentinel in "$S3_ACCESS_SENTINEL" "$S3_SECRET_SENTINEL" "$S3_TOKEN_SENTINEL"; do
+        [ "$status" -ne 0 ] || fail "$label against the stub unexpectedly succeeded"
+        for sentinel in "$S3_ACCESS_SENTINEL" "$S3_SECRET_SENTINEL" "$S3_TOKEN_SENTINEL" \
+            "$CATALOG_TOKEN_SENTINEL" "$CATALOG_SECRET_SENTINEL"; do
             if echo "$out" | grep -qF "$sentinel"; then
                 echo "$out"
                 fail "a credential leaked in the output of the failing $label"
@@ -329,16 +341,22 @@ PY
         pass "failing $label redacts the credentials"
     }
 
-    check_s3_failure "S3 write" "stub-refusal" -i "generate:1" -o "s3://bucket/out.csv" "${S3_FLAGS[@]}"
-    check_s3_failure "S3 read" "stub-refusal" -i "s3://bucket/in.csv" "${S3_FLAGS[@]}" -o "null:"
-    check_s3_failure "S3 glob listing" "stub-refusal" -i "s3://bucket/in/*.csv" "${S3_FLAGS[@]}" -o "null:"
-    check_s3_failure "S3 read of a missing object" "does not exist" \
+    check_failure "S3 write" "stub-refusal" -i "generate:1" -o "s3://bucket/out.csv" "${S3_FLAGS[@]}"
+    check_failure "S3 read" "stub-refusal" -i "s3://bucket/in.csv" "${S3_FLAGS[@]}" -o "null:"
+    check_failure "S3 glob listing" "stub-refusal" -i "s3://bucket/in/*.csv" "${S3_FLAGS[@]}" -o "null:"
+    check_failure "S3 read of a missing object" "does not exist" \
         -i "s3://bucket/missing.csv" "${S3_FLAGS[@]}" -o "null:"
+
+    CATALOG=(--iceberg-catalog "http://127.0.0.1:${S3_STUB_PORT}")
+    check_failure "Iceberg write with a token" "catalog-refusal" \
+        -i "generate:1" -o "iceberg:s.t" "${CATALOG[@]}" --iceberg-token "$CATALOG_TOKEN_SENTINEL"
+    check_failure "Iceberg read with a client credential" "catalog-refusal" \
+        -i "iceberg:s.t" "${CATALOG[@]}" --iceberg-credential "client:$CATALOG_SECRET_SENTINEL" -o "null:"
 
     cleanup_s3_stub
     trap - EXIT
 else
-    echo "  SKIP: dist/release/dtpipe not built; skipping live S3 failure check"
+    echo "  SKIP: dist/release/dtpipe not built; skipping the live S3 and Iceberg failure checks"
 fi
 
 echo ""
