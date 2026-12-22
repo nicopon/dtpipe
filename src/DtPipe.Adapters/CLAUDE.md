@@ -299,6 +299,10 @@ prefix is always needed.
   against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is
   certain that no snapshot names it, and the run says when it is not. `IcebergRunCatalog.MayHaveCommitted` judges that on the
   library's own exception: never put a commit's failure through `Explained` first, which hides what it says.
+- **No request to a REST catalog is without a limit** (`IcebergCatalogTimeout`), which the library's client does not set. A
+  request past it fails as a dropped connection, never as a cancellation: the client then looks for the run's snapshot
+  before it calls the outcome unknown. A run cancelled during its commit gives it `IcebergDataWriter.CommitGrace` to end,
+  then exits 130 with a warning that its rows may be in the table.
 - **An Upsert and an Ignore hold the source**, bounded by `IcebergDataWriter.SourceBudgetBytes`, and match its keys
   themselves (`IcebergKeyJoin`), in copy-on-write whatever the table's `write.merge.mode`: the library's MERGE refuses a
   table that has a `uuid` or a `time` column. A file is rewritten from a plan with every delete file that applies to it,

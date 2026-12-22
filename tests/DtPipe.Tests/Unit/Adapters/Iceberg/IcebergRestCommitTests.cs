@@ -64,16 +64,57 @@ public sealed class IcebergRestCommitTests : IDisposable
         DataFiles.Should().BeEmpty();
     }
 
+    /// <summary>
+    /// A server that takes a commit and never answers: the request ends at its limit, the client looks for the run's snapshot,
+    /// and the run says that it does not know. Its files stay, since the commit may yet be made.
+    /// </summary>
+    [Fact]
+    public async Task A_Commit_With_No_Answer_Ends_And_Keeps_Its_Files()
+    {
+        var server = new Server(await TableAsync()) { Commit = NoAnswer };
+
+        var run = () => AppendAsync(server, TimeSpan.FromMilliseconds(500));
+        (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*was lost*may be in the table or not*Look at the table's snapshots*");
+
+        server.Loads.Should().Be(3, "the run reads the table, its commit loads it, and the client looks for the snapshot");
+        DataFiles.Should().ContainSingle();
+    }
+
+    /// <summary>Ctrl-C while the commit waits for its answer ends the run as a cancellation, well before the request's limit.</summary>
+    [Fact]
+    public async Task A_Run_Cancelled_During_Its_Commit_Stops_And_Keeps_Its_Files()
+    {
+        using var cancel = new CancellationTokenSource();
+        var server = new Server(await TableAsync());
+        server.Commit = ct =>
+        {
+            cancel.Cancel();
+            return NoAnswer(ct);
+        };
+
+        var run = () => AppendAsync(server, ct: cancel.Token);
+        await run.Should().ThrowAsync<OperationCanceledException>();
+
+        DataFiles.Should().ContainSingle();
+    }
+
+    private static async Task<HttpResponseMessage> NoAnswer(CancellationToken ct)
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        throw new InvalidOperationException("The wait ends only by its cancellation.");
+    }
+
     // ---- The run and its server ----------------------------------------------------------------------------------
 
-    private async Task AppendAsync(Server server, CancellationToken ct = default)
+    private async Task AppendAsync(Server server, TimeSpan? limit = null, CancellationToken ct = default)
     {
         var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = "http://catalog.test" },
             new S3WriterOptions { Endpoint = "http://store.test", AccessKey = "key", SecretKey = "secret" }, null);
         tables.CatalogTransport = server;
+        if (limit is { } given) tables.CatalogLimit = given;
         tables.Storage.Register("s3://lake/sales", new LocalTableFileSystem(_store));
 
-        await using var writer = new IcebergDataWriter(tables, new IcebergWriterOptions());
+        await using var writer = new IcebergDataWriter(tables, new IcebergWriterOptions(), commitGrace: TimeSpan.FromMilliseconds(100));
         await writer.InitializeAsync(IdLabel, ct);
         await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "a"]), ct);
         await writer.CompleteAsync(ct);
@@ -101,6 +142,9 @@ public sealed class IcebergRestCommitTests : IDisposable
 
         public Func<CancellationToken, Task<HttpResponseMessage>> Commit { get; set; } = _ => throw new InvalidOperationException("No commit is expected.");
 
+        /// <summary>How many times the table was loaded.</summary>
+        public int Loads { get; private set; }
+
         /// <summary>The body of each commit received.</summary>
         public List<string> Commits { get; } = [];
 
@@ -109,11 +153,14 @@ public sealed class IcebergRestCommitTests : IDisposable
             var path = request.RequestUri!.AbsolutePath;
             if (path.EndsWith("/config", StringComparison.Ordinal)) return Json(200, """{"defaults":{},"overrides":{}}""");
             if (request.Method == HttpMethod.Get)
+            {
+                Loads++;
                 return Json(200, new JsonObject
                 {
                     ["metadata-location"] = $"{Table.Location}/metadata/current.json",
                     ["metadata"] = JsonNode.Parse(IcebergJsonSerializer.Serialize(Table)),
                 }.ToJsonString());
+            }
 
             Commits.Add(await request.Content!.ReadAsStringAsync(ct));
             return await Commit(ct);

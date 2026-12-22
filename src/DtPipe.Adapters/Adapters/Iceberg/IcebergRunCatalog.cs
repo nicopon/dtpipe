@@ -44,7 +44,6 @@ internal sealed class IcebergRunCatalog(ICatalog catalog, Table read, TableMetad
 
     // The columns are asserted to the server too: another writer may change them between the load and the commit, and a
     // commit that only adds a snapshot asserts nothing about them by itself.
-    // Not cancellable once begun: the commit is made or it is not, and a run cancelled halfway could not say which.
     public async Task<Table> CommitTableAsync(
         Table baseTable, TableMetadata newMetadata, IReadOnlyList<TableRequirement> requirements, CancellationToken ct = default)
     {
@@ -52,7 +51,7 @@ internal sealed class IcebergRunCatalog(ICatalog catalog, Table read, TableMetad
         try
         {
             return await catalog.CommitTableAsync(pinned ? read : baseTable, newMetadata,
-                [.. requirements, new TableRequirement.AssertCurrentSchemaId(read.Metadata.CurrentSchemaId)], CancellationToken.None).ConfigureAwait(false);
+                [.. requirements, new TableRequirement.AssertCurrentSchemaId(read.Metadata.CurrentSchemaId)], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is ICleanableFailure)
         {

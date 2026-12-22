@@ -40,6 +40,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     private readonly Func<string?, string> _redact;
 
     private ICatalog? _catalog;
+    private IcebergCatalogTimeout? _requests;
     private S3ClientResolution? _s3;
     private readonly HashSet<string> _buckets = new(StringComparer.Ordinal);
 
@@ -68,6 +69,9 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     /// <summary>What carries the requests to a REST catalog in place of the network: a test that plays the server.</summary>
     internal HttpMessageHandler? CatalogTransport { get; set; }
+
+    /// <summary>How long one request to a REST catalog may take.</summary>
+    internal TimeSpan CatalogLimit { get; set; } = IcebergCatalogTimeout.Default;
 
     /// <summary>The catalog, once <see cref="LoadAsync"/> has reached it.</summary>
     public ICatalog Catalog => _catalog ?? throw new InvalidOperationException("The catalog is not open yet.");
@@ -189,10 +193,12 @@ internal sealed class IcebergTables : IAsyncDisposable
             return Decorated(new FileSystemCatalog(files));
         }
 
+        // The catalog does not dispose the handler it is given.
+        _requests ??= new IcebergCatalogTimeout(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit);
         return Decorated(await RestCatalog.ConnectAsync(
             new RestCatalogOptions
             {
-                Uri = _uri, Warehouse = _warehouse, Properties = _properties, StorageResolver = Storage, HttpMessageHandler = CatalogTransport
+                Uri = _uri, Warehouse = _warehouse, Properties = _properties, StorageResolver = Storage, HttpMessageHandler = _requests
             }, ct).ConfigureAwait(false));
     }
 
@@ -280,6 +286,7 @@ internal sealed class IcebergTables : IAsyncDisposable
             case IAsyncDisposable asynchronous: await asynchronous.DisposeAsync().ConfigureAwait(false); break;
             case IDisposable disposable: disposable.Dispose(); break;
         }
+        _requests?.Dispose();
         _s3?.Client.Dispose();
     }
 }

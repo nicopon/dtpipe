@@ -64,10 +64,17 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     /// </summary>
     internal const long SourceBudgetBytes = 512L * 1024 * 1024;
 
+    /// <summary>
+    /// How long a commit under way may still take once the run is cancelled. Most answers come well within it, and the run
+    /// then knows whether its rows are in the table; past it the run stops without knowing.
+    /// </summary>
+    internal static readonly TimeSpan CommitGrace = TimeSpan.FromSeconds(5);
+
     private readonly IcebergTables _tables;
     private readonly IcebergWriteStrategy _strategy;
     private readonly string? _key;
     private readonly long _sourceBudgetBytes;
+    private readonly TimeSpan _commitGrace;
     private readonly ILogger _logger;
 
     private Table? _table;
@@ -87,12 +94,13 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     private readonly HashSet<RowKey> _keys = [];
     private long _heldBytes;
 
-    public IcebergDataWriter(IcebergTables tables, IcebergWriterOptions options, ILogger? logger = null, long sourceBudgetBytes = SourceBudgetBytes)
+    public IcebergDataWriter(IcebergTables tables, IcebergWriterOptions options, ILogger? logger = null, long sourceBudgetBytes = SourceBudgetBytes, TimeSpan? commitGrace = null)
     {
         _tables = tables;
         _strategy = options.Strategy ?? IcebergWriteStrategy.Append;
         _key = options.Key;
         _sourceBudgetBytes = sourceBudgetBytes;
+        _commitGrace = commitGrace ?? CommitGrace;
         _logger = logger ?? NullLogger.Instance;
     }
 
@@ -230,8 +238,8 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
             _uncommitted = await _tables.Explained("write", () => _files.CompleteAsync(ct).AsTask(), ct).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
-        if (_strategy == IcebergWriteStrategy.Append) await AppendAsync().ConfigureAwait(false);
-        else await ReplaceAsync().ConfigureAwait(false);
+        if (_strategy == IcebergWriteStrategy.Append) await AppendAsync(ct).ConfigureAwait(false);
+        else await ReplaceAsync(ct).ConfigureAwait(false);
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -280,22 +288,22 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         _logger.LogDebug("Created the Iceberg table {Table} at {Location}", _tables.DisplayName, _table.Location);
     }
 
-    private Task AppendAsync()
+    private Task AppendAsync(CancellationToken ct)
     {
         if (_uncommitted.Count == 0) return Task.CompletedTask;
 
         var append = new AppendFiles(_tables.Storage).MergeManifests().BasedOn(_plan!.Working!);
         foreach (var file in _uncommitted) append.AppendFile(file);
-        return CommitAsync(pinned: false, catalog => append.CommitAsync(catalog, _tables.Identifier));
+        return CommitAsync(pinned: false, (catalog, stop) => append.CommitAsync(catalog, _tables.Identifier, ct: stop), ct);
     }
 
     /// <summary>A Truncate and a Recreate: every row of the table goes, and the run's come, in one snapshot.</summary>
-    private Task ReplaceAsync()
+    private Task ReplaceAsync(CancellationToken ct)
     {
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(_plan!.Working!)
             .OverwriteByRowFilter(EngineeredWood.Expressions.Expressions.True);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        return CommitAsync(pinned: true, catalog => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry));
+        return CommitAsync(pinned: true, (catalog, stop) => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry, stop), ct);
     }
 
     /// <summary>
@@ -338,20 +346,34 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(working);
         foreach (var file in replaced) overwrite.DeleteFile(file);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        await CommitAsync(pinned: true, catalog => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry)).ConfigureAwait(false);
+        await CommitAsync(pinned: true, (catalog, stop) => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry, stop), ct).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// The run's one commit. It is made whole or not at all, and is never cancelled halfway. What a failure left is judged on
-    /// the fault as it came, before it is put in a person's words: told first, it no longer says that nothing was written.
+    /// The run's one commit, made whole or not at all. A run cancelled meanwhile leaves it <see cref="CommitGrace"/> to end,
+    /// then stops without its answer and says so. What a failure left is judged on the fault as it came, before it is put in a
+    /// person's words: told first, it no longer says that nothing was written.
     /// </summary>
-    private async Task CommitAsync(bool pinned, Func<ICatalog, Task> commit)
+    private async Task CommitAsync(bool pinned, Func<ICatalog, CancellationToken, Task> commit, CancellationToken ct)
     {
         var catalog = new IcebergRunCatalog(_tables.Catalog, _table!, _plan!.Working!, pinned);
+        using var stop = new CancellationTokenSource();
+        await using var grace = ct.Register(() => stop.CancelAfter(_commitGrace));
         try
         {
-            await commit(catalog).ConfigureAwait(false);
+            await commit(catalog, stop.Token).ConfigureAwait(false);
             _uncommitted = [];
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+            // The exit code of a cancelled run says nothing of the table, so the warning does.
+            if (catalog.MayHaveCommitted)
+            {
+                _uncommitted = [];
+                _logger.LogWarning("The run was cancelled before the catalog answered its commit to the Iceberg table {Table}: its rows may be in the table or not. {Kept}",
+                    _tables.DisplayName, KeptFiles);
+            }
+            throw new OperationCanceledException(ct);
         }
         catch (Exception ex)
         {

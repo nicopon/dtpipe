@@ -83,15 +83,16 @@ an instant in UTC, a `timestamp` as a time with no zone.
 ## A run is one snapshot
 
 The data files come first, and one commit names them at the very end, so a reader never sees part
-of a run. A run that fails or is cancelled (exit `130`) commits nothing and deletes the files it
-wrote. When it had to create the table, the table stays, empty.
+of a run. A run that fails or is cancelled (exit `130`) before that commits nothing and deletes the
+files it wrote. When it had to create the table, the table stays, empty.
 
 Two runs that append at once both succeed: the second one tries again after the first. An `Append`
 fails when another writer changed the table's columns since the run read them, and any other
 strategy fails when another writer committed at all. Run it again.
 
-When the catalog's answer to the commit is lost, the run fails and says so. Look at the table's
-snapshots before you run it again: the rows may be there.
+When the catalog's answer to the commit is lost or does not come, the run fails and says so. A run
+cancelled during its commit says it too. Its files stay. Look at the table's snapshots before you
+run it again: the rows may be there.
 
 ## Writing into an existing table
 

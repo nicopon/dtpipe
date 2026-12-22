@@ -1304,12 +1304,17 @@ changes the rows alone, as `Truncate` does.
 
 Hooks (`--pre-exec` and the others) are refused.
 
-**One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled commits
-nothing and deletes the data files it wrote. A missing namespace and a missing table are created
+**One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled before
+that commits nothing and deletes the data files it wrote, and so does one whose commit the catalog
+refuses. A missing namespace and a missing table are created
 when the first row arrives, or at the end of a run with none, and stay when the run then fails. An
 `Append`, an `Upsert` or an `Ignore` with no row commits nothing into a table that exists, and
-neither does an `Ignore` whose every key the table holds. When the catalog's answer to the commit is
-lost, the run fails, says that its rows may be in the table, and leaves its files.
+neither does an `Ignore` whose every key the table holds.
+
+**A commit without an answer.** A request to a REST catalog is given up after 30 seconds. When the
+answer to the commit is lost or does not come, the run fails, says that its rows may be in the
+table, and leaves its files. A run cancelled during its commit waits 5 seconds more for the answer,
+then exits `130` with the same warning.
 
 **Two runs at once.** An `Append` that another writer beat tries again on the new snapshot, as often
 as the table's `commit.retry.*` properties allow. It fails and commits nothing when that writer
