@@ -52,6 +52,18 @@ public sealed class IcebergRestCommitTests : IDisposable
         DataFiles.Should().BeEmpty("no snapshot names the run's files");
     }
 
+    /// <summary>A refusal is certain: the run's files go, and the message names the right that is missing, not a bad credential.</summary>
+    [Fact]
+    public async Task A_Forbidden_Commit_Leaves_No_File()
+    {
+        var server = new Server(await TableAsync()) { Commit = _ => Task.FromResult(Server.Error(403, "ForbiddenException", "no MODIFY privilege")) };
+
+        var run = () => AppendAsync(server);
+        (await run.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*does not allow it*HTTP 403*Grant*no MODIFY privilege*");
+
+        DataFiles.Should().BeEmpty();
+    }
+
     // ---- The run and its server ----------------------------------------------------------------------------------
 
     private async Task AppendAsync(Server server, CancellationToken ct = default)

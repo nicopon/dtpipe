@@ -47,8 +47,9 @@ namespace DtPipe.Adapters.Iceberg;
 /// </para>
 /// <para>
 /// <b>The files of a run that did not commit are deleted only when it is certain that no snapshot names them</b>: the
-/// failure came before the commit, or it is one the catalog says left nothing (<see cref="ICleanableFailure"/>). When the
-/// answer to a commit is lost, the files stay, since a snapshot may name them.
+/// failure came before the commit, or it is one the catalog says left nothing
+/// (<see cref="IcebergRunCatalog.MayHaveCommitted"/>). When the answer to a commit is lost, the files stay, since a snapshot
+/// may name them.
 /// </para>
 /// <para>
 /// <b>The engine's compatibility report does not judge the table</b> (<see cref="RequiresTargetInspection"/> is false): its
@@ -285,7 +286,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
 
         var append = new AppendFiles(_tables.Storage).MergeManifests().BasedOn(_plan!.Working!);
         foreach (var file in _uncommitted) append.AppendFile(file);
-        return CommitAsync(() => append.CommitAsync(RunCatalog(pinned: false), _tables.Identifier));
+        return CommitAsync(pinned: false, catalog => append.CommitAsync(catalog, _tables.Identifier));
     }
 
     /// <summary>A Truncate and a Recreate: every row of the table goes, and the run's come, in one snapshot.</summary>
@@ -294,7 +295,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(_plan!.Working!)
             .OverwriteByRowFilter(EngineeredWood.Expressions.Expressions.True);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        return CommitAsync(() => overwrite.CommitAsync(RunCatalog(pinned: true), _tables.Identifier, IcebergRunCatalog.NoRetry));
+        return CommitAsync(pinned: true, catalog => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry));
     }
 
     /// <summary>
@@ -337,47 +338,51 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(working);
         foreach (var file in replaced) overwrite.DeleteFile(file);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        await CommitAsync(() => overwrite.CommitAsync(RunCatalog(pinned: true), _tables.Identifier, IcebergRunCatalog.NoRetry)).ConfigureAwait(false);
+        await CommitAsync(pinned: true, catalog => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry)).ConfigureAwait(false);
     }
 
-    private IcebergRunCatalog RunCatalog(bool pinned) => new(_tables.Catalog, _table!, _plan!.Working!, pinned);
-
-    /// <summary>The run's one commit. It is made whole or not at all, and is never cancelled halfway.</summary>
-    private async Task CommitAsync<T>(Func<Task<T>> commit)
+    /// <summary>
+    /// The run's one commit. It is made whole or not at all, and is never cancelled halfway. What a failure left is judged on
+    /// the fault as it came, before it is put in a person's words: told first, it no longer says that nothing was written.
+    /// </summary>
+    private async Task CommitAsync(bool pinned, Func<ICatalog, Task> commit)
     {
+        var catalog = new IcebergRunCatalog(_tables.Catalog, _table!, _plan!.Working!, pinned);
         try
         {
-            await _tables.Explained("commit to", commit, CancellationToken.None).ConfigureAwait(false);
+            await commit(catalog).ConfigureAwait(false);
             _uncommitted = [];
         }
-        catch (CommitStateUnknownException)
+        catch (Exception ex)
         {
-            _uncommitted = [];
-            throw new InvalidOperationException(
-                $"The answer to the commit to the Iceberg table {_tables.DisplayName} was lost: the run's rows may be in the table or not. " +
-                "Look at the table's snapshots before running it again. The files the run wrote are left where they are, since a snapshot may name them.");
-        }
-        catch (IcebergTableChangedException ex)
-        {
-            throw new InvalidOperationException(
-                $"Another writer {ex.What} after this run read it: the Iceberg table {_tables.DisplayName} no longer has the columns this run's " +
-                "files were written for, and this run committed nothing. Run it again to write into the table as it stands.");
-        }
-        catch (Exception ex) when (ex is CommitFailedException or CommitValidationException)
-        {
-            throw new InvalidOperationException(_strategy == IcebergWriteStrategy.Append
-                ? $"Other writers kept committing to the Iceberg table {_tables.DisplayName} while this run tried to: this run committed nothing. " +
-                  $"Run it again. ({ex.Message})"
-                : $"Another writer committed to the Iceberg table {_tables.DisplayName} after this run read it, and {Article} {_strategy} " +
-                  $"replaces, matches or removes the rows it read: this run committed nothing. Run it again. ({ex.Message})");
-        }
-        catch (Exception ex) when (ex is not ICleanableFailure)
-        {
-            // Whether the catalog had the commit is not known, so its files are not this run's to delete any more.
-            _uncommitted = [];
+            // Files a snapshot may name are not this run's to delete any more.
+            if (catalog.MayHaveCommitted) _uncommitted = [];
+            if (FailedCommit(ex, catalog.MayHaveCommitted) is { } told) throw told;
             throw;
         }
     }
+
+    /// <summary>The fault to raise for a commit that failed on <paramref name="cause"/>, or null for one that says enough by itself.</summary>
+    private Exception? FailedCommit(Exception cause, bool mayHaveCommitted) => cause switch
+    {
+        CommitStateUnknownException => new InvalidOperationException(
+            $"The answer to the commit to the Iceberg table {_tables.DisplayName} was lost: the run's rows may be in the table or not. " + KeptFiles),
+        IcebergTableChangedException changed => new InvalidOperationException(
+            $"Another writer {changed.What} after this run read it: the Iceberg table {_tables.DisplayName} no longer has the columns this run's " +
+            "files were written for, and this run committed nothing. Run it again to write into the table as it stands."),
+        CommitFailedException or CommitValidationException => new InvalidOperationException(_strategy == IcebergWriteStrategy.Append
+            ? $"Other writers kept committing to the Iceberg table {_tables.DisplayName} while this run tried to: this run committed nothing. " +
+              $"Run it again. ({cause.Message})"
+            : $"Another writer committed to the Iceberg table {_tables.DisplayName} after this run read it, and {Article} {_strategy} " +
+              $"replaces, matches or removes the rows it read: this run committed nothing. Run it again. ({cause.Message})"),
+        _ when _tables.Explain("commit to", cause, CancellationToken.None) is { } told => mayHaveCommitted
+            ? new InvalidOperationException($"{told.Message}{Environment.NewLine}The run's rows may be in the table or not. " + KeptFiles)
+            : told,
+        _ => null
+    };
+
+    private const string KeptFiles =
+        "Look at the table's snapshots before running it again. The files the run wrote are left where they are, since a snapshot may name them.";
 
     // Best effort: no snapshot names these files, so no reader sees them.
     private async Task DeleteUncommittedAsync()

@@ -19,6 +19,13 @@ internal sealed class IcebergRunCatalog(ICatalog catalog, Table read, TableMetad
     /// <summary>For a pinned change: commits once and never tries again, since a second try would be made on another version.</summary>
     public static CommitRetryOptions NoRetry { get; } = CommitRetryOptions.Default with { NumRetries = 0 };
 
+    /// <summary>
+    /// Whether a snapshot may name the files of the change once its commit failed: a commit request went out, and its answer
+    /// did not say that nothing was written (<see cref="ICleanableFailure"/>). A failure before the request, or between two
+    /// tries, leaves nothing.
+    /// </summary>
+    public bool MayHaveCommitted { get; private set; }
+
     /// <exception cref="IcebergTableChangedException">The table is no longer the one the run's files were written for.</exception>
     public async Task<Table> LoadTableAsync(TableIdentifier identifier, CancellationToken ct = default)
     {
@@ -38,10 +45,21 @@ internal sealed class IcebergRunCatalog(ICatalog catalog, Table read, TableMetad
     // The columns are asserted to the server too: another writer may change them between the load and the commit, and a
     // commit that only adds a snapshot asserts nothing about them by itself.
     // Not cancellable once begun: the commit is made or it is not, and a run cancelled halfway could not say which.
-    public Task<Table> CommitTableAsync(
+    public async Task<Table> CommitTableAsync(
         Table baseTable, TableMetadata newMetadata, IReadOnlyList<TableRequirement> requirements, CancellationToken ct = default)
-        => catalog.CommitTableAsync(pinned ? read : baseTable, newMetadata,
-            [.. requirements, new TableRequirement.AssertCurrentSchemaId(read.Metadata.CurrentSchemaId)], CancellationToken.None);
+    {
+        MayHaveCommitted = true;
+        try
+        {
+            return await catalog.CommitTableAsync(pinned ? read : baseTable, newMetadata,
+                [.. requirements, new TableRequirement.AssertCurrentSchemaId(read.Metadata.CurrentSchemaId)], CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ICleanableFailure)
+        {
+            MayHaveCommitted = false;
+            throw;
+        }
+    }
 
     public Task<bool> TableExistsAsync(TableIdentifier identifier, CancellationToken ct = default) => Task.FromResult(true);
 

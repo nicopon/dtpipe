@@ -233,7 +233,7 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     /// <summary>
     /// Runs <paramref name="step"/>, a call to the catalog or to the store, and tells a fault of either in a person's words.
-    /// What says that nothing was committed, or that nobody knows, passes as it is: the writer decides on it.
+    /// A commit does not go through it: the writer reads what the failure left before it is told (<see cref="Explain"/>).
     /// </summary>
     public async Task<T> Explained<T>(string verb, Func<Task<T>> step, CancellationToken ct)
     {
@@ -257,9 +257,12 @@ internal sealed class IcebergTables : IAsyncDisposable
 
         return cause switch
         {
-            RestNotAuthorizedException or RestForbiddenException => new InvalidOperationException(
-                $"Failed to {verb} the Iceberg table {DisplayName}: the catalog refused the credentials (HTTP {((RestCatalogException)cause).StatusCode}). " +
-                $"Give them with --iceberg-credential or --iceberg-token. It says: {_redact(((RestCatalogException)cause).ServerMessage)}"),
+            RestNotAuthorizedException unknown => new InvalidOperationException(
+                $"Failed to {verb} the Iceberg table {DisplayName}: the catalog refused the credentials (HTTP {unknown.StatusCode}). " +
+                $"Give them with --iceberg-credential or --iceberg-token. It says: {_redact(unknown.ServerMessage)}"),
+            RestForbiddenException forbidden => new InvalidOperationException(
+                $"Failed to {verb} the Iceberg table {DisplayName}: the catalog does not allow it to this client (HTTP {forbidden.StatusCode}). " +
+                $"Grant the client the right on the table, or give another with --iceberg-credential or --iceberg-token. It says: {_redact(forbidden.ServerMessage)}"),
             RestCatalogException or HttpRequestException => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: {_redact(cause.Message)}"),
             AmazonServiceException or AmazonClientException => new InvalidOperationException(

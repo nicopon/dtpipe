@@ -296,8 +296,9 @@ prefix is always needed.
   later snapshot, and is refused once the table's columns are no longer those it read: its files carry the ids of those
   columns, and a table that has others reads them as nulls. The commit asserts the schema to the server as well, since a
   commit that only adds a snapshot says nothing of it. A change of partitions alone is taken. Every other strategy commits
-  against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is certain that
-  no snapshot names it, and the run says when it is not.
+  against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is
+  certain that no snapshot names it, and the run says when it is not. `IcebergRunCatalog.MayHaveCommitted` judges that on the
+  library's own exception: never put a commit's failure through `Explained` first, which hides what it says.
 - **An Upsert and an Ignore hold the source**, bounded by `IcebergDataWriter.SourceBudgetBytes`, and match its keys
   themselves (`IcebergKeyJoin`), in copy-on-write whatever the table's `write.merge.mode`: the library's MERGE refuses a
   table that has a `uuid` or a `time` column. A file is rewritten from a plan with every delete file that applies to it,
