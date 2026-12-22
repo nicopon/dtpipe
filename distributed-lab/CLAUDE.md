@@ -10,11 +10,12 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   and hosts the distributed family (`src/DtPipe.Coordinator*`, `src/DtPipe.PipelineNode*`) as a
   consumer: product code a lab need may shape, never code written for the lab alone. A need of the
   engine is reported to the user, not patched in. `[unchecked]`
-- **The stack's coordinator keeps its state in PostgreSQL, the local lab's in SQLite.** The stack's `postgres` service (a Compose
-  profile) keeps its data in `.stack/postgres`, its own directory like every service's. `compose()` in `lab.sh` gives the coordinator
-  `Coordinator__Store` and `Coordinator__ConnectionString` through the environment (`LAB_STACK_CONNECTION`, the password
-  `LAB_POSTGRES_SECRET`), never as an argument. `LAB_STACK_STORE=sqlite` empties the connection string, leaves the service out and keeps
-  the state in `.stack/coordinator`. A stack is made on one store; purge `.stack/` to change it. The local lab's coordinator keeps its
+- **The stack's coordinator keeps its state in PostgreSQL, the local lab's in SQLite.** The stack's `postgres` service holds one database per
+  service, the coordinator's and the lake catalog's, and keeps its data in `.stack/postgres`, its own directory like every service's.
+  `compose()` in `lab.sh` gives the coordinator `Coordinator__Store` and `Coordinator__ConnectionString` through the environment
+  (`LAB_STACK_CONNECTION`, the password `LAB_POSTGRES_SECRET`), never as an argument. `LAB_STACK_STORE=sqlite` empties the connection string
+  and keeps the coordinator's state in `.stack/coordinator`; the service still runs, for the lake. A stack is made on one store; purge
+  `.stack/` to change it. The local lab's coordinator keeps its
   database in `.state/`, which `lab.sh reset` takes with it, so `tools/campaign.py` restarts the coordinator on the same state and a
   throw-away `LAB_STATE` has a state of its own. `Coordinator:Initialize` is true here only: a lab begins where its store holds nothing.
   `[local: lab.sh up, lab.sh stack up|smoke on PostgreSQL and, at its trigger, SQLite, tools/campaign.py F4]`
@@ -58,6 +59,14 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   `smoke.py`'s witness always writes a directory of its own, and a check that names a table (`iceberg:<table> | <query>`) reads it from
   both lakes, the stack's through the proxy: an S3 signature covers the host's name, so the proxy must keep it.
   `[local: smoke.py library, on both labs]`
+- **On the stack, one component per role of the lake**: `lake` (Lakekeeper) is the only catalog, `lake-store` (SeaweedFS) is the S3 store and
+  its STS and nothing else, `Lab.Idp` issues the tokens, `postgres` holds the catalog's database. Never turn SeaweedFS's own catalog on
+  beside it: two catalogs over one store each think they own its tables. The warehouse names the store by the proxy's address, since the
+  catalog hands that address to every engine, in the stack and on this machine. `lake-client` (`idp-clients.json`) has the audience
+  `lake`, so the coordinator refuses its token and the lake a node's; the IdP knows the scope `catalog` because every Iceberg client asks for it.
+  The one-shot services (`lake-database`, `lake-schema`, `lake-warehouse`) run at every `up`: each stays a no-op once done, and
+  another service depends on each, or `up --wait` takes its exit for a failure. The catalog's image is pinned by version and digest: its
+  schema only migrates forward. `[local: lab.sh stack up, twice; smoke.py library]` `[unchecked: the audiences]`
 - **`monitor-1` is the lab's supervisor**: a client of `idp-clients.json` and an identity of kind `monitor` in
   `rights-seed.json`, which reads `/health` and nothing else. A stack keeps its rights (in its store) across restarts, so
   `smoke.py bricks` adds the identity through `POST /api/rights/identities` when the rights predate the seed.
@@ -163,7 +172,7 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
 - **The stack's images are built from the commit HEAD names, and its services run unprivileged.** `compose()` in `lab.sh` sets
   `SOURCE_REVISION` (`${SOURCE_REVISION:-}` in `compose.yaml`: a `:?` would fail `down` and `exec` too; an empty value
   builds images labelled `unknown`, which the `versions` guard refuses), `LAB_UID` and `LAB_GID`. The services that mount a `.stack/` directory (`node-N`, `idp`, `coordinator`,
-  `postgres`) run as that user and with `HOME=/tmp`, so nothing in `.stack/` is owned by root; `lab.sh stack up` creates the directories
+  `postgres`, `lake-store`) run as that user and with `HOME=/tmp`, so nothing in `.stack/` is owned by root; `lab.sh stack up` creates the directories
   first, as docker would create them as root. The runner mounts nothing; its image starts as root to install the network rules of
   `DTPIPE_EGRESS_ALLOW`, which `compose.yaml` sets to Docker's local pools, and its `dtpipe` runs as 1654 with no capability. A throwaway container
   of the stack (the enrollment check) runs as the invoking user too. `smoke.py bricks - versions` requires every node's `dtpipe` and

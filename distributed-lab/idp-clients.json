@@ -24,6 +24,7 @@
     { "clientId": "runner-1", "grant": "client_credentials", "secret": "runner-1-lab-secret", "displayName": "Runner" },
     { "clientId": "monitor-1", "grant": "client_credentials", "secret": "monitor-1-lab-secret", "displayName": "Supervisor" },
     { "clientId": "launcher-1", "grant": "client_credentials", "secret": "launcher-1-lab-secret", "displayName": "Scheduler" },
-    { "clientId": "node-enroll", "grant": "client_credentials", "secret": "node-enroll-lab-secret", "displayName": "A host no identity knows" }
+    { "clientId": "node-enroll", "grant": "client_credentials", "secret": "node-enroll-lab-secret", "displayName": "A host no identity knows" },
+    { "clientId": "lake-client", "grant": "client_credentials", "secret": "lake-client-lab-secret", "audience": "lake", "displayName": "An engine that reads or writes the lake" }
   ]
 }

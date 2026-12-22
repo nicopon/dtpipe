@@ -13,7 +13,7 @@ public sealed class TrialIdpSettings
     /// </summary>
     public required Uri Issuer { get; init; }
 
-    /// <summary>The audience of client-credentials tokens: the service they are meant for.</summary>
+    /// <summary>The audience of client-credentials tokens, the service they are meant for, unless the client names its own.</summary>
     public required string Audience { get; init; }
 
     /// <summary>The PEM file of the signing key, created on first start, so tokens survive a restart.</summary>

@@ -23,7 +23,7 @@ http://lake.localtest.me:{$LAB_STACK_HTTP_PORT} {
 }
 
 http://lake-store.localtest.me:{$LAB_STACK_HTTP_PORT} {
-	reverse_proxy lake:8333
+	reverse_proxy lake-store:8333
 }
 
 # The home page, and the services' health under its own origin so the page can read it.

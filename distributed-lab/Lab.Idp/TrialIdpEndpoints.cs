@@ -50,7 +50,7 @@ public static class TrialIdpEndpoints
                  .SetEndSessionEndpointUris("connect/logout");
                 o.AllowAuthorizationCodeFlow().AllowClientCredentialsFlow().AllowRefreshTokenFlow();
                 o.RequireProofKeyForCodeExchange();
-                o.RegisterScopes(Scopes.OpenId, Scopes.Email, Scopes.Profile, Scopes.OfflineAccess);
+                o.RegisterScopes(Scopes.OpenId, Scopes.Email, Scopes.Profile, Scopes.OfflineAccess, ClientRegistrar.IcebergScope);
                 // Access tokens are signed JWTs any service can validate against the published keys. The
                 // encryption key only protects authorization codes, which do not need to outlive a restart.
                 o.AddEphemeralEncryptionKey();
@@ -119,13 +119,13 @@ public static class TrialIdpEndpoints
             if (request.IsClientCredentialsGrantType())
             {
                 // OpenIddict has already checked the client and its secret. The token names the client and is
-                // meant for the configured audience; it carries no group and no scope beyond those asked for.
+                // meant for the client's own audience, else the configured one; it carries no group and no scope beyond those asked for.
                 var application = await applications.FindByClientIdAsync(request.ClientId!) ?? throw new InvalidOperationException("Unknown client.");
                 var identity = new ClaimsIdentity(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme, Claims.Name, Claims.Role);
                 identity.SetClaim(Claims.Subject, request.ClientId)
                         .SetClaim(Claims.Name, await applications.GetDisplayNameAsync(application));
                 identity.SetScopes(request.GetScopes());
-                identity.SetResources(settings.Audience);
+                identity.SetResources(registrar.Current.FirstOrDefault(c => c.ClientId == request.ClientId)?.Audience ?? settings.Audience);
                 identity.SetDestinations(_ => [Destinations.AccessToken]);
                 return Results.SignIn(new ClaimsPrincipal(identity), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
             }
