@@ -495,7 +495,7 @@ DuckDB.
 | `--csv-date-format` | `"dd/MM/yyyy"` | **(CSV only)** Format of a date (default: `yyyy-MM-dd`) |
 | `--csv-timestamp-format` | `"yyyy-MM-dd HH:mm:ss"` | **(CSV only)** Format of a timestamp (default: `yyyy-MM-dd HH:mm:ss.ffffff`) |
 | `--arrow-compression` | `zstd` | **(Arrow only)** Buffer compression: `none` (default), `lz4` or `zstd` |
-| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted; required by `delta:` and `iceberg:`, whose tables declare none |
+| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted; required by `delta:`, whose tables declare none, and by `iceberg:`, which does not read the identifier fields of the table |
 | `--insert-mode` | `Bulk` | `Standard` or `Bulk` (high-speed batch insert for PG, Oracle, MSSQL) |
 | `--auto-migrate` | | `ALTER TABLE` to add missing columns automatically. See [Schema modes](#schema-modes) |
 | `--strict-schema` | | Abort the run on any schema incompatibility. See [Schema modes](#schema-modes) |
