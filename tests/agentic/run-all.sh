@@ -26,8 +26,6 @@ if [ ${#MODELS[@]} -eq 0 ]; then
 fi
 
 FAILED=false
-# The missions run dtpipe from source (dotnet run), which restores the EngineeredWood packages.
-bash "$SCRIPT_DIR/../../tools/engineered-wood/pack_feed.sh" || exit 1
 
 for MODEL in "${MODELS[@]}"; do
     echo "=================================================="

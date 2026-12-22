@@ -81,7 +81,6 @@ mkdir -p "$RELEASE_DIR"
 # discovered test project runs on a tree where dist/release/ was just removed above.
 echo ""
 echo -e "${YELLOW}Building Release (single-file)...${NC}"
-bash tools/engineered-wood/pack_feed.sh
 dotnet restore src/DtPipe/DtPipe.csproj -r "$RID"
 dotnet publish src/DtPipe/DtPipe.csproj -c Release \
     -r "$RID" \
@@ -101,7 +100,7 @@ fi
 chmod +x "$RELEASE_DIR/dtpipe$EXT"
 # The binary carries EngineeredWood's assemblies and those of the packages it uses: keep their notices beside it.
 mkdir -p "$RELEASE_DIR/licenses/EngineeredWood"
-cp artifacts/engineered-wood/LICENSE "$RELEASE_DIR/licenses/EngineeredWood/"
+cp licenses/EngineeredWood/LICENSE "$RELEASE_DIR/licenses/EngineeredWood/"
 cp THIRD-PARTY-NOTICES.md "$RELEASE_DIR/"
 
 echo "----------------------------------------"

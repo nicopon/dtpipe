@@ -78,15 +78,15 @@ DEBUG=1 dtpipe --input … --output …                 # per-branch logging to 
 `DtPipe.Tests` plus every other `tests/*/*.Tests.csproj`, discovered rather than listed. Prefer the
 `dtpipe-test` skill for a targeted run.
 
-**EngineeredWood comes from a pinned commit, not nuget.org**: `tools/engineered-wood/pack_feed.sh` packs the commit
-`EngineeredWood.props` names (how to move it is said there) into `artifacts/engineered-wood`, which `nuget.config` maps
-`EngineeredWood.*` to. Every build script, CI job (`.github/actions/engineered-wood`) and the Dockerfile run it first; a
-published version replaces the recipe, that feed and their calls. `[CI: build.yml, release.yml — the action before each
-build]` `[unchecked: a build script that skips it]`
+**EngineeredWood's version is named once**, `EngineeredWoodVersion` in `Directory.Build.props`, and every reference takes
+exactly that version: `DtPipe.Adapters` ships the assemblies it was built against, `DeltaLake` those a host loads. To move to
+another version, replace `licenses/EngineeredWood/LICENSE` with the text of its tag, and give `DtPipe.Adapters.csproj` and
+`THIRD-PARTY-NOTICES.md` the packages its nuspecs name. `[unchecked]`
 
 **What ships EngineeredWood's assemblies ships its license and `THIRD-PARTY-NOTICES.md`**: a package, an archive or an
-image that carries them, the binary included, carries the feed's `LICENSE` as `licenses/EngineeredWood/LICENSE` and the
-notices beside it, since the Apache License 2.0 travels with every copy. `[unchecked]`
+image that carries them, the binary included, carries the repository's `licenses/EngineeredWood/LICENSE` under the same path
+and the notices beside it, since the Apache License 2.0 travels with every copy and EngineeredWood's packages hold no copy of
+it. `[unchecked]`
 
 A script declares each command it runs on the host with `require_tools`
 (`tests/scripts/lib/require.sh`), never one it runs in a container: the prepush gate reads those

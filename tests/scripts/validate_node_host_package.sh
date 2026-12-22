@@ -107,8 +107,6 @@ if [ "$PUBLISH" = true ]; then
     trap 'rm -rf "$WORK"' EXIT
     run() { local log="$WORK/$1.log"; shift; "$@" >"$log" 2>&1 || { tail -n 20 "$log"; return 1; }; }
 
-    # The host package reaches no EngineeredWood; the dtpipe tool does.
-    run engineered-wood bash tools/engineered-wood/pack_feed.sh || fail "tools/engineered-wood/pack_feed.sh failed"
     run pack-tool dotnet pack src/DtPipe/DtPipe.csproj -c Release -o "$WORK/feed" -p:Version="$VERSION" -nologo \
         || fail "dotnet pack of the dtpipe tool failed"
     cp "$PACKAGE" "$WORK/feed/"

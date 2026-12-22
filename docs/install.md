@@ -45,9 +45,6 @@ git clone https://github.com/nicopon/dtpipe.git && cd dtpipe
 ./build.sh            # .\build.ps1 on Windows; runs the unit tests, then writes dist/release/
 ```
 
-The build first fetches and packs its Parquet library from GitHub, so it needs `git` and network
-access.
-
 ## Shell completion
 
 ```bash

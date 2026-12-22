@@ -60,9 +60,6 @@ if (Test-Path $ReleaseDir) {
 }
 New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
-# The EngineeredWood packages every build restores: one recipe, a bash script (Git for Windows brings bash).
-bash tools/engineered-wood/pack_feed.sh; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
 # ============================================================
 # Run Tests
 # ============================================================
@@ -111,7 +108,7 @@ if (Test-Path $ExePath) {
 # The binary carries EngineeredWood's assemblies and those of the packages it uses: keep their notices beside it.
 $LicenseDir = Join-Path $ReleaseDir "licenses\EngineeredWood"
 New-Item -ItemType Directory -Force -Path $LicenseDir | Out-Null
-Copy-Item "artifacts\engineered-wood\LICENSE" -Destination $LicenseDir -Force
+Copy-Item "licenses\EngineeredWood\LICENSE" -Destination $LicenseDir -Force
 Copy-Item "THIRD-PARTY-NOTICES.md" -Destination $ReleaseDir -Force
 
 Write-Host "----------------------------------------" -ForegroundColor Cyan

@@ -11,11 +11,7 @@ Apache License 2.0, the license of every Apache-2.0 entry below.
 Apache License 2.0. Copyright 2025 clast-project. EngineeredWood has no NOTICE file.
 
 dtpipe carries its assemblies `EngineeredWood.Core`, `EngineeredWood.Expressions` and
-`EngineeredWood.Parquet`, built from the commit
-[`tools/engineered-wood/EngineeredWood.props`](./tools/engineered-wood/EngineeredWood.props) names,
-fetched from the fork `nicopon/engineered-wood`, which holds no change of its own. No file of
-EngineeredWood is changed: [the recipe](./tools/engineered-wood/pack_feed.sh) only sets the target
-framework, the package version and the versions of the packages it depends on.
+`EngineeredWood.Parquet`, unchanged, from the packages of the same names on nuget.org.
 
 ## The packages EngineeredWood depends on
 

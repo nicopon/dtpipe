@@ -20,7 +20,6 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS source
 WORKDIR /src
 COPY Directory.Build.props ./
-COPY tools/engineered-wood/EngineeredWood.props tools/engineered-wood/
 COPY src/ src/
 COPY distributed-lab/Lab.Coordinator/ distributed-lab/Lab.Coordinator/
 COPY distributed-lab/Lab.NodeHost/ distributed-lab/Lab.NodeHost/

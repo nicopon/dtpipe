@@ -47,7 +47,6 @@ fi
 # instead of asking Testcontainers to generate a random port.
 echo -e "${YELLOW}REUSE_INFRA mode enabled. Running dotnet test...${NC}"
 export DTPIPE_TEST_REUSE_INFRA=true
-bash "$PROJECT_ROOT/tools/engineered-wood/pack_feed.sh"
 
 # 3. Test Execution
 # "$@" captures all arguments passed to test_local.sh and forwards them

@@ -16,7 +16,6 @@ $ErrorActionPreference = "Stop"
 $ScriptDir = $PSScriptRoot
 
 Write-Host "=== DtPipe Benchmarks (BenchmarkDotNet) ===" -ForegroundColor Cyan
-bash "$ScriptDir/tools/engineered-wood/pack_feed.sh"; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 dotnet run --project "$ScriptDir/tests/DtPipe.Benchmarks/" -c Release -- --filter $Filter
 
 Write-Host ""

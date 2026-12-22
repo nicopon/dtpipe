@@ -134,7 +134,6 @@ echo ""
 rm -rf "$ARTIFACTS_DIR"
 
 echo -e "${YELLOW}Running benchmarks (Release, in-process)...${NC}"
-bash "$ROOT_DIR/tools/engineered-wood/pack_feed.sh" || exit $EXIT_ERROR
 if ! dotnet run -c Release --project "$BENCH_PROJECT" -- \
         --filter "$FILTER" --artifacts "$ARTIFACTS_ROOT"; then
     echo -e "${RED}Benchmark run failed.${NC}" >&2

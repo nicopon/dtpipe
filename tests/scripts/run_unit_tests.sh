@@ -12,7 +12,6 @@ cd "$ROOT"
 YELLOW='\033[1;33m'
 NC='\033[0m'
 MAIN="tests/DtPipe.Tests/DtPipe.Tests.csproj"
-bash tools/engineered-wood/pack_feed.sh
 
 echo ""
 echo -e "${YELLOW}Running Tests...${NC}"

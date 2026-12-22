@@ -22,8 +22,11 @@
     <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
 
-  <!-- The EngineeredWood packages: their version, and the feed tools/engineered-wood/pack_feed.sh builds them into. -->
-  <Import Project="tools/engineered-wood/EngineeredWood.props" />
+  <!-- DeltaLake and DtPipe.Adapters both reference EngineeredWood.Parquet at exactly this version: the adapters' package
+       ships the assemblies, so the two must resolve the same ones. -->
+  <PropertyGroup>
+    <EngineeredWoodVersion>0.5.0</EngineeredWoodVersion>
+  </PropertyGroup>
 
   <!-- Prevent test and internal projects from being packed into NuGet -->
   <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('.Tests')) Or $(MSBuildProjectName.EndsWith('.Benchmarks')) Or '$(MSBuildProjectName)' == 'RunExport'">

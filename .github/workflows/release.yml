@@ -58,9 +58,6 @@ jobs:
         with:
           dotnet-version: '10.0.403'
 
-      - name: EngineeredWood packages
-        uses: ./.github/actions/engineered-wood
-
       - name: Build the binary under test
         run: |
           dotnet publish src/DtPipe/DtPipe.csproj -c Release \
@@ -121,9 +118,6 @@ jobs:
         with:
           dotnet-version: '10.0.403'
 
-      - name: EngineeredWood packages
-        uses: ./.github/actions/engineered-wood
-
       - name: Restore dependencies
         run: dotnet restore
 
@@ -142,7 +136,7 @@ jobs:
           # The binary carries EngineeredWood's assemblies and those of the packages it uses: the archive carries their
           # notices and EngineeredWood's license beside it.
           mkdir -p ./dist/release/licenses/EngineeredWood
-          cp artifacts/engineered-wood/LICENSE ./dist/release/licenses/EngineeredWood/
+          cp licenses/EngineeredWood/LICENSE ./dist/release/licenses/EngineeredWood/
           cp THIRD-PARTY-NOTICES.md ./dist/release/
 
       - name: Prepare artifact (Unix)
@@ -260,9 +254,6 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
-
-      - name: EngineeredWood packages
-        uses: ./.github/actions/engineered-wood
 
       - name: Pack All Projects
         run: dotnet pack DtPipe.sln -c Release

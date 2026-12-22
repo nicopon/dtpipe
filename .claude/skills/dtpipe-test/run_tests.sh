@@ -46,7 +46,6 @@ fi
 
 [ -z "$FILTER" ] && { echo "A FILTER or --changed is required." >&2; exit 2; }
 echo "Filter: $FILTER"
-bash tools/engineered-wood/pack_feed.sh || exit 1
 
 # The parsing below matches English runner output; the host locale would translate it.
 export DOTNET_CLI_UI_LANGUAGE=en VSLANG=1033

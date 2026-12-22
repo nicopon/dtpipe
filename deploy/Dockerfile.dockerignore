@@ -1,11 +1,9 @@
 # The build context is the repository root: send only what the Dockerfile copies.
 *
 !Directory.Build.props
-!nuget.config
 !THIRD-PARTY-NOTICES.md
 !src/
-!tools/engineered-wood/
-!tests/scripts/lib/require.sh
+!licenses/
 !deploy/runner-entrypoint.sh
 **/bin/
 **/obj/
