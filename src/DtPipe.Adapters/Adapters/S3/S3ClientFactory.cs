@@ -30,14 +30,21 @@ internal static class S3ClientFactory
 
         try
         {
-            var config = BuildConfig(options);
-            var client = credentials is null ? new AmazonS3Client(config) : new AmazonS3Client(credentials, config);
-            return new S3ClientResolution(client, redact);
+            return new S3ClientResolution(Create(options, credentials), redact);
         }
         catch (Exception ex) when (ex is not InvalidOperationException)
         {
             throw new InvalidOperationException($"Failed to configure the S3 client: {redact(ex.Message)}");
         }
+    }
+
+    /// <summary>A client of the store the options reach.</summary>
+    /// <param name="options">The options, their references resolved.</param>
+    /// <param name="credentials">What signs its requests, or null for the SDK's default chain.</param>
+    internal static IAmazonS3 Create(S3ConnectionOptions options, AWSCredentials? credentials)
+    {
+        var config = BuildConfig(options);
+        return credentials is null ? new AmazonS3Client(config) : new AmazonS3Client(credentials, config);
     }
 
     /// <summary>The options with every reference in a value (<c>${{NAME}}</c>, <c>${{keyring://alias}}</c>) resolved.</summary>

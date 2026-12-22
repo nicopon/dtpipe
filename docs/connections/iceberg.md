@@ -37,17 +37,26 @@ dtpipe -i duck::memory: --duck-init "INSTALL iceberg; LOAD iceberg" \
 dtpipe -i sales.parquet -o iceberg:shop.sales \
   --iceberg-catalog https://catalog.example.com/iceberg \
   --iceberg-warehouse lakehouse \
-  --iceberg-credential "${{keyring://iceberg-client}}" \
-  --s3-region eu-west-1
+  --iceberg-credential "${{keyring://iceberg-client}}"
 ```
 
 `--iceberg-credential` is an OAuth2 client, `<id>:<secret>`. The catalog exchanges it for a token,
 or another server does when `--iceberg-oauth-uri` names it. `--iceberg-token` gives a token
 directly. A catalog that serves one warehouse needs no `--iceberg-warehouse`.
 
-The catalog gives the table's location, and dtpipe reads and writes the files itself. The `--s3-*`
-options reach the store, as for `s3://`; without them the AWS credential chain does. See
-[Credentials](object-storage.md#credentials). In a job, they go in the `s3` block:
+The catalog gives the table's location, and dtpipe reads and writes the files itself, in S3 or a
+compatible store. The keys of that store come from the first of these that gives any:
+
+1. **The options**: `--s3-access-key` and `--s3-secret-key`, as for `s3://`.
+2. **The catalog**, when it hands out temporary keys. The command above needs no other option.
+   dtpipe asks for new keys before the first ones end, so a run may last longer than they do.
+3. **The AWS credential chain**: see [Credentials](object-storage.md#credentials).
+
+A catalog that hands out keys also says how its store is reached. When the address it gives is not
+the one your machine uses, `--s3-endpoint` replaces it and the keys stay the catalog's.
+
+A catalog may refuse to hand out keys to a client that lacks the right to the data: grant it the
+right, or give the store's own keys. In a job, those go in the `s3` block:
 
 ```yaml
 sales:
@@ -136,8 +145,7 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
   Microsoft Fabric converts no table that has two. For Fabric, drop the table and write it again.
 - `--dry-run` refuses a column, an option, a key column or a table in the same words as the run,
   and creates nothing. The values of the key are judged by the run alone.
-- A table in Azure or Google storage is refused, and so are the credentials a catalog hands out for
-  its store: give the store's own.
+- A table in Azure or Google storage is refused.
 - An 8 or 16-bit integer is stored as `int`, an unsigned 32-bit one as `long`.
 - An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
   cast that brings it to a type the table takes.
