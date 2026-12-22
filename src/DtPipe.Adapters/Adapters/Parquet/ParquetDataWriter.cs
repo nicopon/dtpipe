@@ -19,7 +19,12 @@ namespace DtPipe.Adapters.Parquet;
 public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWriterOptions>, ISchemaInspector, IColumnTypeGate, IHoldsDeclaredColumns
 {
     /// <summary>The estimated encoded size at which a row group closes, unless the caller asks for another.</summary>
-    internal const long RowGroupMaxBytes = 128L * 1024 * 1024;
+    /// <remarks>
+    /// The open row group is held in memory, at several times this estimate for a column whose dictionary the library has not
+    /// decided on yet: a larger bound runs out of memory on a table of many columns or in a small container, a smaller one
+    /// repeats more dictionaries and gives a reader more row groups to open.
+    /// </remarks>
+    internal const long RowGroupMaxBytes = 8L * 1024 * 1024;
 
     private readonly WriterOutput _output;
     private readonly long _rowGroupMaxBytes;

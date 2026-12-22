@@ -69,7 +69,7 @@ internal sealed class StreamRandomAccessFile(FileStream stream) : IRandomAccessF
 /// </summary>
 /// <remarks>
 /// It gives no <see cref="IReadConcurrencyHint"/>: with one, the reader fetches a row group's compressed chunks whole
-/// before decoding it (up to 128 MiB), and the coalescing reader copies them out of its merged requests, so about
+/// before decoding it, whatever their size, and the coalescing reader copies them out of its merged requests, so about
 /// twice that is held at once. Without one it reads pages in windows, as from a local file, and the coalescing reader
 /// fetches a window's ranges at once.
 /// </remarks>

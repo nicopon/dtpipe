@@ -1238,7 +1238,7 @@ deletion vector refuses an `Upsert` and an `Ignore`, which read the table's file
 partitioned table refuses every strategy but `Recreate`, which makes it unpartitioned.
 
 **Files.** Every timestamp is written as 64-bit microseconds, never INT96. A row group closes at one
-million rows or about 128 MB of encoded data, and a file at about 512 MB. Each file's statistics
+million rows or about 8 MB of encoded data, and a file at about 512 MB. Each file's statistics
 carry its row count, its null counts and the bounds of its numbers, dates and timestamps. A file
 system without hard links creates a commit under its name, then writes it: a reader that comes
 meanwhile may read part of it.
