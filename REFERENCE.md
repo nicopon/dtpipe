@@ -1309,7 +1309,9 @@ neither does an `Ignore` whose every key the table holds. When the catalog's ans
 lost, the run fails, says that its rows may be in the table, and leaves its files.
 
 **Two runs at once.** An `Append` that another writer beat tries again on the new snapshot, as often
-as the table's `commit.retry.*` properties allow. Any other strategy fails and commits nothing: it
+as the table's `commit.retry.*` properties allow. It fails and commits nothing when that writer
+changed the table's columns, or dropped the table and created it again: its files were written for
+the columns it read. Any other strategy fails and commits nothing whatever the other writer did: it
 chose the rows it removes, replaces or leaves out from the snapshot it read.
 
 **Into an existing table**, every strategy but `Recreate` writes every column of the table under

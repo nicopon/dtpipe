@@ -34,10 +34,10 @@ namespace DtPipe.Adapters.Iceberg;
 /// with no row does nothing at all.
 /// </para>
 /// <para>
-/// <b>Conflicts.</b> An Append reads none of the table's rows, so it tries again on another writer's snapshot, as often
-/// as the table's properties allow. Every other strategy commits against the version the run read
-/// (<see cref="IcebergPinnedCatalog"/>) and fails when another writer has committed since: the rows it removes, replaces or
-/// leaves out are those it read.
+/// <b>Conflicts</b> (<see cref="IcebergRunCatalog"/>). An Append reads none of the table's rows, so it tries again on
+/// another writer's snapshot, as often as the table's properties allow, and fails when that writer changed the table's
+/// columns. Every other strategy commits against the version the run read and fails when another writer has committed
+/// since: the rows it removes, replaces or leaves out are those it read.
 /// </para>
 /// <para>
 /// <b>Upsert and Ignore</b> hold the source, in the table's columns, until it ends, then match its keys to the table's
@@ -285,7 +285,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
 
         var append = new AppendFiles(_tables.Storage).MergeManifests().BasedOn(_plan!.Working!);
         foreach (var file in _uncommitted) append.AppendFile(file);
-        return CommitAsync(() => append.CommitAsync(_tables.Catalog, _tables.Identifier));
+        return CommitAsync(() => append.CommitAsync(RunCatalog(pinned: false), _tables.Identifier));
     }
 
     /// <summary>A Truncate and a Recreate: every row of the table goes, and the run's come, in one snapshot.</summary>
@@ -294,7 +294,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(_plan!.Working!)
             .OverwriteByRowFilter(EngineeredWood.Expressions.Expressions.True);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        return CommitAsync(() => overwrite.CommitAsync(Pinned(), _tables.Identifier, IcebergPinnedCatalog.NoRetry));
+        return CommitAsync(() => overwrite.CommitAsync(RunCatalog(pinned: true), _tables.Identifier, IcebergRunCatalog.NoRetry));
     }
 
     /// <summary>
@@ -337,10 +337,10 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(working);
         foreach (var file in replaced) overwrite.DeleteFile(file);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
-        await CommitAsync(() => overwrite.CommitAsync(Pinned(), _tables.Identifier, IcebergPinnedCatalog.NoRetry)).ConfigureAwait(false);
+        await CommitAsync(() => overwrite.CommitAsync(RunCatalog(pinned: true), _tables.Identifier, IcebergRunCatalog.NoRetry)).ConfigureAwait(false);
     }
 
-    private IcebergPinnedCatalog Pinned() => new(_tables.Catalog, _table!, _plan!.Working!);
+    private IcebergRunCatalog RunCatalog(bool pinned) => new(_tables.Catalog, _table!, _plan!.Working!, pinned);
 
     /// <summary>The run's one commit. It is made whole or not at all, and is never cancelled halfway.</summary>
     private async Task CommitAsync<T>(Func<Task<T>> commit)
@@ -356,6 +356,12 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
             throw new InvalidOperationException(
                 $"The answer to the commit to the Iceberg table {_tables.DisplayName} was lost: the run's rows may be in the table or not. " +
                 "Look at the table's snapshots before running it again. The files the run wrote are left where they are, since a snapshot may name them.");
+        }
+        catch (IcebergTableChangedException ex)
+        {
+            throw new InvalidOperationException(
+                $"Another writer {ex.What} after this run read it: the Iceberg table {_tables.DisplayName} no longer has the columns this run's " +
+                "files were written for, and this run committed nothing. Run it again to write into the table as it stands.");
         }
         catch (Exception ex) when (ex is CommitFailedException or CommitValidationException)
         {

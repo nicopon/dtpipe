@@ -86,8 +86,9 @@ The data files come first, and one commit names them at the very end, so a reade
 of a run. A run that fails or is cancelled (exit `130`) commits nothing and deletes the files it
 wrote. When it had to create the table, the table stays, empty.
 
-Two runs that append at once both succeed: the second one tries again after the first. Any other
-strategy fails when another writer committed since the run read the table. Run it again.
+Two runs that append at once both succeed: the second one tries again after the first. An `Append`
+fails when another writer changed the table's columns since the run read them, and any other
+strategy fails when another writer committed at all. Run it again.
 
 When the catalog's answer to the commit is lost, the run fails and says so. Look at the table's
 snapshots before you run it again: the rows may be there.

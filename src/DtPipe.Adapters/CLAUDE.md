@@ -292,8 +292,11 @@ prefix is always needed.
 - **The writer judges the table in its `ITargetGate`** (`IcebergWritePlan.Judge`) and creates it with the first row, or at
   the end of a run with none, except an Upsert or an Ignore: a sample creates nothing. A table the catalog created is judged as
   any other, and refused when its columns come in another order than the one the first batch was laid out in.
-- **A run publishes one commit, at the end of `CompleteAsync`.** An Append tries again on a later snapshot; every other
-  strategy commits through `IcebergPinnedCatalog`, against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is certain that
+- **A run publishes one commit, at the end of `CompleteAsync`, through `IcebergRunCatalog`.** An Append tries again on a
+  later snapshot, and is refused once the table's columns are no longer those it read: its files carry the ids of those
+  columns, and a table that has others reads them as nulls. The commit asserts the schema to the server as well, since a
+  commit that only adds a snapshot says nothing of it. A change of partitions alone is taken. Every other strategy commits
+  against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is certain that
   no snapshot names it, and the run says when it is not.
 - **An Upsert and an Ignore hold the source**, bounded by `IcebergDataWriter.SourceBudgetBytes`, and match its keys
   themselves (`IcebergKeyJoin`), in copy-on-write whatever the table's `write.merge.mode`: the library's MERGE refuses a

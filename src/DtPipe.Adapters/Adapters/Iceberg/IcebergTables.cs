@@ -66,6 +66,9 @@ internal sealed class IcebergTables : IAsyncDisposable
     /// <summary>What stands between the run and its catalog: a test that answers a commit as a failing server would.</summary>
     internal Func<ICatalog, ICatalog>? CatalogDecorator { get; set; }
 
+    /// <summary>What carries the requests to a REST catalog in place of the network: a test that plays the server.</summary>
+    internal HttpMessageHandler? CatalogTransport { get; set; }
+
     /// <summary>The catalog, once <see cref="LoadAsync"/> has reached it.</summary>
     public ICatalog Catalog => _catalog ?? throw new InvalidOperationException("The catalog is not open yet.");
 
@@ -187,7 +190,10 @@ internal sealed class IcebergTables : IAsyncDisposable
         }
 
         return Decorated(await RestCatalog.ConnectAsync(
-            new RestCatalogOptions { Uri = _uri, Warehouse = _warehouse, Properties = _properties, StorageResolver = Storage }, ct).ConfigureAwait(false));
+            new RestCatalogOptions
+            {
+                Uri = _uri, Warehouse = _warehouse, Properties = _properties, StorageResolver = Storage, HttpMessageHandler = CatalogTransport
+            }, ct).ConfigureAwait(false));
     }
 
     private ICatalog Decorated(ICatalog catalog) => CatalogDecorator?.Invoke(catalog) ?? catalog;
