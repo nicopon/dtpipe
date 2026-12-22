@@ -233,6 +233,7 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 | **S3 object storage** | ✅ | ✅ | `s3://` / `s3a://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Azure Blob** | ✅ | ✅ | `azure://` / `az://` / `abfss://` | — | — | See [Object storage](#object-storage-s3-azure) |
 | **Delta Lake** (experimental) | ✅ | ✅ | `delta:` / a directory holding `_delta_log` | — | — | Local directory or Azure Blob. See [Delta Lake](#delta-lake) |
+| **Apache Iceberg** (experimental) | ✅ | ✅ | `iceberg:<namespace>.<table>` | — | — | REST catalog, or a local directory. See [Apache Iceberg](#apache-iceberg) |
 | **Data Gen** | ✅ | — | `generate:N` | — | — |
 | **Null** | — | ✅ | `null:` | — | ✅ |
 | **Checksum** | — | ✅ | `checksum:` | — | ✅ |
@@ -486,7 +487,7 @@ DuckDB.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets and `delta:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
+| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
 | `--table` | `"users"` | Override target table name (default: `export`) |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
@@ -494,7 +495,7 @@ DuckDB.
 | `--csv-date-format` | `"dd/MM/yyyy"` | **(CSV only)** Format of a date (default: `yyyy-MM-dd`) |
 | `--csv-timestamp-format` | `"yyyy-MM-dd HH:mm:ss"` | **(CSV only)** Format of a timestamp (default: `yyyy-MM-dd HH:mm:ss.ffffff`) |
 | `--arrow-compression` | `zstd` | **(Arrow only)** Buffer compression: `none` (default), `lz4` or `zstd` |
-| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted; required by `delta:`, whose table declares none |
+| `--key` | `"Id,Code"` | Primary key column(s) for `Upsert`/`Ignore`. Auto-detected from DB if omitted; required by `delta:` and `iceberg:`, whose tables declare none |
 | `--insert-mode` | `Bulk` | `Standard` or `Bulk` (high-speed batch insert for PG, Oracle, MSSQL) |
 | `--auto-migrate` | | `ALTER TABLE` to add missing columns automatically. See [Schema modes](#schema-modes) |
 | `--strict-schema` | | Abort the run on any schema incompatibility. See [Schema modes](#schema-modes) |
@@ -508,6 +509,7 @@ DuckDB.
 | `--delta-wall-clock` | `ntz` | **(Delta only)** How a timestamp without a time zone is stored: `ntz` or `utc`. See [Delta Lake](#delta-lake) |
 | `--delta-version` | `12` | **(Delta reader only)** Reads the table as this version left it. See [Delta Lake](#delta-lake) |
 | `--parquet-pages` | `V1Plain` | **(Parquet and Delta writers)** The pages of the file: `V1Plain` (default), which every reader takes, or `V2`, smaller files a dtpipe up to 1.26 cannot read. See [Collection columns](#collection-columns) and [Delta Lake](#delta-lake) |
+| `--iceberg-catalog` | `https://catalog.example.com` | **(Iceberg reader and writer)** The catalog that holds the table: a REST catalog's URI, or a local directory. Its other options: see [Apache Iceberg](#apache-iceberg) |
 
 > `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
 > file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
@@ -558,8 +560,9 @@ rows or none, naming both: no cast keeps both, so rename one at the source. Beyo
 driver cannot append. `parquet:` refuses a column of nulls, a duration, a 128-bit integer, two
 columns of one name and a struct with no field; under a list, a struct or a map it also refuses a
 decimal of another width than 128 bits, a bit string, a time with a zone and a 128-bit integer.
-`delta:` refuses what a Delta table has no type for: see [Delta Lake](#delta-lake). Each gives the
-cast that brings the column to a type the writer accepts.
+`delta:` and `iceberg:` refuse what their tables have no type for: see [Delta Lake](#delta-lake) and
+[Apache Iceberg](#apache-iceberg). Each gives the cast that brings the column to a type the writer
+accepts.
 
 A decimal column created for a source that declared no width holds what such a column carries:
 
@@ -568,7 +571,7 @@ A decimal column created for a source that declared no width holds what such a c
 | `pg:` | `NUMERIC` |
 | `ora:` | `NUMBER` |
 | `duck:`, `mysql:`, `mssql:` | `DECIMAL(38,18)`: 20 integer digits, 18 decimals. Past them, a value is refused |
-| `parquet:`, `delta:` | `DECIMAL(38,18)`, like a declared one |
+| `parquet:`, `delta:`, `iceberg:` | `DECIMAL(38,18)`, like a declared one |
 | `sqlite:` | `REAL`, which refuses a value a double would round: see [Values a type cannot hold](#values-a-type-cannot-hold) |
 
 A table that already exists keeps its columns, and a value with more decimals than its column keeps
@@ -1253,6 +1256,105 @@ A run that commits a version that is a multiple of the table's `delta.checkpoint
 unset) also writes the checkpoint of that version and `_delta_log/_last_checkpoint`. A checkpoint
 that cannot be written is a warning, and the run exits `0`. An `OPTIMIZE` or a `VACUUM` by another
 engine during a run: see [Delta Lake](docs/connections/delta.md#maintenance-by-another-engine).
+
+### Apache Iceberg
+
+`iceberg:<namespace>.<table>` reads and writes a table of an Iceberg catalog. The last part is the
+table, what comes before it the namespace, of one or several levels. The prefix is always needed.
+Iceberg support is **experimental**: its options and its behaviour may change between releases.
+
+| Flag | YAML | Description |
+|:---|:---|:---|
+| `--iceberg-catalog` | `catalog` | Required. The `http(s)://` URI of an Iceberg REST catalog, or a local directory whose tables stand at `<namespace>/<table>`, the layout of a Hadoop catalog |
+| `--iceberg-warehouse` | `warehouse` | The warehouse the REST catalog opens, by the name or the location the server knows it under |
+| `--iceberg-credential` | `credential` | OAuth2 client credentials of the REST catalog, `<client-id>:<client-secret>` |
+| `--iceberg-token` | `token` | A bearer token, instead of `--iceberg-credential` |
+| `--iceberg-oauth-uri` | `oauth-uri` | Where the credential is exchanged for a token, when the catalog does not issue it itself |
+| `--iceberg-oauth-scope` | `oauth-scope` | The scope the credential asks for; `catalog` by default |
+| `--iceberg-snapshot` | `snapshot` | Reader only. Reads the table as this snapshot left it |
+
+The options of the REST catalog are refused with a directory, and so is user information in its
+URI. A credential stands for what it names: `${{NAME}}`, `${{keyring://alias}}`, `@file`.
+
+The files of a table of a REST catalog are read and written in S3 or a compatible store, with the
+`--s3-*` options of the [S3](#object-storage-s3-azure) provider. The credentials a catalog may hand
+out for its store are neither asked for nor used. A table stored elsewhere is refused.
+
+**Reading.** `-i iceberg:<namespace>.<table>` reads the table's current snapshot, or the one
+`--iceberg-snapshot` names; a snapshot the table does not have is refused, naming the current one.
+Tables of format versions 1, 2 and 3 are read, with data files in Parquet, Avro or ORC. A row that
+a delete file or a deletion vector deletes is not read. Columns are matched by the field ids of the
+schema: a column renamed, reordered, widened or added since a file was written reads as the schema
+says. A `variant`, `geometry`, `geography` or `unknown` column is refused before a row is read, at
+`--dry-run` as at the run.
+
+**Writing.** `-o iceberg:<namespace>.<table>` writes Parquet data files, then one commit.
+
+| `--strategy` | Into an existing table | Where there is none |
+|:---|:---|:---|
+| `Append` (default) | Adds the rows | Creates the table from the source's columns |
+| `Truncate` | Removes every row, keeps the columns, adds the source's | Creates the table |
+| `DeleteThenInsert` | The same snapshot as a `Truncate` | Creates the table |
+| `Recreate` | Removes every row and gives the table the source's columns, without partition or sort order. The table keeps its identity, its properties and its history | Creates the table |
+| `Upsert` | Replaces the rows whose `--key` matches a row of the source, every one of a key the table holds twice, and adds the others | Creates the table, unless the run has no row |
+| `Ignore` | Adds the rows whose `--key` the table lacks; changes no row of the table | Creates the table, unless the run has no row |
+
+Hooks (`--pre-exec` and the others) are refused.
+
+**One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled commits
+nothing and deletes the data files it wrote. A missing namespace and a missing table are created
+when the first row arrives, or at the end of a run with none, and stay when the run then fails. An
+`Append`, an `Upsert` or an `Ignore` with no row commits nothing into a table that exists, and
+neither does an `Ignore` whose every key the table holds. When the catalog's answer to the commit is
+lost, the run fails, says that its rows may be in the table, and leaves its files.
+
+**Two runs at once.** An `Append` that another writer beat tries again on the new snapshot, as often
+as the table's `commit.retry.*` properties allow. Any other strategy fails and commits nothing: it
+chose the rows it removes, replaces or leaves out from the snapshot it read.
+
+**Into an existing table**, every strategy but `Recreate` writes every column of the table under
+the same name and type, in any order. A column missing, added or of another type is refused, each
+one named: the columns do not evolve. The table's partitions, format version and write properties
+are honoured, except `write.merge.mode`: an `Upsert` writes a changed file again. An encrypted table
+is refused.
+
+**Upsert and Ignore.** `--key` names columns the source and the table both hold; a nested column
+cannot be one. The source is held in memory, up to 512 MB: a null key, a key the source gives twice
+and a source past that bound stop the run, which commits nothing. The run reads the key's columns of
+each file whose partition or bounds may hold a key of the source: a key of whole numbers, dates,
+timestamps or text skips the others.
+
+| Column | Iceberg type |
+|:---|:---|
+| boolean | `boolean` |
+| 8, 16 and 32-bit integer, unsigned 8 and 16-bit integer | `int` |
+| 64-bit integer, unsigned 32-bit integer | `long` |
+| float, double | `float`, `double` |
+| decimal of 38 digits or fewer | `decimal(p,s)` at the width it arrives with, `decimal(38,18)` when it declares none |
+| text | `string` |
+| binary, binary of a fixed size | `binary`, `fixed(n)` |
+| UUID | `uuid` |
+| date | `date` |
+| time of day | `time`, in microseconds |
+| timestamp with a time zone (an instant) | `timestamptz`, stored in UTC |
+| timestamp without a time zone (a wall clock) | `timestamp` |
+| list, struct, map | `list`, `struct`, `map` of the types above |
+
+Refused, each with the cast that brings it to a type the table takes: an unsigned 64-bit integer, a
+timestamp in nanoseconds, a decimal of more than 38 digits, a duration, an interval, a list of a
+fixed size. Two names that differ only by case are refused too.
+
+**Files.** A row group closes at about 8 MB of encoded data unless the table's
+`write.parquet.row-group-size-bytes` says otherwise, and a file at its
+`write.target-file-size-bytes`, 512 MB by default. Spark reads the text and binary columns of these
+files only without vectorized reads: a table a run creates has `read.parquet.vectorization.enabled`
+set to `false`, and a run into another table that lacks it warns. Spark reads no table that has a
+`time` column.
+
+In YAML, `provider-options` → `iceberg` (or `iceberg-writer`) also takes `strategy` and `key`. The
+options of the store go in `s3` (or `s3-writer`, `s3-reader`), or in the Iceberg block itself, which
+wins a key both carry. Between an `s3://` reader and an Iceberg table, or the reverse, a plain `s3`
+block belongs to neither side: suffix it.
 
 ### MySQL
 

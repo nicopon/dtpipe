@@ -6,6 +6,7 @@ using DtPipe.Adapters.Arrow;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.Delta;
+using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.DuckDB;
 using DtPipe.Adapters.Generate;
 using DtPipe.Adapters.JsonL;
@@ -14,9 +15,11 @@ using DtPipe.Adapters.Sqlite;
 using DtPipe.Adapters.Xml;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Tests.Unit.Adapters.Iceberg;
 using DuckDB.NET.Data;
 using Microsoft.Data.Sqlite;
 using Xunit;
+using Ice = EngineeredWood.Iceberg;
 
 namespace DtPipe.Tests.Unit.Conformance;
 
@@ -221,6 +224,33 @@ public sealed class ReadConformanceTests : IDisposable
         new("delta", "log", "struct", """{"type":"struct","fields":[{"name":"a","type":"integer","nullable":true,"metadata":{}}]}""", "named"),
         new("delta", "log", "map", """{"type":"map","keyType":"string","valueType":"integer","valueContainsNull":true}""", "named"),
         new("delta", "log", "void", "\"void\"", "named"),
+        new("iceberg", "", "bool", "true", "Boolean:true"),
+        new("iceberg", "", "int32", "(-70000)::INTEGER", "Int32:-70000"),
+        new("iceberg", "", "int64", "(-5000000000)::BIGINT", "Int64:-5000000000"),
+        new("iceberg", "", "float", "1.5::FLOAT", "Single:1.5"),
+        new("iceberg", "", "double", "1.5::DOUBLE", "Double:1.5"),
+        new("iceberg", "", "nan", "'NaN'::DOUBLE", "Double:NaN"),
+        new("iceberg", "", "inf", "'Infinity'::DOUBLE", "Double:Infinity"),
+        new("iceberg", "", "decimal(10,2)", "4.2::DECIMAL(10,2)", "Decimal:4.20"),
+        new("iceberg", "", "decimal(38,18)", "4.29::DECIMAL(38,18)", "Decimal:4.290000000000000000"),
+        new("iceberg", "", "decimal(38,18)", "12345678901234567.891::DECIMAL(38,18)", "Decimal:12345678901234567.891000000000"),
+        new("iceberg", "", "string", "'héllo'", "String:héllo"),
+        new("iceberg", "", "binary", "'abc'::BLOB", "Bytes:616263"),
+        new("iceberg", "", "date", "DATE '2024-01-02'", "DateOnly:2024-01-02"),
+        new("iceberg", "", "timestamp", "TIMESTAMP '2024-01-02 03:04:05.123456'", "DateTime:2024-01-02T03:04:05.1234560"),
+        new("iceberg", "", "timestamptz", "TIMESTAMPTZ '2024-01-02 03:04:05.123456+02'", "DateTimeOffset:2024-01-02T01:04:05.1234560+00:00"),
+        new("iceberg", "", "list", "[1,2,3]", "[Int32:1,Int32:2,Int32:3]"),
+        new("iceberg", "", "list<decimal>", "[4.29::DECIMAL(10,2)]", "[Decimal:4.29]"),
+        new("iceberg", "", "list<string>", "['a', NULL, '']", "[String:a,null,String:]"),
+        new("iceberg", "", "list<binary>", "['abc'::BLOB, NULL]", "[Bytes:616263,null]"),
+        new("iceberg", "", "uuid", "'6f9619ff-8b86-d011-b42d-00c04fc964ff'::UUID", "Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff"),
+        new("iceberg", "", "time", "TIME '10:11:12.123456'", "TimeOnly:10:11:12.1234560"),
+        new("iceberg", "", "list<uuid>", "['6f9619ff-8b86-d011-b42d-00c04fc964ff'::UUID]", "[Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]"),
+        new("iceberg", "", "struct", "{'a': 1, 'b': 'x'}", "{a=Int32:1,b=String:x}"),
+        new("iceberg", "", "map", "MAP {'a': 1}", "{a=Int32:1}"),
+        new("iceberg", "schema", "variant", "variant", "named"),
+        new("iceberg", "schema", "geometry", "geometry", "named"),
+        new("iceberg", "schema", "unknown", "unknown", "named"),
         // arrow
         new("arrow", "", "null", "", "null"),
         new("arrow", "", "bool", "", "Boolean:true"),
@@ -730,6 +760,9 @@ public sealed class ReadConformanceTests : IDisposable
                     ? DeltaLog(row.Source, path)
                     : DeltaTable(query, path);
                 return () => new DeltaStreamReader(new LocalDeltaStore(table), null);
+            case "iceberg":
+                var lake = row.Mode == "schema" ? IcebergSchema(row.Source, path) : IcebergTable(query, path);
+                return () => new IcebergStreamReader(IcebergTestTables.Open(lake, "c.t"), null);
             case "sqlite":
                 using (var connection = new SqliteConnection($"Data Source={path};Pooling=False"))
                 using (var command = connection.CreateCommand())
@@ -745,7 +778,14 @@ public sealed class ReadConformanceTests : IDisposable
     }
 
     /// <summary>The Delta table the delta writer creates at <paramref name="path"/> from the rows DuckDB writes for <paramref name="query"/>.</summary>
-    private static string DeltaTable(string query, string path)
+    private static string DeltaTable(string query, string path) => WriteTable(query, path,
+        new DeltaDataWriter(new LocalDeltaStore(path), new DeltaWriterOptions { WallClock = DeltaWallClock.Ntz }));
+
+    /// <summary>The Iceberg table the iceberg writer creates in the directory catalog <paramref name="path"/> from the rows DuckDB writes for <paramref name="query"/>.</summary>
+    private static string IcebergTable(string query, string path) => WriteTable(query, path,
+        IcebergTestTables.Writer(path, "c.t", IcebergWriteStrategy.Append));
+
+    private static string WriteTable(string query, string path, IDataWriter writer)
     {
         var parquet = path + ".parquet";
         using (var connection = new DuckDBConnection("DataSource=:memory:"))
@@ -755,19 +795,41 @@ public sealed class ReadConformanceTests : IDisposable
             command.CommandText = $"COPY ({query}) TO '{parquet}' (FORMAT parquet)";
             command.ExecuteNonQuery();
         }
-        WriteDeltaAsync(parquet, path).GetAwaiter().GetResult();
+        CopyAsync(parquet, writer).GetAwaiter().GetResult();
         return path;
     }
 
-    private static async Task WriteDeltaAsync(string parquet, string table)
+    private static async Task CopyAsync(string parquet, IDataWriter writer)
     {
         await using var reader = new ParquetStreamReader(parquet);
         await reader.OpenAsync();
-        await using var writer = new DeltaDataWriter(new LocalDeltaStore(table), new DeltaWriterOptions { WallClock = DeltaWallClock.Ntz });
-        await writer.InitializeAsync(reader.Columns!);
-        await foreach (var batch in reader.ReadRecordBatchesAsync())
-            await writer.WriteRecordBatchAsync(batch);
-        await writer.CompleteAsync();
+        await using (writer)
+        {
+            await writer.InitializeAsync(reader.Columns!);
+            await foreach (var batch in reader.ReadRecordBatchesAsync())
+                await writer.WriteRecordBatchAsync(batch);
+            await writer.CompleteAsync();
+        }
+    }
+
+    /// <summary>A table whose schema declares columns id and v, v of the Iceberg type <paramref name="type"/> spells, and holds no row.</summary>
+    private static string IcebergSchema(string type, string path)
+    {
+        var catalog = IcebergTestTables.Catalog(path);
+        var schema = new Ice.Schema(0,
+        [
+            new Ice.NestedField(1, "id", Ice.IcebergType.Int, false),
+            new Ice.NestedField(2, "v", type switch
+            {
+                "variant" => new Ice.VariantType(),
+                "geometry" => new Ice.GeometryType("OGC:CRS84"),
+                _ => new Ice.UnknownType(),
+            }, false),
+        ]);
+        catalog.CreateNamespaceAsync(new Ice.Namespace(["c"])).GetAwaiter().GetResult();
+        catalog.CreateTableAsync(IcebergTestTables.Identifier("c.t"), schema,
+            properties: new Dictionary<string, string> { ["format-version"] = "3" }).GetAwaiter().GetResult();
+        return path;
     }
 
     /// <summary>A table whose one commit declares columns id and v, v of the Delta type <paramref name="type"/> spells, and holds no file.</summary>

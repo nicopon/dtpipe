@@ -57,9 +57,13 @@
     <ProjectReference Include="../DtPipe.Core/DtPipe.Core.csproj" />
     <ProjectReference Include="../DtPipe.Adapters/DtPipe.Adapters.csproj" />
     <!-- Direct: the adapters' reference to DeltaLake does not flow (PrivateAssets, so their package names no DeltaLake
-         package), and an assembly the host's deps.json does not list is never loaded. EngineeredWood, private to the
-         adapters too, reaches this host through DeltaLake's reference. -->
+         package), and an assembly the host's deps.json does not list is never loaded. EngineeredWood.Parquet, private to
+         the adapters too, reaches this host through DeltaLake's reference; its Iceberg packages and its S3 one, which
+         DeltaLake does not use, are this host's own references. -->
     <ProjectReference Include="../DeltaLake/DeltaLake.csproj" />
+    <PackageReference Include="EngineeredWood.Iceberg.Table" Version="[$(EngineeredWoodVersion)]" />
+    <PackageReference Include="EngineeredWood.Iceberg.Rest" Version="[$(EngineeredWoodVersion)]" />
+    <PackageReference Include="EngineeredWood.Aws" Version="[$(EngineeredWoodVersion)]" />
     <ProjectReference Include="../DtPipe.Adapters.Shared/DtPipe.Adapters.Shared.csproj" />
     <ProjectReference Include="..\DtPipe.Processors\DtPipe.Processors.csproj" />
     <ProjectReference Include="..\DtPipe.Transformers\DtPipe.Transformers.csproj" />

@@ -8,6 +8,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DeltaLake;
 using DtPipe.Adapters.Delta;
+using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.MySql;
 using DtPipe.Adapters.Oracle;
 using DtPipe.Adapters.Parquet;
@@ -22,6 +23,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using DtPipe.Tests;
+using DtPipe.Tests.Unit.Adapters.Iceberg;
 
 namespace DtPipe.Tests.Unit.Conformance;
 
@@ -44,7 +46,7 @@ public sealed class WriteConformanceTests : IDisposable
         try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
     }
 
-    private static readonly string[] Writers = ["csv", "jsonl", "parquet", "arrow", "duck", "sqlite", "checksum", "delta"];
+    private static readonly string[] Writers = ["csv", "jsonl", "parquet", "arrow", "duck", "sqlite", "checksum", "delta", "iceberg"];
     private static readonly string[] ServerWriters = ["pg", "mysql", "mssql", "ora"];
 
     private readonly record struct Cell(string Expected, string? KnownFalse = null)
@@ -52,7 +54,7 @@ public sealed class WriteConformanceTests : IDisposable
         public static implicit operator Cell(string expected) => new(expected);
     }
 
-    private sealed record Row(string Case, Cell Csv, Cell Jsonl, Cell Parquet, Cell Arrow, Cell Duck, Cell Sqlite, Cell Checksum, Cell Delta)
+    private sealed record Row(string Case, Cell Csv, Cell Jsonl, Cell Parquet, Cell Arrow, Cell Duck, Cell Sqlite, Cell Checksum, Cell Delta, Cell Iceberg)
     {
         public Cell For(string writer) => writer switch
         {
@@ -63,83 +65,84 @@ public sealed class WriteConformanceTests : IDisposable
             "duck" => Duck,
             "sqlite" => Sqlite,
             "delta" => Delta,
+            "iceberg" => Iceberg,
             _ => Checksum
         };
     }
 
-    // case, then csv, jsonl, parquet, arrow, duck, sqlite, checksum, delta. A delta cell reads the column's type in the
-    // table's schema, then its first row as DuckDB reads the table's data files; it is written with no option, so a
-    // timestamp without a zone is refused by the table it would create.
+    // case, then csv, jsonl, parquet, arrow, duck, sqlite, checksum, delta, iceberg. A delta or an iceberg cell reads the
+    // column's type in the table's schema, then its first row as DuckDB reads the table's data files; delta is written with
+    // no option, so a timestamp without a zone is refused by the table it would create.
     private static readonly Row[] Table =
     [
-        new("null", "", "null", "refused", "null | null", "VARCHAR | null", "null | null", "ok", "refused: utf8"),
-        new("bool", "true", "true", "BOOLEAN | true", "bool | Boolean:true", "BOOLEAN | true", "integer | 1", "ok", "boolean | BOOLEAN | true"),
-        new("bool8", "true", "true", "BOOLEAN | true", "int8 | Boolean:true", "BOOLEAN | true", "integer | 1", "ok", "boolean | BOOLEAN | true"),
-        new("int8", "-5", "-5", "TINYINT | -5", "int8 | SByte:-5", "TINYINT | -5", "integer | -5", "ok", "byte | TINYINT | -5"),
-        new("int16", "-300", "-300", "SMALLINT | -300", "int16 | Int16:-300", "SMALLINT | -300", "integer | -300", "ok", "short | SMALLINT | -300"),
-        new("int32", "-70000", "-70000", "INTEGER | -70000", "int32 | Int32:-70000", "INTEGER | -70000", "integer | -70000", "ok", "integer | INTEGER | -70000"),
-        new("int64", "-5000000000", "-5000000000", "BIGINT | -5000000000", "int64 | Int64:-5000000000", "BIGINT | -5000000000", "integer | -5000000000", "ok", "long | BIGINT | -5000000000"),
-        new("uint8", "200", "200", "UTINYINT | 200", "uint8 | Byte:200", "UTINYINT | 200", "integer | 200", "ok", "refused: int16"),
-        new("uint16", "60000", "60000", "USMALLINT | 60000", "uint16 | UInt16:60000", "USMALLINT | 60000", "integer | 60000", "ok", "refused: int32"),
-        new("uint32", "4000000000", "4000000000", "UINTEGER | 4000000000", "uint32 | UInt32:4000000000", "UINTEGER | 4000000000", "integer | 4000000000", "ok", "refused: int64"),
-        new("uint64", "18000000000000000000", "18000000000000000000", "UBIGINT | 18000000000000000000", "uint64 | UInt64:18000000000000000000", "UBIGINT | 18000000000000000000", "refused: utf8", "ok", "refused: decimal(20, 0)"),
-        new("int128", "170141183460469231731687303715884105727", "170141183460469231731687303715884105727", "refused: utf8", "fixed_size_binary | Int128:170141183460469231731687303715884105727", "HUGEINT | 170141183460469231731687303715884105727", "refused: utf8", "ok", "refused: utf8"),
-        new("int128-min", "-170141183460469231731687303715884105728", "-170141183460469231731687303715884105728", "refused: utf8", "fixed_size_binary | Int128:-170141183460469231731687303715884105728", "HUGEINT | -170141183460469231731687303715884105728", "refused: utf8", "ok", "refused: utf8"),
-        new("uint128", "340282366920938463463374607431768211455", "340282366920938463463374607431768211455", "refused: utf8", "fixed_size_binary | UInt128:340282366920938463463374607431768211455", "refused: utf8", "refused: utf8", "ok", "refused: utf8"),
-        new("halffloat", "refused", "refused", "refused", "halffloat | 2 rows", "refused", "refused", "refused", "refused: float"),
-        new("float", "1.5", "1.5", "FLOAT | 1.5", "float | Single:1.5", "FLOAT | 1.5", "real | 1.5", "ok", "float | FLOAT | 1.5"),
-        new("double", "1.5", "1.5", "DOUBLE | 1.5", "double | Double:1.5", "DOUBLE | 1.5", "real | 1.5", "ok", "double | DOUBLE | 1.5"),
-        new("double-nan", "NaN", "named", "DOUBLE | nan", "double | Double:NaN", "DOUBLE | nan", "named", "ok", "double | DOUBLE | nan"),
-        new("double-inf", "Infinity", "named", "DOUBLE | inf", "double | Double:Infinity", "DOUBLE | inf", "real | Inf", "ok", "double | DOUBLE | inf"),
-        new("double-shortest", "0.1", "0.1", "DOUBLE | 0.1", "double | Double:0.1", "DOUBLE | 0.1", "real | 0.1", "ok", "double | DOUBLE | 0.1"),
-        new("float-shortest", "0.1", "0.1", "FLOAT | 0.1", "float | Single:0.1", "FLOAT | 0.1", "real | 0.10000000149011612", "ok", "float | FLOAT | 0.1"),
-        new("decimal32", "4.29", "4.29", "DECIMAL(9,2) | 4.29", "decimal32 | Decimal:4.29", "DECIMAL(9,2) | 4.29", "real | 4.29", "ok", "decimal(9,2) | DECIMAL(9,2) | 4.29"),
-        new("decimal64", "4.29", "4.29", "DECIMAL(18,2) | 4.29", "decimal64 | Decimal:4.29", "DECIMAL(18,2) | 4.29", "real | 4.29", "ok", "decimal(18,2) | DECIMAL(18,2) | 4.29"),
-        new("decimal128(10,2)", "4.29", "4.29", "DECIMAL(10,2) | 4.29", "decimal128 | Decimal:4.29", "DECIMAL(10,2) | 4.29", "real | 4.29", "ok", "decimal(10,2) | DECIMAL(10,2) | 4.29"),
-        new("decimal128(38,18)", "4.290000000000000000", "4.290000000000000000", "DECIMAL(38,18) | 4.290000000000000000", "decimal128 | Decimal:4.290000000000000000", "DECIMAL(38,18) | 4.290000000000000000", "real | 4.29", "ok", "decimal(38,18) | DECIMAL(38,18) | 4.290000000000000000"),
-        new("decimal-undeclared", "4.29", "4.29", "DECIMAL(38,18) | 4.290000000000000000", "decimal128 | Decimal:4.29", "DECIMAL(38,18) | 4.290000000000000000", "real | 4.29", "ok", "decimal(38,18) | DECIMAL(38,18) | 4.290000000000000000"),
-        new("decimal128-wide", "12345678901234567.891000000000", "12345678901234567.891000000000", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal128 | Decimal:12345678901234567.891000000000", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "named", "ok", "decimal(38,18) | DECIMAL(38,18) | 12345678901234567.891000000000000000"),
-        new("decimal-undeclared-wide", "12345678901234567.891", "12345678901234567.891", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal128 | Decimal:12345678901234567.891", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "named", "ok", "decimal(38,18) | DECIMAL(38,18) | 12345678901234567.891000000000000000"),
-        new("decimal-undeclared-fraction", "1.23456", "1.23456", "DECIMAL(38,18) | 1.234560000000000000", "decimal128 | Decimal:1.23456", "DECIMAL(38,18) | 1.234560000000000000", "real | 1.23456", "ok", "decimal(38,18) | DECIMAL(38,18) | 1.234560000000000000"),
-        new("decimal256", "4.2900000000", "4.2900000000", "DECIMAL(38,10) | 4.2900000000", "decimal256 | Decimal:4.2900000000", "DECIMAL(38,10) | 4.2900000000", "real | 4.29", "ok", "refused: decimal(38, 10), utf8"),
-        new("string", "héllo", @"""h\u00E9llo""", "VARCHAR | héllo", "utf8 | String:héllo", "VARCHAR | héllo", "text | héllo", "ok", "string | VARCHAR | héllo"),
-        new("largestring", "refused", "refused", "refused", "large_utf8 | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("stringview", "refused", "refused", "refused", "utf8view | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("binary", "YWJj", @"""YWJj""", "BLOB | abc", "binary | Bytes:616263", "BLOB | abc", "blob | 616263", "ok", "binary | BLOB | abc"),
-        new("largebinary", "refused", "refused", "refused", "large_binary | 2 rows", "refused", "refused", "refused", "refused: binary"),
-        new("binaryview", "refused", "refused", "refused", "binaryview | 2 rows", "refused", "refused", "refused", "refused: binary"),
-        new("fixedbinary(8)", "YWJjZGVmZ2g=", @"""YWJjZGVmZ2g=""", "BLOB | abcdefgh", "fixed_size_binary | Bytes:6162636465666768", "BLOB | abcdefgh", "blob | 6162636465666768", "ok", "binary | BLOB | abcdefgh"),
-        new("uuid", "6f9619ff-8b86-d011-b42d-00c04fc964ff", @"""6f9619ff-8b86-d011-b42d-00c04fc964ff""", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "fixed_size_binary | Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "text | 6F9619FF-8B86-D011-B42D-00C04FC964FF", "ok", "refused: utf8"),
-        new("date32", "2024-01-02", @"""2024-01-02""", "DATE | 2024-01-02", "date32 | DateOnly:2024-01-02", "DATE | 2024-01-02", "text | 2024-01-02", "ok", "date | DATE | 2024-01-02"),
-        new("date64", "2024-01-02 00:00:00.000000", @"""2024-01-02T00:00:00.0000000""", "TIMESTAMP | 2024-01-02 00:00:00", "date64 | DateTime:2024-01-02T00:00:00.0000000", "TIMESTAMP | 2024-01-02 00:00:00", "text | 2024-01-02 00:00:00", "ok", "refused"),
-        new("time32(ms)", "10:11:12.123000", @"""10:11:12.123000""", "TIME | 10:11:12.123", "time32 | TimeOnly:10:11:12.1230000", "TIME | 10:11:12.123", "text | 10:11:12.123000", "ok", "refused: utf8"),
-        new("time64(us)", "10:11:12.123456", @"""10:11:12.123456""", "TIME | 10:11:12.123456", "time64 | TimeOnly:10:11:12.1234560", "TIME | 10:11:12.123456", "text | 10:11:12.123456", "ok", "refused: utf8"),
-        new("timestamp(s)", "2024-01-02 03:04:05.000000", @"""2024-01-02T03:04:05.0000000""", "TIMESTAMP | 2024-01-02 03:04:05", "timestamp | DateTime:2024-01-02T03:04:05.0000000", "TIMESTAMP | 2024-01-02 03:04:05", "text | 2024-01-02 03:04:05", "ok", "refused"),
-        new("timestamp(us)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused"),
-        new("timestamp(ns)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP_NS | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused: timestamp[us]"),
-        new("timestamp(us,UTC)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
-        new("timestamp(us,Asia/Tokyo)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
-        new("duration(us)", "00:01:30", @"""00:01:30""", "refused: int64, utf8", "duration | TimeSpan:00:01:30", "refused", "text | 00:01:30", "ok", "refused: utf8"),
-        new("interval(ym)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("interval(dt)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("interval(mdn)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("list<int32>", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "array<integer> | INTEGER[] | [1, 2]"),
-        new("list<decimal(10,2)>", "[4.29]", "[4.29]", "DECIMAL(10,2)[] | [4.29]", "list | [Decimal:4.29]", "DECIMAL(10,2)[] | [4.29]", "text | [4.29]", "ok", "array<decimal(10,2)> | DECIMAL(10,2)[] | [4.29]"),
-        new("list<string>", @"""[""""h\u00E9llo"""",""""b""""]""", """["h\u00E9llo","b"]""", "VARCHAR[] | [héllo, b]", "list | [String:héllo,String:b]", "VARCHAR[] | [héllo, b]", """text | ["h\u00E9llo","b"]""", "ok", "array<string> | VARCHAR[] | [héllo, b]"),
-        new("list<binary>", @"""[""""YWJj"""",""""ZGVm""""]""", """["YWJj","ZGVm"]""", "BLOB[] | [abc, def]", "list | [Bytes:616263,Bytes:646566]", "refused: utf8", """text | ["YWJj","ZGVm"]""", "ok", "array<binary> | BLOB[] | [abc, def]"),
-        new("list<timestamp>", @"""[""""2024-01-02T03:04:05.123456""""]""", """["2024-01-02T03:04:05.1234560"]""", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", "list | [DateTime:2024-01-02T03:04:05.1234560]", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", """text | ["2024-01-02T03:04:05.123456"]""", "ok", "refused: utf8"),
-        new("list<uuid>", @"""[""""6f9619ff-8b86-d011-b42d-00c04fc964ff""""]""", """["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", "list | [Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", """text | ["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "ok", "refused: utf8"),
-        new("list<struct>", @"""[{""""a"""":1}]""", """[{"a":1}]""", "STRUCT(a INTEGER)[] | [{'a': 1}]", "list | [{a=Int32:1}]", "refused", """text | [{"a":1}]""", "ok", "refused: utf8"),
-        new("largelist", "refused", "refused", "refused", "large_list | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("fixedlist", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "fixed_size_list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "refused: utf8"),
-        new("listview", "refused", "refused", "refused", "listview | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("largelistview", "refused", "refused", "refused", "large_listview | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("struct", @"""{""""a"""":1,""""b"""":""""x""""}""", """{"a":1,"b":"x"}""", "STRUCT(a INTEGER, b VARCHAR) | {'a': 1, 'b': x}", "struct | {a=Int32:1,b=String:x}", "refused", """text | {"a":1,"b":"x"}""", "ok", "refused: utf8"),
-        new("map", @"""{""""a"""":1}""", """{"a":1}""", "MAP(VARCHAR, INTEGER) | {a=1}", "map | {a=Int32:1}", "refused", """text | {"a":1}""", "ok", "refused: utf8"),
-        new("union(sparse)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("union(dense)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8"),
-        new("dictionary", "a", @"""a""", "VARCHAR | a", "utf8 | String:a", "VARCHAR | a", "text | a", "ok", "string | VARCHAR | a"),
-        new("runend", "refused", "refused", "refused", "run_end_encoded | 2 rows", "refused", "refused", "refused", "refused: utf8"),
+        new("null", "", "null", "refused", "null | null", "VARCHAR | null", "null | null", "ok", "refused: utf8", "refused: utf8"),
+        new("bool", "true", "true", "BOOLEAN | true", "bool | Boolean:true", "BOOLEAN | true", "integer | 1", "ok", "boolean | BOOLEAN | true", "boolean | BOOLEAN | true"),
+        new("bool8", "true", "true", "BOOLEAN | true", "int8 | Boolean:true", "BOOLEAN | true", "integer | 1", "ok", "boolean | BOOLEAN | true", "boolean | BOOLEAN | true"),
+        new("int8", "-5", "-5", "TINYINT | -5", "int8 | SByte:-5", "TINYINT | -5", "integer | -5", "ok", "byte | TINYINT | -5", "int | INTEGER | -5"),
+        new("int16", "-300", "-300", "SMALLINT | -300", "int16 | Int16:-300", "SMALLINT | -300", "integer | -300", "ok", "short | SMALLINT | -300", "int | INTEGER | -300"),
+        new("int32", "-70000", "-70000", "INTEGER | -70000", "int32 | Int32:-70000", "INTEGER | -70000", "integer | -70000", "ok", "integer | INTEGER | -70000", "int | INTEGER | -70000"),
+        new("int64", "-5000000000", "-5000000000", "BIGINT | -5000000000", "int64 | Int64:-5000000000", "BIGINT | -5000000000", "integer | -5000000000", "ok", "long | BIGINT | -5000000000", "long | BIGINT | -5000000000"),
+        new("uint8", "200", "200", "UTINYINT | 200", "uint8 | Byte:200", "UTINYINT | 200", "integer | 200", "ok", "refused: int16", "int | INTEGER | 200"),
+        new("uint16", "60000", "60000", "USMALLINT | 60000", "uint16 | UInt16:60000", "USMALLINT | 60000", "integer | 60000", "ok", "refused: int32", "int | INTEGER | 60000"),
+        new("uint32", "4000000000", "4000000000", "UINTEGER | 4000000000", "uint32 | UInt32:4000000000", "UINTEGER | 4000000000", "integer | 4000000000", "ok", "refused: int64", "long | BIGINT | 4000000000"),
+        new("uint64", "18000000000000000000", "18000000000000000000", "UBIGINT | 18000000000000000000", "uint64 | UInt64:18000000000000000000", "UBIGINT | 18000000000000000000", "refused: utf8", "ok", "refused: decimal(20, 0)", "refused: decimal(20, 0)"),
+        new("int128", "170141183460469231731687303715884105727", "170141183460469231731687303715884105727", "refused: utf8", "fixed_size_binary | Int128:170141183460469231731687303715884105727", "HUGEINT | 170141183460469231731687303715884105727", "refused: utf8", "ok", "refused: utf8", "refused: utf8"),
+        new("int128-min", "-170141183460469231731687303715884105728", "-170141183460469231731687303715884105728", "refused: utf8", "fixed_size_binary | Int128:-170141183460469231731687303715884105728", "HUGEINT | -170141183460469231731687303715884105728", "refused: utf8", "ok", "refused: utf8", "refused: utf8"),
+        new("uint128", "340282366920938463463374607431768211455", "340282366920938463463374607431768211455", "refused: utf8", "fixed_size_binary | UInt128:340282366920938463463374607431768211455", "refused: utf8", "refused: utf8", "ok", "refused: utf8", "refused: utf8"),
+        new("halffloat", "refused", "refused", "refused", "halffloat | 2 rows", "refused", "refused", "refused", "refused: float", "refused: float"),
+        new("float", "1.5", "1.5", "FLOAT | 1.5", "float | Single:1.5", "FLOAT | 1.5", "real | 1.5", "ok", "float | FLOAT | 1.5", "float | FLOAT | 1.5"),
+        new("double", "1.5", "1.5", "DOUBLE | 1.5", "double | Double:1.5", "DOUBLE | 1.5", "real | 1.5", "ok", "double | DOUBLE | 1.5", "double | DOUBLE | 1.5"),
+        new("double-nan", "NaN", "named", "DOUBLE | nan", "double | Double:NaN", "DOUBLE | nan", "named", "ok", "double | DOUBLE | nan", "double | DOUBLE | nan"),
+        new("double-inf", "Infinity", "named", "DOUBLE | inf", "double | Double:Infinity", "DOUBLE | inf", "real | Inf", "ok", "double | DOUBLE | inf", "double | DOUBLE | inf"),
+        new("double-shortest", "0.1", "0.1", "DOUBLE | 0.1", "double | Double:0.1", "DOUBLE | 0.1", "real | 0.1", "ok", "double | DOUBLE | 0.1", "double | DOUBLE | 0.1"),
+        new("float-shortest", "0.1", "0.1", "FLOAT | 0.1", "float | Single:0.1", "FLOAT | 0.1", "real | 0.10000000149011612", "ok", "float | FLOAT | 0.1", "float | FLOAT | 0.1"),
+        new("decimal32", "4.29", "4.29", "DECIMAL(9,2) | 4.29", "decimal32 | Decimal:4.29", "DECIMAL(9,2) | 4.29", "real | 4.29", "ok", "decimal(9,2) | DECIMAL(9,2) | 4.29", "decimal(9, 2) | DECIMAL(9,2) | 4.29"),
+        new("decimal64", "4.29", "4.29", "DECIMAL(18,2) | 4.29", "decimal64 | Decimal:4.29", "DECIMAL(18,2) | 4.29", "real | 4.29", "ok", "decimal(18,2) | DECIMAL(18,2) | 4.29", "decimal(18, 2) | DECIMAL(18,2) | 4.29"),
+        new("decimal128(10,2)", "4.29", "4.29", "DECIMAL(10,2) | 4.29", "decimal128 | Decimal:4.29", "DECIMAL(10,2) | 4.29", "real | 4.29", "ok", "decimal(10,2) | DECIMAL(10,2) | 4.29", "decimal(10, 2) | DECIMAL(10,2) | 4.29"),
+        new("decimal128(38,18)", "4.290000000000000000", "4.290000000000000000", "DECIMAL(38,18) | 4.290000000000000000", "decimal128 | Decimal:4.290000000000000000", "DECIMAL(38,18) | 4.290000000000000000", "real | 4.29", "ok", "decimal(38,18) | DECIMAL(38,18) | 4.290000000000000000", "decimal(38, 18) | DECIMAL(38,18) | 4.290000000000000000"),
+        new("decimal-undeclared", "4.29", "4.29", "DECIMAL(38,18) | 4.290000000000000000", "decimal128 | Decimal:4.29", "DECIMAL(38,18) | 4.290000000000000000", "real | 4.29", "ok", "decimal(38,18) | DECIMAL(38,18) | 4.290000000000000000", "decimal(38, 18) | DECIMAL(38,18) | 4.290000000000000000"),
+        new("decimal128-wide", "12345678901234567.891000000000", "12345678901234567.891000000000", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal128 | Decimal:12345678901234567.891000000000", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "named", "ok", "decimal(38,18) | DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal(38, 18) | DECIMAL(38,18) | 12345678901234567.891000000000000000"),
+        new("decimal-undeclared-wide", "12345678901234567.891", "12345678901234567.891", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal128 | Decimal:12345678901234567.891", "DECIMAL(38,18) | 12345678901234567.891000000000000000", "named", "ok", "decimal(38,18) | DECIMAL(38,18) | 12345678901234567.891000000000000000", "decimal(38, 18) | DECIMAL(38,18) | 12345678901234567.891000000000000000"),
+        new("decimal-undeclared-fraction", "1.23456", "1.23456", "DECIMAL(38,18) | 1.234560000000000000", "decimal128 | Decimal:1.23456", "DECIMAL(38,18) | 1.234560000000000000", "real | 1.23456", "ok", "decimal(38,18) | DECIMAL(38,18) | 1.234560000000000000", "decimal(38, 18) | DECIMAL(38,18) | 1.234560000000000000"),
+        new("decimal256", "4.2900000000", "4.2900000000", "DECIMAL(38,10) | 4.2900000000", "decimal256 | Decimal:4.2900000000", "DECIMAL(38,10) | 4.2900000000", "real | 4.29", "ok", "refused: decimal(38, 10), utf8", "refused: decimal(38, 10), utf8"),
+        new("string", "héllo", @"""h\u00E9llo""", "VARCHAR | héllo", "utf8 | String:héllo", "VARCHAR | héllo", "text | héllo", "ok", "string | VARCHAR | héllo", "string | VARCHAR | héllo"),
+        new("largestring", "refused", "refused", "refused", "large_utf8 | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("stringview", "refused", "refused", "refused", "utf8view | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("binary", "YWJj", @"""YWJj""", "BLOB | abc", "binary | Bytes:616263", "BLOB | abc", "blob | 616263", "ok", "binary | BLOB | abc", "binary | BLOB | abc"),
+        new("largebinary", "refused", "refused", "refused", "large_binary | 2 rows", "refused", "refused", "refused", "refused: binary", "refused: binary"),
+        new("binaryview", "refused", "refused", "refused", "binaryview | 2 rows", "refused", "refused", "refused", "refused: binary", "refused: binary"),
+        new("fixedbinary(8)", "YWJjZGVmZ2g=", @"""YWJjZGVmZ2g=""", "BLOB | abcdefgh", "fixed_size_binary | Bytes:6162636465666768", "BLOB | abcdefgh", "blob | 6162636465666768", "ok", "binary | BLOB | abcdefgh", "fixed[8] | BLOB | abcdefgh"),
+        new("uuid", "6f9619ff-8b86-d011-b42d-00c04fc964ff", @"""6f9619ff-8b86-d011-b42d-00c04fc964ff""", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "fixed_size_binary | Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff", "UUID | 6f9619ff-8b86-d011-b42d-00c04fc964ff", "text | 6F9619FF-8B86-D011-B42D-00C04FC964FF", "ok", "refused: utf8", @"uuid | BLOB | o\x96\x19\xFF\x8B\x86\xD0\x11\xB4-\x00\xC0O\xC9d\xFF"),
+        new("date32", "2024-01-02", @"""2024-01-02""", "DATE | 2024-01-02", "date32 | DateOnly:2024-01-02", "DATE | 2024-01-02", "text | 2024-01-02", "ok", "date | DATE | 2024-01-02", "date | DATE | 2024-01-02"),
+        new("date64", "2024-01-02 00:00:00.000000", @"""2024-01-02T00:00:00.0000000""", "TIMESTAMP | 2024-01-02 00:00:00", "date64 | DateTime:2024-01-02T00:00:00.0000000", "TIMESTAMP | 2024-01-02 00:00:00", "text | 2024-01-02 00:00:00", "ok", "refused", "refused: date32"),
+        new("time32(ms)", "10:11:12.123000", @"""10:11:12.123000""", "TIME | 10:11:12.123", "time32 | TimeOnly:10:11:12.1230000", "TIME | 10:11:12.123", "text | 10:11:12.123000", "ok", "refused: utf8", "time | TIME | 10:11:12.123"),
+        new("time64(us)", "10:11:12.123456", @"""10:11:12.123456""", "TIME | 10:11:12.123456", "time64 | TimeOnly:10:11:12.1234560", "TIME | 10:11:12.123456", "text | 10:11:12.123456", "ok", "refused: utf8", "time | TIME | 10:11:12.123456"),
+        new("timestamp(s)", "2024-01-02 03:04:05.000000", @"""2024-01-02T03:04:05.0000000""", "TIMESTAMP | 2024-01-02 03:04:05", "timestamp | DateTime:2024-01-02T03:04:05.0000000", "TIMESTAMP | 2024-01-02 03:04:05", "text | 2024-01-02 03:04:05", "ok", "refused", "timestamp | TIMESTAMP | 2024-01-02 03:04:05"),
+        new("timestamp(us)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused", "timestamp | TIMESTAMP | 2024-01-02 03:04:05.123456"),
+        new("timestamp(ns)", "2024-01-02 03:04:05.123456", @"""2024-01-02T03:04:05.1234560""", "TIMESTAMP_NS | 2024-01-02 03:04:05.123456", "timestamp | DateTime:2024-01-02T03:04:05.1234560", "TIMESTAMP | 2024-01-02 03:04:05.123456", "text | 2024-01-02 03:04:05.123456", "ok", "refused: timestamp[us]", "refused: timestamp[us]"),
+        new("timestamp(us,UTC)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamptz | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
+        new("timestamp(us,Asia/Tokyo)", "2024-01-02 03:04:05.123456+00:00", @"""2024-01-02T03:04:05.1234560\u002B00:00""", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamp | DateTimeOffset:2024-01-02T03:04:05.1234560+00:00", "TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "text | 2024-01-02 03:04:05.123456+00:00", "ok", "timestamp | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00", "timestamptz | TIMESTAMP WITH TIME ZONE | 2024-01-02 03:04:05.123456+00"),
+        new("duration(us)", "00:01:30", @"""00:01:30""", "refused: int64, utf8", "duration | TimeSpan:00:01:30", "refused", "text | 00:01:30", "ok", "refused: utf8", "refused: utf8"),
+        new("interval(ym)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("interval(dt)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("interval(mdn)", "refused", "refused", "refused", "interval | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("list<int32>", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "array<integer> | INTEGER[] | [1, 2]", "list<int> | INTEGER[] | [1, 2]"),
+        new("list<decimal(10,2)>", "[4.29]", "[4.29]", "DECIMAL(10,2)[] | [4.29]", "list | [Decimal:4.29]", "DECIMAL(10,2)[] | [4.29]", "text | [4.29]", "ok", "array<decimal(10,2)> | DECIMAL(10,2)[] | [4.29]", "list<decimal(10, 2)> | DECIMAL(10,2)[] | [4.29]"),
+        new("list<string>", @"""[""""h\u00E9llo"""",""""b""""]""", """["h\u00E9llo","b"]""", "VARCHAR[] | [héllo, b]", "list | [String:héllo,String:b]", "VARCHAR[] | [héllo, b]", """text | ["h\u00E9llo","b"]""", "ok", "array<string> | VARCHAR[] | [héllo, b]", "list<string> | VARCHAR[] | [héllo, b]"),
+        new("list<binary>", @"""[""""YWJj"""",""""ZGVm""""]""", """["YWJj","ZGVm"]""", "BLOB[] | [abc, def]", "list | [Bytes:616263,Bytes:646566]", "refused: utf8", """text | ["YWJj","ZGVm"]""", "ok", "array<binary> | BLOB[] | [abc, def]", "list<binary> | BLOB[] | [abc, def]"),
+        new("list<timestamp>", @"""[""""2024-01-02T03:04:05.123456""""]""", """["2024-01-02T03:04:05.1234560"]""", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", "list | [DateTime:2024-01-02T03:04:05.1234560]", "TIMESTAMP[] | ['2024-01-02 03:04:05.123456']", """text | ["2024-01-02T03:04:05.123456"]""", "ok", "refused: utf8", "list<timestamp> | TIMESTAMP[] | ['2024-01-02 03:04:05.123456']"),
+        new("list<uuid>", @"""[""""6f9619ff-8b86-d011-b42d-00c04fc964ff""""]""", """["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", "list | [Guid:6f9619ff-8b86-d011-b42d-00c04fc964ff]", "UUID[] | [6f9619ff-8b86-d011-b42d-00c04fc964ff]", """text | ["6f9619ff-8b86-d011-b42d-00c04fc964ff"]""", "ok", "refused: utf8", @"list<uuid> | BLOB[] | [o\x96\x19\xFF\x8B\x86\xD0\x11\xB4-\x00\xC0O\xC9d\xFF]"),
+        new("list<struct>", @"""[{""""a"""":1}]""", """[{"a":1}]""", "STRUCT(a INTEGER)[] | [{'a': 1}]", "list | [{a=Int32:1}]", "refused", """text | [{"a":1}]""", "ok", "refused: utf8", "list<struct<a: int>> | STRUCT(a INTEGER)[] | [{'a': 1}]"),
+        new("largelist", "refused", "refused", "refused", "large_list | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("fixedlist", @"""[1,2]""", "[1,2]", "INTEGER[] | [1, 2]", "fixed_size_list | [Int32:1,Int32:2]", "INTEGER[] | [1, 2]", "text | [1,2]", "ok", "refused: utf8", "refused: list"),
+        new("listview", "refused", "refused", "refused", "listview | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("largelistview", "refused", "refused", "refused", "large_listview | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("struct", @"""{""""a"""":1,""""b"""":""""x""""}""", """{"a":1,"b":"x"}""", "STRUCT(a INTEGER, b VARCHAR) | {'a': 1, 'b': x}", "struct | {a=Int32:1,b=String:x}", "refused", """text | {"a":1,"b":"x"}""", "ok", "refused: utf8", "struct<a: int, b: string> | STRUCT(a INTEGER, b VARCHAR) | {'a': 1, 'b': x}"),
+        new("map", @"""{""""a"""":1}""", """{"a":1}""", "MAP(VARCHAR, INTEGER) | {a=1}", "map | {a=Int32:1}", "refused", """text | {"a":1}""", "ok", "refused: utf8", "map<string, int> | MAP(VARCHAR, INTEGER) | {a=1}"),
+        new("union(sparse)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("union(dense)", "refused", "refused", "refused", "union | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
+        new("dictionary", "a", @"""a""", "VARCHAR | a", "utf8 | String:a", "VARCHAR | a", "text | a", "ok", "string | VARCHAR | a", "string | VARCHAR | a"),
+        new("runend", "refused", "refused", "refused", "run_end_encoded | 2 rows", "refused", "refused", "refused", "refused: utf8", "refused: utf8"),
     ];
 
     private sealed record GateRow(string Case, Cell Pg, Cell MySql, Cell SqlServer, Cell Oracle)
@@ -537,17 +540,21 @@ public sealed class WriteConformanceTests : IDisposable
     [InlineData("finer", "sqlite", "1.25 | 1.125")]
     [InlineData("finer", "checksum", "ok")]
     [InlineData("finer", "delta", "named")]
+    [InlineData("finer", "iceberg", "named")]
     [InlineData("kept", "parquet", "1.25 | 1.12")]
     [InlineData("kept", "duck", "1.25 | 1.12")]
     [InlineData("kept", "delta", "1.25 | 1.12")]
+    [InlineData("kept", "iceberg", "1.25 | 1.12")]
     [InlineData("kept", "arrow", "named")]
     [InlineData("coarser", "parquet", "1.125 | 1.250")]
     [InlineData("coarser", "duck", "1.125 | 1.250")]
     [InlineData("coarser", "delta", "1.125 | 1.250")]
+    [InlineData("coarser", "iceberg", "1.125 | 1.250")]
     [InlineData("coarser", "csv", "1.125 | 1.25")]
     [InlineData("wider", "parquet", "named")]
     [InlineData("wider", "duck", "named")]
     [InlineData("wider", "delta", "named")]
+    [InlineData("wider", "iceberg", "named")]
     public async Task A_Merge_Branch_Of_Another_Decimal_Is_Written_Exactly_Or_Refused_Naming_The_Column(string @case, string writer, string expected)
     {
         var (first, second) = @case switch
@@ -569,7 +576,9 @@ public sealed class WriteConformanceTests : IDisposable
     [InlineData("parquet", "123456789", "named")]
     [InlineData("parquet", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
     [InlineData("delta", "123456789", "named")]
+    [InlineData("iceberg", "123456789", "named")]
     [InlineData("delta", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
+    [InlineData("iceberg", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
     [InlineData("duck", "123456001", "named")]
     [InlineData("duck", "123456", "2024-01-02 03:04:05.123456 | 2024-01-02 03:04:05.123456")]
     public async Task A_Merge_Branch_In_Nanoseconds_Passes_Only_With_Nothing_Below_The_Column_s_Microseconds(string writer, string fraction, string expected)
@@ -584,6 +593,7 @@ public sealed class WriteConformanceTests : IDisposable
         {
             "duck" or "sqlite" => ["-o", $"{writer}:{target}", "-t", "t"],
             "delta" => ["-o", $"delta:{target}", .. deltaOptions],
+            "iceberg" => ["-o", "iceberg:c.t", "--iceberg-catalog", target],
             _ => ["-o", $"{writer}:{target}"],
         };
 
@@ -627,7 +637,7 @@ public sealed class WriteConformanceTests : IDisposable
         using var query = duck.CreateCommand();
         var from = writer switch
         {
-            "delta" => $"read_parquet('{Path.Combine(target, "*.parquet")}')",
+            "delta" or "iceberg" => $"read_parquet('{Path.Combine(target, "**", "*.parquet")}')",
             "duck" => "f.t",
             _ => $"read_parquet('{target}')",
         };
@@ -1034,7 +1044,12 @@ internal static class WriteOutcome
     {
         var name = Guid.NewGuid().ToString("N");
         var target = Path.Combine(dir, name + (writer == "duck" ? ".duckdb" : "." + writer));
-        string[] output = writer is "duck" or "sqlite" ? ["-o", $"{writer}:{target}", "-t", "t"] : ["-o", $"{writer}:{target}"];
+        string[] output = writer switch
+        {
+            "duck" or "sqlite" => ["-o", $"{writer}:{target}", "-t", "t"],
+            "iceberg" => ["-o", "iceberg:c.t", "--iceberg-catalog", target],
+            _ => ["-o", $"{writer}:{target}"]
+        };
 
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() =>
             Program.Main(["-i", $"arrow:{source}", .. output, .. options, "--no-stats"]));
@@ -1070,6 +1085,8 @@ internal static class WriteOutcome
                 return ReadBackSqlite(target);
             case "delta":
                 return ReadBackDelta(target);
+            case "iceberg":
+                return ReadBackIceberg(target);
             default:
                 return ReadBackDuck(writer, target);
         }
@@ -1106,13 +1123,24 @@ internal static class WriteOutcome
     {
         var snapshot = DeltaLogReplay.ReadLatestAsync(new LocalDeltaStore(target), CancellationToken.None).GetAwaiter().GetResult()!;
         var type = snapshot.Schema.Fields.Single(f => f.Name == "v").Type.Spell();
-        var files = string.Join(", ", snapshot.Files.Keys.Select(k => $"'{Path.Combine(target, k)}'"));
+        return $"{type} | {FirstRow(snapshot.Files.Keys.Select(k => Path.Combine(target, k)))}";
+    }
 
+    /// <summary>The column's type in the table's metadata, then its first row as DuckDB reads the table's data files.</summary>
+    private static string ReadBackIceberg(string target)
+    {
+        var column = IcebergTestTables.Load(target, "c.t").CurrentSchema.Fields.Single(f => f.Name == "v");
+        return $"{IcebergColumns.Spell(column.Type)} | {FirstRow(Directory.EnumerateFiles(target, "*.parquet", SearchOption.AllDirectories))}";
+    }
+
+    private static string FirstRow(IEnumerable<string> files)
+    {
         using var duck = new DuckDBConnection("DataSource=:memory:");
         duck.Open();
         using var query = duck.CreateCommand();
-        query.CommandText = $"SET TimeZone = 'UTC'; SELECT typeof(v) || ' | ' || COALESCE(v::VARCHAR, 'null') FROM read_parquet([{files}]) LIMIT 1";
-        return $"{type} | {((string)query.ExecuteScalar()!).Replace("-nan", "nan")}";
+        query.CommandText = "SET TimeZone = 'UTC'; SELECT typeof(v) || ' | ' || COALESCE(v::VARCHAR, 'null') " +
+                            $"FROM read_parquet([{string.Join(", ", files.Select(f => $"'{f}'"))}]) LIMIT 1";
+        return ((string)query.ExecuteScalar()!).Replace("-nan", "nan");
     }
 
     private static string ReadBackDuck(string writer, string target)

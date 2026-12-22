@@ -77,7 +77,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     internal const int MaxCommitAttempts = 10;
 
     /// <summary>
-    /// The memory the keys of an Upsert's or an Ignore's source may take, as <see cref="DeltaKeyColumns.Footprint"/>
+    /// The memory the keys of an Upsert's or an Ignore's source may take, as <see cref="RowKey.Footprint"/>
     /// counts it. A source past it stops the run: the keys are held whole, never spilled to disk.
     /// </summary>
     internal const long KeyBudgetBytes = 512L * 1024 * 1024;
@@ -336,19 +336,8 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         return -1;
     }
 
-    // A decimal of another width than the announced column, or a timestamp of another unit with a zone where it has one.
     private bool IntoAnnounced(int ordinal, Apache.Arrow.Field field)
-    {
-        if (ordinal < 0 || ordinal >= _judged!.FieldsList.Count) return false;
-        var announced = _judged.GetFieldByIndex(ordinal);
-        if (ReferenceEquals(announced, field)) return false;
-        return (announced.DataType, field.DataType) switch
-        {
-            (Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type, Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type) => true,
-            (TimestampType a, TimestampType b) => string.IsNullOrEmpty(a.Timezone) == string.IsNullOrEmpty(b.Timezone),
-            _ => false
-        };
-    }
+        => ordinal >= 0 && ordinal < _judged!.FieldsList.Count && AnnouncedColumn.Takes(_judged.GetFieldByIndex(ordinal), field);
 
     /// <summary>
     /// A null the file would not hold as one: in a column the table declares not nullable, and in a list whose elements
@@ -418,7 +407,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
                     "takes one row per key, since each of two would match the same rows of the table, and this run committed nothing. " +
                     $"Keep one row per key in --sql before the writer, as in QUALIFY row_number() OVER (PARTITION BY {string.Join(", ", columns.Fields.Select(f => f.Name))}) = 1.");
 
-            _keyBytes += DeltaKeyColumns.Footprint(key, columns.Fields.Count);
+            _keyBytes += key.Footprint;
             if (_keyBytes > _keyBudgetBytes)
                 throw new DeltaKeyRefusedException(
                     $"The keys of the source, in --key {columns.Names}, take more than {Size(_keyBudgetBytes)} by record {record}, " +

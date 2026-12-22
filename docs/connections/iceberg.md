@@ -1,0 +1,146 @@
+# Apache Iceberg
+
+[← Connections](README.md) · [Documentation](../README.md)
+
+`iceberg:` reads and writes a table of an Iceberg catalog. The address is the table's name, and
+`--iceberg-catalog` says where the catalog is:
+
+```bash
+dtpipe -i sales.parquet -o iceberg:shop.sales --iceberg-catalog ./lake     # creates it, then appends
+dtpipe -i iceberg:shop.sales --iceberg-catalog ./lake -o sales.csv         # reads its current rows
+dtpipe -i sales.parquet -o iceberg:shop.sales --iceberg-catalog ./lake --strategy Truncate
+dtpipe -i sales.parquet -o iceberg:shop.sales --iceberg-catalog ./lake --strategy Upsert --key id
+```
+
+The last part of the name is the table, what comes before it is the namespace. The first run
+creates both, with the source's columns. The prefix is always needed.
+
+Iceberg support is **experimental**: its options and its behaviour may change between releases.
+
+## Which catalog
+
+| `--iceberg-catalog` | The table is |
+|:---|:---|
+| A directory, `./lake` | In `./lake/<namespace>/<table>`, the layout of a Hadoop catalog |
+| `http://…` or `https://…` | Wherever the REST catalog of that address keeps it, in S3 or a compatible store |
+
+A directory needs no server. Another engine reads the table by its path:
+
+```bash
+dtpipe -i duck::memory: --duck-init "INSTALL iceberg; LOAD iceberg" \
+  --query "SELECT * FROM iceberg_scan('./lake/shop/sales')" -o sales.csv
+```
+
+## A REST catalog
+
+```bash
+dtpipe -i sales.parquet -o iceberg:shop.sales \
+  --iceberg-catalog https://catalog.example.com/iceberg \
+  --iceberg-warehouse lakehouse \
+  --iceberg-credential "${{keyring://iceberg-client}}" \
+  --s3-region eu-west-1
+```
+
+`--iceberg-credential` is an OAuth2 client, `<id>:<secret>`. The catalog exchanges it for a token,
+or another server does when `--iceberg-oauth-uri` names it. `--iceberg-token` gives a token
+directly. A catalog that serves one warehouse needs no `--iceberg-warehouse`.
+
+The catalog gives the table's location, and dtpipe reads and writes the files itself. The `--s3-*`
+options reach the store, as for `s3://`; without them the AWS credential chain does. See
+[Credentials](object-storage.md#credentials). In a job, they go in the `s3` block:
+
+```yaml
+sales:
+  input: sales.parquet
+  output: iceberg:shop.sales
+  provider-options:
+    iceberg:
+      catalog: http://catalog:8181
+      warehouse: s3://lakehouse
+      credential: ${{keyring://iceberg-client}}
+      strategy: Upsert
+      key: id
+    s3:
+      endpoint: http://store:8333
+      access-key: ${{keyring://store-key}}
+      secret-key: ${{keyring://store-secret}}
+```
+
+## Reading a table
+
+```bash
+dtpipe -i iceberg:shop.sales --iceberg-catalog ./lake -o sales.parquet
+dtpipe -i iceberg:shop.sales --iceberg-catalog ./lake --iceberg-snapshot 1797979726760038 -o old.csv
+```
+
+A read gives the rows of the current snapshot, or of the one `--iceberg-snapshot` names. A row
+another engine deleted through a delete file is not read. Reading writes nothing.
+
+The table's schema decides each column's name and type. A column renamed, widened or added after a
+file was written reads as the schema says, null where the file lacks it. A `timestamptz` reads as
+an instant in UTC, a `timestamp` as a time with no zone.
+
+## A run is one snapshot
+
+The data files come first, and one commit names them at the very end, so a reader never sees part
+of a run. A run that fails or is cancelled (exit `130`) commits nothing and deletes the files it
+wrote. When it had to create the table, the table stays, empty.
+
+Two runs that append at once both succeed: the second one tries again after the first. Any other
+strategy fails when another writer committed since the run read the table. Run it again.
+
+When the catalog's answer to the commit is lost, the run fails and says so. Look at the table's
+snapshots before you run it again: the rows may be there.
+
+## Writing into an existing table
+
+Every strategy but `Recreate` writes every column of the table, under the same names and types, in
+any order. A column missing, added or of another type is refused before anything is written, each
+one named. `--strategy Recreate` gives the table the source's columns, and keeps its history.
+
+A partitioned table stays partitioned: each row goes to its partition. dtpipe creates tables
+without partitions, and `Recreate` removes those of a table that has some.
+
+## Upsert and Ignore
+
+```bash
+dtpipe -i customers.parquet -o iceberg:shop.customers --iceberg-catalog ./lake \
+  --strategy Upsert --key customer_id
+```
+
+`Upsert` replaces the rows of the table whose key matches a row of the source and adds the others.
+A key the table holds twice has both rows replaced by the one of the source. `Ignore` adds only the
+rows whose key the table lacks. Both need `--key`.
+
+The run holds the source in memory, 512 MB at most. A null key, a key the source gives twice and a
+larger source stop the run, which commits nothing. The table's files are read when their bounds may
+hold a key of the source, and an `Upsert` writes again each file that holds a replaced row.
+
+## Reading the table with Spark
+
+Spark's vectorized reads refuse the encoding of the text and binary columns dtpipe writes. A table
+dtpipe creates turns them off, through the property `read.parquet.vectorization.enabled`, and Spark
+reads it with its default settings. A run into a table that lacks the property warns:
+
+```sql
+ALTER TABLE shop.sales SET TBLPROPERTIES ('read.parquet.vectorization.enabled' = 'false')
+```
+
+Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
+
+## Pitfalls
+
+- `--dry-run` refuses a column, an option, a key column or a table in the same words as the run,
+  and creates nothing. The values of the key are judged by the run alone.
+- A table in Azure or Google storage is refused, and so are the credentials a catalog hands out for
+  its store: give the store's own.
+- An 8 or 16-bit integer is stored as `int`, an unsigned 32-bit one as `long`.
+- An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
+  cast that brings it to a type the table takes.
+- A column of type `variant`, `geometry`, `geography` or `unknown` is refused, to read and to write.
+- Hooks (`--pre-exec` and the others) are refused: an Iceberg table runs no command.
+- dtpipe neither compacts a table nor expires its snapshots: a run of a few rows adds a file.
+
+---
+
+Types, strategies and options: [REFERENCE.md](../../REFERENCE.md#apache-iceberg)

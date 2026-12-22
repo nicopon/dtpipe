@@ -212,12 +212,14 @@ reads or writes a table without judging its features]`
 ## Parquet goes through EngineeredWood
 
 **The package carries EngineeredWood** and declares no dependency on it (its version: root `CLAUDE.md`, Build): the
-reference is `PrivateAssets="all"`, its three assemblies ship in `lib/` and its license under `licenses/`, and the
-packages they use are declared here. A host gets EngineeredWood through `DeltaLake`, whose reference must stay
-not private. `[unchecked: a nuspec that names EngineeredWood]`
+reference is `PrivateAssets="all"`, its assemblies ship in `lib/` and its license under `licenses/`, and the
+packages they use are declared here. A host gets EngineeredWood.Parquet through `DeltaLake`, whose reference must stay
+not private, and references the Iceberg packages and `EngineeredWood.Aws` itself (`DtPipe.csproj`), or its `deps.json`
+lists none of them and the host never loads them. `[unchecked: a nuspec that names EngineeredWood; a host without the
+direct references]`
 
-`ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/`**: a column
-is the field `ParquetColumnReading` announces, never one of its types (a UUID is a `FixedSizeBinary(16)` tagged
+`ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/` and
+`Adapters/Iceberg/`**: a column is the field `ParquetColumnReading` announces, never one of its types (a UUID is a `FixedSizeBinary(16)` tagged
 `arrow.uuid`, a list's element is `item`). A local file arrives as the stream `ReaderInput` opens, read through its
 handle (`StreamRandomAccessFile`): never open a path of your own, since the lock that stream took is the exclusion
 between a run's source and its target. An object store's file is read by range through its `PinnedObject`
@@ -239,7 +241,7 @@ compressed row group is held at once; without, it reads page windows as from a l
 `[CI: ReadConformanceTests, ParquetNestedReadTests, ParquetSlicedBatchTests, ParquetInt96FileTests,
 ParquetRangedReadTests]`
 `[local: S3ReaderIntegrationTests, AzureBlobWriterIntegrationTests, AzureDeltaIntegrationTests]`
-`[unchecked: an EngineeredWood type outside the folder]`
+`[unchecked: an EngineeredWood type outside the two folders]`
 
 `ParquetDataWriter` writes through EngineeredWood too, one batch at a time (`ParquetFileWriter.WriteBatchAsync`), and
 publishes only through `WriterOutput.CommitAsync`: the file's stream is the output's, and completing it never
@@ -269,7 +271,42 @@ publishes.
 
 `[CI: WriteConformanceTests, ParquetNestedWriteTests, ParquetHeldCellsTests, ParquetFileShapeTests,
 ParquetPageProfileTests, ParquetMergedBranchTests]` `[local: readback_delta.sh --spark --pages V2]`
-`[unchecked: an EngineeredWood type outside the folder]`
+`[unchecked: an EngineeredWood type outside the two folders]`
+
+## An Iceberg table is a name in a catalog
+
+`Adapters/Iceberg/` is the `iceberg:` reader and writer over EngineeredWood's Iceberg packages, which read the metadata,
+plan the scans, write the files and commit. The adapter brings the address, the catalog and the store, the columns, the keys, the
+gates and the rule of one commit per run. No content of an address tells it from another, so `CanHandle` answers false and the
+prefix is always needed.
+
+- **`IcebergTables` is the one place that reaches a catalog or a store**: a REST catalog, or a directory in the Hadoop
+  layout. Where a table is stored is known once its metadata is read, so the `s3` options are always borrowed, `Reach`
+  registers one client per bucket its locations name, and a location of another store is refused. A fault goes through
+  `Explained`, which prints a redacted message and never the library's exception.
+- **The schema is the table's, by field id.** A field the writer hands over carries no id (`IcebergColumns.WithoutIds`):
+  a server renumbers the columns it is asked to create, and an id the source's own table left on a field would match the
+  wrong column. The library then matches by name.
+- **A conversion is `ParquetColumnWriting`'s**, as in every Parquet file dtpipe writes; the Iceberg type map
+  (`IcebergColumns`) only says which types a table has, both ways, and which are refused.
+- **The writer judges the table in its `ITargetGate`** (`IcebergWritePlan.Judge`) and creates it with the first row, or at
+  the end of a run with none, except an Upsert or an Ignore: a sample creates nothing. A table the catalog created is judged as
+  any other, and refused when its columns come in another order than the one the first batch was laid out in.
+- **A run publishes one commit, at the end of `CompleteAsync`.** An Append tries again on a later snapshot; every other
+  strategy commits through `IcebergPinnedCatalog`, against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is certain that
+  no snapshot names it, and the run says when it is not.
+- **An Upsert and an Ignore hold the source**, bounded by `IcebergDataWriter.SourceBudgetBytes`, and match its keys
+  themselves (`IcebergKeyJoin`), in copy-on-write whatever the table's `write.merge.mode`: the library's MERGE refuses a
+  table that has a `uuid` or a `time` column. A file is rewritten from a plan with every delete file that applies to it,
+  never from a filtered plan, which leaves some out and would bring their rows back.
+- **The library picks the encodings of a data file, and Spark's vectorized reads refuse the one it gives a text or a
+  binary.** No option or property changes it, so a table the writer creates turns those reads off
+  (`IcebergWritePlan.NewTableProperties`) and a run into another table warns (`SparkNotice`). Both go the day the
+  library writes these columns plain, which `readback_iceberg.sh --spark` shows.
+
+`[CI: IcebergTablesTests, IcebergDataWriterTests, ReadConformanceTests, WriteConformanceTests, ParquetSlicedBatchTests,
+ComposedOptionsBindingTests]` `[local: readback_iceberg.sh, with --spark before a change of EngineeredWood's version]`
+`[unchecked: a path that reaches a catalog or a store without IcebergTables]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)
 

@@ -5,6 +5,8 @@ using System.Linq;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Csv;
 using DtPipe.Adapters.Delta;
+using DtPipe.Adapters.Iceberg;
+using DtPipe.Adapters.S3;
 using DtPipe.Cli;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;
@@ -224,6 +226,41 @@ public class ComposedOptionsBindingTests
         CreateConfigService(sp).BindOptions(parsed.Jobs["main"]);
 
         Assert.Null(registry.Get<AzureWriterOptions>().AccountName);
+    }
+
+    /// <summary>Only the catalog knows where a table is stored, so the S3 block follows an Iceberg table whatever its address.</summary>
+    [Fact]
+    public void Yaml_Binds_The_S3_Block_Of_An_Iceberg_Table_And_The_Iceberg_Block_Wins()
+    {
+        using var sp = BuildProvider();
+        var analysis = sp.GetRequiredService<JobAnalysis>();
+
+        var yaml = """
+            main:
+              input: "generate:5"
+              output: "iceberg:sales.orders"
+              provider-options:
+                s3:
+                  endpoint: "http://store:8333"
+                  region: "from-s3"
+                iceberg:
+                  catalog: "http://catalog:8181"
+                  strategy: "Upsert"
+                  key: "id"
+                  region: "from-iceberg"
+            """;
+
+        var parsed = analysis.Parse(yaml);
+        Assert.Empty(parsed.Errors);
+
+        var registry = sp.GetRequiredService<OptionsRegistry>();
+        CreateConfigService(sp).BindOptions(parsed.Jobs["main"], globals: new GlobalOptions { StrictBindings = true });
+
+        Assert.Equal("http://catalog:8181", registry.Get<IcebergWriterOptions>().Catalog);
+        Assert.Equal(IcebergWriteStrategy.Upsert, registry.Get<IcebergWriterOptions>().Strategy);
+        Assert.Equal("id", registry.Get<IcebergWriterOptions>().Key);
+        Assert.Equal("http://store:8333", registry.Get<S3WriterOptions>().Endpoint);
+        Assert.Equal("from-iceberg", registry.Get<S3WriterOptions>().Region);
     }
 
     [Theory]

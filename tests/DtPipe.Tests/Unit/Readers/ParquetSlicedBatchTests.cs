@@ -48,7 +48,7 @@ public sealed class ParquetSlicedBatchTests : IDisposable
         Assert.True(new FileInfo(wholeOut).Length > 0);
     }
 
-    public static TheoryData<string> Writers() => new() { "parquet", "delta", "arrow", "csv", "sqlite", "duck", "checksum" };
+    public static TheoryData<string> Writers() => new() { "parquet", "delta", "iceberg", "arrow", "csv", "sqlite", "duck", "checksum" };
 
     /// <summary>The same rows reach each writer from a big row group, in slices, and from small ones: read back, they are the same.</summary>
     [Theory]
@@ -70,6 +70,7 @@ public sealed class ParquetSlicedBatchTests : IDisposable
         {
             "parquet" => ($"parquet:{_dir}/{name}.out.parquet", new[] { "-i", $"{_dir}/{name}.out.parquet" }),
             "delta" => ($"delta:{_dir}/{name}.delta", ["-i", $"delta:{_dir}/{name}.delta"]),
+            "iceberg" => ($"iceberg:{name}.t", ["-i", $"iceberg:{name}.t", "--iceberg-catalog", $"{_dir}/lake"]),
             "arrow" => ($"arrow:{_dir}/{name}.arrow", ["-i", $"arrow:{_dir}/{name}.arrow"]),
             "csv" => ($"csv:{_dir}/{name}.csv", ["-i", $"csv:{_dir}/{name}.csv"]),
             "sqlite" => ($"sqlite:{_dir}/{name}.db", ["-i", $"sqlite:{_dir}/{name}.db", "--query", "select * from t order by id"]),
@@ -77,7 +78,13 @@ public sealed class ParquetSlicedBatchTests : IDisposable
             _ => ($"checksum:{_dir}/{name}.chk", [])
         };
 
-        string[] write = ["-i", input, "-o", target, .. writer is "sqlite" or "duck" ? new[] { "--table", "t" } : [], "--no-stats"];
+        string[] options = writer switch
+        {
+            "sqlite" or "duck" => ["--table", "t"],
+            "iceberg" => ["--iceberg-catalog", $"{_dir}/lake"],
+            _ => []
+        };
+        string[] write = ["-i", input, "-o", target, .. options, "--no-stats"];
         var (code, output) = await PipeRun.RunAsync(write);
         Assert.True(code == 0, output);
         if (writer == "checksum") return File.ReadAllText($"{_dir}/{name}.chk");

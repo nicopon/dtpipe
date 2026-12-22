@@ -1,83 +1,25 @@
 using System.Globalization;
 using System.Text.Json;
 using Apache.Arrow;
-using Apache.Arrow.Serialization.Mapping;
 using DeltaLake;
+using DtPipe.Adapters.Common;
 
 namespace DtPipe.Adapters.Delta;
 
 /// <summary>
-/// The key of one row: the values of its key columns, each in the one form its Delta type has here, so that a row of
-/// the source and a row read back from a data file compare equal when they hold the same values. Two keys are equal
-/// when their values are, a binary by its bytes; a float by <see cref="double.Equals(double)"/>, as Spark's MERGE
-/// compares (a NaN equals a NaN, and 0.0 equals -0.0).
-/// </summary>
-internal readonly struct DeltaKey : IEquatable<DeltaKey>
-{
-    private readonly object? _one;
-    private readonly object[]? _many;
-    private readonly int _hash;
-
-    private DeltaKey(object? one, object[]? many, int hash) => (_one, _many, _hash) = (one, many, hash);
-
-    public static DeltaKey Of(object value) => new(value, null, value.GetHashCode());
-
-    public static DeltaKey Of(object[] values)
-    {
-        var hash = new HashCode();
-        foreach (var value in values) hash.Add(value);
-        return new DeltaKey(null, values, hash.ToHashCode());
-    }
-
-    /// <summary>The value of the key's <paramref name="column"/>-th column.</summary>
-    public object this[int column] => _many?[column] ?? _one!;
-
-    public bool Equals(DeltaKey other)
-    {
-        if (_hash != other._hash) return false;
-        if (_many is null) return Equals(_one, other._one);
-        if (other._many is null || other._many.Length != _many.Length) return false;
-        for (var i = 0; i < _many.Length; i++)
-            if (!Equals(_many[i], other._many[i])) return false;
-        return true;
-    }
-
-    public override bool Equals(object? obj) => obj is DeltaKey other && Equals(other);
-
-    public override int GetHashCode() => _hash;
-}
-
-/// <summary>A binary key value, equal to another of the same bytes.</summary>
-internal sealed class DeltaKeyBytes(byte[] bytes) : IEquatable<DeltaKeyBytes>
-{
-    public byte[] Bytes { get; } = bytes;
-
-    public bool Equals(DeltaKeyBytes? other) => other is not null && Bytes.AsSpan().SequenceEqual(other.Bytes);
-
-    public override bool Equals(object? obj) => Equals(obj as DeltaKeyBytes);
-
-    public override int GetHashCode()
-    {
-        var hash = new HashCode();
-        hash.AddBytes(Bytes);
-        return hash.ToHashCode();
-    }
-}
-
-/// <summary>
 /// The columns of a key, by their Delta types, and the reading of a key off a batch whose columns are the table's, in
-/// its order. A value is read through <see cref="ArrowTypeMap.CompileValueReader"/> and put in its key form: an integer
+/// its order. Its values go through <see cref="RowKeyReader"/>, each in its key form: an integer
 /// as a <see cref="long"/>, a float as a <see cref="double"/>, a timestamp as ticks (an instant in UTC, a wall clock as
-/// its digits), a binary as <see cref="DeltaKeyBytes"/>; a decimal, a text, a date and a boolean as they read.
+/// its digits), a binary as <see cref="RowKeyBytes"/>; a decimal, a text, a date and a boolean as they read.
 /// </summary>
 internal sealed class DeltaKeyColumns
 {
-    private readonly int[] _positions;
+    private readonly RowKeyReader _reader;
 
     public DeltaKeyColumns(DeltaStructType schema, IReadOnlyList<int> positions)
     {
-        _positions = positions.ToArray();
-        Fields = _positions.Select(p => schema.Fields[p]).ToArray();
+        Fields = positions.Select(p => schema.Fields[p]).ToArray();
+        _reader = new RowKeyReader(positions, (column, value) => Canonical(Fields[column].Type, value));
     }
 
     /// <summary>The key's columns, in the order <c>--key</c> names them.</summary>
@@ -85,55 +27,8 @@ internal sealed class DeltaKeyColumns
 
     public string Names => string.Join(", ", Fields.Select(f => $"'{f.Name}'"));
 
-    /// <summary>
-    /// The key of each row of <paramref name="batch"/>, or null for a row whose key holds a null; and, for such a row,
-    /// the first key column that is null.
-    /// </summary>
-    public (DeltaKey? Key, int NullColumn)[] Read(RecordBatch batch)
-    {
-        var readers = new Func<int, object?>[_positions.Length];
-        for (var k = 0; k < _positions.Length; k++)
-        {
-            var position = _positions[k];
-            readers[k] = ArrowTypeMap.CompileValueReader(batch.Column(position), batch.Schema.GetFieldByIndex(position));
-        }
-
-        var keys = new (DeltaKey?, int)[batch.Length];
-        for (var row = 0; row < batch.Length; row++)
-        {
-            if (_positions.Length == 1)
-            {
-                keys[row] = readers[0](row) is { } value ? (DeltaKey.Of(Canonical(Fields[0].Type, value)), -1) : (null, 0);
-                continue;
-            }
-
-            var values = new object[_positions.Length];
-            var nullColumn = -1;
-            for (var k = 0; k < values.Length && nullColumn < 0; k++)
-            {
-                if (readers[k](row) is { } value) values[k] = Canonical(Fields[k].Type, value);
-                else nullColumn = k;
-            }
-            keys[row] = nullColumn < 0 ? (DeltaKey.Of(values), -1) : (null, nullColumn);
-        }
-        return keys;
-    }
-
-    /// <summary>The memory a key of these values is counted at: the set's entry, and each value with its content.</summary>
-    public static long Footprint(DeltaKey key, int columns)
-    {
-        long bytes = 64;
-        for (var k = 0; k < columns; k++)
-        {
-            bytes += 24 + key[k] switch
-            {
-                string text => 2L * text.Length,
-                DeltaKeyBytes binary => binary.Bytes.Length,
-                _ => 0
-            };
-        }
-        return bytes;
-    }
+    /// <inheritdoc cref="RowKeyReader.Read"/>
+    public (RowKey? Key, int NullColumn)[] Read(RecordBatch batch) => _reader.Read(batch);
 
     private static object Canonical(DeltaType type, object value) => (type, value) switch
     {
@@ -143,7 +38,7 @@ internal sealed class DeltaKeyColumns
         // A wall clock read as an instant's digits: an INT96 file, or a source stored under --delta-wall-clock utc.
         (DeltaPrimitiveType { Name: "timestamp" or "timestamp_ntz" }, DateTime clock) => clock.Ticks,
         (DeltaPrimitiveType { Name: "timestamp_ntz" }, DateTimeOffset instant) => instant.DateTime.Ticks,
-        (_, byte[] bytes) => new DeltaKeyBytes(bytes),
+        (_, byte[] bytes) => new RowKeyBytes(bytes),
         _ => value
     };
 }
@@ -160,7 +55,7 @@ internal sealed class DeltaKeyColumns
 /// </remarks>
 internal sealed class DeltaKeySet(DeltaKeyColumns columns)
 {
-    private readonly HashSet<DeltaKey> _keys = [];
+    private readonly HashSet<RowKey> _keys = [];
     private IComparable[]?[]? _sorted;
 
     public DeltaKeyColumns Columns { get; } = columns;
@@ -168,13 +63,13 @@ internal sealed class DeltaKeySet(DeltaKeyColumns columns)
     public int Count => _keys.Count;
 
     /// <summary>Adds a key; false when the set holds it already.</summary>
-    public bool Add(DeltaKey key)
+    public bool Add(RowKey key)
     {
         _sorted = null;
         return _keys.Add(key);
     }
 
-    public bool Contains(DeltaKey key) => _keys.Contains(key);
+    public bool Contains(RowKey key) => _keys.Contains(key);
 
     /// <summary>False only when the statistics of <paramref name="file"/> show it holds no key of the set.</summary>
     public bool MayHold(DeltaAddFile file)
