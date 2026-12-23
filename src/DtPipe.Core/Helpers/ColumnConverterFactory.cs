@@ -30,6 +30,7 @@ namespace DtPipe.Core.Helpers;
 ///   nearest number it has of a decimal or of a wider binary number, never an infinity for a number.</item>
 ///   <item>A timestamp into a date column is its date when its time of day is midnight, refused otherwise; a date into a
 ///   timestamp column is its midnight. A value with no zone is in UTC where the column holds instants.</item>
+///   <item>A time or a timestamp goes to a column that keeps every digit of its second, its own type's included.</item>
 ///   <item>A UUID and its 16 bytes, big-endian, go to each other's column.</item>
 /// </list>
 /// A null, a <see cref="DBNull"/> and an empty text into a parsed type are <see cref="DBNull.Value"/>, the contract of an
@@ -69,7 +70,7 @@ public static class ColumnConverterFactory
             return ByValueType(column);
 
         if (target == source || target.IsAssignableFrom(source))
-            return static v => v ?? DBNull.Value;
+            return CutsFraction(source, column.Keeps) ? Each(WholeFraction(source, column)) : static v => v ?? DBNull.Value;
 
         if (source == typeof(string))
             return FromText(column);
@@ -98,17 +99,17 @@ public static class ColumnConverterFactory
         if (target == typeof(DateTime))
         {
             if (source == typeof(DateOnly)) return static v => ((DateOnly)v).ToDateTime(TimeOnly.MinValue);
-            if (source == typeof(DateTimeOffset)) return static v => ((DateTimeOffset)v).UtcDateTime;
+            if (source == typeof(DateTimeOffset)) return v => Fraction(((DateTimeOffset)v).UtcDateTime, ((DateTimeOffset)v).Ticks, column);
         }
         if (target == typeof(DateTimeOffset))
         {
             if (source == typeof(DateOnly)) return static v => TemporalNormalization.ToOffset(((DateOnly)v).ToDateTime(TimeOnly.MinValue));
-            if (source == typeof(DateTime)) return static v => TemporalNormalization.ToOffset((DateTime)v);
+            if (source == typeof(DateTime)) return v => Fraction(TemporalNormalization.ToOffset((DateTime)v), ((DateTime)v).Ticks, column);
         }
-        if (source == typeof(TimeOnly) && target == typeof(TimeSpan)) return static v => ((TimeOnly)v).ToTimeSpan();
+        if (source == typeof(TimeOnly) && target == typeof(TimeSpan)) return v => Fraction(((TimeOnly)v).ToTimeSpan(), ((TimeOnly)v).Ticks, column);
         if (source == typeof(TimeSpan) && target == typeof(TimeOnly))
             return v => (TimeSpan)v is var span && span >= TimeSpan.Zero && span < TimeSpan.FromDays(1)
-                ? TimeOnly.FromTimeSpan(span)
+                ? Fraction(TimeOnly.FromTimeSpan(span), span.Ticks, column)
                 : throw OutOfRange(column);
         if (source == typeof(Guid) && target == typeof(byte[])) return static v => Rfc4122Guid.ToBigEndianBytes((Guid)v);
         if (source == typeof(byte[]) && target == typeof(Guid))
@@ -150,6 +151,27 @@ public static class ColumnConverterFactory
         if (target == source || target.IsAssignableFrom(source)) return false;
         return target == typeof(decimal) || !ArrowWidening.Widens(source, target);
     }
+
+    /// <summary>
+    /// <see cref="JudgesValues(Type, Type)"/> for a column that keeps <paramref name="keeps"/>: a time or a timestamp of
+    /// the column's own type is judged too where the column keeps fewer digits of a second than the microsecond.
+    /// </summary>
+    public static bool JudgesValues(Type sourceType, Type targetType, ColumnKeeps keeps)
+        => JudgesValues(sourceType, targetType)
+            || ((Nullable.GetUnderlyingType(sourceType) ?? sourceType) == (Nullable.GetUnderlyingType(targetType) ?? targetType)
+                && CutsFraction(Nullable.GetUnderlyingType(sourceType) ?? sourceType, keeps));
+
+    // Whether a column of the source's own type may cut a fraction of a second. A column of microseconds holds what a
+    // source sends, so its values go unjudged.
+    private static bool CutsFraction(Type type, ColumnKeeps keeps)
+        => keeps.FractionDigits is < 6
+            && (type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeOnly) || type == typeof(TimeSpan));
+
+    private static Func<object, object> WholeFraction(Type type, Column column)
+        => type == typeof(DateTime) ? v => Fraction(v, ((DateTime)v).Ticks, column)
+            : type == typeof(DateTimeOffset) ? v => Fraction(v, ((DateTimeOffset)v).Ticks, column)
+            : type == typeof(TimeOnly) ? v => Fraction(v, ((TimeOnly)v).Ticks, column)
+            : v => Fraction(v, ((TimeSpan)v).Ticks, column);
 
     // Each parsed target: a null, DBNull or empty cell is DBNull; any other text either reads as what the column keeps
     // or is refused. Whitespace alone is not empty.
@@ -318,7 +340,7 @@ public static class ColumnConverterFactory
     {
         if (column.Keeps.FractionDigits is int digits and < 7 && ticks % TicksPer(digits) != 0)
             throw new ValueNotKeptException(
-                $"Column '{column.Name}' keeps {digits} digits of a second and the source sends a time with more, " +
+                $"Column '{column.Name}' is {column.Native}, which keeps {digits} digits of a second, and the source sends a time with more, " +
                 "which the writer does not cut: round it in the query.");
         return value;
     }

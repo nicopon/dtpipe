@@ -423,7 +423,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 ColumnSpelling.Of(nativeTypes[i], source.Field));
             _bufferTable.Columns.Add(names[i], bufferType);
             _converters[i] = convert;
-            _judged[i] = ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[i]);
+            _judged[i] = ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[i], keeps[i]);
         }
     }
 

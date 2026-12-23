@@ -156,7 +156,8 @@ decides every pair, and one it does not name is refused, never left to a driver 
 A writer hands the cells of each column `JudgesValues` names to that delegate, so a step before the writer changes no
 answer: every pair of different types, but an exact widening, which a driver converts whole. **A writer lists no pair
 of its own**, neither to judge nor to exempt: a list kept beside the converter let what it forgot through, in code 0.
-A binary COPY carries the column's own type, so the PostgreSQL writer converts the widenings too.
+A time or a timestamp of the column's own type is judged as well where the column keeps fewer digits of a second than
+the microsecond. A binary COPY carries the column's own type, so the PostgreSQL writer converts the widenings too.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
 `[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
 `[local: validate_type_conformance.sh — ServerConformanceTests, with and without a step on the four servers]`

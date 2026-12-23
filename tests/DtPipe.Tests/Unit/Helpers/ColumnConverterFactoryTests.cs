@@ -356,4 +356,33 @@ public class ColumnConverterFactoryTests
     [InlineData(typeof(decimal), typeof(decimal), false)]
     public void Which_Pairs_Are_Judged_Value_By_Value(Type source, Type target, bool judged)
         => Assert.Equal(judged, ColumnConverterFactory.JudgesValues(source, target));
+
+    [Theory]
+    [InlineData(typeof(DateTime), typeof(DateTime))]
+    [InlineData(typeof(DateTimeOffset), typeof(DateTimeOffset))]
+    [InlineData(typeof(TimeOnly), typeof(TimeOnly))]
+    [InlineData(typeof(DateTime), typeof(DateTimeOffset))]
+    [InlineData(typeof(DateTimeOffset), typeof(DateTime))]
+    [InlineData(typeof(TimeOnly), typeof(TimeSpan))]
+    public void A_Column_That_Keeps_Whole_Seconds_Refuses_A_Fraction_Naming_The_Column(Type source, Type target)
+    {
+        var keeps = ColumnKeeps.Of(target, 0, null);
+        var convert = ColumnConverterFactory.Build(source, target, "seen", keeps);
+
+        Assert.True(ColumnConverterFactory.JudgesValues(source, target, keeps));
+        Assert.IsType(target, convert(At(source, 0)));
+        Assert.Contains("'seen'", Assert.Throws<ValueNotKeptException>(() => convert(At(source, 500))).Message);
+
+        static object At(Type type, int milliseconds)
+        {
+            var moment = new DateTime(2024, 3, 1, 10, 11, 12, milliseconds, DateTimeKind.Utc);
+            return type == typeof(DateTime) ? moment
+                : type == typeof(TimeOnly) ? TimeOnly.FromDateTime(moment)
+                : new DateTimeOffset(moment);
+        }
+    }
+
+    [Fact]
+    public void A_Column_That_Keeps_Microseconds_Leaves_A_Timestamp_Of_Its_Type_Unjudged()
+        => Assert.False(ColumnConverterFactory.JudgesValues(typeof(DateTime), typeof(DateTime), new ColumnKeeps(FractionDigits: 6)));
 }

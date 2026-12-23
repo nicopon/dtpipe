@@ -162,7 +162,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             }
             _sourceIndices[i] = srcIdx;
             (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i], spelling);
-            _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i]);
+            _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i], keeps[i]);
         }
 
         // Without CheckConstraints a bulk load skips the target's CHECK and FOREIGN KEY constraints,

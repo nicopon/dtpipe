@@ -20,7 +20,7 @@ public readonly record struct ColumnKeeps(int? Precision = null, int? Scale = nu
         var type = Nullable.GetUnderlyingType(clrType) ?? clrType;
         if (type == typeof(decimal))
             return precision is > 0 && scale is >= 0 && scale <= precision ? new ColumnKeeps(precision, scale) : default;
-        if (type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeOnly))
+        if (type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeOnly) || type == typeof(TimeSpan))
             return precision is >= 0 and <= 7 ? new ColumnKeeps(FractionDigits: precision) : default;
         return default;
     }

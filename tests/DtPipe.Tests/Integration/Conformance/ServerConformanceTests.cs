@@ -207,13 +207,16 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "UUID", "duck", "1.5::DECIMAL(10,2)", "named"),
         ("pg", "TIME", "duck", "5::BIGINT", "named"),
         ("pg", "INTEGER", "duck", "[1, 2]", "named"),
+        ("pg", "TIMESTAMP(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
         ("mssql", "NVARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mssql", "DATETIMEOFFSET", "duck", Moment, "2024-03-01T10:11:12.1234560+00:00"),
         ("mssql", "BIT", "duck", "5::INTEGER", "named"),
         ("mssql", "FLOAT", "duck", "9007199254740993::BIGINT", "named"),
         ("mssql", "DATETIME2(6)", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000"),
+        ("mssql", "DATETIME2(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
         ("mysql", "VARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mysql", "VARCHAR(60)", "duck", Bytes, "named"),
+        ("mysql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
         ("mysqlstd", "TINYINT(1)", "duck", "5::INTEGER", "5"),
         ("mysqlstd", "TIME(6)", "duck", "TIME '10:11:12.5'", "10:11:12.500000"),
         ("mysqlstd", "DATE", "duck", "TIME '10:11:12'", "named"),
@@ -222,6 +225,7 @@ public sealed class ServerConformanceTests : IDisposable
         ("ora", "VARCHAR2(60)", "duck", Bytes, "named"),
         ("ora", "TIMESTAMP(6) WITH TIME ZONE", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000+00:00"),
         ("ora", "BINARY_FLOAT", "duck", "1e300::DOUBLE", "named"),
+        ("ora", "DATE", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
     ];
 
     public static TheoryData<string, string, string, string, string> TypedColumnCells()
@@ -500,7 +504,8 @@ public sealed class ServerConformanceTests : IDisposable
     private static async Task<(int Exit, bool Named)> RunAsync(string[] args)
     {
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(args));
-        return (exit, captured.Contains("'v'"));
+        // Oracle folds an unquoted name to upper case, and its writer names the column so.
+        return (exit, captured.Contains("'v'", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void Judge(string expected, string? knownFalse, string columnar, string rows)
