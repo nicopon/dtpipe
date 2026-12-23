@@ -14,21 +14,20 @@ namespace DtPipe.Adapters.Delta;
 /// </summary>
 internal sealed class DeltaKeyColumns
 {
-    private readonly RowKeyReader _reader;
-
     public DeltaKeyColumns(DeltaStructType schema, IReadOnlyList<int> positions)
     {
         Fields = positions.Select(p => schema.Fields[p]).ToArray();
-        _reader = new RowKeyReader(positions, (column, value) => Canonical(Fields[column].Type, value));
+        Reader = new RowKeyReader(positions, (column, value) => Canonical(Fields[column].Type, value));
     }
 
     /// <summary>The key's columns, in the order <c>--key</c> names them.</summary>
     public IReadOnlyList<DeltaStructField> Fields { get; }
 
-    public string Names => string.Join(", ", Fields.Select(f => $"'{f.Name}'"));
+    /// <summary>The reading of a key off a batch.</summary>
+    public RowKeyReader Reader { get; }
 
     /// <inheritdoc cref="RowKeyReader.Read"/>
-    public (RowKey? Key, int NullColumn)[] Read(RecordBatch batch) => _reader.Read(batch);
+    public (RowKey? Key, int NullColumn)[] Read(RecordBatch batch) => Reader.Read(batch);
 
     private static object Canonical(DeltaType type, object value) => (type, value) switch
     {
@@ -53,34 +52,26 @@ internal sealed class DeltaKeyColumns
 /// and a float never rule a file out, nor does a bound absent or unread. A timestamp's greatest bound is widened by a
 /// millisecond, the precision engines round it to, so a file is never skipped for a bound rounded down.
 /// </remarks>
-internal sealed class DeltaKeySet(DeltaKeyColumns columns)
+/// <param name="columns">The key's columns.</param>
+/// <param name="keys">The keys, none added once <see cref="MayHold"/> has been asked.</param>
+internal sealed class DeltaKeySet(DeltaKeyColumns columns, IReadOnlySet<RowKey> keys)
 {
-    private readonly HashSet<RowKey> _keys = [];
     private IComparable[]?[]? _sorted;
 
     public DeltaKeyColumns Columns { get; } = columns;
 
-    public int Count => _keys.Count;
-
-    /// <summary>Adds a key; false when the set holds it already.</summary>
-    public bool Add(RowKey key)
-    {
-        _sorted = null;
-        return _keys.Add(key);
-    }
-
-    public bool Contains(RowKey key) => _keys.Contains(key);
+    public bool Contains(RowKey key) => keys.Contains(key);
 
     /// <summary>False only when the statistics of <paramref name="file"/> show it holds no key of the set.</summary>
     public bool MayHold(DeltaAddFile file)
     {
-        if (_keys.Count == 0) return false;
+        if (keys.Count == 0) return false;
         if (file.Stats is null) return true;
 
         try
         {
             _sorted ??= Columns.Fields.Select((field, k) => Ordered(field.Type)
-                ? _keys.Select(key => (IComparable)key[k]).Order().ToArray()
+                ? keys.Select(key => (IComparable)key[k]).Order().ToArray()
                 : null).ToArray();
 
             using var stats = JsonDocument.Parse(file.Stats);

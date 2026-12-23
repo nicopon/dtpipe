@@ -1,3 +1,4 @@
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using EngineeredWood.Iceberg;
@@ -199,36 +200,11 @@ internal sealed record IcebergWritePlan(
         _ => $"Cast it to {IcebergColumns.Spell(table)} in --sql"
     };
 
-    /// <summary>The source's columns <paramref name="key"/> names, by their own names; or what refuses the key.</summary>
+    /// <inheritdoc cref="SourceKeys.ColumnsOf"/>
     private static (List<string> Names, List<TargetRefusal> Refusals) KeyColumns(
         IReadOnlyList<NestedField> source, IcebergWriteStrategy strategy, IReadOnlyList<string>? key)
-    {
-        if (key is not { Count: > 0 })
-            return ([],
-            [
-                new TargetRefusal(null,
-                    $"--strategy {strategy} needs --key, the columns that match a row of the source to a row of the table. " +
-                    "Name them, comma-separated, as in --key id or --key \"id,region\"."),
-            ]);
-
-        var names = new List<string>();
-        var refusals = new List<TargetRefusal>();
-        foreach (var name in key)
-        {
-            var column = source.FirstOrDefault(f => f.Name == name)
-                         ?? source.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (column is null)
-                refusals.Add(new TargetRefusal(name,
-                    $"is a column of --key, which the source lacks: {string.Join(", ", source.Select(f => f.Name))}. " +
-                    "Name a column of the source, or select it in --sql."));
-            else if (column.Type is NestedType)
-                refusals.Add(new TargetRefusal(column.Name,
-                    $"is a {IcebergColumns.Spell(column.Type)}, which cannot be a column of --key. Key the rows by scalar columns."));
-            else if (!names.Contains(column.Name))
-                names.Add(column.Name);
-        }
-        return (names, refusals);
-    }
+        => SourceKeys.ColumnsOf(source.Select(f => (f.Name, f.Type is NestedType ? $"a {IcebergColumns.Spell(f.Type)}" : null)).ToList(),
+            strategy.ToString(), key);
 
     private static List<int> PositionsOf(IReadOnlyList<NestedField> columns, IReadOnlyList<string> names)
         => names.Select(name => PositionOf(columns, name)).ToList();
