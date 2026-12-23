@@ -208,6 +208,9 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "TIME", "duck", "5::BIGINT", "named"),
         ("pg", "INTEGER", "duck", "[1, 2]", "named"),
         ("pg", "TIMESTAMP(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("pg", "MONEY", "duck", "12345.67::DECIMAL(10,2)", "named"),
+        ("pg", "OID", "text", "1234", "named"),
+        ("pg", "JSON", "duck", "1234::INTEGER", "1234"),
         ("mssql", "NVARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mssql", "DATETIMEOFFSET", "duck", Moment, "2024-03-01T10:11:12.1234560+00:00"),
         ("mssql", "BIT", "duck", "5::INTEGER", "named"),
@@ -381,8 +384,14 @@ public sealed class ServerConformanceTests : IDisposable
             var table = $"tcc_typed_{cell}_{road}";
             await RecreateAsync(engine, ComponentSelector.Select(endpoint, engine).Cleaned, table, column);
 
-            // MySQL reads a TINYINT(1) as a boolean: what it holds is the integer.
-            var read = column == "TINYINT(1)" ? "CAST(v AS SIGNED) AS v" : "v";
+            // MySQL reads a TINYINT(1) as a boolean: what it holds is the integer. The reader refuses a money and an oid
+            // naming the column, which would pass for the writer's refusal.
+            var read = column switch
+            {
+                "TINYINT(1)" => "CAST(v AS SIGNED) AS v",
+                "MONEY" or "OID" => "v::text AS v",
+                _ => "v",
+            };
 
             string[] mode = server == "mysqlstd" ? ["--insert-mode", "Standard"] : [];
             string[] step = road == "columnar" ? ["--filter", "true"] : [];

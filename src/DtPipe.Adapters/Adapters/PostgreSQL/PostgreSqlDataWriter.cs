@@ -169,11 +169,21 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         _targetNames = tNames.ToArray();
         _columnTypes = cTypes.ToArray();
 
+        // A type the table does not name is taken for text; a column whose type does not read one takes no value.
+        var closed = nativeTypes.Any(t => t is not null && !PostgreSqlColumns.Names(t)) ? await ColumnsClosedToTextAsync(ct) : [];
+
         _converters = new Func<object?, object?>[_targetToSourceMap.Length];
         _judged = new bool[_targetToSourceMap.Length];
         for (int k = 0; k < _targetToSourceMap.Length; k++)
         {
             var source = _columns![_targetToSourceMap[k]];
+            if (nativeTypes[k] is { } native && !PostgreSqlColumns.Names(native) && closed.Contains(_targetNames[k]))
+            {
+                _converters[k] = Refusing(source.Name, ColumnSpelling.Of(native, source.Field));
+                _judged[k] = true;
+                continue;
+            }
+
             _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(
                 source.ClrType, _targetTypes[k], source.Name, keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)));
             // A binary COPY carries a value under the column's own type: one of any other type is converted first, the
@@ -190,6 +200,29 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
 
         _metaDataInitialized = true;
     }
+
+    // The columns of the target whose type has a binary form a text is not (PostgreSqlColumns.TakesText); a domain answers
+    // as the type under it.
+    private async Task<HashSet<string>> ColumnsClosedToTextAsync(CancellationToken ct)
+    {
+        await using var cmd = ((NpgsqlConnection)_connection!).CreateCommand();
+        cmd.CommandText = "SELECT a.attname FROM pg_attribute a JOIN pg_type c ON c.oid = a.atttypid " +
+                          "JOIN pg_type t ON t.oid = COALESCE(NULLIF(c.typbasetype, 0), c.oid) " +
+                          $"WHERE a.attrelid = to_regclass(@table)::oid AND a.attnum > 0 AND NOT a.attisdropped AND NOT {PostgreSqlColumns.TakesText}";
+        cmd.Parameters.AddWithValue("table", _quotedTargetTableName);
+        var closed = new HashSet<string>(StringComparer.Ordinal);
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) closed.Add(reader.GetString(0));
+        return closed;
+    }
+
+    // The conversion of a column that takes no value: a null goes through, as it does before every other refusal.
+    private static Func<object?, object?> Refusing(string column, ColumnSpelling spelling)
+        => v => v is null || v == DBNull.Value
+            ? DBNull.Value
+            : throw new InvalidOperationException(
+                $"Column '{column}' is {spelling.NativeType} and the source sends {spelling.SourceType}, " +
+                "which the writer does not convert: write it to a text column and cast it in the database.");
 
     private async Task EnsureTableExistsAsync(CancellationToken ct)
     {

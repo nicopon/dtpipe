@@ -158,6 +158,8 @@ answer: every pair of different types, but an exact widening, which a driver con
 of its own**, neither to judge nor to exempt: a list kept beside the converter let what it forgot through, in code 0.
 A time or a timestamp of the column's own type is judged as well where the column keeps fewer digits of a second than
 the microsecond. A binary COPY carries the column's own type, so the PostgreSQL writer converts the widenings too.
+A type its table does not name is taken for text, and the server says whether it reads one (`PostgreSqlColumns.TakesText`):
+a column that does not takes no value, since a COPY reads the characters of a text as the bytes of a number, in code 0.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
 `[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
 `[local: validate_type_conformance.sh — ServerConformanceTests, with and without a step on the four servers]`

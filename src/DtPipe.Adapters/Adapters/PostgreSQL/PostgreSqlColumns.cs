@@ -98,14 +98,30 @@ internal static class PostgreSqlColumns
     /// The CLR type of a column a target reports by this name (<c>udt_name</c> or <c>data_type</c>, a length or precision
     /// ignored), a string when the table names none.
     /// </summary>
-    public static Type ClrOf(string providerType)
-        => ByName.GetValueOrDefault(providerType.Split('(')[0].Trim().ToLowerInvariant(), Default).Clr;
+    public static Type ClrOf(string providerType) => ByName.GetValueOrDefault(BareName(providerType), Default).Clr;
+
+    /// <summary>
+    /// Whether the table names a type a target reports by this name. One it does not name is taken for text, which the
+    /// server alone confirms (<see cref="TakesText"/>).
+    /// </summary>
+    public static bool Names(string providerType) => ByName.ContainsKey(BareName(providerType));
+
+    /// <summary>
+    /// The SQL condition that a value of the type <c>t</c> of <c>pg_type</c> has its own text as its binary form, so a
+    /// COPY takes a text for it: a string type or an enum by its category, an extension's included, else a type whose
+    /// receive function reads a text. A text sent for any other is read as the bytes of its number, in code 0 when the
+    /// lengths agree: the eight characters of <c>12345.67</c> are a <c>money</c>.
+    /// </summary>
+    public const string TakesText =
+        "(t.typcategory IN ('S', 'E') OR t.typreceive::text IN ('textrecv', 'json_recv', 'xml_recv', 'charrecv'))";
 
     /// <summary>
     /// The way out of an integer column the table has no row for: PostgreSQL has no 8-bit and no unsigned integer
     /// (<see cref="ColumnTypeRefusals.UnheldInteger"/>).
     /// </summary>
     public static IReadOnlyList<IArrowType>? Refusal(Field field) => ColumnTypeRefusals.UnheldInteger(field, ByClr.ContainsKey);
+
+    private static string BareName(string providerType) => providerType.Split('(')[0].Trim().ToLowerInvariant();
 
     private static Row RowOf(Type clrType) => ByClr.GetValueOrDefault(Nullable.GetUnderlyingType(clrType) ?? clrType, Default);
 }
