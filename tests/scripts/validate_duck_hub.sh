@@ -174,14 +174,14 @@ EXCEL_FILE="$TMP_DIR/users.xlsx"
 EXCEL_INIT="INSTALL excel; LOAD excel;"
 
 echo "Testing export to Excel (.xlsx) via DuckDB excel extension..."
-"$DTPIPE" -i "$SRC_CSV" -o "duck:$TMP_DIR/excel_temp.duckdb" --table "users" --post-exec "$EXCEL_INIT COPY (SELECT * FROM users) TO '$EXCEL_FILE' WITH (FORMAT XLSX);" --no-stats >/dev/null 2>&1
+"$DTPIPE" -i "$SRC_CSV" -o "duck:$TMP_DIR/excel_temp.duckdb" --table "users" --post-exec "$EXCEL_INIT COPY (SELECT * FROM users) TO '$EXCEL_FILE' WITH (FORMAT XLSX, HEADER true);" --no-stats >/dev/null 2>&1
 
 if [ -f "$EXCEL_FILE" ]; then
     echo "Testing reading from Excel (.xlsx) via DuckDB read_xlsx..."
     "$DTPIPE" -i "duck:memory" --duck-init "$EXCEL_INIT" --query "SELECT * FROM read_xlsx('$EXCEL_FILE')" -o "$TMP_DIR/excel_read.csv" --no-stats
     OUT_LINES=$(wc -l < "$TMP_DIR/excel_read.csv" | tr -d ' ')
-    if [ "$OUT_LINES" -lt 900 ]; then
-        echo "FAIL: Expected at least 900 lines in Excel output, got $OUT_LINES"
+    if [ "$SRC_LINES" -ne "$OUT_LINES" ]; then
+        echo "FAIL: Expected $SRC_LINES lines in Excel output, got $OUT_LINES"
         exit 1
     fi
     echo "  -> Write and Read Excel (.xlsx) via DuckDB excel extension: PASSED ($OUT_LINES lines matched)"
