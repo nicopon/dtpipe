@@ -161,6 +161,29 @@ The table's files are read when their bounds may hold a key of the source. An `U
 each file that holds a replaced row. An `Ignore` writes again its own files, before it commits,
 without the rows whose key the table holds: the more of them the source brings, the longer it takes.
 
+## Reading the table with DuckDB
+
+```sql
+INSTALL iceberg; LOAD iceberg;
+CREATE SECRET catalog (TYPE iceberg, CLIENT_ID '<id>', CLIENT_SECRET '<secret>',
+    OAUTH2_SERVER_URI 'https://catalog.example.com/iceberg/v1/oauth/tokens',
+    OAUTH2_SCOPE 'catalog');
+ATTACH 'lakehouse' AS lake (TYPE iceberg, URI 'https://catalog.example.com/iceberg', SECRET catalog);
+SELECT * FROM lake.shop.sales;
+```
+
+This reads the table through [its REST catalog](#a-rest-catalog). Give DuckDB the server and the
+scope dtpipe uses: the server of `--iceberg-oauth-uri` when you set it, the catalog's own otherwise,
+and the scope of `--iceberg-oauth-scope`, `catalog` by default. Where dtpipe takes
+`--iceberg-token`, give the secret `TOKEN '<token>'` in place of the client.
+
+The client needs the right to read the table in the catalog. A catalog that hands out temporary keys
+gives them to DuckDB too, which then needs none of its own. For a catalog that hands out none,
+create a `TYPE s3` secret with the store's keys and add `ACCESS_DELEGATION_MODE 'none'` to `ATTACH`.
+
+DuckDB 2.0.1 reads from an S3-compatible store every column type a run writes, after each strategy.
+It shows a `fixed(n)` column as `ICEBERG_FIXED(n)`.
+
 ## Reading the table with Spark
 
 With Iceberg before 1.11, Spark's vectorized reads refuse the text and binary columns dtpipe writes.
