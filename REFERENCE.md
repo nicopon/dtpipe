@@ -1303,6 +1303,9 @@ a connection string for another account than the location's. **Writing to Azure 
 it is tested on the Azurite emulator only, and no engine has read back a table written to a real
 storage account.
 
+A run creates the namespace it lacks. When the catalog lets no client create one, the run fails and
+names it: create it in the catalog first.
+
 **Reading.** `-i iceberg:<namespace>.<table>` reads the table's current snapshot, or the one
 `--iceberg-snapshot` names; a snapshot the table does not have is refused, naming the current one.
 Tables of format versions 1, 2 and 3 are read, with data files in Parquet, Avro or ORC. A row that

@@ -174,6 +174,8 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
   Microsoft Fabric converts no table that has two. For Fabric, drop the table and write it again.
 - `--dry-run` refuses a column, an option, a key column or a table in the same words as the run,
   and creates nothing. The values of the key are judged by the run alone.
+- A run creates the namespace it lacks. Some catalogs let no client create one: the run then fails
+  and names it. Create it in the catalog, then run again.
 - A table in Google Cloud Storage, or at an address other than `s3://` and `abfss://`, is refused.
 - An 8 or 16-bit integer is stored as `int`, an unsigned 32-bit one as `long`.
 - An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
