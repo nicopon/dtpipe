@@ -1291,6 +1291,10 @@ With the keys, a catalog also gives the endpoint, the region and the address sty
 an Azure connection string, SAS token or account key, dtpipe asks the catalog for nothing and reads
 none of this.
 
+An S3-compatible store must support conditional writes (`If-None-Match: *`): the data files of a
+table are created with that header. Each has a name of its own, and the REST catalog, not the store,
+decides which commit stands.
+
 A table in Azure is opened with the `--azure-*` options of the [Azure](#object-storage-s3-azure)
 provider, else the default Azure credential chain, for the account its location names. The keys a
 catalog hands out for Azure are not used. `--azure-endpoint` is refused, since the location says the

@@ -171,6 +171,8 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
 - An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
   cast that brings it to a type the table takes.
 - A column of type `variant`, `geometry`, `geography` or `unknown` is refused, to read and to write.
+- An S3-compatible store must support conditional writes (`If-None-Match: *`): data files are
+  created with that header.
 - Hooks (`--pre-exec` and the others) are refused: an Iceberg table runs no command.
 - dtpipe neither compacts a table nor expires its snapshots: a run of a few rows adds a file.
 
