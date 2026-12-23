@@ -35,6 +35,9 @@ internal sealed class IcebergTables : IAsyncDisposable
 {
     private const string Example = "iceberg:sales.orders";
 
+    /// <summary>How long a cancelled run may ask its catalog for keys: one that does not answer must not hold a person back.</summary>
+    private static readonly TimeSpan CleanupLimit = TimeSpan.FromSeconds(5);
+
     private readonly Uri? _uri;
     private readonly string? _directory;
     private readonly string? _warehouse;
@@ -49,6 +52,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     private IcebergCatalogTimeout? _requests;
     private IcebergStores? _stores;
     private CancellationToken _run;
+    private CancellationTokenSource? _cleanup;
 
     private IcebergTables(
         TableIdentifier identifier, Uri? uri, string? directory, string? warehouse,
@@ -271,10 +275,16 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     /// <summary>
     /// Asks the catalog again for the keys of the table's files, by loading the table. A request to the store waits for it
-    /// and cannot pass its own cancellation, so it ends with the run's.
+    /// and cannot pass its own cancellation, so it ends with the run's. A run already cancelled still deletes the files it
+    /// wrote, with keys that may have ended: it is given <see cref="CleanupLimit"/> in all to ask for others.
     /// </summary>
-    private Task<IcebergDelegation> RenewAsync() => Explained("renew the store's keys of",
-        async () => HandedOut(await _rest!.LoadTableAsync(Identifier, _run).ConfigureAwait(false)), _run);
+    private Task<IcebergDelegation> RenewAsync()
+    {
+        var ct = _run;
+        if (ct.IsCancellationRequested) ct = LazyInitializer.EnsureInitialized(ref _cleanup, () => new CancellationTokenSource(CleanupLimit)).Token;
+        return Explained("renew the store's keys of",
+            async () => HandedOut(await _rest!.LoadTableAsync(Identifier, ct).ConfigureAwait(false)), ct);
+    }
 
     private string Redact(string? text) => SecretRedactor.For(_secrets)(_stores?.Redact(text) ?? text);
 
@@ -343,5 +353,6 @@ internal sealed class IcebergTables : IAsyncDisposable
         }
         _requests?.Dispose();
         _stores?.Dispose();
+        _cleanup?.Dispose();
     }
 }

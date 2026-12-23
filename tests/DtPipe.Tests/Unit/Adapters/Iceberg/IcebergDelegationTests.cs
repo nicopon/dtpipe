@@ -106,6 +106,38 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         _server.Refused.Should().Be(0);
     }
 
+    /// <summary>The keys near their end when the run is cancelled: new ones still delete the file it had closed.</summary>
+    [Fact]
+    public async Task A_Cancelled_Run_Renews_Its_Keys_To_Delete_Its_Files()
+    {
+        var table = await TableAsync();
+        _server.Table = table with
+        {
+            Properties = new Dictionary<string, string>(table.Properties) { ["write.target-file-size-bytes"] = "1", ["write.parquet.row-group-size-bytes"] = "1" }
+        };
+        var ends = new Dictionary<string, DateTimeOffset>();
+        _server.Takes = key => _clock.Now < ends[key];
+        _server.OnLoad = () =>
+        {
+            var key = $"key{ends.Count + 1}";
+            ends[key] = _clock.Now + TimeSpan.FromSeconds(60);
+            _server.Credentials = [("s3://lake/sales/orders", Keys(key, ends[key]))];
+        };
+
+        using var stop = new CancellationTokenSource();
+        await using (var writer = Writer(IcebergWriteStrategy.Ignore, "id"))
+        {
+            await writer.InitializeAsync(Id, stop.Token);
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(Id, [1]), stop.Token);
+            _server.Objects.Should().Be(1);
+
+            _clock.Now += TimeSpan.FromSeconds(70);
+            await stop.CancelAsync();
+        }
+
+        _server.Objects.Should().Be(0);
+    }
+
     [Fact]
     public async Task A_Fault_Of_The_Store_Shows_None_Of_The_Keys_Handed_Out()
     {
@@ -249,14 +281,18 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
     private async Task AppendAsync(S3WriterOptions? s3 = null, Action? midway = null, AzureWriterOptions? azure = null)
     {
         var ct = TestContext.Current.CancellationToken;
-        var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = _server.Url + "/catalog" }, s3 ?? new S3WriterOptions(), azure ?? new AzureWriterOptions(), null);
-        tables.Clock = _clock;
-
-        await using var writer = new IcebergDataWriter(tables, new IcebergWriterOptions());
+        await using var writer = Writer(IcebergWriteStrategy.Append, key: null, s3, azure);
         await writer.InitializeAsync(Id, ct);
         await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(Id, [1]), ct);
         midway?.Invoke();
         await writer.CompleteAsync(ct);
+    }
+
+    private IcebergDataWriter Writer(IcebergWriteStrategy strategy, string? key, S3WriterOptions? s3 = null, AzureWriterOptions? azure = null)
+    {
+        var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = _server.Url + "/catalog" }, s3 ?? new S3WriterOptions(), azure ?? new AzureWriterOptions(), null);
+        tables.Clock = _clock;
+        return new IcebergDataWriter(tables, new IcebergWriterOptions { Strategy = strategy, Key = key });
     }
 
     private static async Task<TableMetadata> TableAsync(string store = "s3://lake")
@@ -306,6 +342,9 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
 
         /// <summary>How many of the next requests the store asks to send again.</summary>
         public int Busy { get; set; }
+
+        /// <summary>How many objects the store holds.</summary>
+        public int Objects => _objects.Count;
 
         /// <summary>How many requests the store received.</summary>
         public int Requests { get; private set; }
