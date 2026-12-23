@@ -214,8 +214,8 @@ reads or writes a table without judging its features]`
 **The package carries EngineeredWood** and declares no dependency on it (its version: root `CLAUDE.md`, Build): the
 reference is `PrivateAssets="all"`, its assemblies ship in `lib/` and its license under `licenses/`, and the
 packages they use are declared here. A host gets EngineeredWood.Parquet through `DeltaLake`, whose reference must stay
-not private, and references the Iceberg packages and `EngineeredWood.Aws` itself (`DtPipe.csproj`), or its `deps.json`
-lists none of them and the host never loads them. `[unchecked: a nuspec that names EngineeredWood; a host without the
+not private, and references the Iceberg packages, `EngineeredWood.Aws` and `EngineeredWood.Azure` itself
+(`DtPipe.csproj`), or its `deps.json` lists none of them and the host never loads them. `[unchecked: a nuspec that names EngineeredWood; a host without the
 direct references]`
 
 `ParquetStreamReader` reads through EngineeredWood. **No EngineeredWood type leaves `Adapters/Parquet/` and
@@ -281,15 +281,21 @@ gates and the rule of one commit per run. No content of an address tells it from
 prefix is always needed.
 
 - **`IcebergTables` is the one place that reaches a catalog or a store**: a REST catalog, or a directory in the Hadoop
-  layout. Where a table is stored is known once its metadata is read, so the `s3` options are always borrowed, `IcebergStores`
-  opens what its locations name, and a location of another store is refused. A fault goes through
-  `Explained`, which prints a redacted message and never the library's exception.
+  layout. Where a table is stored is known once its metadata is read, so the `s3` and `azure` options are always borrowed
+  (`s3` first: a key both carry stays S3's in the `iceberg` block), `IcebergStores` opens what its locations name, and a
+  location of another store is refused. A fault goes through `Explained`, which prints a redacted message and never the
+  library's exception.
 - **The store's keys are the options', else the catalog's, else the SDK chain's** (`IcebergStores`), and no catalog has a
-  name or an option of its own. The catalog is asked (`IcebergDelegation.Request`) only when the options give no key. Each prefix it
+  name or an option of its own. The catalog is asked (`IcebergDelegation.Request`) only when the options give no S3 key and
+  no Azure secret; a SAS it hands out is masked and not used. Each S3 prefix it
   gives keys for is a store registered apart, so the resolver picks the longest above a file (locations, never texts); `storage-credentials` win over
   the table's `config`. The library keeps both and builds nothing from them. `VendedKeys` renews the keys by loading
   the table again, before their end, inside the request that needs them: never copy its keys into a client, which would
   outlive them. Every secret of an answer enters the redaction (`IcebergTables.HandedOut`) before a store is opened with it.
+- **An Azure location is registered as the metadata names it** (`abfss://<container>@<host>`), never under the client's
+  own `Location`: an emulator's is an `http` address no location matches. The client is `AzureBlobClientFactory`'s, so its
+  redactor joins the run's. A connection string names its own endpoint, so one for another account than the location's is
+  refused before the store: the files would go where the catalog does not look.
 - **The schema is the table's, by field id.** A field the writer hands over carries no id (`IcebergColumns.WithoutIds`):
   a server renumbers the columns it is asked to create, and an id the source's own table left on a field would match the
   wrong column. The library then matches by name.
@@ -319,7 +325,8 @@ prefix is always needed.
   library writes these columns plain, which `readback_iceberg.sh --spark` shows.
 
 `[CI: IcebergTablesTests, IcebergDelegationTests, IcebergDataWriterTests, ReadConformanceTests, WriteConformanceTests, ParquetSlicedBatchTests,
-ComposedOptionsBindingTests]` `[local: readback_iceberg.sh, with --spark before a change of EngineeredWood's version]`
+ComposedOptionsBindingTests]` `[local: readback_iceberg.sh, with --spark before a change of EngineeredWood's version;
+IcebergAzureIntegrationTests (Azurite)]`
 `[unchecked: a path that reaches a catalog or a store without IcebergTables]`
 
 ## Writing adapter help (`[Description]` / `[ComponentHelp]`)

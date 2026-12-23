@@ -228,9 +228,12 @@ public class ComposedOptionsBindingTests
         Assert.Null(registry.Get<AzureWriterOptions>().AccountName);
     }
 
-    /// <summary>Only the catalog knows where a table is stored, so the S3 block follows an Iceberg table whatever its address.</summary>
+    /// <summary>
+    /// Only the catalog knows where a table is stored, so the S3 and Azure blocks follow an Iceberg table whatever its
+    /// address. A key both carry, an <c>endpoint</c>, stays S3's in the <c>iceberg</c> block.
+    /// </summary>
     [Fact]
-    public void Yaml_Binds_The_S3_Block_Of_An_Iceberg_Table_And_The_Iceberg_Block_Wins()
+    public void Yaml_Binds_The_Store_Blocks_Of_An_Iceberg_Table_And_The_Iceberg_Block_Wins()
     {
         using var sp = BuildProvider();
         var analysis = sp.GetRequiredService<JobAnalysis>();
@@ -243,11 +246,15 @@ public class ComposedOptionsBindingTests
                 s3:
                   endpoint: "http://store:8333"
                   region: "from-s3"
+                azure:
+                  account-name: "lake"
                 iceberg:
                   catalog: "http://catalog:8181"
                   strategy: "Upsert"
                   key: "id"
                   region: "from-iceberg"
+                  account-key: "from-iceberg"
+                  endpoint: "http://iceberg-store:8333"
             """;
 
         var parsed = analysis.Parse(yaml);
@@ -259,8 +266,11 @@ public class ComposedOptionsBindingTests
         Assert.Equal("http://catalog:8181", registry.Get<IcebergWriterOptions>().Catalog);
         Assert.Equal(IcebergWriteStrategy.Upsert, registry.Get<IcebergWriterOptions>().Strategy);
         Assert.Equal("id", registry.Get<IcebergWriterOptions>().Key);
-        Assert.Equal("http://store:8333", registry.Get<S3WriterOptions>().Endpoint);
+        Assert.Equal("http://iceberg-store:8333", registry.Get<S3WriterOptions>().Endpoint);
         Assert.Equal("from-iceberg", registry.Get<S3WriterOptions>().Region);
+        Assert.Equal("lake", registry.Get<AzureWriterOptions>().AccountName);
+        Assert.Equal("from-iceberg", registry.Get<AzureWriterOptions>().AccountKey);
+        Assert.Null(registry.Get<AzureWriterOptions>().Endpoint);
     }
 
     [Theory]

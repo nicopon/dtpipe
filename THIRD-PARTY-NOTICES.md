@@ -10,11 +10,11 @@ Apache License 2.0, the license of every Apache-2.0 entry below.
 
 Apache License 2.0. Copyright 2025 clast-project. EngineeredWood has no NOTICE file.
 
-dtpipe carries its assemblies `EngineeredWood.Avro`, `EngineeredWood.Aws`, `EngineeredWood.Core`,
-`EngineeredWood.Expressions`, `EngineeredWood.Expressions.Arrow`, `EngineeredWood.Iceberg`,
-`EngineeredWood.Iceberg.Rest`, `EngineeredWood.Iceberg.Table`, `EngineeredWood.Orc`,
-`EngineeredWood.Parquet` and `EngineeredWood.TableFormat`, unchanged, from the packages of the same
-names on nuget.org.
+dtpipe carries its assemblies `EngineeredWood.Avro`, `EngineeredWood.Aws`, `EngineeredWood.Azure`,
+`EngineeredWood.Core`, `EngineeredWood.Expressions`, `EngineeredWood.Expressions.Arrow`,
+`EngineeredWood.Iceberg`, `EngineeredWood.Iceberg.Rest`, `EngineeredWood.Iceberg.Table`,
+`EngineeredWood.Orc`, `EngineeredWood.Parquet` and `EngineeredWood.TableFormat`, unchanged, from the
+packages of the same names on nuget.org.
 
 ## The packages EngineeredWood depends on
 

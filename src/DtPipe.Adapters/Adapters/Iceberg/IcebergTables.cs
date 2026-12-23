@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using Amazon.Runtime;
 using DtPipe.Adapters.Common;
+using Azure;
+using Azure.Identity;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.S3;
 using DtPipe.Core.Expressions;
 using EngineeredWood.Iceberg;
@@ -37,6 +40,8 @@ internal sealed class IcebergTables : IAsyncDisposable
     private readonly string? _warehouse;
     private readonly IReadOnlyDictionary<string, string> _properties;
     private readonly Func<S3ConnectionOptions> _storage;
+    private readonly AzureConnectionOptions _azure;
+    private readonly Func<Uri, AzureBlobClientResolution> _blobs;
     private readonly ConcurrentBag<string?> _secrets;
 
     private ICatalog? _catalog;
@@ -47,7 +52,8 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     private IcebergTables(
         TableIdentifier identifier, Uri? uri, string? directory, string? warehouse,
-        IReadOnlyDictionary<string, string> properties, Func<S3ConnectionOptions> storage, IEnumerable<string?> secrets)
+        IReadOnlyDictionary<string, string> properties, Func<S3ConnectionOptions> storage,
+        AzureConnectionOptions azure, IStringContentResolver? resolver, IEnumerable<string?> secrets)
     {
         Identifier = identifier;
         _uri = uri;
@@ -55,6 +61,8 @@ internal sealed class IcebergTables : IAsyncDisposable
         _warehouse = warehouse;
         _properties = properties;
         _storage = storage;
+        _azure = azure;
+        _blobs = endpoint => AzureBlobClientFactory.Resolve(azure, endpoint, resolver);
         _secrets = [.. secrets];
     }
 
@@ -83,9 +91,11 @@ internal sealed class IcebergTables : IAsyncDisposable
     /// <param name="address">The table's name, the <c>iceberg:</c> prefix already stripped.</param>
     /// <param name="options">The catalog and its credentials.</param>
     /// <param name="s3">The credentials of the store that holds the files of a REST catalog's tables.</param>
+    /// <param name="azure">The <c>--azure-*</c> options of a table stored in Azure, resolved when its location is opened.</param>
     /// <param name="serviceProvider">Resolves the option references of the credentials.</param>
     /// <exception cref="InvalidOperationException">The address names no table, or the options name no catalog or contradict one another.</exception>
-    public static IcebergTables Of(string address, IcebergCatalogOptions options, S3ConnectionOptions s3, IServiceProvider? serviceProvider)
+    public static IcebergTables Of(
+        string address, IcebergCatalogOptions options, S3ConnectionOptions s3, AzureConnectionOptions azure, IServiceProvider? serviceProvider)
     {
         var resolver = serviceProvider?.GetService<IStringContentResolver>();
         var identifier = Parse(address);
@@ -106,7 +116,7 @@ internal sealed class IcebergTables : IAsyncDisposable
             RefuseWithADirectory(("--iceberg-warehouse", warehouse), ("--iceberg-credential", credential),
                 ("--iceberg-token", token), ("--iceberg-oauth-uri", oauthUri), ("--iceberg-oauth-scope", scope));
             return new IcebergTables(identifier, null, Path.GetFullPath(catalog), null, new Dictionary<string, string>(),
-                () => S3ClientFactory.ResolveReferences(s3, resolver), []);
+                () => S3ClientFactory.ResolveReferences(s3, resolver), azure, resolver, []);
         }
 
         // A URI that is refused is not printed: its user information may hold a credential.
@@ -131,7 +141,7 @@ internal sealed class IcebergTables : IAsyncDisposable
 
         var separator = credential?.IndexOf(':') ?? -1;
         return new IcebergTables(identifier, uri, null, string.IsNullOrWhiteSpace(warehouse) ? null : warehouse, properties,
-            () => S3ClientFactory.ResolveReferences(s3, resolver),
+            () => S3ClientFactory.ResolveReferences(s3, resolver), azure, resolver,
             [credential, separator >= 0 ? credential![(separator + 1)..] : null, token]);
 
         void Add(string name, string? value)
@@ -203,7 +213,7 @@ internal sealed class IcebergTables : IAsyncDisposable
 
         var store = _storage();
         foreach (var secret in new[] { store.AccessKey, store.SecretKey, store.SessionToken }) _secrets.Add(secret);
-        _stores ??= new IcebergStores(store, Storage, RenewAsync, Clock);
+        _stores ??= new IcebergStores(store, _azure, _blobs, Storage, RenewAsync, Clock);
 
         // The catalog does not dispose the handler it is given.
         _requests ??= new IcebergCatalogTimeout(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit);
@@ -211,7 +221,7 @@ internal sealed class IcebergTables : IAsyncDisposable
             new RestCatalogOptions
             {
                 Uri = _uri, Warehouse = _warehouse, StorageResolver = Storage, HttpMessageHandler = _requests,
-                Properties = _stores.Delegated ? new Dictionary<string, string>([.. _properties, IcebergDelegation.Request]) : _properties
+                Properties = _stores.Asks ? new Dictionary<string, string>([.. _properties, IcebergDelegation.Request]) : _properties
             }, ct).ConfigureAwait(false);
         return Decorated(_rest);
     }
@@ -241,7 +251,7 @@ internal sealed class IcebergTables : IAsyncDisposable
             if (!_stores!.Reach(location, handedOut))
                 throw new NotSupportedException(
                     $"The Iceberg table {DisplayName} is stored at '{ShownLocation(location)}', which dtpipe does not reach: a table of a REST " +
-                    "catalog is read and written on S3 or a compatible store (s3://) only.");
+                    "catalog is read and written on S3 or a compatible store (s3://) or on Azure Data Lake Storage (abfss://) only.");
         }
     }
 
@@ -260,10 +270,13 @@ internal sealed class IcebergTables : IAsyncDisposable
     private Task<IcebergDelegation> RenewAsync() => Explained("renew the store's keys of",
         async () => HandedOut(await _rest!.LoadTableAsync(Identifier, _run).ConfigureAwait(false)), _run);
 
-    private string Redact(string? text) => SecretRedactor.For(_secrets)(text);
+    private string Redact(string? text) => SecretRedactor.For(_secrets)(_stores?.Redact(text) ?? text);
 
+    // The user information of an Azure location is its container, unless it holds a ':'.
     private static string ShownLocation(string location)
-        => Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 ? location : "***";
+        => Uri.TryCreate(location, UriKind.Absolute, out var uri)
+           && (uri.UserInfo.Length == 0 || (uri.Scheme is "abfs" or "abfss" or "wasb" or "wasbs" && !uri.UserInfo.Contains(':')))
+            ? location : "***";
 
     /// <summary>
     /// Runs <paramref name="step"/>, a call to the catalog or to the store, and tells a fault of either in a person's words.
@@ -299,12 +312,20 @@ internal sealed class IcebergTables : IAsyncDisposable
                 $"Grant the client the right on the table, or give another with --iceberg-credential or --iceberg-token. It says: {Redact(forbidden.ServerMessage)}"),
             RestCatalogException or HttpRequestException => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
-            AmazonServiceException or AmazonClientException => new InvalidOperationException(
-                $"Failed to {verb} the Iceberg table {DisplayName}: its store answers {Redact(cause.Message)}"),
+            AmazonServiceException or AmazonClientException or RequestFailedException => StoreAnswers(),
+            // The Azure SDK wraps the faults of every try of a request in an AggregateException, a time-out as a cancellation.
+            AggregateException { InnerException: RequestFailedException or IOException or OperationCanceledException }
+                when !ct.IsCancellationRequested => StoreAnswers(),
+            AuthenticationFailedException => new InvalidOperationException(
+                $"Failed to {verb} the Iceberg table {DisplayName}: no credential opens its store. Give one with --azure-account-name and " +
+                $"--azure-account-key, --azure-sas-token or --azure-connection-string. It says: {Redact(cause.Message)}"),
             UnregisteredStorageLocationException outside => new NotSupportedException(
                 $"The Iceberg table {DisplayName} has a file at '{ShownLocation(outside.Location.ToString())}', outside the stores its metadata names, which dtpipe does not reach."),
             _ => null
         };
+
+        InvalidOperationException StoreAnswers()
+            => new($"Failed to {verb} the Iceberg table {DisplayName}: its store answers {Redact(cause.Message)}");
     }
 
     public async ValueTask DisposeAsync()

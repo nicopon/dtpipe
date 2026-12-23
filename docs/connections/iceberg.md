@@ -22,7 +22,7 @@ Iceberg support is **experimental**: its options and its behaviour may change be
 | `--iceberg-catalog` | The table is |
 |:---|:---|
 | A directory, `./lake` | In `./lake/<namespace>/<table>`, the layout of a Hadoop catalog |
-| `http://…` or `https://…` | Wherever the REST catalog of that address keeps it, in S3 or a compatible store |
+| `http://…` or `https://…` | Wherever the REST catalog of that address keeps it, in S3 or a compatible store, or in Azure Data Lake Storage |
 
 A directory needs no server. Another engine reads the table by its path:
 
@@ -44,8 +44,9 @@ dtpipe -i sales.parquet -o iceberg:shop.sales \
 or another server does when `--iceberg-oauth-uri` names it. `--iceberg-token` gives a token
 directly. A catalog that serves one warehouse needs no `--iceberg-warehouse`.
 
-The catalog gives the table's location, and dtpipe reads and writes the files itself, in S3 or a
-compatible store. The keys of that store come from the first of these that gives any:
+The catalog gives the table's location, and dtpipe reads and writes the files itself: in S3 or a
+compatible store (`s3://`), or in [Azure Data Lake Storage](#a-table-in-azure) (`abfss://`). The
+keys of an S3 store come from the first of these that gives any:
 
 1. **The options**: `--s3-access-key` and `--s3-secret-key`, as for `s3://`.
 2. **The catalog**, when it hands out temporary keys. The command above needs no other option.
@@ -74,6 +75,26 @@ sales:
       access-key: ${{keyring://store-key}}
       secret-key: ${{keyring://store-secret}}
 ```
+
+## A table in Azure
+
+> **Writing to Azure is not validated.** It is tested on the Azurite emulator only, and no engine
+> has read back a table dtpipe wrote to a real storage account. Check yours before you rely on it.
+
+A location `abfss://<container>@<account>.dfs.core.windows.net/…` is read and written with the
+`--azure-*` options, as `azure:` is: a connection string, a SAS token, or an account name and its
+key. Without any, the default Azure credential chain signs for the account the location names (see
+[Credentials](object-storage.md#credentials)). The keys a catalog hands out for Azure are not used.
+
+```bash
+dtpipe -i sales.parquet -o iceberg:shop.sales \
+  --iceberg-catalog https://catalog.example.com/iceberg --iceberg-credential '${{keyring://iceberg-client}}' \
+  --azure-account-name lake --azure-account-key '${{keyring://lake-key}}'
+```
+
+The location already says the endpoint, so `--azure-endpoint` is refused. A connection string says
+its own, and one for another account than the location's is refused: the files would go where the
+catalog does not look. In a job, these go in the `azure` block.
 
 ## Reading a table
 
@@ -145,11 +166,13 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
   Microsoft Fabric converts no table that has two. For Fabric, drop the table and write it again.
 - `--dry-run` refuses a column, an option, a key column or a table in the same words as the run,
   and creates nothing. The values of the key are judged by the run alone.
-- A table in Azure or Google storage is refused.
+- A table in Google Cloud Storage, or at an address other than `s3://` and `abfss://`, is refused.
 - An 8 or 16-bit integer is stored as `int`, an unsigned 32-bit one as `long`.
 - An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
   cast that brings it to a type the table takes.
 - A column of type `variant`, `geometry`, `geography` or `unknown` is refused, to read and to write.
+- An S3-compatible store must support conditional writes (`If-None-Match: *`): data files are
+  created with that header.
 - Hooks (`--pre-exec` and the others) are refused: an Iceberg table runs no command.
 - dtpipe neither compacts a table nor expires its snapshots: a run of a few rows adds a file.
 
