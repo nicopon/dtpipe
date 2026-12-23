@@ -1355,10 +1355,12 @@ are honoured, except `write.merge.mode`: an `Upsert` writes a changed file again
 is refused.
 
 **Upsert and Ignore.** `--key` names columns the source and the table both hold; a nested column
-cannot be one. The source is held in memory, up to 512 MB: a null key, a key the source gives twice
-and a source past that bound stop the run, which commits nothing. The run reads the key's columns of
-each file whose partition or bounds may hold a key of the source: a key of whole numbers, dates,
-timestamps or text skips the others.
+cannot be one. The rows go to data files as they come, and only the source's keys are held in memory,
+up to 512 MB: a null key, a key the source gives twice and more keys than that stop the run, which
+commits nothing. The run then reads the key's columns of each file whose partition or bounds may hold
+a key of the source: a key of whole numbers, dates, timestamps or text skips the others. An `Upsert`
+writes each file that holds a replaced row again, without it. An `Ignore` writes its own files again,
+before its commit, without the rows whose key the table holds.
 
 | Column | Iceberg type |
 |:---|:---|

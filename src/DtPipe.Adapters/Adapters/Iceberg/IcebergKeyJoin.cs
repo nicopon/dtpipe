@@ -7,6 +7,7 @@ using EngineeredWood.Expressions;
 using EngineeredWood.Iceberg;
 using EngineeredWood.Iceberg.Data;
 using EngineeredWood.Iceberg.Expressions;
+using EngineeredWood.Iceberg.Manifest;
 using EngineeredWood.IO;
 using Schema = EngineeredWood.Iceberg.Schema;
 using X = EngineeredWood.Expressions.Expressions;
@@ -14,8 +15,8 @@ using X = EngineeredWood.Expressions.Expressions;
 namespace DtPipe.Adapters.Iceberg;
 
 /// <summary>
-/// The table's side of an Upsert and an Ignore: which of its files hold a key of the source, which keys those are, and a
-/// file's rows without them. It reads the table and writes nothing.
+/// The match of an Upsert and an Ignore by key: which files hold a key of a set, which keys those are, and a file's rows
+/// without them. It reads the table's files, and those an Ignore wrote that no snapshot names, and writes nothing.
 /// </summary>
 /// <remarks>
 /// It stands in place of EngineeredWood's MERGE, which refuses a table that has a <c>uuid</c> or a <c>time</c> column. The
@@ -24,12 +25,11 @@ namespace DtPipe.Adapters.Iceberg;
 /// <param name="table">The table, as the run read it.</param>
 /// <param name="storage">The stores that hold its files.</param>
 /// <param name="positions">The ordinals of the key's columns in the table's schema.</param>
-/// <param name="keys">The source's keys, read by <see cref="Reader"/>.</param>
-internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storage, IReadOnlyList<int> positions, IReadOnlyCollection<RowKey> keys)
+/// <param name="keys">The keys to match: the source's, or those of them the table holds. Read by <see cref="Reader"/>.</param>
+internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storage, IReadOnlyList<int> positions, IReadOnlySet<RowKey> keys)
 {
     private readonly IcebergTableReader _reader = new(table, storage);
     private readonly Schema _schema = table.Schemas.First(s => s.SchemaId == table.CurrentSchemaId);
-    private readonly HashSet<RowKey> _keys = keys as HashSet<RowKey> ?? [.. keys];
 
     /// <summary>
     /// The reading of a key, off the source's rows as off the table's: two zeros of a float are one key, two NaNs too, and a
@@ -45,7 +45,7 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
     });
 
     /// <summary>
-    /// The table's files that may hold a key of the source, by their partitions and their bounds, each with every delete
+    /// The table's files that may hold one of the keys, by their partitions and their bounds, each with every delete
     /// file that applies to it: a plan under a filter leaves out those the filter excludes, whose rows a rewrite of the
     /// file would bring back.
     /// </summary>
@@ -60,7 +60,7 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
     }
 
     /// <summary>
-    /// Whether a row of <paramref name="file"/> holds a key of the source. With <paramref name="found"/>, every key it holds
+    /// Whether a row of <paramref name="file"/> holds one of the keys. With <paramref name="found"/>, every key it holds
     /// is added to it; without, the read stops at the first.
     /// </summary>
     public async Task<bool> HoldsAsync(FileScanTask file, HashSet<RowKey>? found, CancellationToken ct)
@@ -74,7 +74,7 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
             {
                 foreach (var (key, _) in reader.Read(batch))
                 {
-                    if (key is not { } held || !_keys.Contains(held)) continue;
+                    if (key is not { } held || !keys.Contains(held)) continue;
                     if (found is null) return true;
                     found.Add(held);
                     any = true;
@@ -85,12 +85,12 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
     }
 
     /// <summary>
-    /// The rows of <paramref name="file"/> whose key the source lacks, in the table's columns, with their lineage where the
-    /// table's format has one. The caller owns each batch.
+    /// The rows of <paramref name="file"/> that hold none of the keys, in the table's columns, and with their lineage when
+    /// <paramref name="lineage"/> asks for it. The caller owns each batch.
     /// </summary>
-    public async IAsyncEnumerable<RecordBatch> OtherRowsAsync(FileScanTask file, [EnumeratorCancellation] CancellationToken ct)
+    public async IAsyncEnumerable<RecordBatch> OtherRowsAsync(FileScanTask file, bool lineage, [EnumeratorCancellation] CancellationToken ct)
     {
-        var columns = HasLineage(table)
+        var columns = lineage
             ? new Schema(_schema.SchemaId, [.. _schema.Fields, MetadataColumns.RowId, MetadataColumns.LastUpdatedSequenceNumber])
             : _schema;
         var reader = Reader(positions);
@@ -98,13 +98,16 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
         {
             using (batch)
             {
-                if (Without(batch, reader, _keys) is { } kept) yield return kept;
+                if (Without(batch, reader, keys) is { } kept) yield return kept;
             }
         }
     }
 
+    /// <summary>A file the run wrote and no snapshot names, to be read as one of the table's: no delete file applies to it, and its rows have no id yet.</summary>
+    public FileScanTask Unpublished(DataFile file) => new(file, file.SpecId ?? table.DefaultSpecId, DataSequenceNumber: 0, FirstRowId: null, Deletes: [], Residual: X.True);
+
     /// <summary>The rows of <paramref name="batch"/> whose key is not one of <paramref name="left"/>, as a batch of its own; null when there is none.</summary>
-    public static RecordBatch? Without(RecordBatch batch, RowKeyReader reader, IReadOnlySet<RowKey> left)
+    private static RecordBatch? Without(RecordBatch batch, RowKeyReader reader, IReadOnlySet<RowKey> left)
     {
         var read = reader.Read(batch);
         var kept = Enumerable.Range(0, read.Length).Where(row => read[row].Key is not { } key || !left.Contains(key)).ToArray();
@@ -115,7 +118,7 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
     public static bool HasLineage(TableMetadata table) => table.FormatVersion >= 3;
 
     /// <summary>
-    /// What a row must satisfy to hold a key of the source, on the key's columns whose order the table's bounds state: whole
+    /// What a row must satisfy to hold one of the keys, on the key's columns whose order the table's bounds state: whole
     /// numbers, dates, timestamps and text. Null when the key has none, and every file is read.
     /// </summary>
     private Predicate? Range()
@@ -124,7 +127,7 @@ internal sealed class IcebergKeyJoin(TableMetadata table, StorageResolver storag
         for (var k = 0; k < positions.Count; k++)
         {
             object? least = null, most = null;
-            foreach (var key in _keys)
+            foreach (var key in keys)
             {
                 var value = key[k];
                 if (Literal(value) is null) { least = null; break; }
