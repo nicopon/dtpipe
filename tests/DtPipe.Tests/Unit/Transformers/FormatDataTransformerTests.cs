@@ -212,6 +212,18 @@ public class FormatDataTransformerTests
         result[2]![2].Should().Be("-ValB");
     }
 
+    [Fact]
+    public async Task A_Date_A_Time_And_A_Timestamp_Are_Written_By_The_Text_Every_Step_Writes()
+    {
+        var transformer = new FormatDataTransformer(new FormatOptions { Format = ["R:{D}|{H}|{T}|{D:dd/MM/yyyy}"] });
+        var columns = new List<PipeColumnInfo> { new("D", typeof(DateOnly), true), new("H", typeof(TimeOnly), true), new("T", typeof(DateTime), true), new("R", typeof(string), true) };
+
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        var row = StepRows.TransformOne(transformer, columns, [new DateOnly(2024, 3, 1), new TimeOnly(10, 11, 45), new DateTime(2024, 3, 1, 10, 11, 12), null]);
+
+        row![3].Should().Be("2024-03-01|10:11:45|2024-03-01 10:11:12|01/03/2024");
+    }
+
     public static TheoryData<string, string> ValuesWithNoTextForm() => new()
     {
         { "binary", "{C}" },

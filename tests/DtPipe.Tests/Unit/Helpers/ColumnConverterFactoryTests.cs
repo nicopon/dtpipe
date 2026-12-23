@@ -290,6 +290,58 @@ public class ColumnConverterFactoryTests
         Assert.Same(DBNull.Value, convert(null));
     }
 
+    public static TheoryData<object, Type, object> Kept => new()
+    {
+        { 5L, typeof(short), (short)5 },
+        { 5.00m, typeof(int), 5 },
+        { 1, typeof(bool), true },
+        { true, typeof(decimal), 1m },
+        { 1.5m, typeof(double), 1.5 },
+        { double.NegativeInfinity, typeof(float), float.NegativeInfinity },
+        { new DateOnly(2024, 3, 1), typeof(DateTime), new DateTime(2024, 3, 1) },
+        { new TimeOnly(10, 11, 12), typeof(TimeSpan), new TimeSpan(10, 11, 12) },
+        { 12.50m, typeof(string), "12.50" },
+        { new DateOnly(2024, 3, 1), typeof(string), "2024-03-01" },
+        { new TimeOnly(10, 11, 12, 500), typeof(string), "10:11:12.5" },
+        { new DateTime(2024, 3, 1, 10, 11, 12), typeof(string), "2024-03-01 10:11:12" },
+        { new DateTimeOffset(2024, 3, 1, 10, 11, 12, TimeSpan.Zero), typeof(string), "2024-03-01 10:11:12+00:00" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Kept))]
+    public void A_Value_The_Column_Gives_Back_Is_Converted(object value, Type target, object expected)
+        => Assert.Equal(expected, ColumnConverterFactory.Build(value.GetType(), target, "n")(value));
+
+    [Theory]
+    [InlineData(70000, typeof(short), typeof(OverflowException))]
+    [InlineData(5, typeof(bool), typeof(ValueNotKeptException))]
+    [InlineData(9007199254740993L, typeof(double), typeof(ValueNotKeptException))]
+    [InlineData(1e300, typeof(float), typeof(OverflowException))]
+    [InlineData(5, typeof(byte[]), typeof(InvalidOperationException))]
+    [InlineData(5, typeof(DateTime), typeof(InvalidOperationException))]
+    [InlineData(new byte[] { 1, 2 }, typeof(string), typeof(InvalidOperationException))]
+    public void A_Value_The_Column_Does_Not_Give_Back_Is_Refused_Naming_Both_Types(object value, Type target, Type refusal)
+    {
+        var convert = ColumnConverterFactory.Build(value.GetType(), target, "n", default, new ColumnSpelling("NATIVE", "arrow"));
+
+        var ex = Assert.Throws(refusal, () => convert(value));
+
+        Assert.StartsWith("Column 'n' is NATIVE and ", ex.Message);
+        if (refusal == typeof(InvalidOperationException)) Assert.Contains("the source sends arrow, which the writer does not convert", ex.Message);
+        Assert.DoesNotContain(value.ToString()!, ex.Message);
+        Assert.Same(DBNull.Value, convert(null));
+    }
+
+    [Fact]
+    public void A_Moment_With_No_Zone_Is_In_Utc_In_A_Column_Of_Instants_Whatever_The_Machine()
+    {
+        var timestamp = ColumnConverterFactory.Build(typeof(DateTime), typeof(DateTimeOffset), "n");
+        var date = ColumnConverterFactory.Build(typeof(DateOnly), typeof(DateTimeOffset), "n");
+
+        Assert.Equal(TimeSpan.Zero, Assert.IsType<DateTimeOffset>(timestamp(new DateTime(2024, 7, 1, 10, 11, 12))).Offset);
+        Assert.Equal(TimeSpan.Zero, Assert.IsType<DateTimeOffset>(date(new DateOnly(2024, 7, 1))).Offset);
+    }
+
     [Theory]
     [InlineData(typeof(string), typeof(int), true)]
     [InlineData(typeof(string), typeof(DateOnly), true)]
@@ -298,7 +350,39 @@ public class ColumnConverterFactoryTests
     [InlineData(typeof(DateTimeOffset), typeof(DateOnly), true)]
     [InlineData(typeof(DateTime), typeof(DateTime), false)]
     [InlineData(typeof(int), typeof(long), false)]
+    [InlineData(typeof(long), typeof(int), true)]
+    [InlineData(typeof(int), typeof(decimal), true)]
+    [InlineData(typeof(TimeOnly), typeof(int), true)]
     [InlineData(typeof(decimal), typeof(decimal), false)]
     public void Which_Pairs_Are_Judged_Value_By_Value(Type source, Type target, bool judged)
         => Assert.Equal(judged, ColumnConverterFactory.JudgesValues(source, target));
+
+    [Theory]
+    [InlineData(typeof(DateTime), typeof(DateTime))]
+    [InlineData(typeof(DateTimeOffset), typeof(DateTimeOffset))]
+    [InlineData(typeof(TimeOnly), typeof(TimeOnly))]
+    [InlineData(typeof(DateTime), typeof(DateTimeOffset))]
+    [InlineData(typeof(DateTimeOffset), typeof(DateTime))]
+    [InlineData(typeof(TimeOnly), typeof(TimeSpan))]
+    public void A_Column_That_Keeps_Whole_Seconds_Refuses_A_Fraction_Naming_The_Column(Type source, Type target)
+    {
+        var keeps = ColumnKeeps.Of(target, 0, null);
+        var convert = ColumnConverterFactory.Build(source, target, "seen", keeps);
+
+        Assert.True(ColumnConverterFactory.JudgesValues(source, target, keeps));
+        Assert.IsType(target, convert(At(source, 0)));
+        Assert.Contains("'seen'", Assert.Throws<ValueNotKeptException>(() => convert(At(source, 500))).Message);
+
+        static object At(Type type, int milliseconds)
+        {
+            var moment = new DateTime(2024, 3, 1, 10, 11, 12, milliseconds, DateTimeKind.Utc);
+            return type == typeof(DateTime) ? moment
+                : type == typeof(TimeOnly) ? TimeOnly.FromDateTime(moment)
+                : new DateTimeOffset(moment);
+        }
+    }
+
+    [Fact]
+    public void A_Column_That_Keeps_Microseconds_Leaves_A_Timestamp_Of_Its_Type_Unjudged()
+        => Assert.False(ColumnConverterFactory.JudgesValues(typeof(DateTime), typeof(DateTime), new ColumnKeeps(FractionDigits: 6)));
 }

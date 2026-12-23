@@ -21,6 +21,11 @@ sub-namespace.
 - **A JavaScript engine runs in UTC** (`JsEngineProvider`): a zone-less timestamp crosses a script as the
   same wall clock on every host, and a script's `Date` methods read it in UTC. The host's zone would
   shift the value on the way back. `[local: EndToEndOutputTests under TZ=Europe/Paris]`
+- **The text of a value has one source, `ValueText` (Core)**: a cell `--format` or `--mask` writes, and a date or a
+  time of day a script compares or concatenates (`JsTemporalValue`, which `JsEngineProvider` hands over for them),
+  the text the database writers write too. Never call `ToString()` on a cell: .NET spells a date month first and drops
+  the seconds of a time. A value a script returns under a text column keeps the ISO form of `ProducedValue`.
+  `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.

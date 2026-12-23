@@ -33,10 +33,11 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     // Maps column names to target DB types (e.g. "ID" -> OracleDbType.Raw)
     private Dictionary<string, OracleDbType>? _targetColumnTypes;
 
-    // What each target column keeps of a value, by name, and the type each source column sends, read before the
-    // columns take the target's types: the converters judge a value of the one against the other.
+    // What each target column keeps of a value and its type as Oracle spells it, by name, and the source's columns, read
+    // before the columns take the target's types: the converters judge a value of the one against the other.
     private Dictionary<string, ColumnKeeps>? _targetKeeps;
-    private Type[]? _sourceTypes;
+    private Dictionary<string, string>? _nativeTypes;
+    private PipeColumnInfo[]? _sourceColumns;
 
     // The target columns that hold an instant (WITH TIME ZONE, WITH LOCAL TIME ZONE), by name, which the type map reads
     // as DateTime. The converter writes an instant there, with its offset, whatever the source sends: a DateTime bound
@@ -87,7 +88,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
-        _sourceTypes = _columns!.Select(c => c.ClrType).ToArray();
+        _sourceColumns = _columns!.ToArray();
         TargetSchemaInfo? result = null;
         switch (_options.Strategy)
         {
@@ -168,6 +169,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                 SyncColumnsFromIntrospection(schemaInfo);
                 _targetColumnTypes = new Dictionary<string, OracleDbType>(StringComparer.OrdinalIgnoreCase);
                 _targetKeeps = new Dictionary<string, ColumnKeeps>(StringComparer.OrdinalIgnoreCase);
+                _nativeTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 _instantColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var col in schemaInfo.Columns)
                 {
@@ -178,6 +180,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                         _targetColumnTypes[col.Name] = dbType.Value;
                     }
                     _targetKeeps[col.Name] = KeepsOf(col);
+                    _nativeTypes[col.Name] = col.NativeType;
                 }
             }
         }
@@ -378,9 +381,12 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         for (int i = 0; i < _columns.Count; i++)
         {
             var keeps = _targetKeeps is not null && _targetKeeps.TryGetValue(_columns[i].Name, out var kept) ? kept : default;
-            var source = _sourceTypes?[i] ?? _columns[i].ClrType;
+            var source = _sourceColumns?[i] ?? _columns[i];
             var target = _instantColumns?.Contains(_columns[i].Name) == true ? typeof(DateTimeOffset) : _columns[i].ClrType;
-            var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(source, target, _columns[i].Name, keeps));
+            var spelling = ColumnSpelling.Of(_nativeTypes?.GetValueOrDefault(_columns[i].Name), source.Field);
+            var convert = ColumnConverterFactory.Build(source.ClrType, target, _columns[i].Name, keeps, spelling);
+            // A list or a struct is JSON in a text column, and has no form in any other, which the converter refuses.
+            if (target == typeof(string)) convert = CompositeCellJson.Wrap(convert);
             _converters[i] = v => convert(v) is { } c ? OracleTypeConverter.ToBindValue(c) : null;
         }
 

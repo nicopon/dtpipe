@@ -111,28 +111,12 @@ internal sealed class DuckDbCellForm
                 _ => converted
             };
             if (converted?.GetType() != _clr) throw new InvalidCastException();
-            return Keeps(value, converted) ? converted : throw new LossException();
+            return converted;
         };
     }
 
     /// <summary>A conversion that would round or cut the value.</summary>
     public sealed class LossException : Exception;
-
-    // A number keeps its value when it converts back to it. A float or a double takes the nearest value it has of
-    // a decimal, as does a float of a double: only an infinity stands for none of its numbers. What a text, a
-    // binary number into an exact column and a timestamp into a date keep, the writers' conversion has judged.
-    private static bool Keeps(object value, object converted) => (value, converted) switch
-    {
-        (double or float, decimal or sbyte or byte or short or ushort or int or uint or long or ulong or Int128 or UInt128) => true,
-        (DateTime or DateTimeOffset, DateOnly) => true,
-        // .NET spells it without its fraction, the month first.
-        (DateTime, string) => false,
-        (double number, float nearest) => float.IsFinite(nearest) || !double.IsFinite(number),
-        (decimal, float or double) => true,
-        (float or double or decimal, not (string or decimal)) or (not string, float or double or bool)
-            => value.Equals(ValueConverter.ConvertValue(converted, value.GetType())),
-        _ => true
-    };
 
     private object Elements(object value)
     {

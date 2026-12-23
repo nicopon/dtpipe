@@ -147,15 +147,20 @@ public sealed class ServerConformanceTests : IDisposable
         ("int32", false, "NVARCHAR(MAX)", "-70000", null),
     ];
 
+    private const string Moment = "TIMESTAMP '2024-03-01 10:11:12.123456'";
+    private const string Bytes = @"'\x01\x02'::BLOB";
+
     private static readonly string[] Roads = ["row", "columnar"];
 
     /// <summary>
-    /// What a server's column already there gives back of a text, or of a double, written with no step and behind
-    /// <c>--filter "true"</c>: the same on both, the value the column keeps whole or
-    /// <c>named</c>, a refusal naming the column. A text reads as the column's type and is refused where the column
-    /// would round or cut it; a double is read at its 15 digits.
+    /// What a server's column already there gives back of a value of another type, written with no step and behind
+    /// <c>--filter "true"</c>: the same on both, the value the column keeps whole or <c>named</c>, a refusal naming the
+    /// column. A text reads as the column's type and is refused where the column would round or cut it; a double is read
+    /// at its 15 digits; a pair with no conversion is refused. The source is a CSV of a <c>text</c> or a <c>double</c>,
+    /// or <c>duck</c>, whose value is the expression DuckDB reads. <c>mysqlstd</c> is MySQL under
+    /// <c>--insert-mode Standard</c>, what a server with <c>local_infile=OFF</c> gets.
     /// </summary>
-    private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TextIntoTypedColumns =
+    private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TypedColumns =
     [
         ("pg", "INTEGER", "text", "42", "42"),
         ("pg", "INTEGER", "text", "2.5", "named"),
@@ -195,12 +200,38 @@ public sealed class ServerConformanceTests : IDisposable
         ("ora", "DATE", "text", "2024-01-02 03:04:05", "2024-01-02T03:04:05.0000000"),
         ("ora", "NUMBER(18,3)", "double", "1.23456", "named"),
         ("ora", "NUMBER(10)", "double", "1998.9999999999998", "1999"),
+        ("pg", "BIGINT", "duck", "5::INTEGER", "5"),
+        ("pg", "SMALLINT", "duck", "70000::INTEGER", "named"),
+        ("pg", "NUMERIC(10,2)", "duck", "5::INTEGER", "5.00"),
+        ("pg", "TEXT", "duck", Moment, "2024-03-01 10:11:12.123456"),
+        ("pg", "UUID", "duck", "1.5::DECIMAL(10,2)", "named"),
+        ("pg", "TIME", "duck", "5::BIGINT", "named"),
+        ("pg", "INTEGER", "duck", "[1, 2]", "named"),
+        ("pg", "TIMESTAMP(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mssql", "NVARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
+        ("mssql", "DATETIMEOFFSET", "duck", Moment, "2024-03-01T10:11:12.1234560+00:00"),
+        ("mssql", "BIT", "duck", "5::INTEGER", "named"),
+        ("mssql", "FLOAT", "duck", "9007199254740993::BIGINT", "named"),
+        ("mssql", "DATETIME2(6)", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000"),
+        ("mssql", "DATETIME2(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mysql", "VARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
+        ("mysql", "VARCHAR(60)", "duck", Bytes, "named"),
+        ("mysql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mysqlstd", "TINYINT(1)", "duck", "5::INTEGER", "5"),
+        ("mysqlstd", "TIME(6)", "duck", "TIME '10:11:12.5'", "10:11:12.500000"),
+        ("mysqlstd", "DATE", "duck", "TIME '10:11:12'", "named"),
+        ("mysqlstd", "TIME(6)", "text", "10:11:12.5", "10:11:12.500000"),
+        ("ora", "VARCHAR2(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
+        ("ora", "VARCHAR2(60)", "duck", Bytes, "named"),
+        ("ora", "TIMESTAMP(6) WITH TIME ZONE", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000+00:00"),
+        ("ora", "BINARY_FLOAT", "duck", "1e300::DOUBLE", "named"),
+        ("ora", "DATE", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
     ];
 
-    public static TheoryData<string, string, string, string, string> TextIntoTypedColumnCells()
+    public static TheoryData<string, string, string, string, string> TypedColumnCells()
     {
         var cells = new TheoryData<string, string, string, string, string>();
-        foreach (var (server, column, source, value, _) in TextIntoTypedColumns)
+        foreach (var (server, column, source, value, _) in TypedColumns)
             foreach (var road in Roads)
                 cells.Add(server, column, source, value, road);
         return cells;
@@ -335,28 +366,30 @@ public sealed class ServerConformanceTests : IDisposable
     }
 
     [Theory]
-    [MemberData(nameof(TextIntoTypedColumnCells))]
-    public async Task A_Server_Column_Takes_A_Text_Or_A_Double_Alike_On_Both_Paths(string server, string column, string source, string value, string road)
+    [MemberData(nameof(TypedColumnCells))]
+    public async Task A_Server_Column_Takes_A_Value_Of_Another_Type_Alike_On_Both_Paths(string server, string column, string source, string value, string road)
     {
         await TableLock.WaitAsync();
         try
         {
-            var endpoint = Endpoint(server);
-            var cell = System.Array.FindIndex(TextIntoTypedColumns, c => c.Server == server && c.Column == column && c.Source == source && c.Value == value);
-            var expected = TextIntoTypedColumns[cell].Expected;
+            var engine = server == "mysqlstd" ? "mysql" : server;
+            var endpoint = Endpoint(engine);
+            var cell = System.Array.FindIndex(TypedColumns, c => c.Server == server && c.Column == column && c.Source == source && c.Value == value);
+            var expected = TypedColumns[cell].Expected;
             // A table of its own per cell: a driver that caches a statement's description reads a table recreated under
             // the same name and statement with the column type of the cell before.
             var table = $"tcc_typed_{cell}_{road}";
-            await RecreateAsync(server, ComponentSelector.Select(endpoint, server).Cleaned, table, column);
+            await RecreateAsync(engine, ComponentSelector.Select(endpoint, engine).Cleaned, table, column);
 
-            var csv = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".csv");
-            await File.WriteAllTextAsync(csv, $"v\n\"{value}\"\n");
-            string[] typed = source == "double" ? ["--column-types", "v:double"] : [];
+            // MySQL reads a TINYINT(1) as a boolean: what it holds is the integer.
+            var read = column == "TINYINT(1)" ? "CAST(v AS SIGNED) AS v" : "v";
+
+            string[] mode = server == "mysqlstd" ? ["--insert-mode", "Standard"] : [];
             string[] step = road == "columnar" ? ["--filter", "true"] : [];
-            var written = await RunAsync(["-i", $"csv:{csv}", .. typed, .. step, "-o", endpoint, "-t", table, "--no-stats"]);
+            var written = await RunAsync([.. await SourceAsync(source, value), .. step, "-o", endpoint, "-t", table, .. mode, "--no-stats"]);
 
             var actual = written.Exit == 0
-                ? await ReadAsync(endpoint, server == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT v FROM {table}", row: false)
+                ? await ReadAsync(endpoint, server == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT {read} FROM {table}", row: false)
                 : written.Named ? "named" : $"raw: exit {written.Exit}";
             Assert.Equal(expected, actual);
         }
@@ -364,6 +397,16 @@ public sealed class ServerConformanceTests : IDisposable
         {
             TableLock.Release();
         }
+    }
+
+    private async Task<string[]> SourceAsync(string source, string value)
+    {
+        if (source == "duck") return ["-i", "duck::memory:", "-q", $"SELECT {value} AS v"];
+
+        var csv = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".csv");
+        await File.WriteAllTextAsync(csv, $"v\n\"{value}\"\n");
+        string[] typed = source == "double" ? ["--column-types", "v:double"] : [];
+        return ["-i", $"csv:{csv}", .. typed];
     }
 
     // An empty table with one column of the type, through the server's own driver: the writer finds it there.
@@ -461,7 +504,8 @@ public sealed class ServerConformanceTests : IDisposable
     private static async Task<(int Exit, bool Named)> RunAsync(string[] args)
     {
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(args));
-        return (exit, captured.Contains("'v'"));
+        // Oracle folds an unquoted name to upper case, and its writer names the column so.
+        return (exit, captured.Contains("'v'", StringComparison.OrdinalIgnoreCase));
     }
 
     private static void Judge(string expected, string? knownFalse, string columnar, string rows)

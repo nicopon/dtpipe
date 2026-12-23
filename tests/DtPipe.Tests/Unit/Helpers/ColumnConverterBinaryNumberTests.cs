@@ -95,12 +95,11 @@ public class ColumnConverterBinaryNumberTests
     [InlineData(typeof(double), typeof(decimal))]
     [InlineData(typeof(double), typeof(int))]
     [InlineData(typeof(float), typeof(long))]
-    public void A_Binary_Number_Into_An_Exact_Column_Is_Judged_Value_By_Value(Type source, Type target)
+    [InlineData(typeof(double), typeof(float))]
+    public void A_Binary_Number_Into_A_Column_That_May_Not_Hold_It_Is_Judged_Value_By_Value(Type source, Type target)
         => Assert.True(ColumnConverterFactory.JudgesValues(source, target));
 
-    [Theory]
-    [InlineData(typeof(double), typeof(float))]
-    [InlineData(typeof(float), typeof(double))]
-    public void A_Binary_Number_Into_A_Binary_Column_Is_Not(Type source, Type target)
-        => Assert.False(ColumnConverterFactory.JudgesValues(source, target));
+    [Fact]
+    public void A_Float_Into_A_Double_Column_Is_Not()
+        => Assert.False(ColumnConverterFactory.JudgesValues(typeof(float), typeof(double)));
 }

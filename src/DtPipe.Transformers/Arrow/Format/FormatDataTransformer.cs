@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Apache.Arrow;
@@ -202,7 +203,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
                     var val = cells[segment.ColumnIndex];
                     if (val == null) continue;
-                    if (ProducedValue.HasNoTextForm(val)) throw NoTextForm(idx, segment, val);
+                    if (ValueText.HasNone(val)) throw NoTextForm(idx, segment, val);
                     if (segment.CompositeFormat != null)
                     {
                         try
@@ -211,12 +212,12 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
                         }
                         catch (FormatException)
                         {
-                            sb.Append(val);
+                            sb.Append(ValueText.Of(val));
                         }
                     }
                     else
                     {
-                        sb.Append(val);
+                        sb.Append(ValueText.Of(val));
                     }
                 }
 

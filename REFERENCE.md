@@ -343,10 +343,10 @@ sits in, wherever it falls among the step's flags.
 | `--skip-null` | | Skip fake generation when the source value is null. Also a `--compute` option: it binds to the step it follows |
 | `--mask-skip-null`, `--overwrite-skip-null` | | Leave a null value null instead of masking or overwriting it |
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
-| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) |
+| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text: a date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
 | `--null` | `"ColName"` | Force a column to NULL |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
-| `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
+| `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
@@ -393,6 +393,12 @@ is refused and `3` is written. A boolean under an integer column is 0 or 1, and 
 `0.1`, held to the column's width. Under a `string` column a number, a boolean or a date is written
 in one spelling, the shortest digits or ISO 8601. An object is refused there: return
 `JSON.stringify(…)`.
+
+A script reads a date or a time of day as an object with the members of the .NET value:
+`row.d.Year`, `row.d.AddDays(1)`, `row.d.ToString('dd/MM/yyyy')`. Its text is `2024-03-01` or
+`10:11:12.5`, so it compares to a text: `row.d > '2024-01-01'`. A timestamp, a column declared
+`d:date` included, is a JavaScript `Date`, which no text compares to: use
+`row.t > new Date('2024-01-01')`.
 
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the
@@ -639,11 +645,22 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN`, `Infinity`, `-Infinity`: JSON has no number for them | `jsonl:` writer | Filter it out, or read the column as text |
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
-| A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
+| A value the existing column does not give back: a decimal `2.5` into an `INTEGER`, `70000` into a `SMALLINT`, `5` into a `BOOLEAN`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds | The database writers but `sqlite:`, with or without a step | A rounding or a cast in the source query or a SQL step, or a wider column |
+| A time or a timestamp with more digits of a second than the existing column keeps: `10:11:12.5` into an Oracle `DATE`, a MySQL `DATETIME`, a SQL Server `datetime2(0)`, a PostgreSQL `timestamp(0)`; past the millisecond into a `datetime` | The database writers but `sqlite:`, with or without a step | Cut it in the source query or a SQL step, `date_trunc('second', seen)`, or a column that keeps the fraction |
+| A value of a type the existing column has no conversion for: a binary into a text, a number into a time, a binary or a UUID, a time of day into a date | The database writers but `sqlite:` | A cast in the source query or a SQL step |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
 | A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
 | A text a column of numeric affinity would store as a `REAL` that rounds it | `sqlite:` writer | A `TEXT` column |
 | A decimal with more decimals than the existing column it goes to keeps: `1.23456` into a `DECIMAL(18,3)` | The database writers, under a strategy that keeps the table | Round it in a SQL step, or widen the column |
+
+Into an existing column of another type, a database writer but `sqlite:` writes a value the column
+gives back, and refuses any other, the same on every engine. A number goes into any number that
+holds it; a decimal or a `double` into a floating-point column takes the nearest number that column
+has. A boolean is the number 0 or 1; `TINYINT(1)` and `BIT(n)` of MySQL take the integer they hold.
+A date goes into a timestamp at midnight, and a date or a timestamp with no zone goes into a column
+with a zone in UTC, whatever the machine. Into a text column a date is written `2024-03-01`, a time
+of day `10:11:12.5`, a timestamp `2024-03-01 10:11:12.123456`, an instant the same followed by
+`+00:00`, a boolean `True` or `False`. A null always passes, so a refusal waits for the first value.
 
 A database decimal that declares no width, an Oracle `NUMBER` or a PostgreSQL `numeric`, reads as
 `decimal(38,18)`: 20 integer digits and 18 decimals. A value past either bound is refused, never
