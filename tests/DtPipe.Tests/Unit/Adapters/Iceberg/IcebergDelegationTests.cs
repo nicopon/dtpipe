@@ -26,8 +26,9 @@ namespace DtPipe.Tests.Unit.Adapters.Iceberg;
 
 /// <summary>
 /// Whose keys sign the requests to the store of a REST catalog's table: runs over a catalog and a store played by one
-/// HTTP server, which keeps the access key of each request to S3 and refuses those it does not know. A table stored in
-/// Azure is reached through the connection string of the options, which names that server as the Blob endpoint.
+/// HTTP server, which keeps the access key of each request to S3, the signature of the SAS of each request to Azure, and
+/// refuses those it does not know. A table stored in Azure is reached at that server through the connection string of the
+/// options, or through the endpoint the catalog says.
 /// </summary>
 public sealed partial class IcebergDelegationTests : IAsyncLifetime
 {
@@ -118,15 +119,81 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task An_Azure_Secret_Given_By_The_Options_Leaves_The_Catalog_Unasked()
+    public async Task An_Azure_Secret_Given_By_The_Options_Wins_And_The_Catalog_Is_Not_Asked()
     {
         await StoreInAzureAsync();
+        _server.Config = Sas("vended");
         _server.Takes = _ => false;
 
         var run = () => AppendAsync(azure: Connection("devstoreaccount1"));
 
         await run.Should().ThrowAsync<InvalidOperationException>();
         _server.Asked.Should().BeFalse();
+        _server.Signers.Should().NotContain("vended");
+    }
+
+    /// <summary>
+    /// A prefix may be the https address of the container, on a host the library does not know as Azure's too, and a SAS
+    /// may be named after the account alone.
+    /// </summary>
+    [Fact]
+    public async Task The_Sas_Of_The_Longest_Prefix_Signs_The_Requests_To_Azure()
+    {
+        const string host = "account.dfs.lake.example";
+        await StoreInAzureAsync(host);
+        _server.Config = Sas("config", host);
+        _server.Credentials =
+        [
+            ($"abfss://lake@{host}/", Sas("container", host)), ($"https://{host}/lake/sales/orders/", Sas("table", "account")),
+            ($"https://{host}/lake/sales/orders-old", Sas("other", host)),
+        ];
+
+        await AppendAsync();
+
+        _server.Signers.Should().Equal("table");
+        _server.Asked.Should().BeTrue();
+    }
+
+    /// <summary>The catalog says no end: the SAS does. A request the store asks to send again carries one SAS, not two.</summary>
+    [Fact]
+    public async Task A_Sas_Is_Renewed_Before_It_Ends()
+    {
+        await StoreInAzureAsync();
+        var ends = new Dictionary<string, DateTimeOffset>();
+        _server.Takes = signature => _clock.Now < ends[signature];
+        _server.OnLoad = () =>
+        {
+            var signature = $"sas{ends.Count + 1}";
+            ends[signature] = _clock.Now + TimeSpan.FromSeconds(60);
+            _server.Config = Sas(signature, end: ends[signature]);
+        };
+
+        await AppendAsync(midway: () =>
+        {
+            _clock.Now += TimeSpan.FromSeconds(50);
+            _server.Busy = 1;
+        });
+
+        _server.Signers.Should().Equal("sas1", "sas2");
+        _server.Refused.Should().Be(0);
+    }
+
+    /// <summary>A store echoes a signature alone and decoded, never the SAS the catalog gave.</summary>
+    [Fact]
+    public async Task A_Fault_Of_The_Azure_Store_Shows_No_Secret_Handed_Out()
+    {
+        await StoreInAzureAsync();
+        const string key = "dGhlIGtleSBvZiB0aGUgYWNjb3VudA==";
+        _server.Config = Sas("vended/signature=");
+        _server.Config["adls.connection-string.otheraccount"] = $"AccountName=otheraccount;AccountKey={key}";
+        _server.HeadsPass = true;
+        _server.Takes = _ => false;
+        _server.Echo = key;
+
+        var run = () => AppendAsync();
+
+        (await run.Should().ThrowAsync<InvalidOperationException>()).Which.ToString()
+            .Should().Contain("its store answers").And.Contain("***").And.NotContain("vended/signature=").And.NotContain(key);
     }
 
     /// <summary>A connection string names its own endpoint: another account would take the files the catalog looks for.</summary>
@@ -166,7 +233,18 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         ConnectionString = $"DefaultEndpointsProtocol=http;AccountName={account};AccountKey={AccountKey};BlobEndpoint={_server.Url}/{account};"
     };
 
-    private async Task StoreInAzureAsync() => _server.Table = await TableAsync("abfss://lake@devstoreaccount1.dfs.core.windows.net");
+    private const string Host = "devstoreaccount1.dfs.core.windows.net";
+
+    private async Task StoreInAzureAsync(string host = Host) => _server.Table = await TableAsync("abfss://lake@" + host);
+
+    /// <summary>A SAS under the name of an account or of its host, and the server as the account's endpoint.</summary>
+    private JsonObject Sas(string signature, string name = Host, DateTimeOffset? end = null) => new()
+    {
+        [$"adls.sas-token.{name}"] = "?sv=2025-11-05&sr=d"
+            + (end is { } at ? $"&se={Uri.EscapeDataString(at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ", CultureInfo.InvariantCulture))}" : null)
+            + $"&sig={Uri.EscapeDataString(signature)}",
+        [$"adls.connection-string.{name}"] = _server.Url + "/account",
+    };
 
     private async Task AppendAsync(S3WriterOptions? s3 = null, Action? midway = null, AzureWriterOptions? azure = null)
     {
@@ -226,6 +304,9 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         /// <summary>Whether a HEAD is answered whoever signs it.</summary>
         public bool HeadsPass { get; set; }
 
+        /// <summary>How many of the next requests the store asks to send again.</summary>
+        public int Busy { get; set; }
+
         /// <summary>How many requests the store received.</summary>
         public int Requests { get; private set; }
         public JsonObject Config { get; set; } = [];
@@ -241,7 +322,7 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         public bool Asked { get; private set; }
         public int Refused { get; private set; }
 
-        /// <summary>The access keys that signed the store's requests, each once, in the order they came.</summary>
+        /// <summary>The access keys, and the signatures of a SAS, that signed the store's requests, each once, in the order they came.</summary>
         public IEnumerable<string> Signers => _signers.Distinct();
 
         public async Task StartAsync(TableMetadata table)
@@ -287,8 +368,17 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         private async Task StoreAsync(HttpContext context)
         {
             Requests++;
-            var signer = Signer().Match(context.Request.Headers.Authorization.ToString()).Groups[1].Value;
+            var signer = context.Request.Query["sig"] is [{ } signature]
+                ? signature
+                : Signer().Match(context.Request.Headers.Authorization.ToString()).Groups[1].Value;
             _signers.Enqueue(signer);
+            if (Busy > 0)
+            {
+                Busy--;
+                await context.Request.Body.CopyToAsync(Stream.Null);
+                context.Response.StatusCode = 503;
+                return;
+            }
             if (!Takes(signer) && !(HeadsPass && HttpMethods.IsHead(context.Request.Method)))
             {
                 await context.Request.Body.CopyToAsync(Stream.Null);
@@ -311,6 +401,8 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
                         _objects[key] = context.Request.Headers.ContainsKey("x-amz-decoded-content-length") ? Unchunked(body.ToArray()) : body.ToArray();
                     }
                     context.Response.Headers.ETag = "\"1\"";
+                    // The Azure SDK takes no other status for a blob it writes.
+                    if (context.Request.Headers.ContainsKey("x-ms-version")) context.Response.StatusCode = 201;
                     return;
                 case "DELETE":
                     _objects.TryRemove(key, out _);

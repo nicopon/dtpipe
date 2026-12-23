@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
+using Azure.Storage.Sas;
 using DtPipe.Tests.Helpers;
 using EngineeredWood.Iceberg;
 using EngineeredWood.Iceberg.Serialization;
@@ -26,6 +29,7 @@ namespace DtPipe.Tests.Integration;
 public sealed class IcebergAzureIntegrationTests
 {
     private const string ContainerName = "dtpipe-iceberg-bucket";
+    private const string Host = "devstoreaccount1.dfs.core.windows.net";
     private const string ConnectionEnvironmentVariable = "DTPIPE_TEST_AZURITE_CONNECTION";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -57,6 +61,47 @@ public sealed class IcebergAzureIntegrationTests
             .And.Contain(name => name.EndsWith(".avro", StringComparison.Ordinal), "the manifests are the run's to write");
     }
 
+    /// <summary>
+    /// With no key among the options, the catalog's own SAS opens the store, at the endpoint the catalog names. The one it
+    /// lends first is over before the rows are written: the store refuses it then.
+    /// </summary>
+    [Fact]
+    public async Task A_Run_Longer_Than_The_Sas_Its_Catalog_Lends_Writes_The_Table_And_Reads_It_Back()
+    {
+        if (!DockerHelper.ShouldReuseInfrastructure() || !await DockerHelper.IsAzuriteReachableAsync())
+            Assert.Skip("Azurite integration tests require DTPIPE_TEST_REUSE_INFRA=true with Azurite reachable on 127.0.0.1:10000.");
+
+        var container = new BlobContainerClient(DockerHelper.LocalAzuriteConnectionString, ContainerName);
+        await container.CreateIfNotExistsAsync(cancellationToken: Ct);
+        await using var catalog = await Catalog.StartAsync(
+            $"abfss://{ContainerName}@devstoreaccount1.dfs.core.windows.net/{Guid.NewGuid():N}");
+        var lent = new ConcurrentQueue<Uri>();
+        catalog.Lend = () =>
+        {
+            var end = DateTimeOffset.UtcNow.AddSeconds(8);
+            var sas = container.GenerateSasUri(BlobContainerSasPermissions.All, end);
+            lent.Enqueue(sas);
+            return new JsonObject
+            {
+                [$"adls.sas-token.{Host}"] = sas.Query.TrimStart('?'),
+                [$"adls.sas-token-expires-at-ms.{Host}"] = end.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture),
+                [$"adls.connection-string.{Host}"] = "http://127.0.0.1:10000/devstoreaccount1",
+            };
+        };
+
+        var (exit, output) = await RunAsync(
+            ["-i", "generate:120", "--throttle", "10", "--batch-size", "10", "--fake", "id:random.number",
+             "-o", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url]);
+        exit.Should().Be(0, output);
+        var kept = () => new BlobContainerClient(lent.First()).GetBlobsAsync(cancellationToken: Ct).GetAsyncEnumerator(Ct).MoveNextAsync().AsTask();
+        (await kept.Should().ThrowAsync<RequestFailedException>()).Which.Status.Should().Be(403, "the first SAS is over");
+
+        (exit, output) = await RunAsync(["-i", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url, "-o", "csv:-"]);
+        exit.Should().Be(0, output);
+        output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Count(line => char.IsDigit(line[0])).Should().Be(120);
+    }
+
     private static async Task WriteAsync(Catalog catalog, int from, int to, string label, params string[] more)
     {
         var (exit, output) = await RunAsync(
@@ -74,6 +119,8 @@ public sealed class IcebergAzureIntegrationTests
         var info = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
         info.Environment[ConnectionEnvironmentVariable] = DockerHelper.LocalAzuriteConnectionString;
         info.Environment["DTPIPE_NO_TUI"] = "1";
+        // The default chain, should a run fall to it, ends here instead of signing in as the person who runs the test.
+        info.Environment["AZURE_TOKEN_CREDENTIALS"] = "EnvironmentCredential";
         string[] args =
         [
             Path.Combine(AppContext.BaseDirectory, "DtPipe.dll"),
@@ -100,6 +147,9 @@ public sealed class IcebergAzureIntegrationTests
         private Catalog(string root) => _root = root;
 
         public string Url { get; private set; } = "";
+
+        /// <summary>What each answer about a table hands out for its files. The default is no SAS a store would take.</summary>
+        public Func<JsonObject> Lend { get; set; } = () => new JsonObject { [$"adls.sas-token.{Host}"] = "sig=not-a-signature" };
 
         public static async Task<Catalog> StartAsync(string root)
         {
@@ -174,12 +224,11 @@ public sealed class IcebergAzureIntegrationTests
             }
         }
 
-        // A SAS is handed out as a catalog that vends would, and is not one: dtpipe uses none.
         private (int, string) Loaded(TableMetadata metadata) => (200, new JsonObject
         {
             ["metadata-location"] = $"{metadata.Location}/metadata/current.json",
             ["metadata"] = JsonNode.Parse(IcebergJsonSerializer.Serialize(metadata)),
-            ["config"] = new JsonObject { ["adls.sas-token.devstoreaccount1.dfs.core.windows.net"] = "sig=not-a-signature" },
+            ["config"] = Lend(),
         }.ToJsonString());
 
         private static (int, string) Missing(string type) => Error(404, type, type);

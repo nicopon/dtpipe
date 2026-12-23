@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using AwesomeAssertions;
 using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Iceberg;
@@ -6,6 +8,7 @@ using DtPipe.Tests.Helpers;
 using EngineeredWood.Iceberg;
 using Xunit;
 using static DtPipe.Tests.Unit.Adapters.Iceberg.IcebergTestTables;
+using Schema = EngineeredWood.Iceberg.Schema;
 
 namespace DtPipe.Tests.Unit.Adapters.Iceberg;
 
@@ -56,6 +59,36 @@ public sealed class IcebergTablesTests : IDisposable
     {
         var open = () => Of("sales.orders", options);
         open.Should().Throw<InvalidOperationException>(because).WithMessage(message).Which.Message.Should().NotContain("hunter2");
+    }
+
+    /// <summary>A catalog may keep the creation of its namespaces to itself: the way out is there, not in the run.</summary>
+    [Fact]
+    public async Task A_Namespace_The_Catalog_Lets_No_Client_Create_Is_Named()
+    {
+        await using var tables = Of("sales.orders", new IcebergReaderOptions { Catalog = "https://catalog" });
+        tables.CatalogTransport = new CatalogOfNoNamespace();
+        (await tables.LoadAsync(TestContext.Current.CancellationToken)).Should().BeNull();
+
+        var create = () => tables.CreateAsync(new Schema(0, []), TestContext.Current.CancellationToken);
+
+        (await create.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("The namespace 'sales'*does not exist*lets no client create one*");
+    }
+
+    /// <summary>A REST catalog that lists what it answers, and no creation of a namespace.</summary>
+    private sealed class CatalogOfNoNamespace : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var config = request.RequestUri!.AbsolutePath.EndsWith("/config", StringComparison.Ordinal);
+            var body = config
+                ? """{"defaults":{},"overrides":{},"endpoints":["GET /v1/{prefix}/namespaces/{namespace}","GET /v1/{prefix}/namespaces/{namespace}/tables/{table}"]}"""
+                : """{"error":{"message":"none","type":"NoSuchNamespaceException","code":404}}""";
+            return Task.FromResult(new HttpResponseMessage(config ? HttpStatusCode.OK : HttpStatusCode.NotFound)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
     }
 
     [Fact]

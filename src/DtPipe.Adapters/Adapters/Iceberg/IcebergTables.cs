@@ -195,6 +195,12 @@ internal sealed class IcebergTables : IAsyncDisposable
         {
             try { await Catalog.CreateNamespaceAsync(Identifier.Namespace, ct: ct).ConfigureAwait(false); }
             catch (NamespaceAlreadyExistsException) { /* another writer created it meanwhile */ }
+            catch (NotSupportedException)
+            {
+                throw new InvalidOperationException(
+                    $"The namespace '{Identifier.Namespace}' of the Iceberg table {DisplayName} does not exist, and its catalog lets no client " +
+                    "create one: create it where the catalog is managed, then run again.");
+            }
         }
 
         var table = await Catalog.CreateTableAsync(Identifier, schema, properties: IcebergWritePlan.NewTableProperties, ct: ct).ConfigureAwait(false);
