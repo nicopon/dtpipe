@@ -91,6 +91,11 @@ id,name,email,salary,domain
 3,Carla Neri,carla@corp.com,74000,corp.com
 ```
 
+A date and a time of day compare to a text: `row.day > '2024-01-01'`, `row.hour < '10:30:00'`. A
+timestamp is a JavaScript `Date`, and so is a column declared `d:date`: compare it to a `Date`,
+`row.seen > new Date('2024-01-01')`. Against a text the comparison is always false, and the filter
+keeps nothing.
+
 Past one expression, write statements with an explicit `return`, in a file. A null arrives as
 `null`, so guard against it. `scripts/band.js`:
 

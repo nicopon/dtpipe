@@ -114,4 +114,36 @@ public class MaskDataTransformerTests
             "output batch schema must reflect StringType after masking a non-string column");
         TestBatchBuilder.GetVal(result, 0, 0).Should().Be("123*");
     }
+
+    [Theory]
+    [MemberData(nameof(DatesAndTimes))]
+    public async Task A_Date_Or_A_Time_Is_Masked_By_The_Text_Every_Step_Writes(object value, string expected)
+    {
+        var transformer = new MaskDataTransformer(new MaskOptions { Mask = ["V:####"] });
+        var columns = new List<PipeColumnInfo> { new("V", value.GetType(), false) };
+
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        var result = await transformer.TransformBatchAsync(TestBatchBuilder.FromRows(columns, [value]));
+
+        TestBatchBuilder.GetVal(result!, 0, 0).Should().Be(expected);
+    }
+
+    public static TheoryData<object, string> DatesAndTimes => new()
+    {
+        { new DateOnly(2024, 3, 1), "2024-03-01" },
+        { new TimeOnly(10, 11, 45), "10:11:45" },
+        { new DateTime(2024, 3, 1, 10, 11, 12), "2024-03-01 10:11:12" },
+    };
+
+    [Fact]
+    public async Task A_Binary_Has_No_Text_To_Mask_And_Is_Refused_Naming_The_Column()
+    {
+        var transformer = new MaskDataTransformer(new MaskOptions { Mask = ["V:##"] });
+        var columns = new List<PipeColumnInfo> { new("V", typeof(byte[]), false) };
+
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        var masked = async () => await transformer.TransformBatchAsync(TestBatchBuilder.FromRows(columns, [new byte[] { 1, 2 }]));
+
+        (await masked.Should().ThrowAsync<InvalidCastException>()).WithMessage("Column 'V' is masked by --mask*no text form*");
+    }
 }

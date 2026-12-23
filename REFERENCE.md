@@ -343,10 +343,10 @@ sits in, wherever it falls among the step's flags.
 | `--skip-null` | | Skip fake generation when the source value is null. Also a `--compute` option: it binds to the step it follows |
 | `--mask-skip-null`, `--overwrite-skip-null` | | Leave a null value null instead of masking or overwriting it |
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
-| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) |
+| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text: a date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
 | `--null` | `"ColName"` | Force a column to NULL |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
-| `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
+| `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
@@ -393,6 +393,12 @@ is refused and `3` is written. A boolean under an integer column is 0 or 1, and 
 `0.1`, held to the column's width. Under a `string` column a number, a boolean or a date is written
 in one spelling, the shortest digits or ISO 8601. An object is refused there: return
 `JSON.stringify(…)`.
+
+A script reads a date or a time of day as an object with the members of the .NET value:
+`row.d.Year`, `row.d.AddDays(1)`, `row.d.ToString('dd/MM/yyyy')`. Its text is `2024-03-01` or
+`10:11:12.5`, so it compares to a text: `row.d > '2024-01-01'`. A timestamp, a column declared
+`d:date` included, is a JavaScript `Date`, which no text compares to: use
+`row.t > new Date('2024-01-01')`.
 
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the

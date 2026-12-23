@@ -1,5 +1,6 @@
 using System.Text;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -122,13 +123,18 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             }
             else
             {
-                var val = ArrowTypeMapper.GetValueForField(original, field, i)?.ToString() ?? "";
-                builder.Append(ApplyMask(val, pattern));
+                var val = ArrowTypeMapper.GetValueForField(original, field, i);
+                builder.Append(ApplyMask(val is null ? "" : ValueText.Of(val) ?? throw NoTextForm(field, val), pattern));
             }
         }
 
         return builder.Build();
     }
+
+    private static InvalidCastException NoTextForm(Field field, object value)
+        => new($"Column '{field.Name}' is masked by --mask and holds a value of type {value.GetType().Name}, " +
+               "which has no text form: its text would be the name of its type. " +
+               "Write it as text first, with --compute, or convert it in the SQL query.");
 
     private static string ApplyMask(string input, string pattern)
     {

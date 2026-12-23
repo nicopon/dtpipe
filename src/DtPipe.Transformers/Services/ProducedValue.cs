@@ -115,16 +115,9 @@ internal static class ProducedValue
         DateOnly d => d.ToString("O", Invariant),
         TimeOnly t => t.ToString("O", Invariant),
         TimeSpan s => s.ToString("c", Invariant),
-        _ when HasNoTextForm(value) => throw NoTextFormRefusal(field, value),
+        _ when ValueText.HasNone(value) => throw NoTextFormRefusal(field, value),
         _ => throw Refused(field, value),
     };
-
-    /// <summary>
-    /// Whether <paramref name="value"/> has no text form: a binary, an object or a collection (a struct and a list
-    /// included), whose text would be the name of its type. A text is a sequence of chars to .NET, and is not one.
-    /// Every step that writes a value as text refuses these by this one rule.
-    /// </summary>
-    internal static bool HasNoTextForm(object value) => value is not string and (IDictionary or IEnumerable);
 
     private static Exception NoTextFormRefusal(Field field, object value) => value is byte[]? Refused(field, value)
         : new InvalidCastException(

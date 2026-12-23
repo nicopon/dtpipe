@@ -29,6 +29,7 @@ public class JsEngineProvider : IJsEngineProvider
                 .LimitMemory(256_000_000) // 256MB memory limit for streaming JS pipelines
                 .TimeoutInterval(TimeSpan.FromSeconds(5));
             cfg.TimeZone = TimeZoneInfo.Utc;
+            cfg.SetWrapObjectHandler(JsTemporalValue.Wrap);
         });
 
         // An engine serves every script of its thread for as long as the provider lives, so its realm is

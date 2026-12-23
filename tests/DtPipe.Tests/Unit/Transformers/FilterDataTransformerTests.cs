@@ -448,4 +448,36 @@ public class FilterDataTransformerTests : IDisposable
         await next.InitializeAsync(TextColumn("Name"));
         StepRows.TransformOne(next, TextColumn("Name"), new object?[] { "Grace" }).Should().NotBeNull();
     }
+
+    // ── A date and a time of day ───────────────────────────────────────────────
+
+    /// <summary>
+    /// Three rows, by their number: 2023-06-15 09:00:00, 2024-03-01 10:11:45 and 2025-12-31 23:59:59.5. A date and a time
+    /// of day compare as the text every step writes, which orders as they do, and keep their .NET members.
+    /// </summary>
+    [Theory]
+    [InlineData("row.d > '2024-01-01'", new[] { 2, 3 })]
+    [InlineData("row.d < '2024-01-01'", new[] { 1 })]
+    [InlineData("row.d == '2024-03-01'", new[] { 2 })]
+    [InlineData("row.h > '10:11:30'", new[] { 2, 3 })]
+    [InlineData("row.h == '10:11:45'", new[] { 2 })]
+    [InlineData("row.d < row.e", new[] { 1 })]
+    [InlineData("row.d == row.e", new[] { 2 })]
+    [InlineData("`${row.d} ${row.h}` == '2025-12-31 23:59:59.5'", new[] { 3 })]
+    [InlineData("String(row.h) + [row.d].join('') == '09:00:002023-06-15'", new[] { 1 })]
+    [InlineData("row.d.Year == 2024 && row.d.AddDays(1) == '2024-03-02' && row.d.ToString('dd/MM/yyyy') == '01/03/2024'", new[] { 2 })]
+    public async Task A_Date_And_A_Time_Compare_By_The_Text_Every_Step_Writes(string expression, int[] kept)
+    {
+        var columns = new List<PipeColumnInfo> { new("n", typeof(int), false), new("d", typeof(DateOnly), true), new("h", typeof(TimeOnly), true), new("e", typeof(DateOnly), true) };
+        var march = new DateOnly(2024, 3, 1);
+        using var batch = TestBatchBuilder.FromRows(columns,
+            [1, new DateOnly(2023, 6, 15), new TimeOnly(9, 0, 0), march],
+            [2, march, new TimeOnly(10, 11, 45), march],
+            [3, new DateOnly(2025, 12, 31), new TimeOnly(23, 59, 59, 500), march]);
+        var filter = Build(expression);
+
+        await filter.InitializeAsync(columns, TestContext.Current.CancellationToken);
+
+        KeptValues(await filter.TransformBatchAsync(batch)).Should().Equal(kept);
+    }
 }
