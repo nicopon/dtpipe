@@ -384,9 +384,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             var source = _sourceColumns?[i] ?? _columns[i];
             var target = _instantColumns?.Contains(_columns[i].Name) == true ? typeof(DateTimeOffset) : _columns[i].ClrType;
             var spelling = ColumnSpelling.Of(_nativeTypes?.GetValueOrDefault(_columns[i].Name), source.Field);
-            var convert = ColumnConverterFactory.Build(source.ClrType, target, _columns[i].Name, keeps, spelling);
-            // A list or a struct is JSON in a text column, and has no form in any other, which the converter refuses.
-            if (target == typeof(string)) convert = CompositeCellJson.Wrap(convert);
+            var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(source.ClrType, target, _columns[i].Name, keeps, spelling), target);
             _converters[i] = v => convert(v) is { } c ? OracleTypeConverter.ToBindValue(c) : null;
         }
 

@@ -202,9 +202,9 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling), bufferType));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling));
+        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling);
         return (typeof(DateTime), v =>
         {
             try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }

@@ -441,9 +441,9 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling), bufferType));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling));
+        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling);
         return (typeof(DateTime), v =>
         {
             try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }

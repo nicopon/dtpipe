@@ -185,7 +185,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
             }
 
             _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(
-                source.ClrType, _targetTypes[k], source.Name, keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)));
+                source.ClrType, _targetTypes[k], source.Name, keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)), _targetTypes[k]);
             // A binary COPY carries a value under the column's own type: one of any other type is converted first, the
             // exact widenings JudgesValues leaves to a driver included.
             _judged[k] = source.ClrType != _targetTypes[k] || ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[k], keeps[k]);

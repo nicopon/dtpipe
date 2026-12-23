@@ -51,18 +51,17 @@ public class CompositeCellJsonTests
         => CompositeCellJson.Render(new List<object?> { 10, 20, 30 }).Should().Be("[10,20,30]");
 
     [Fact]
-    public void Wrap_renders_a_composite_and_never_calls_the_inner_converter()
+    public void Wrap_renders_a_composite_for_a_text_column_and_leaves_it_to_the_converter_of_any_other()
     {
-        var innerCalled = false;
-        var wrapped = CompositeCellJson.Wrap(_ => { innerCalled = true; return "inner"; });
+        var composite = new Dictionary<string, object?> { ["k"] = 1 };
 
-        wrapped(new Dictionary<string, object?> { ["k"] = 1 }).Should().Be("""{"k":1}""");
-        innerCalled.Should().BeFalse();
+        CompositeCellJson.Wrap(_ => "inner", typeof(string))(composite).Should().Be("""{"k":1}""");
+        CompositeCellJson.Wrap(_ => "inner", typeof(byte[]))(composite).Should().Be("inner");
     }
 
     [Fact]
     public void Wrap_passes_a_scalar_to_the_inner_converter()
-        => CompositeCellJson.Wrap(v => $"inner:{v}")(7).Should().Be("inner:7");
+        => CompositeCellJson.Wrap(v => $"inner:{v}", typeof(string))(7).Should().Be("inner:7");
 
     [Fact]
     public void A_batch_with_no_composite_comes_back_as_the_same_reference()

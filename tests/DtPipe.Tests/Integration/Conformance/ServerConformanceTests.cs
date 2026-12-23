@@ -210,6 +210,7 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "UUID", "duck", "1.5::DECIMAL(10,2)", "named"),
         ("pg", "TIME", "duck", "5::BIGINT", "named"),
         ("pg", "INTEGER", "duck", "[1, 2]", "named"),
+        ("pg", "BYTEA", "duck", "[1, 2]", "named"),
         ("pg", "TIMESTAMP(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
         ("pg", "MONEY", "duck", "12345.67::DECIMAL(10,2)", "named"),
         ("pg", "OID", "text", "1234", "named"),
