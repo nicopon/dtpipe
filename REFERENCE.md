@@ -1355,12 +1355,12 @@ are honoured, except `write.merge.mode`: an `Upsert` writes a changed file again
 is refused.
 
 **Upsert and Ignore.** `--key` names columns the source and the table both hold; a nested column
-cannot be one. The rows go to data files as they come, and only the source's keys are held in memory,
-up to 512 MB: a null key, a key the source gives twice and more keys than that stop the run, which
-commits nothing. The run then reads the key's columns of each file whose partition or bounds may hold
-a key of the source: a key of whole numbers, dates, timestamps or text skips the others. An `Upsert`
-writes each file that holds a replaced row again, without it. An `Ignore` writes its own files again,
-before its commit, without the rows whose key the table holds.
+cannot be one. The rows go to data files as they come, and only the source's keys are held in
+memory, up to 512 MB: a null key, a key the source gives twice and more keys than that stop the run,
+which commits nothing. The run then reads the key's columns of each file whose partition or bounds
+may hold a key of the source: a key of whole numbers, dates, timestamps or text skips the others. An
+`Upsert` writes each file that holds a replaced row again, without it. An `Ignore` writes its own
+files again, before its commit, without the rows whose key the table holds.
 
 | Column | Iceberg type |
 |:---|:---|
@@ -1384,10 +1384,10 @@ fixed size. Two names that differ only by case are refused too.
 
 **Files.** A row group closes at about 8 MB of encoded data unless the table's
 `write.parquet.row-group-size-bytes` says otherwise, and a file at its
-`write.target-file-size-bytes`, 512 MB by default. Spark reads the text and binary columns of these
-files only without vectorized reads: a table a run creates has `read.parquet.vectorization.enabled`
-set to `false`, and a run into another table that lacks it warns. Spark reads no table that has a
-`time` column.
+`write.target-file-size-bytes`, 512 MB by default. Spark with Iceberg before 1.11 reads the text
+and binary columns of these files only without vectorized reads: a table a run creates has
+`read.parquet.vectorization.enabled` set to `false`, and a run into another table that lacks it
+warns. Spark reads no table that has a `time` column.
 
 In YAML, `provider-options` → `iceberg` (or `iceberg-writer`) also takes `strategy` and `key`. The
 options of the store go in `s3` or `azure` (or `s3-writer`, `azure-reader` and the like), or in the

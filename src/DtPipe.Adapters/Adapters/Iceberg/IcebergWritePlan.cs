@@ -25,8 +25,9 @@ internal sealed record IcebergWritePlan(
     private const string RowGroupSize = "write.parquet.row-group-size-bytes";
 
     /// <summary>
-    /// The table property that turns off Spark's vectorized reads, which refuse the encoding EngineeredWood's Iceberg writer
-    /// gives a text or a binary column (DELTA_LENGTH_BYTE_ARRAY) and which no property of the table changes.
+    /// The table property that turns off Spark's vectorized reads, which under an Iceberg runtime before 1.11 refuse the
+    /// encoding EngineeredWood's Iceberg writer gives a text or a binary column (DELTA_LENGTH_BYTE_ARRAY), one no property
+    /// of the table changes.
     /// </summary>
     private const string VectorizedReads = "read.parquet.vectorization.enabled";
 
@@ -41,7 +42,7 @@ internal sealed record IcebergWritePlan(
         => (table.Properties.TryGetValue(VectorizedReads, out var set) && bool.TryParse(set, out var vectorized) && !vectorized)
             || !columns.Any(c => c.Type is StringType or BinaryType)
             ? null
-            : $"Spark reads the text and binary columns of the files this run adds only without vectorized reads: set the table's property {VectorizedReads} to false.";
+            : $"Spark with Iceberg before 1.11 reads the text and binary columns of the files this run adds only without vectorized reads: set the table's property {VectorizedReads} to false.";
 
     /// <summary>True for a strategy that matches the source's rows to the table's by a key.</summary>
     public static bool IsKeyed(IcebergWriteStrategy strategy) => strategy is IcebergWriteStrategy.Upsert or IcebergWriteStrategy.Ignore;

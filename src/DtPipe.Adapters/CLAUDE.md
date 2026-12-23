@@ -328,10 +328,11 @@ prefix is always needed.
   never from a filtered plan, which leaves some out and would bring their rows back. An Ignore writes its own closed files
   again, without the rows whose key the table holds: those it wrote again are named by no snapshot, so they are deleted
   even when the answer to the commit is lost. It reads them through the run's stores, whose keys may have been renewed since.
-- **The library picks the encodings of a data file, and Spark's vectorized reads refuse the one it gives a text or a
-  binary.** No option or property changes it, so a table the writer creates turns those reads off
-  (`IcebergWritePlan.NewTableProperties`) and a run into another table warns (`SparkNotice`). Both go the day the
-  library writes these columns plain, which `readback_iceberg.sh --spark` shows.
+- **The library picks the encodings of a data file, and Spark's vectorized reads under an Iceberg runtime before 1.11
+  refuse the one it gives a text or a binary.** No option or property changes it, so a table the writer creates turns those
+  reads off (`IcebergWritePlan.NewTableProperties`) and a run into another table warns (`SparkNotice`). Both go the day the
+  library writes these columns plain, or no runtime before 1.11 is to be served. `readback_iceberg.sh --spark` reads with
+  Spark only tables that have those reads off, so it shows neither.
 
 `[CI: IcebergTablesTests, IcebergDelegationTests, IcebergDataWriterTests, ReadConformanceTests, WriteConformanceTests, ParquetSlicedBatchTests,
 ComposedOptionsBindingTests]` `[local: readback_iceberg.sh, with --spark before a change of EngineeredWood's version;

@@ -66,7 +66,7 @@ public sealed class IcebergReaderOptions : IcebergCatalogOptions, IProviderOptio
                 "Two runs that commit to one table at once: an Append tries again on the other's snapshot; any other strategy fails, and is run again. " +
                 "When the answer to a commit is lost, the run fails and says so: look at the table's snapshots before running it again, since the commit may have been made. " +
                 "Integers of 8 and 16 bits, signed or not, are stored as 'int' and an unsigned one of 32 bits as 'long'; a timestamp without a time zone is a 'timestamp', one with a zone a 'timestamptz'. " +
-                "Spark reads the text and binary columns of these files only without vectorized reads: a table a run creates has the property 'read.parquet.vectorization.enabled' set to 'false', and a run into another table that lacks it warns. Spark reads no table that has a time column. " +
+                "Spark with Iceberg before 1.11 reads the text and binary columns of these files only without vectorized reads: a table a run creates has the property 'read.parquet.vectorization.enabled' set to 'false', and a run into another table that lacks it warns. Spark reads no table that has a time column. " +
                 "Refused: unsigned integers of 64 bits, timestamps in nanoseconds, decimals of more than 38 digits, durations, lists of a fixed size, extension types other than a UUID. " +
                 "The refusals of the table, of its columns and of the key's columns come before anything is written, and --dry-run gives them in the same words. " +
                 "Hooks (--pre-exec and the others) are not supported. In YAML, use 'provider-options' -> 'iceberg' to set 'catalog', 'strategy' and 'key'.",

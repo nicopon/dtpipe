@@ -163,9 +163,10 @@ without the rows whose key the table holds: the more of them the source brings, 
 
 ## Reading the table with Spark
 
-Spark's vectorized reads refuse the encoding of the text and binary columns dtpipe writes. A table
-dtpipe creates turns them off, through the property `read.parquet.vectorization.enabled`, and Spark
-reads it with its default settings. A run into a table that lacks the property warns:
+With Iceberg before 1.11, Spark's vectorized reads refuse the text and binary columns dtpipe writes.
+A table dtpipe creates turns them off, through the property `read.parquet.vectorization.enabled`,
+and Spark reads it with its default settings. From Iceberg 1.11 on, you can set the property to
+`true`. A run into a table that lacks the property warns:
 
 ```sql
 ALTER TABLE shop.sales SET TBLPROPERTIES ('read.parquet.vectorization.enabled' = 'false')
