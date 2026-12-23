@@ -150,6 +150,9 @@ public sealed class ServerConformanceTests : IDisposable
     private const string Moment = "TIMESTAMP '2024-03-01 10:11:12.123456'";
     private const string Bytes = @"'\x01\x02'::BLOB";
 
+    // A point as MySQL stores and reads one: its SRID, 0, then its WKB.
+    private const string Point = @"'\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\xF0\x3F\x00\x00\x00\x00\x00\x00\x00\x40'::BLOB";
+
     private static readonly string[] Roads = ["row", "columnar"];
 
     /// <summary>
@@ -220,6 +223,8 @@ public sealed class ServerConformanceTests : IDisposable
         ("mysql", "VARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mysql", "VARCHAR(60)", "duck", Bytes, "named"),
         ("mysql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mysql", "GEOMETRY", "duck", Point, "POINT(1 2)"),
+        ("mysqlstd", "GEOMETRY", "duck", Point, "POINT(1 2)"),
         ("mysqlstd", "TINYINT(1)", "duck", "5::INTEGER", "5"),
         ("mysqlstd", "TIME(6)", "duck", "TIME '10:11:12.5'", "10:11:12.500000"),
         ("mysqlstd", "DATE", "duck", "TIME '10:11:12'", "named"),
@@ -390,6 +395,7 @@ public sealed class ServerConformanceTests : IDisposable
             {
                 "TINYINT(1)" => "CAST(v AS SIGNED) AS v",
                 "MONEY" or "OID" => "v::text AS v",
+                "GEOMETRY" => "ST_AsText(v) AS v",
                 _ => "v",
             };
 

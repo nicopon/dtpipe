@@ -64,7 +64,9 @@ internal static class MySqlColumns
         // MySQL has no UUID type. CHAR(36) is the form MySqlConnector reads back as Guid under its default GuidFormat, which
         // keeps the round trip lossless.
         new("CHAR(36)", typeof(Guid)) { Spelled = "char(36)" },
-        new("LONGBLOB", typeof(byte[]), "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob"),
+        // The spatial types cross as the bytes the driver reads of them, the SRID then the WKB, which the server takes back.
+        new("LONGBLOB", typeof(byte[]), "binary", "varbinary", "tinyblob", "blob", "mediumblob", "longblob",
+            "geometry", "point", "linestring", "polygon", "multipoint", "multilinestring", "multipolygon", "geomcollection", "geometrycollection"),
     ];
 
     // A type declared twice is a fault the table cannot answer, so each index refuses a repeated key as it is built.
