@@ -189,8 +189,8 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   written bytes and the writer's open row group (`OpenRowGroupBytes`) reach the target. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
   the columns it is given are the table's (`DeltaColumns.ToPipeColumns`), so a wall clock is INT64 microseconds and
   never INT96. Their statistics go through `DeltaFileStats`.
-- **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into a
-  `DeltaKeySet` bounded by `DeltaDataWriter.KeyBudgetBytes`, never spilled; a null key, a repeated key and the bound
+- **An Upsert and an Ignore match by `--key` in copy-on-write, in that one commit.** The source's keys go into
+  `SourceKeys` (`Common/`, shared with `iceberg:`), bounded by `DeltaDataWriter.KeyBudgetBytes`, never spilled; a null key, a repeated key and the bound
   stop the run. The table's files are read through `ParquetStreamReader` as it is (`DeltaDataFiles`), mapped to the
   table's columns by name, and only those whose min/max statistics may hold a key (`DeltaKeySet.MayHold`): a bound is
   trusted only for a type whose order it states. An Upsert rewrites a file that holds a key without its rows and
@@ -321,10 +321,13 @@ prefix is always needed.
   request past it fails as a dropped connection, never as a cancellation: the client then looks for the run's snapshot
   before it calls the outcome unknown. A run cancelled during its commit gives it `IcebergDataWriter.CommitGrace` to end,
   then exits 130 with a warning that its rows may be in the table.
-- **An Upsert and an Ignore hold the source**, bounded by `IcebergDataWriter.SourceBudgetBytes`, and match its keys
+- **An Upsert and an Ignore write the source's rows as they come and hold its keys alone** (`SourceKeys`, in `Common/`: the
+  budget and the refusals `delta:` has too; the plans stay apart, each judges the types of its format). They match them
   themselves (`IcebergKeyJoin`), in copy-on-write whatever the table's `write.merge.mode`: the library's MERGE refuses a
   table that has a `uuid` or a `time` column. A file is rewritten from a plan with every delete file that applies to it,
-  never from a filtered plan, which leaves some out and would bring their rows back.
+  never from a filtered plan, which leaves some out and would bring their rows back. An Ignore writes its own closed files
+  again, without the rows whose key the table holds: those it wrote again are named by no snapshot, so they are deleted
+  even when the answer to the commit is lost. It reads them through the run's stores, whose keys may have been renewed since.
 - **The library picks the encodings of a data file, and Spark's vectorized reads refuse the one it gives a text or a
   binary.** No option or property changes it, so a table the writer creates turns those reads off
   (`IcebergWritePlan.NewTableProperties`) and a run into another table warns (`SparkNotice`). Both go the day the

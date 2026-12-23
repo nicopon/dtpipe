@@ -80,7 +80,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     /// The memory the keys of an Upsert's or an Ignore's source may take, as <see cref="RowKey.Footprint"/>
     /// counts it. A source past it stops the run: the keys are held whole, never spilled to disk.
     /// </summary>
-    internal const long KeyBudgetBytes = 512L * 1024 * 1024;
+    internal const long KeyBudgetBytes = SourceKeys.DefaultBudgetBytes;
 
     private readonly IDeltaStore _store;
     private readonly DeltaWriteStrategy _strategy;
@@ -101,8 +101,8 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     private Schema? _batchJudged;
     private long _rowsReceived;
 
-    private DeltaKeySet? _keys;
-    private long _keyBytes;
+    private DeltaKeyColumns? _keyColumns;
+    private SourceKeys? _keys;
 
     private readonly List<FileSink> _sinks = [];
     private FileSink? _sink;
@@ -209,7 +209,11 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         _removed.AddRange(_plan.Removed);
         _sink = NewSink();
         if (DeltaWritePlan.IsKeyed(_strategy))
-            _keys = new DeltaKeySet(new DeltaKeyColumns(_plan.Schema, _plan.Key));
+        {
+            _keyColumns = new DeltaKeyColumns(_plan.Schema, _plan.Key);
+            _keys = new SourceKeys(_keyColumns.Reader, _plan.Key.Select(p => (_plan.Schema.Fields[p].Name, p)).ToList(),
+                $"{Article} {_strategy}", _keyBudgetBytes, message => new DeltaKeyRefusedException(message));
+        }
     }
 
     public async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
@@ -238,7 +242,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
 
         try
         {
-            if (_keys is not null) AddKeys(ordered);
+            _keys?.Add(ordered, _rowsReceived);
         }
         catch
         {
@@ -380,44 +384,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         return new RecordBatch(new Schema(fields, batch.Schema.Metadata), arrays, batch.Length);
     }
 
-    /// <summary>
-    /// Adds the keys of a batch in the table's columns to the source's set: a null key, a key the set holds already and
-    /// a set past the budget stop the run before the batch is written.
-    /// </summary>
-    private void AddKeys(RecordBatch batch)
-    {
-        var columns = _keys!.Columns;
-        var keys = columns.Read(batch);
-        for (var row = 0; row < keys.Length; row++)
-        {
-            var record = _rowsReceived + row + 1;
-            if (keys[row].Key is not { } key)
-            {
-                var column = columns.Fields[keys[row].NullColumn];
-                var position = _plan!.Key[keys[row].NullColumn];
-                throw new ColumnValueRefusedException($"Record {record}", column.Name,
-                    ColumnValueRefusedException.TypeOf(batch.Schema.GetFieldByIndex(position)),
-                    $"holds a null in a column of --key, which matches no row: {Article} {_strategy} needs a key in every row",
-                    "Filter out the rows whose key is null in --sql before the writer, or give them a key.");
-            }
-
-            if (!_keys.Add(key))
-                throw new DeltaKeyRefusedException(
-                    $"Record {record} carries the key of an earlier record of the source, in --key {columns.Names}: {Article} {_strategy} " +
-                    "takes one row per key, since each of two would match the same rows of the table, and this run committed nothing. " +
-                    $"Keep one row per key in --sql before the writer, as in QUALIFY row_number() OVER (PARTITION BY {string.Join(", ", columns.Fields.Select(f => f.Name))}) = 1.");
-
-            _keyBytes += key.Footprint;
-            if (_keyBytes > _keyBudgetBytes)
-                throw new DeltaKeyRefusedException(
-                    $"The keys of the source, in --key {columns.Names}, take more than {Size(_keyBudgetBytes)} by record {record}, " +
-                    $"the memory {Article} {_strategy} holds them in, and this run committed nothing. Split the source into runs of fewer " +
-                    "keys, a range of the key in --sql each, or replace the table's rows with --strategy Truncate.");
-        }
-    }
-
-    private static string Size(long bytes) => bytes % (1024 * 1024) == 0 ? $"{bytes / (1024 * 1024)} MB" : $"{bytes} bytes";
-
     private string Article => _strategy == DeltaWriteStrategy.Upsert || _strategy == DeltaWriteStrategy.Ignore ? "an" : "a";
 
     /// <summary>
@@ -426,11 +392,12 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     /// </summary>
     private async Task ReplaceMatchedRowsAsync(CancellationToken ct)
     {
+        var source = new DeltaKeySet(_keyColumns!, _keys!.Keys);
         var rewrite = NewSink();
         foreach (var file in _snapshot!.Files.Values)
         {
-            if (!_keys!.MayHold(file) || !await HoldsAnyAsync(file, _keys, ct).ConfigureAwait(false)) continue;
-            await RewriteWithoutAsync(file, _keys, rewrite, ct).ConfigureAwait(false);
+            if (!source.MayHold(file) || !await HoldsAnyAsync(file, source, ct).ConfigureAwait(false)) continue;
+            await RewriteWithoutAsync(file, source, rewrite, ct).ConfigureAwait(false);
             _removed.Add(file);
         }
         await rewrite.CloseAsync(ct).ConfigureAwait(false);
@@ -442,21 +409,23 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     /// </summary>
     private async Task LeaveOutMatchedRowsAsync(CancellationToken ct)
     {
-        var present = new DeltaKeySet(_keys!.Columns);
+        var source = new DeltaKeySet(_keyColumns!, _keys!.Keys);
+        var found = new HashSet<RowKey>();
         foreach (var file in _snapshot!.Files.Values)
         {
-            if (!_keys.MayHold(file)) continue;
+            if (!source.MayHold(file)) continue;
             await foreach (var batch in DeltaDataFiles.ReadAsync(_store, file, _plan!.Schema, ct).ConfigureAwait(false))
             {
                 using (batch)
                 {
-                    foreach (var (key, _) in _keys.Columns.Read(batch))
-                        if (key is { } k && _keys.Contains(k)) present.Add(k);
+                    foreach (var (key, _) in _keyColumns!.Read(batch))
+                        if (key is { } k && source.Contains(k)) found.Add(k);
                 }
             }
         }
-        if (present.Count == 0) return;
+        if (found.Count == 0) return;
 
+        var present = new DeltaKeySet(_keyColumns!, found);
         var rewrite = NewSink();
         foreach (var own in _sink!.Added.ToList())
         {
@@ -749,7 +718,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
                 EngineInfo = EngineInfo,
             };
 
-        var key = _keys!.Columns.Fields.Select(f => $"target.{f.Name} = source.{f.Name}");
+        var key = _keyColumns!.Fields.Select(f => $"target.{f.Name} = source.{f.Name}");
         return new DeltaCommitInfo
         {
             Timestamp = now.ToUnixTimeMilliseconds(),

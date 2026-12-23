@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using DeltaLake;
+using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.Delta;
@@ -115,36 +116,11 @@ internal sealed record DeltaWritePlan(
             : (new DeltaWritePlan(snapshot.Schema, index, null, null, removed, false, PositionsOf(snapshot.Schema, keyNames)), []);
     }
 
-    /// <summary>The source's columns <paramref name="key"/> names, by their own names; or what refuses the key.</summary>
+    /// <inheritdoc cref="SourceKeys.ColumnsOf"/>
     private static (List<string> Names, List<TargetRefusal> Refusals) KeyColumns(
         DeltaStructType source, DeltaWriteStrategy strategy, IReadOnlyList<string>? key)
-    {
-        if (key is not { Count: > 0 })
-            return ([],
-            [
-                new TargetRefusal(null,
-                    $"--strategy {strategy} needs --key, the columns that match a row of the source to a row of the table: " +
-                    "a Delta table declares no key of its own. Name them, comma-separated, as in --key id or --key \"id,region\"."),
-            ]);
-
-        var names = new List<string>();
-        var refusals = new List<TargetRefusal>();
-        foreach (var name in key)
-        {
-            var column = source.Fields.FirstOrDefault(f => f.Name == name)
-                         ?? source.Fields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (column is null)
-                refusals.Add(new TargetRefusal(name,
-                    $"is a column of --key, which the source lacks: {string.Join(", ", source.Fields.Select(f => f.Name))}. " +
-                    "Name a column of the source, or select it in --sql."));
-            else if (column.Type is DeltaArrayType)
-                refusals.Add(new TargetRefusal(column.Name,
-                    "is a list, which cannot be a column of --key. Key the rows by scalar columns."));
-            else if (!names.Contains(column.Name))
-                names.Add(column.Name);
-        }
-        return (names, refusals);
-    }
+        => SourceKeys.ColumnsOf(source.Fields.Select(f => (f.Name, f.Type is DeltaArrayType ? "a list" : null)).ToList(),
+            strategy.ToString(), key, needed: ": a Delta table declares no key of its own");
 
     private static List<int> PositionsOf(DeltaStructType schema, IReadOnlyList<string> names)
         => names.Select(name => schema.Fields.ToList().FindIndex(f => f.Name == name)).ToList();

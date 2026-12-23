@@ -63,7 +63,7 @@ public sealed class IcebergAzureIntegrationTests
 
     /// <summary>
     /// With no key among the options, the catalog's own SAS opens the store, at the endpoint the catalog names. The one it
-    /// lends first is over before the rows are written: the store refuses it then.
+    /// lends first is over before the rows are written, and before the Ignore reads them back: the store refuses it then.
     /// </summary>
     [Fact]
     public async Task A_Run_Longer_Than_The_Sas_Its_Catalog_Lends_Writes_The_Table_And_Reads_It_Back()
@@ -90,16 +90,21 @@ public sealed class IcebergAzureIntegrationTests
         };
 
         var (exit, output) = await RunAsync(
-            ["-i", "generate:120", "--throttle", "10", "--batch-size", "10", "--fake", "id:random.number",
-             "-o", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url]);
+            ["-i", "generate:10", "-o", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url]);
         exit.Should().Be(0, output);
-        var kept = () => new BlobContainerClient(lent.First()).GetBlobsAsync(cancellationToken: Ct).GetAsyncEnumerator(Ct).MoveNextAsync().AsTask();
+
+        var before = lent.Count;
+        (exit, output) = await RunAsync(
+            ["-i", "generate:120", "--throttle", "10", "--batch-size", "10",
+             "-o", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url, "--strategy", "Ignore", "--key", "GenerateIndex"]);
+        exit.Should().Be(0, output);
+        var kept = () => new BlobContainerClient(lent.ElementAt(before)).GetBlobsAsync(cancellationToken: Ct).GetAsyncEnumerator(Ct).MoveNextAsync().AsTask();
         (await kept.Should().ThrowAsync<RequestFailedException>()).Which.Status.Should().Be(403, "the first SAS is over");
 
         (exit, output) = await RunAsync(["-i", "iceberg:sales.orders", "--iceberg-catalog", catalog.Url, "-o", "csv:-"]);
         exit.Should().Be(0, output);
         output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Count(line => char.IsDigit(line[0])).Should().Be(120);
+            .Where(line => char.IsDigit(line[0])).Should().HaveCount(120).And.OnlyHaveUniqueItems("the ten rows the table had are left out");
     }
 
     private static async Task WriteAsync(Catalog catalog, int from, int to, string label, params string[] more)

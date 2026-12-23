@@ -5,6 +5,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using EngineeredWood.Iceberg;
+using EngineeredWood.Iceberg.Expressions;
 using Xunit;
 using static DtPipe.Tests.Unit.Adapters.Iceberg.IcebergTestTables;
 using Schema = EngineeredWood.Iceberg.Schema;
@@ -84,6 +85,42 @@ public sealed class IcebergDataWriterTests : IDisposable
         var snapshots = Metadata().Snapshots.Count;
         await KeyedAsync(IcebergWriteStrategy.Ignore, Row(two, "z", 0.0, "left out"));
         Metadata().Snapshots.Should().HaveCount(snapshots);
+    }
+
+    /// <summary>
+    /// An Ignore reads its own files back, one for each batch here: one that holds a key of the table is written again without
+    /// it or dropped, the others are committed as they are, and a table whose rows have ids gives the added ones theirs.
+    /// </summary>
+    [Fact]
+    public async Task An_Ignore_Leaves_Only_The_Files_It_Commits()
+    {
+        var catalog = Catalog(_lake);
+        await catalog.CreateNamespaceAsync(new Namespace(["sales"]));
+        await catalog.CreateTableAsync(Identifier(Orders),
+            new Schema(0, [new(1, "id", IcebergType.Int, false), new(2, "label", IcebergType.String, false)]),
+            properties: new Dictionary<string, string>
+            {
+                ["format-version"] = "3", ["write.target-file-size-bytes"] = "1", ["write.parquet.row-group-size-bytes"] = "1",
+            });
+        await RunAsync(IcebergWriteStrategy.Append, [1, "a"], [2, "b"]);
+        var before = DataFiles(_lake, Orders);
+
+        await using (var writer = Writer(_lake, Orders, IcebergWriteStrategy.Ignore, "id"))
+        {
+            await writer.InitializeAsync(IdLabel);
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [3, "ours"]));
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [2, "ours"], [4, "ours"]));
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "ours"]));
+            DataFiles(_lake, Orders).Count.Should().BeGreaterThan(before.Count, "the rows are written as they come");
+            await writer.CompleteAsync();
+        }
+
+        (await RowsAsync(_lake, Orders)).Should().Equal("1 | a", "2 | b", "3 | ours", "4 | ours");
+        var table = Load(_lake, Orders);
+        var named = (await new TableScan(table.Metadata, table.Resolver).PlanFilesAsync()).Tasks;
+        DataFiles(_lake, Orders).Select(Path.GetFileName).Should().BeEquivalentTo(named.Select(t => Path.GetFileName(t.File.FilePath)));
+        named.Select(t => t.FirstRowId).Should().OnlyHaveUniqueItems().And.NotContainNulls();
+        table.Metadata.FormatVersion.Should().Be(3);
     }
 
     [Fact]
@@ -201,7 +238,7 @@ public sealed class IcebergDataWriterTests : IDisposable
         await using (var writer = Writer(_lake, Orders, strategy, "id"))
         {
             await writer.InitializeAsync(IdLabel);
-            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [2, "ours"]));
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "a"], [2, "ours"]));
             await RunAsync(IcebergWriteStrategy.Append, [2, "theirs"]);
 
             var complete = async () => await writer.CompleteAsync();
@@ -209,7 +246,7 @@ public sealed class IcebergDataWriterTests : IDisposable
             else (await complete.Should().ThrowAsync<InvalidOperationException>()).WithMessage($"*Another writer committed*{refused}*committed nothing*");
         }
 
-        (await RowsAsync(_lake, Orders)).Should().Equal(refused is null ? ["1 | a", "2 | ours", "2 | theirs"] : ["1 | a", "2 | theirs"]);
+        (await RowsAsync(_lake, Orders)).Should().Equal(refused is null ? ["1 | a", "1 | a", "2 | ours", "2 | theirs"] : ["1 | a", "2 | theirs"]);
         DataFiles(_lake, Orders).Should().HaveCount(refused is null ? 3 : 2, "a run the catalog refused leaves no file");
     }
 
@@ -241,11 +278,15 @@ public sealed class IcebergDataWriterTests : IDisposable
         Metadata().Schemas.Should().HaveCount(changes ? 2 : 1);
     }
 
-    /// <summary>The commit was made and its answer lost: a snapshot names the run's files, so the run deletes none.</summary>
+    /// <summary>
+    /// The commit was made and its answer lost: a snapshot names the run's files, so the run deletes none, but the one an
+    /// Ignore wrote again without a row, which no snapshot can name.
+    /// </summary>
     [Theory]
     [InlineData(IcebergWriteStrategy.Append)]
     [InlineData(IcebergWriteStrategy.Truncate)]
     [InlineData(IcebergWriteStrategy.Upsert)]
+    [InlineData(IcebergWriteStrategy.Ignore)]
     public async Task A_Lost_Answer_To_A_Commit_Fails_The_Run_And_Keeps_Its_Files(IcebergWriteStrategy strategy)
     {
         await RunAsync(IcebergWriteStrategy.Append, [1, "a"]);
@@ -255,13 +296,14 @@ public sealed class IcebergDataWriterTests : IDisposable
         await using (var writer = new IcebergDataWriter(tables, new IcebergWriterOptions { Strategy = strategy, Key = "id" }))
         {
             await writer.InitializeAsync(IdLabel);
-            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "ours"]));
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "ours"], [2, "ours"]));
 
             var complete = async () => await writer.CompleteAsync();
             (await complete.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*was lost*Look at the table's snapshots*");
         }
 
-        (await RowsAsync(_lake, Orders)).Should().Contain("1 | ours", "the snapshot the catalog holds is whole");
+        (await RowsAsync(_lake, Orders)).Should().Contain("2 | ours", "the snapshot the catalog holds is whole");
+        if (strategy == IcebergWriteStrategy.Ignore) DataFiles(_lake, Orders).Should().HaveCount(2, "the table's file and the run's");
     }
 
     /// <summary>A run stopped before its end leaves no file, and a table it created empty.</summary>
@@ -289,12 +331,31 @@ public sealed class IcebergDataWriterTests : IDisposable
         var none = () => RunAsync(IcebergWriteStrategy.Ignore, [1, "a"], [null, "b"]);
         (await none.Should().ThrowAsync<ColumnValueRefusedException>()).WithMessage("Record 2: column 'id'*null in a column of --key*");
 
-        await using var small = new IcebergDataWriter(Open(_lake, Orders), new IcebergWriterOptions { Strategy = IcebergWriteStrategy.Upsert, Key = "id" }, sourceBudgetBytes: 100);
+        await using var small = new IcebergDataWriter(Open(_lake, Orders), new IcebergWriterOptions { Strategy = IcebergWriteStrategy.Upsert, Key = "id" }, keyBudgetBytes: 100);
         await small.InitializeAsync(IdLabel);
-        var past = async () => await small.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, new string('x', 100)]));
-        (await past.Should().ThrowAsync<InvalidOperationException>()).WithMessage("The source takes more than*by record 1*");
+        var past = async () => await small.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, new string('x', 1000)], [2, "b"]));
+        (await past.Should().ThrowAsync<InvalidOperationException>()).WithMessage("The keys of the source, in --key 'id', take more than 100 bytes by record 2*", "a row counts for its key, however wide it is");
 
         Directory.Exists(_lake).Should().BeFalse("each run stopped before it created anything");
+    }
+
+    /// <summary>The rows are written as they come, so a key refused later finds files: the run deletes them and commits nothing.</summary>
+    [Fact]
+    public async Task A_Key_Refused_Once_Rows_Are_Written_Leaves_The_Table_As_It_Was()
+    {
+        await RunAsync(IcebergWriteStrategy.Append, [1, "a"]);
+
+        await using (var writer = Writer(_lake, Orders, IcebergWriteStrategy.Upsert, "id"))
+        {
+            await writer.InitializeAsync(IdLabel);
+            await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [1, "ours"], [2, "ours"]));
+            var twice = async () => await writer.WriteRecordBatchAsync(TestBatchBuilder.FromRows(IdLabel, [3, "ours"], [2, "again"]));
+            (await twice.Should().ThrowAsync<InvalidOperationException>()).WithMessage("Record 4 carries the key*");
+        }
+
+        (await RowsAsync(_lake, Orders)).Should().Equal("1 | a");
+        Metadata().Snapshots.Should().ContainSingle();
+        DataFiles(_lake, Orders).Should().ContainSingle();
     }
 
     [Fact]

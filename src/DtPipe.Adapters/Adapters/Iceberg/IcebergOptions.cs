@@ -62,7 +62,7 @@ public sealed class IcebergReaderOptions : IcebergCatalogOptions, IProviderOptio
                 "An existing table's partitioning, properties and format version are honored; Recreate makes the table unpartitioned and unsorted, and keeps its identity, its properties and its history. " +
                 "DeleteThenInsert is a Truncate: the same snapshot, which removes every row and adds the source's. " +
                 "Upsert replaces the rows of the table whose key matches a row of the source, every one of a key the table holds twice, and adds the others; Ignore adds only the rows whose key the table lacks, changes no row, and commits nothing when it has none to add. " +
-                "Both need --key (YAML 'key'), the comma-separated columns of the key, and hold the source in memory, 512 MB at most: a larger source, a null in a key column and a key the source gives twice stop the run, which commits nothing. " +
+                "Both need --key (YAML 'key'), the comma-separated columns of the key, and hold the source's keys in memory, 512 MB at most, never its rows: more keys than that, a null in a key column and a key the source gives twice stop the run, which commits nothing. " +
                 "Two runs that commit to one table at once: an Append tries again on the other's snapshot; any other strategy fails, and is run again. " +
                 "When the answer to a commit is lost, the run fails and says so: look at the table's snapshots before running it again, since the commit may have been made. " +
                 "Integers of 8 and 16 bits, signed or not, are stored as 'int' and an unsigned one of 32 bits as 'long'; a timestamp without a time zone is a 'timestamp', one with a zone a 'timestamptz'. " +

@@ -40,10 +40,11 @@ namespace DtPipe.Adapters.Iceberg;
 /// since: the rows it removes, replaces or leaves out are those it read.
 /// </para>
 /// <para>
-/// <b>Upsert and Ignore</b> hold the source, in the table's columns, until it ends, then match its keys to the table's
-/// (<see cref="IcebergKeyJoin"/>). An Upsert writes each file that holds a key again without the rows of that key and adds
-/// the source's rows; an Ignore adds the rows whose key the table lacks, and commits nothing when there is none. A null
-/// key, a key given twice and a source past <see cref="SourceBudgetBytes"/> each stop the run.
+/// <b>Upsert and Ignore</b> write the source's rows to data files as they come, as an Append does, and hold its keys alone
+/// (<see cref="SourceKeys"/>): a null key, a key given twice and keys past the budget each stop the run. Once the source has
+/// ended, its keys are matched to the table's (<see cref="IcebergKeyJoin"/>). An Upsert writes each file of the table that
+/// holds one again, without the rows of that key. An Ignore writes again its own files, which no snapshot names yet,
+/// without the rows whose key the table holds, and commits nothing when none is left.
 /// </para>
 /// <para>
 /// <b>The files of a run that did not commit are deleted only when it is certain that no snapshot names them</b>: the
@@ -59,12 +60,6 @@ namespace DtPipe.Adapters.Iceberg;
 internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumnTypeGate, ITargetGate, IKeyValidator, IHoldsDeclaredColumns
 {
     /// <summary>
-    /// The memory the source of an Upsert or an Ignore may take, its rows and their keys. A source past it stops the run:
-    /// it is held whole, never spilled to disk.
-    /// </summary>
-    internal const long SourceBudgetBytes = 512L * 1024 * 1024;
-
-    /// <summary>
     /// How long a commit under way may still take once the run is cancelled. Most answers come well within it, and the run
     /// then knows whether its rows are in the table; past it the run stops without knowing.
     /// </summary>
@@ -73,7 +68,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     private readonly IcebergTables _tables;
     private readonly IcebergWriteStrategy _strategy;
     private readonly string? _key;
-    private readonly long _sourceBudgetBytes;
+    private readonly long _keyBudgetBytes;
     private readonly TimeSpan _commitGrace;
     private readonly ILogger _logger;
 
@@ -87,19 +82,18 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     private long _rowsReceived;
 
     private IcebergDataFileWriter? _files;
+    // The files the run is to commit, until its commit says what became of them.
     private IReadOnlyList<DataFile> _uncommitted = [];
+    // The files an Ignore wrote again, which no snapshot will ever name.
+    private IReadOnlyList<DataFile> _writtenAgain = [];
+    private SourceKeys? _keys;
 
-    private readonly List<RecordBatch> _held = [];
-    private readonly List<IDisposable> _heldBuffers = [];
-    private readonly HashSet<RowKey> _keys = [];
-    private long _heldBytes;
-
-    public IcebergDataWriter(IcebergTables tables, IcebergWriterOptions options, ILogger? logger = null, long sourceBudgetBytes = SourceBudgetBytes, TimeSpan? commitGrace = null)
+    public IcebergDataWriter(IcebergTables tables, IcebergWriterOptions options, ILogger? logger = null, long keyBudgetBytes = SourceKeys.DefaultBudgetBytes, TimeSpan? commitGrace = null)
     {
         _tables = tables;
         _strategy = options.Strategy ?? IcebergWriteStrategy.Append;
         _key = options.Key;
-        _sourceBudgetBytes = sourceBudgetBytes;
+        _keyBudgetBytes = keyBudgetBytes;
         _commitGrace = commitGrace ?? CommitGrace;
         _logger = logger ?? NullLogger.Instance;
     }
@@ -198,21 +192,21 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
             // Not disposed: its arrays share their buffers with the batch's, or are those built here.
             var rows = new RecordBatch(new Schema(_writings.Select(w => w.Field), null), arrays, batch.Length);
 
+            // Judged before the table is created, so a first batch with a key no row can have leaves nothing behind.
             if (IsKeyed)
             {
-                Hold(rows, batch.Schema);
-                _heldBuffers.AddRange(built);
-                built.Clear();
+                _keys ??= new SourceKeys(IcebergKeyJoin.Reader(_plan.Key), _plan.Key.Select(p => (_plan.Columns[p].Name, p)).ToList(),
+                    $"{Article} {_strategy}", _keyBudgetBytes, message => new InvalidOperationException(message));
+                _keys.Add(rows, _rowsReceived, position => batch.Schema.GetFieldByIndex(_plan.SourceIndex[position]));
             }
-            else
+
+            if (_files is null)
             {
-                if (_files is null)
-                {
-                    await EnsureTableAsync(ct).ConfigureAwait(false);
-                    _files = new IcebergDataFileWriter(IcebergWritePlan.ForFiles(_plan.Working!), _tables.Storage);
-                }
-                await _tables.Explained("write", async () => { await _files.WriteAsync(rows, ct).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
+                await EnsureTableAsync(ct).ConfigureAwait(false);
+                // An Upsert's files also take the rows it keeps of the table's, with their lineage where the table has one.
+                _files = NewFiles(rowLineage: _strategy == IcebergWriteStrategy.Upsert && IcebergKeyJoin.HasLineage(_plan.Working!));
             }
+            await _tables.Explained("write", async () => { await _files.WriteAsync(rows, ct).ConfigureAwait(false); return true; }, ct).ConfigureAwait(false);
             _rowsReceived += rows.Length;
         }
         finally
@@ -228,14 +222,13 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         if (IsKeyed)
         {
             if (_rowsReceived == 0) return;
-            await EnsureTableAsync(ct).ConfigureAwait(false);
-            await MergeAsync(ct).ConfigureAwait(false);
+            if (_strategy == IcebergWriteStrategy.Upsert) await UpsertAsync(ct).ConfigureAwait(false);
+            else await IgnoreAsync(ct).ConfigureAwait(false);
             return;
         }
 
         await EnsureTableAsync(ct).ConfigureAwait(false);
-        if (_files is not null)
-            _uncommitted = await _tables.Explained("write", () => _files.CompleteAsync(ct).AsTask(), ct).ConfigureAwait(false);
+        await CloseFilesAsync(ct).ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
         if (_strategy == IcebergWriteStrategy.Append) await AppendAsync(ct).ConfigureAwait(false);
@@ -250,8 +243,6 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         // It deletes the files of a run that did not complete them.
         if (_files is not null) await _files.DisposeAsync().ConfigureAwait(false);
         await DeleteUncommittedAsync().ConfigureAwait(false);
-        foreach (var held in _heldBuffers) held.Dispose();
-        _heldBuffers.Clear();
         await _tables.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -279,13 +270,23 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         var (plan, refusals) = IcebergWritePlan.Judge(
             _table.Metadata, _judged!, IsKeyed ? _strategy : IcebergWriteStrategy.Append, GetRequestedPrimaryKeys());
         ThrowIfRefused(refusals);
-        // The first batch, and what a keyed run holds, are laid out in the columns asked for.
+        // The first batch is laid out in the columns asked for.
         if (!plan!.SourceIndex.SequenceEqual(_plan!.SourceIndex))
             throw new InvalidOperationException(
                 $"The catalog created the Iceberg table {_tables.DisplayName} with its columns in another order than asked, and this run wrote nothing. " +
                 "Run it again to write into the table as it stands.");
         _plan = plan;
         _logger.LogDebug("Created the Iceberg table {Table} at {Location}", _tables.DisplayName, _table.Location);
+    }
+
+    private IcebergDataFileWriter NewFiles(bool rowLineage = false)
+        => new(IcebergWritePlan.ForFiles(_plan!.Working!), _tables.Storage, rowLineage: rowLineage);
+
+    /// <summary>Closes the files being written: from here on they are the run's to commit, and no longer their writer's to delete.</summary>
+    private async Task CloseFilesAsync(CancellationToken ct)
+    {
+        if (_files is not null)
+            _uncommitted = await _tables.Explained("write", () => _files.CompleteAsync(ct).AsTask(), ct).ConfigureAwait(false);
     }
 
     private Task AppendAsync(CancellationToken ct)
@@ -307,43 +308,78 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     }
 
     /// <summary>
-    /// An Upsert and an Ignore. The table's files are changed by copy: one that holds a key an Upsert replaces leaves the
-    /// table with the snapshot that adds its other rows and the source's.
+    /// An Upsert's match. The table's files are changed by copy: one that holds a key of the source leaves the table with the
+    /// snapshot that adds its other rows and the source's.
     /// </summary>
-    private async Task MergeAsync(CancellationToken ct)
+    private async Task UpsertAsync(CancellationToken ct)
     {
-        var working = _plan!.Working!;
-        var join = new IcebergKeyJoin(working, _tables.Storage, _plan.Key, _keys);
-        var files = _files = new IcebergDataFileWriter(IcebergWritePlan.ForFiles(working), _tables.Storage,
-            rowLineage: _strategy == IcebergWriteStrategy.Upsert && IcebergKeyJoin.HasLineage(working));
-
+        var join = new IcebergKeyJoin(_plan!.Working!, _tables.Storage, _plan.Key, _keys!.Keys);
         var replaced = new List<DataFile>();
-        _uncommitted = await _tables.Explained("merge into", async () =>
+        await _tables.Explained("merge into", async () =>
         {
-            var found = _strategy == IcebergWriteStrategy.Ignore ? new HashSet<RowKey>() : null;
             foreach (var file in await join.FilesAsync(ct).ConfigureAwait(false))
             {
-                if (!await join.HoldsAsync(file, found, ct).ConfigureAwait(false) || found is not null) continue;
+                if (!await join.HoldsAsync(file, null, ct).ConfigureAwait(false)) continue;
 
                 replaced.Add(file.File);
-                await foreach (var rows in join.OtherRowsAsync(file, ct).ConfigureAwait(false))
-                    using (rows) await files.WriteAsync(rows, ct).ConfigureAwait(false);
+                await foreach (var rows in join.OtherRowsAsync(file, IcebergKeyJoin.HasLineage(_plan.Working!), ct).ConfigureAwait(false))
+                    using (rows) await _files!.WriteAsync(rows, ct).ConfigureAwait(false);
             }
-
-            var reader = IcebergKeyJoin.Reader(_plan.Key);
-            foreach (var held in _held)
-            {
-                if (found is not { Count: > 0 }) await files.WriteAsync(held, ct).ConfigureAwait(false);
-                else if (IcebergKeyJoin.Without(held, reader, found) is { } added)
-                    using (added) await files.WriteAsync(added, ct).ConfigureAwait(false);
-            }
-            return await files.CompleteAsync(ct).ConfigureAwait(false);
+            return true;
         }, ct).ConfigureAwait(false);
 
+        await CloseFilesAsync(ct).ConfigureAwait(false);
+        await MergeAsync(replaced, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// An Ignore's match. The keys of the source the table holds are found in its files, then each file of the run that holds
+    /// one of them is written again without the rows of those keys. No file of the table changes.
+    /// </summary>
+    private async Task IgnoreAsync(CancellationToken ct)
+    {
+        await CloseFilesAsync(ct).ConfigureAwait(false);
+        await _tables.Explained("merge into", async () =>
+        {
+            var working = _plan!.Working!;
+            var join = new IcebergKeyJoin(working, _tables.Storage, _plan.Key, _keys!.Keys);
+            var found = new HashSet<RowKey>();
+            foreach (var file in await join.FilesAsync(ct).ConfigureAwait(false))
+                await join.HoldsAsync(file, found, ct).ConfigureAwait(false);
+            if (found.Count == 0) return true;
+
+            var own = new IcebergKeyJoin(working, _tables.Storage, _plan.Key, found);
+            var (kept, again) = (new List<DataFile>(), new List<DataFile>());
+            await _files!.DisposeAsync().ConfigureAwait(false);
+            _files = NewFiles();
+            foreach (var file in _uncommitted)
+            {
+                var written = own.Unpublished(file);
+                if (!await own.HoldsAsync(written, null, ct).ConfigureAwait(false))
+                {
+                    kept.Add(file);
+                    continue;
+                }
+
+                again.Add(file);
+                await foreach (var rows in own.OtherRowsAsync(written, lineage: false, ct).ConfigureAwait(false))
+                    using (rows) await _files.WriteAsync(rows, ct).ConfigureAwait(false);
+            }
+            kept.AddRange(await _files.CompleteAsync(ct).ConfigureAwait(false));
+            (_uncommitted, _writtenAgain) = (kept, again);
+            return true;
+        }, ct).ConfigureAwait(false);
+
+        await MergeAsync([], ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Commits the run's files in place of <paramref name="replaced"/>, on the version its keys were matched against.</summary>
+    private async Task MergeAsync(IReadOnlyList<DataFile> replaced, CancellationToken ct)
+    {
         ct.ThrowIfCancellationRequested();
         if (_uncommitted.Count == 0) return;
 
-        var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(working);
+        var overwrite = new OverwriteFiles(_tables.Storage).BasedOn(_plan!.Working!);
         foreach (var file in replaced) overwrite.DeleteFile(file);
         foreach (var file in _uncommitted) overwrite.AddFile(file);
         await CommitAsync(pinned: true, (catalog, stop) => overwrite.CommitAsync(catalog, _tables.Identifier, IcebergRunCatalog.NoRetry, stop), ct).ConfigureAwait(false);
@@ -409,7 +445,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     // Best effort: no snapshot names these files, so no reader sees them.
     private async Task DeleteUncommittedAsync()
     {
-        foreach (var file in _uncommitted)
+        foreach (var file in _uncommitted.Concat(_writtenAgain))
         {
             try
             {
@@ -421,7 +457,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
                 _logger.LogDebug("Could not delete {File}, which no snapshot names: {Reason}", file.FilePath, ex.GetType().Name);
             }
         }
-        _uncommitted = [];
+        (_uncommitted, _writtenAgain) = ([], []);
     }
 
     // ---- What a batch holds --------------------------------------------------------------------------------------
@@ -465,62 +501,6 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
                 ColumnValueRefusedException.TypeOf(batch.Schema.GetFieldByIndex(_plan.SourceIndex[c])),
                 "holds a null, which the table's column does not take",
                 "Filter out or replace the nulls in --sql before the writer.");
-        }
-    }
-
-    /// <summary>
-    /// Keeps a batch, in the table's columns, for the merge: a null key, a key an earlier row has and a source past its
-    /// budget stop the run.
-    /// </summary>
-    private void Hold(RecordBatch rows, Schema received)
-    {
-        var positions = _plan!.Key;
-        var names = string.Join(", ", positions.Select(p => $"'{_plan.Columns[p].Name}'"));
-        var keys = IcebergKeyJoin.Reader(positions).Read(rows);
-        for (var row = 0; row < keys.Length; row++)
-        {
-            var record = _rowsReceived + row + 1;
-            if (keys[row].Key is not { } key)
-            {
-                var column = positions[keys[row].NullColumn];
-                throw new ColumnValueRefusedException($"Record {record}", _plan.Columns[column].Name,
-                    ColumnValueRefusedException.TypeOf(received.GetFieldByIndex(_plan.SourceIndex[column])),
-                    $"holds a null in a column of --key, which matches no row: {Article} {_strategy} needs a key in every row",
-                    "Filter out the rows whose key is null in --sql before the writer, or give them a key.");
-            }
-
-            if (!_keys.Add(key))
-                throw new InvalidOperationException(
-                    $"Record {record} carries the key of an earlier record of the source, in --key {names}: {Article} {_strategy} takes one row per " +
-                    "key, since each of two would match the same rows of the table, and this run committed nothing. Keep one row per key in --sql " +
-                    $"before the writer, as in QUALIFY row_number() OVER (PARTITION BY {string.Join(", ", positions.Select(p => _plan.Columns[p].Name))}) = 1.");
-            _heldBytes += key.Footprint;
-        }
-
-        foreach (var array in rows.Arrays) _heldBytes += RowBytes(array);
-        if (_heldBytes > _sourceBudgetBytes)
-            throw new InvalidOperationException(
-                $"The source takes more than {_sourceBudgetBytes / (1024 * 1024)} MB by record {_rowsReceived + rows.Length}, the memory {Article} {_strategy} " +
-                "holds it in, and this run committed nothing. Split the source into runs of fewer rows, a range of the key in --sql each, or " +
-                "replace the table's rows with --strategy Truncate.");
-        _held.Add(rows);
-    }
-
-    /// <summary>What the rows of <paramref name="array"/> take, whatever the size of the buffers it is a slice of.</summary>
-    private static long RowBytes(IArrowArray array)
-    {
-        const long perCell = 1;
-        switch (array)
-        {
-            case BinaryArray texts:
-                return texts.Length * (perCell + sizeof(int)) + (texts.Length == 0 ? 0 : texts.ValueOffsets[texts.Length] - texts.ValueOffsets[0]);
-            case ListArray lists:
-                var (first, last) = lists.Length == 0 ? (0, 0) : (lists.ValueOffsets[0], lists.ValueOffsets[lists.Length]);
-                return lists.Length * (perCell + sizeof(int)) + RowBytes(ArrowArrayFactory.Slice(lists.Values, first, last - first));
-            case StructArray structure:
-                return structure.Length * perCell + structure.Fields.Sum(RowBytes);
-            default:
-                return array.Length * (perCell + (array.Data.DataType is Apache.Arrow.Types.FixedWidthType { BitWidth: var bits } ? (bits + 7) / 8 : 8));
         }
     }
 }

@@ -152,9 +152,14 @@ dtpipe -i customers.parquet -o iceberg:shop.customers --iceberg-catalog ./lake \
 A key the table holds twice has both rows replaced by the one of the source. `Ignore` adds only the
 rows whose key the table lacks. Both need `--key`.
 
-The run holds the source in memory, 512 MB at most. A null key, a key the source gives twice and a
-larger source stop the run, which commits nothing. The table's files are read when their bounds may
-hold a key of the source, and an `Upsert` writes again each file that holds a replaced row.
+The source's keys are held in memory, up to 512 MB; its rows are not, however wide they are. A null
+key, a key the source gives twice, and a source with more keys than that stop the run, which commits
+nothing. Split such a source into several runs on ranges of the key, or replace the table with
+`Truncate`.
+
+The table's files are read when their bounds may hold a key of the source. An `Upsert` writes again
+each file that holds a replaced row. An `Ignore` writes again its own files, before it commits,
+without the rows whose key the table holds: the more of them the source brings, the longer it takes.
 
 ## Reading the table with Spark
 
