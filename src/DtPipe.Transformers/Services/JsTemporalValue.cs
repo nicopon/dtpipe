@@ -12,8 +12,9 @@ namespace DtPipe.Transformers.Services;
 /// <summary>
 /// A date or a time of day as a script reads it. It has the members of the .NET value (<c>row.d.Year</c>,
 /// <c>row.d.ToString('dd/MM/yyyy')</c>), and its text is the one every step writes (<see cref="ValueText"/>), wherever
-/// JavaScript asks for one: a comparison with a text, a template, <c>String(…)</c>, <c>join</c>. That text orders as the
-/// value does, so <c>row.d &gt; '2024-01-01'</c> compares dates. Two of them are equal when their values are.
+/// JavaScript asks for one: a comparison with a text, a template, <c>String(…)</c>, <c>join</c>, and
+/// <c>row.d.ToString()</c>, in either case, when it names no format. That text orders as the value does, so
+/// <c>row.d &gt; '2024-01-01'</c> compares dates. Two of them are equal when their values are.
 /// </summary>
 /// <remarks>
 /// The object Jint wraps a value in answers those questions from .NET's own text, months first and seconds dropped, and
@@ -22,6 +23,7 @@ namespace DtPipe.Transformers.Services;
 internal sealed class JsTemporalValue : ObjectInstance
 {
     private static readonly JsString TextMember = JsString.Create("toString");
+    private static readonly JsString DotNetTextMember = JsString.Create("ToString");
 
     private readonly object _value;
     private readonly ObjectInstance _members;
@@ -48,9 +50,14 @@ internal sealed class JsTemporalValue : ObjectInstance
 
     // A function of its own at each read: one kept on the engine would outlive the call, and a script could leave state on it.
     public override JsValue Get(JsValue property, JsValue receiver)
-        => property == GlobalSymbolRegistry.ToPrimitive || property.Equals(TextMember)
-            ? new ClrFunction(Engine, "toString", (_, _) => JsString.Create(ValueText.Of(_value)!))
-            : _members.Get(property, _members);
+    {
+        if (property == GlobalSymbolRegistry.ToPrimitive) return new ClrFunction(Engine, "toString", (_, _) => Text());
+        if (!property.Equals(TextMember) && !property.Equals(DotNetTextMember)) return _members.Get(property, _members);
+        return new ClrFunction(Engine, "toString", (_, format) =>
+            format.Length == 0 ? Text() : Engine.Invoke(_members.Get(DotNetTextMember, _members), _members, [.. format]));
+    }
+
+    private JsString Text() => JsString.Create(ValueText.Of(_value)!);
 
     public override PropertyDescriptor GetOwnProperty(JsValue property) => _members.GetOwnProperty(property);
 

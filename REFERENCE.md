@@ -396,9 +396,9 @@ in one spelling, the shortest digits or ISO 8601. An object is refused there: re
 
 A script reads a date or a time of day as an object with the members of the .NET value:
 `row.d.Year`, `row.d.AddDays(1)`, `row.d.ToString('dd/MM/yyyy')`. Its text is `2024-03-01` or
-`10:11:12.5`, so it compares to a text: `row.d > '2024-01-01'`. A timestamp, a column declared
-`d:date` included, is a JavaScript `Date`, which no text compares to: use
-`row.t > new Date('2024-01-01')`.
+`10:11:12.5`, from `row.d.ToString()` as from `String(row.d)`, so it compares to a text:
+`row.d > '2024-01-01'`. A timestamp, a column declared `d:date` included, is a JavaScript `Date`,
+which no text compares to: use `row.t > new Date('2024-01-01')`.
 
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the
