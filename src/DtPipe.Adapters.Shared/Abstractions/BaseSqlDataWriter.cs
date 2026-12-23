@@ -104,11 +104,17 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
             else
             {
                 // Normalize to dialect default (e.g. lowercase for PG) to match target schema expectations
-                normalized.Add(col.Renamed(Dialect.Normalize(col.Name)));
+                normalized.Add(col.Renamed(Dialect.Normalize(col.Name)) with { OriginalName = SourceName(col) });
             }
         }
         return normalized;
     }
+
+    /// <summary>
+    /// The name of a column as its source spells it, which a refusal quotes: the person corrects the query, not the name
+    /// the dialect folds. The SQL names the column by <see cref="PipeColumnInfo.Name"/>.
+    /// </summary>
+    protected static string SourceName(PipeColumnInfo column) => column.OriginalName ?? column.Name;
 
     /// <summary>
     /// Synchronizes source column metadata with the target schema information.

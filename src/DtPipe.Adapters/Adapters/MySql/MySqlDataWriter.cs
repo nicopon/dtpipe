@@ -419,7 +419,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         for (var i = 0; i < names.Count; i++)
         {
             var source = _columns![_sourceIndices[i]];
-            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name, keeps[i],
+            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, SourceName(source), keeps[i],
                 ColumnSpelling.Of(nativeTypes[i], source.Field));
             _bufferTable.Columns.Add(names[i], bufferType);
             _converters[i] = convert;

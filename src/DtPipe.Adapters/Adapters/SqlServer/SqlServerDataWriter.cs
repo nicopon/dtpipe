@@ -149,6 +149,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             var colName = _targetColumnNames[i];
             int srcIdx = -1;
             Type srcClrType = typeof(object);
+            var srcName = colName;
             var spelling = new ColumnSpelling(nativeTypes[i]);
             for (int s = 0; s < _columns!.Count; s++)
             {
@@ -156,12 +157,13 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
                 {
                     srcIdx = s;
                     srcClrType = _columns[s].ClrType;
+                    srcName = SourceName(_columns[s]);
                     spelling = ColumnSpelling.Of(nativeTypes[i], _columns[s].Field);
                     break;
                 }
             }
             _sourceIndices[i] = srcIdx;
-            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i], spelling);
+            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, srcName, keeps[i], spelling);
             _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i], keeps[i]);
         }
 

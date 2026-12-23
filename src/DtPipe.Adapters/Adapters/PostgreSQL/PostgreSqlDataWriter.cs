@@ -179,13 +179,13 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
             var source = _columns![_targetToSourceMap[k]];
             if (nativeTypes[k] is { } native && !PostgreSqlColumns.Names(native) && closed.Contains(_targetNames[k]))
             {
-                _converters[k] = Refusing(source.Name, ColumnSpelling.Of(native, source.Field));
+                _converters[k] = Refusing(SourceName(source), ColumnSpelling.Of(native, source.Field));
                 _judged[k] = true;
                 continue;
             }
 
             _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(
-                source.ClrType, _targetTypes[k], source.Name, keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)), _targetTypes[k]);
+                source.ClrType, _targetTypes[k], SourceName(source), keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)), _targetTypes[k]);
             // A binary COPY carries a value under the column's own type: one of any other type is converted first, the
             // exact widenings JudgesValues leaves to a driver included.
             _judged[k] = source.ClrType != _targetTypes[k] || ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[k], keeps[k]);
@@ -195,7 +195,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         _arrowColumnWriters = new Action<IArrowArray, int, NpgsqlBinaryImporter>[_targetToSourceMap.Length];
         for (int k = 0; k < _targetToSourceMap.Length; k++)
         {
-            _arrowColumnWriters[k] = BuildNpgsqlColumnWriter(_columnTypes[k], _columns![_targetToSourceMap[k]].Name);
+            _arrowColumnWriters[k] = BuildNpgsqlColumnWriter(_columnTypes[k], SourceName(_columns![_targetToSourceMap[k]]));
         }
 
         _metaDataInitialized = true;

@@ -520,8 +520,9 @@ public sealed class ServerConformanceTests : IDisposable
     private static async Task<(int Exit, bool Named)> RunAsync(string[] args)
     {
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(args));
-        // Oracle folds an unquoted name to upper case, and its writer names the column so.
-        return (exit, captured.Contains("'v'", StringComparison.OrdinalIgnoreCase));
+        // The report of the target's schema names a column of another type too, before the run writes a row.
+        var fault = captured.IndexOf("Error: ->", StringComparison.Ordinal);
+        return (exit, fault >= 0 && captured.IndexOf("'v'", fault, StringComparison.Ordinal) >= 0);
     }
 
     private static void Judge(string expected, string? knownFalse, string columnar, string rows)

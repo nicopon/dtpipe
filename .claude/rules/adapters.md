@@ -148,8 +148,8 @@ already rounded a number past its own digits.
 **A value reaches a column of another type by one conversion, on every path of a writer.**
 `ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
-inspector). The column gives the value back or the run stops naming the column, its native type and the source's
-Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
+inspector). The column gives the value back or the run stops naming the column as its source spells it
+(`BaseSqlDataWriter.SourceName`), its native type and the source's Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
 float into an exact column at the digits it guarantees (15, 7) or its shortest spelling, any other number when it
 converts back, a timestamp into a date at midnight, a value into a text column as `ValueText` spells it. `Build`
 decides every pair, and one it does not name is refused, never left to a driver or a server that rounds in code 0.
