@@ -6,7 +6,8 @@ namespace DtPipe.Adapters.Iceberg;
 
 /// <summary>
 /// The catalog a table is found in, shared by the Iceberg reader and writer: a REST catalog and its credentials, or a
-/// local directory. The credentials of the object store that holds the table's files are the <c>s3</c> provider's.
+/// local directory. The credentials of the object store that holds the table's files are the <c>s3</c> or <c>azure</c>
+/// provider's.
 /// </summary>
 public abstract class IcebergCatalogOptions
 {
@@ -32,7 +33,7 @@ public abstract class IcebergCatalogOptions
 [Description("Reads an Apache Iceberg table from a REST catalog or from a local directory: its current snapshot, or the one --iceberg-snapshot names.")]
 [ComponentHelp(
     usageNotes: "Address: 'iceberg:<namespace>.<table>', the last part being the table; a namespace of several levels is written with dots. --iceberg-catalog says which catalog: an http(s) URI for a REST catalog, or a local directory whose tables stand at <namespace>/<table> (the layout of a Hadoop catalog). " +
-                "The files of a table of a REST catalog are read from S3 or a compatible store, with the --s3-* options of the 's3' provider (YAML 'provider-options' -> 's3' or 's3-reader', or inside 'iceberg-reader', which wins a key both carry); a table whose location is another store is refused. Without --s3-access-key, the temporary keys the catalog hands out are used, and renewed for as long as the run lasts; when it hands out none, the AWS credential chain is. " +
+                "The files of a table of a REST catalog are read from S3 or a compatible store (s3://), with the --s3-* options of the 's3' provider, or Azure Data Lake Storage (abfss://), with the --azure-* options of the 'azure' one (YAML 'provider-options' -> 's3', 'azure', 's3-reader' or 'azure-reader', or inside 'iceberg-reader', which wins a key both carry); a table whose location is another store is refused. Without --s3-access-key, the temporary keys the catalog hands out for S3 are used, and renewed for as long as the run lasts; when it hands out none, the AWS credential chain is. Without --azure-* credentials, the default Azure credential chain signs for the account the location names, and the keys the catalog hands out for Azure are not used. " +
                 "The table's schema decides each column's type, never a file's: a column renamed, reordered or added since a file was written reads as the schema says. Rows that a delete file or a deletion vector deletes are not read. " +
                 "A 'timestamptz' is an instant in UTC, a 'timestamp' a wall clock with no zone, an 'int' is 32 bits and a 'long' 64. " +
                 "--iceberg-snapshot (YAML 'snapshot') reads the table as that snapshot left it, under the schema it was written with; a snapshot the table does not have is refused. " +
@@ -54,7 +55,7 @@ public sealed class IcebergReaderOptions : IcebergCatalogOptions, IProviderOptio
 [Description("Writes an Apache Iceberg table through a REST catalog or in a local directory: Parquet data files, then one commit per run.")]
 [ComponentHelp(
     usageNotes: "Address: 'iceberg:<namespace>.<table>', the last part being the table; a namespace of several levels is written with dots. --iceberg-catalog says which catalog: an http(s) URI for a REST catalog, or a local directory whose tables stand at <namespace>/<table> (the layout of a Hadoop catalog). " +
-                "The files of a table of a REST catalog are written to S3 or a compatible store, with the --s3-* options of the 's3' provider (YAML 'provider-options' -> 's3' or 's3-writer', or inside 'iceberg-writer', which wins a key both carry); a table whose location is another store is refused. Without --s3-access-key, the temporary keys the catalog hands out are used, and renewed for as long as the run lasts; when it hands out none, the AWS credential chain is. " +
+                "The files of a table of a REST catalog are written to S3 or a compatible store (s3://), with the --s3-* options of the 's3' provider, or Azure Data Lake Storage (abfss://), with the --azure-* options of the 'azure' one (YAML 'provider-options' -> 's3', 'azure', 's3-writer' or 'azure-writer', or inside 'iceberg-writer', which wins a key both carry); a table whose location is another store is refused. Without --s3-access-key, the temporary keys the catalog hands out for S3 are used, and renewed for as long as the run lasts; when it hands out none, the AWS credential chain is. Without --azure-* credentials, the default Azure credential chain signs for the account the location names, and the keys the catalog hands out for Azure are not used. Writing to Azure is not validated: it is tested on an emulator only. " +
                 "A run commits at most one snapshot, at its end: a failed or cancelled run commits none, and a reader never sees its files. " +
                 "A missing namespace and a missing table are created from the source's columns, unpartitioned and every column optional, when the first row arrives, or at the end of a run with none; a run that fails after that leaves the table, empty. An Upsert or an Ignore with no row creates nothing. " +
                 "Every strategy but Recreate, on an existing table, needs the table's columns, every one, under the same names and types, in any order: there is no schema evolution, and a column that differs is refused, named. " +

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using AwesomeAssertions;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.S3;
 using DtPipe.Core.Models;
@@ -109,7 +110,7 @@ public sealed class IcebergRestCommitTests : IDisposable
     private async Task AppendAsync(Server server, TimeSpan? limit = null, CancellationToken ct = default)
     {
         var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = "http://catalog.test" },
-            new S3WriterOptions { Endpoint = "http://store.test", AccessKey = "key", SecretKey = "secret" }, null);
+            new S3WriterOptions { Endpoint = "http://store.test", AccessKey = "key", SecretKey = "secret" }, new AzureWriterOptions(), null);
         tables.CatalogTransport = server;
         if (limit is { } given) tables.CatalogLimit = given;
         tables.Storage.Register("s3://lake/sales", new LocalTableFileSystem(_store));

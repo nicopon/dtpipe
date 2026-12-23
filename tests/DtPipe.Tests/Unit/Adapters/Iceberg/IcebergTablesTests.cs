@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.S3;
 using DtPipe.Tests.Helpers;
@@ -22,7 +23,7 @@ public sealed class IcebergTablesTests : IDisposable
         try { Directory.Delete(Path.GetDirectoryName(_lake)!, recursive: true); } catch { /* best effort */ }
     }
 
-    private static IcebergTables Of(string address, IcebergReaderOptions options) => IcebergTables.Of(address, options, new S3ReaderOptions(), null);
+    private static IcebergTables Of(string address, IcebergReaderOptions options) => IcebergTables.Of(address, options, new S3ReaderOptions(), new AzureReaderOptions(), null);
 
     [Theory]
     [InlineData("orders")]

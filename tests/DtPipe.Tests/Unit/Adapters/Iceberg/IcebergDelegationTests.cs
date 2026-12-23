@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using AwesomeAssertions;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.S3;
 using DtPipe.Core.Models;
@@ -24,8 +25,9 @@ using Schema = EngineeredWood.Iceberg.Schema;
 namespace DtPipe.Tests.Unit.Adapters.Iceberg;
 
 /// <summary>
-/// Whose keys sign the requests to the store of a REST catalog's table: runs over a catalog and an S3 store played by one
-/// HTTP server, which keeps the access key of each request and refuses those it does not know.
+/// Whose keys sign the requests to the store of a REST catalog's table: runs over a catalog and a store played by one
+/// HTTP server, which keeps the access key of each request to S3 and refuses those it does not know. A table stored in
+/// Azure is reached through the connection string of the options, which names that server as the Blob endpoint.
 /// </summary>
 public sealed partial class IcebergDelegationTests : IAsyncLifetime
 {
@@ -115,12 +117,61 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
             .And.NotContain("vended-key").And.NotContain("vended-key-token");
     }
 
+    [Fact]
+    public async Task An_Azure_Secret_Given_By_The_Options_Leaves_The_Catalog_Unasked()
+    {
+        await StoreInAzureAsync();
+        _server.Takes = _ => false;
+
+        var run = () => AppendAsync(azure: Connection("devstoreaccount1"));
+
+        await run.Should().ThrowAsync<InvalidOperationException>();
+        _server.Asked.Should().BeFalse();
+    }
+
+    /// <summary>A connection string names its own endpoint: another account would take the files the catalog looks for.</summary>
+    [Fact]
+    public async Task A_Connection_String_Of_Another_Account_Stops_The_Run_Before_The_Store()
+    {
+        await StoreInAzureAsync();
+
+        var run = () => AppendAsync(azure: Connection("otheraccount"));
+
+        (await run.Should().ThrowAsync<InvalidOperationException>())
+            .WithMessage("*Azure account 'devstoreaccount1'*--azure-connection-string is for the account 'otheraccount'*");
+        _server.Requests.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_Fault_Of_The_Azure_Store_Shows_No_Secret_Of_The_Options()
+    {
+        await StoreInAzureAsync();
+        _server.Takes = _ => false;
+        // A refused HEAD has no body to echo anything in: the refusal stands at the upload.
+        _server.HeadsPass = true;
+        _server.Echo = AccountKey;
+
+        var run = () => AppendAsync(azure: Connection("devstoreaccount1"));
+
+        (await run.Should().ThrowAsync<InvalidOperationException>()).Which.ToString()
+            .Should().Contain("its store answers").And.Contain("***").And.NotContain(AccountKey);
+    }
+
     // ---- The run -------------------------------------------------------------------------------------------------
 
-    private async Task AppendAsync(S3WriterOptions? s3 = null, Action? midway = null)
+    private const string AccountKey = "c2VjcmV0LWFjY291bnQta2V5LWZvci10ZXN0cw==";
+
+    private AzureWriterOptions Connection(string account) => new()
+    {
+        ConnectionString = $"DefaultEndpointsProtocol=http;AccountName={account};AccountKey={AccountKey};BlobEndpoint={_server.Url}/{account};"
+    };
+
+    private async Task StoreInAzureAsync() => _server.Table = await TableAsync("abfss://lake@devstoreaccount1.dfs.core.windows.net");
+
+    private async Task AppendAsync(S3WriterOptions? s3 = null, Action? midway = null, AzureWriterOptions? azure = null)
     {
         var ct = TestContext.Current.CancellationToken;
-        var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = _server.Url + "/catalog" }, s3 ?? new S3WriterOptions(), null);
+        var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = _server.Url + "/catalog" }, s3 ?? new S3WriterOptions(), azure ?? new AzureWriterOptions(), null);
         tables.Clock = _clock;
 
         await using var writer = new IcebergDataWriter(tables, new IcebergWriterOptions());
@@ -130,12 +181,12 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         await writer.CompleteAsync(ct);
     }
 
-    private static async Task<TableMetadata> TableAsync()
+    private static async Task<TableMetadata> TableAsync(string store = "s3://lake")
     {
-        var catalog = new InMemoryCatalog("s3://lake");
+        var catalog = new InMemoryCatalog(store);
         await catalog.CreateNamespaceAsync(new Namespace(["sales"]));
         return (await catalog.CreateTableAsync(new TableIdentifier(new Namespace(["sales"]), "orders"),
-            new Schema(0, [new(1, "id", IcebergType.Int, false)]), location: "s3://lake/sales/orders")).Metadata;
+            new Schema(0, [new(1, "id", IcebergType.Int, false)]), location: store + "/sales/orders")).Metadata;
     }
 
     private JsonObject Keys(string key, DateTimeOffset? end = null)
@@ -165,6 +216,18 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
         private TableMetadata? _table;
 
         public string Url { get; private set; } = "";
+
+        /// <summary>The table the catalog answers with.</summary>
+        public TableMetadata Table { set => _table = value; }
+
+        /// <summary>What a refusal of the store adds to its message, as a store that echoes a request would.</summary>
+        public string Echo { get; set; } = "";
+
+        /// <summary>Whether a HEAD is answered whoever signs it.</summary>
+        public bool HeadsPass { get; set; }
+
+        /// <summary>How many requests the store received.</summary>
+        public int Requests { get; private set; }
         public JsonObject Config { get; set; } = [];
         public List<(string Prefix, JsonObject Config)> Credentials { get; set; } = [];
 
@@ -223,15 +286,18 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
 
         private async Task StoreAsync(HttpContext context)
         {
+            Requests++;
             var signer = Signer().Match(context.Request.Headers.Authorization.ToString()).Groups[1].Value;
             _signers.Enqueue(signer);
-            if (!Takes(signer))
+            if (!Takes(signer) && !(HeadsPass && HttpMethods.IsHead(context.Request.Method)))
             {
                 await context.Request.Body.CopyToAsync(Stream.Null);
                 Refused++;
                 context.Response.StatusCode = 403;
+                // The Azure SDK parses a body of this type, which a HEAD has none of.
+                if (!HttpMethods.IsHead(context.Request.Method)) context.Response.ContentType = "application/xml";
                 await context.Response.WriteAsync(
-                    $"<Error><Code>AccessDenied</Code><Message>{signer} with {context.Request.Headers["x-amz-security-token"]} is refused</Message></Error>");
+                    $"<Error><Code>AccessDenied</Code><Message>{signer} with {context.Request.Headers["x-amz-security-token"]} is refused {Echo}</Message></Error>");
                 return;
             }
 
@@ -251,7 +317,13 @@ public sealed partial class IcebergDelegationTests : IAsyncLifetime
                     context.Response.StatusCode = 204;
                     return;
                 default:
-                    if (!_objects.TryGetValue(key, out var bytes)) { context.Response.StatusCode = 404; return; }
+                    if (!_objects.TryGetValue(key, out var bytes))
+                    {
+                        context.Response.StatusCode = 404;
+                        // The Azure SDK takes a 404 for an absent blob only when it says so.
+                        context.Response.Headers["x-ms-error-code"] = "BlobNotFound";
+                        return;
+                    }
                     await Results.File(bytes, enableRangeProcessing: true).ExecuteAsync(context);
                     return;
             }

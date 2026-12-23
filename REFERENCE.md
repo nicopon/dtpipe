@@ -1276,8 +1276,9 @@ Iceberg support is **experimental**: its options and its behaviour may change be
 The options of the REST catalog are refused with a directory, and so is user information in its
 URI. A credential stands for what it names: `${{NAME}}`, `${{keyring://alias}}`, `@file`.
 
-The files of a table of a REST catalog are read and written in S3 or a compatible store. A table
-stored elsewhere is refused. The keys of the store come from the first of these that gives any:
+The files of a table of a REST catalog are read and written in S3 or a compatible store (`s3://`),
+or in Azure Data Lake Storage (`abfss://<container>@<account>.dfs.core.windows.net/…`). A table
+stored elsewhere is refused. The keys of an S3 store come from the first of these that gives any:
 
 1. `--s3-access-key` and `--s3-secret-key`, options of the [S3](#object-storage-s3-azure) provider.
 2. The catalog. dtpipe asks it for temporary keys
@@ -1286,8 +1287,16 @@ stored elsewhere is refused. The keys of the store come from the first of these 
 3. The AWS credential chain.
 
 With the keys, a catalog also gives the endpoint, the region and the address style of the store;
-`--s3-endpoint`, `--s3-region` and `--s3-url-style` win over what it says. Given an access key,
-dtpipe asks the catalog for nothing and reads none of this.
+`--s3-endpoint`, `--s3-region` and `--s3-url-style` win over what it says. Given an access key, or
+an Azure connection string, SAS token or account key, dtpipe asks the catalog for nothing and reads
+none of this.
+
+A table in Azure is opened with the `--azure-*` options of the [Azure](#object-storage-s3-azure)
+provider, else the default Azure credential chain, for the account its location names. The keys a
+catalog hands out for Azure are not used. `--azure-endpoint` is refused, since the location says the
+endpoint, and so is a connection string for another account. **Writing to Azure is not validated**:
+it is tested on the Azurite emulator only, and no engine has read back a table written to a real
+storage account.
 
 **Reading.** `-i iceberg:<namespace>.<table>` reads the table's current snapshot, or the one
 `--iceberg-snapshot` names; a snapshot the table does not have is refused, naming the current one.
@@ -1371,9 +1380,9 @@ set to `false`, and a run into another table that lacks it warns. Spark reads no
 `time` column.
 
 In YAML, `provider-options` → `iceberg` (or `iceberg-writer`) also takes `strategy` and `key`. The
-options of the store go in `s3` (or `s3-writer`, `s3-reader`), or in the Iceberg block itself, which
-wins a key both carry. Between an `s3://` reader and an Iceberg table, or the reverse, a plain `s3`
-block belongs to neither side: suffix it.
+options of the store go in `s3` or `azure` (or `s3-writer`, `azure-reader` and the like), or in the
+Iceberg block itself, which wins a key both carry; an `endpoint` there is S3's. Between an `s3://`
+reader and an Iceberg table, or the reverse, a plain `s3` block belongs to neither side: suffix it.
 
 ### MySQL
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using DtPipe.Adapters.Azure;
 using DtPipe.Adapters.Iceberg;
 using DtPipe.Adapters.S3;
 using DtPipe.Core.Models;
@@ -23,7 +24,7 @@ internal static class IcebergTestTables
     public static Table Load(string warehouse, string table) => Catalog(warehouse).LoadTableAsync(Identifier(table)).GetAwaiter().GetResult();
 
     public static IcebergTables Open(string warehouse, string table)
-        => IcebergTables.Of(table, new IcebergReaderOptions { Catalog = warehouse }, new S3ReaderOptions(), null);
+        => IcebergTables.Of(table, new IcebergReaderOptions { Catalog = warehouse }, new S3ReaderOptions(), new AzureReaderOptions(), null);
 
     public static IcebergDataWriter Writer(string warehouse, string table, IcebergWriteStrategy strategy, string? key = null)
         => new(Open(warehouse, table), new IcebergWriterOptions { Strategy = strategy, Key = key });
