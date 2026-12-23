@@ -171,17 +171,15 @@ def seeded_databases():
 
 
 def lake_of(databases):
-    """The variables that reach the lake node-4 writes: its directory, or on the stack its catalog and its store, as the
-    proxy names them for this machine (compose.yaml)."""
+    """The variables that reach the lake node-4 writes: its directory, or on the stack its catalog, as the
+    proxy names it for this machine (compose.yaml). The catalog hands out the keys of its store."""
     lake = {v: value for v, value in databases.items() if v.startswith("LAB_LAKE")}
     if STACK:
-        port, secret = urllib.parse.urlsplit(URL).port, os.environ.get("LAB_LAKE_SECRET") or "lake-lab-secret"
+        port = urllib.parse.urlsplit(URL).port
         suffix = f":{port}" if port else ""
         lake.update(LAB_LAKE=f"http://lake.localtest.me{suffix}/catalog", LAB_LAKE_WAREHOUSE="lakehouse",
                     LAB_LAKE_OAUTH_URI=f"http://idp.localtest.me{suffix}/connect/token",
-                    LAB_LAKE_CREDENTIAL="lake-client:lake-client-lab-secret",
-                    LAB_LAKE_STORE=f"http://lake-store.localtest.me{suffix}",
-                    LAB_LAKE_KEY="lab-lake", LAB_LAKE_SECRET=secret)
+                    LAB_LAKE_CREDENTIAL="lake-client:lake-client-lab-secret")
     return lake
 
 
@@ -232,8 +230,7 @@ class Context:
         name = table.rsplit(".", 1)[-1]
         out = subprocess.run(
             [DTPIPE, "-i", table, "--iceberg-catalog", lake["LAB_LAKE"], "--iceberg-warehouse", lake["LAB_LAKE_WAREHOUSE"],
-             "--iceberg-oauth-uri", lake["LAB_LAKE_OAUTH_URI"], "--iceberg-credential", lake["LAB_LAKE_CREDENTIAL"], "--s3-endpoint", lake["LAB_LAKE_STORE"],
-             "--s3-access-key", lake["LAB_LAKE_KEY"], "--s3-secret-key", lake["LAB_LAKE_SECRET"], "--alias", name,
+             "--iceberg-oauth-uri", lake["LAB_LAKE_OAUTH_URI"], "--iceberg-credential", lake["LAB_LAKE_CREDENTIAL"], "--alias", name,
              "--from", name, "--sql", sql, "-o", "csv:-", "--no-stats"], capture_output=True, text=True)
         if out.returncode != 0:
             raise RuntimeError(f"query on {table} failed: {out.stderr.strip().splitlines()[-3:]}")

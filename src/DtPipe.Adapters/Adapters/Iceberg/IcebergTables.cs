@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using Amazon.Runtime;
 using DtPipe.Adapters.Common;
@@ -6,7 +7,6 @@ using DtPipe.Core.Expressions;
 using EngineeredWood.Iceberg;
 using EngineeredWood.Iceberg.Rest;
 using EngineeredWood.IO;
-using EngineeredWood.IO.Aws;
 using EngineeredWood.IO.Local;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -21,11 +21,11 @@ namespace DtPipe.Adapters.Iceberg;
 /// <para>
 /// Nothing is reached before <see cref="LoadAsync"/>: building one reads the options alone, and refuses those that
 /// cannot be used. The store of a table is known only once its catalog has answered, so <see cref="Reach"/> opens it
-/// from the locations the table's metadata names, one client per bucket.
+/// from the locations the table's metadata names (<see cref="IcebergStores"/>).
 /// </para>
 /// <para>
-/// A fault of the catalog or of the store is told by <see cref="Explained"/> with every credential masked and the
-/// SDK's exception left out: the console prints a fault's whole chain.
+/// A fault of the catalog or of the store is told by <see cref="Explained"/> with every credential masked, those
+/// the catalog hands out included, and the SDK's exception left out: the console prints a fault's whole chain.
 /// </para>
 /// </remarks>
 internal sealed class IcebergTables : IAsyncDisposable
@@ -36,17 +36,18 @@ internal sealed class IcebergTables : IAsyncDisposable
     private readonly string? _directory;
     private readonly string? _warehouse;
     private readonly IReadOnlyDictionary<string, string> _properties;
-    private readonly Func<S3ClientResolution> _storage;
-    private readonly Func<string?, string> _redact;
+    private readonly Func<S3ConnectionOptions> _storage;
+    private readonly ConcurrentBag<string?> _secrets;
 
     private ICatalog? _catalog;
+    private RestCatalog? _rest;
     private IcebergCatalogTimeout? _requests;
-    private S3ClientResolution? _s3;
-    private readonly HashSet<string> _buckets = new(StringComparer.Ordinal);
+    private IcebergStores? _stores;
+    private CancellationToken _run;
 
     private IcebergTables(
         TableIdentifier identifier, Uri? uri, string? directory, string? warehouse,
-        IReadOnlyDictionary<string, string> properties, Func<S3ClientResolution> storage, Func<string?, string> redact)
+        IReadOnlyDictionary<string, string> properties, Func<S3ConnectionOptions> storage, IEnumerable<string?> secrets)
     {
         Identifier = identifier;
         _uri = uri;
@@ -54,7 +55,7 @@ internal sealed class IcebergTables : IAsyncDisposable
         _warehouse = warehouse;
         _properties = properties;
         _storage = storage;
-        _redact = redact;
+        _secrets = [.. secrets];
     }
 
     public TableIdentifier Identifier { get; }
@@ -72,6 +73,9 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     /// <summary>How long one request to a REST catalog may take.</summary>
     internal TimeSpan CatalogLimit { get; set; } = IcebergCatalogTimeout.Default;
+
+    /// <summary>What the end of the keys a catalog hands out is judged by.</summary>
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <summary>The catalog, once <see cref="LoadAsync"/> has reached it.</summary>
     public ICatalog Catalog => _catalog ?? throw new InvalidOperationException("The catalog is not open yet.");
@@ -102,7 +106,7 @@ internal sealed class IcebergTables : IAsyncDisposable
             RefuseWithADirectory(("--iceberg-warehouse", warehouse), ("--iceberg-credential", credential),
                 ("--iceberg-token", token), ("--iceberg-oauth-uri", oauthUri), ("--iceberg-oauth-scope", scope));
             return new IcebergTables(identifier, null, Path.GetFullPath(catalog), null, new Dictionary<string, string>(),
-                () => S3ClientFactory.Resolve(s3, resolver), SecretRedactor.For([]));
+                () => S3ClientFactory.ResolveReferences(s3, resolver), []);
         }
 
         // A URI that is refused is not printed: its user information may hold a credential.
@@ -126,9 +130,9 @@ internal sealed class IcebergTables : IAsyncDisposable
         Add("scope", scope);
 
         var separator = credential?.IndexOf(':') ?? -1;
-        var redact = SecretRedactor.For([credential, separator >= 0 ? credential![(separator + 1)..] : null, token]);
         return new IcebergTables(identifier, uri, null, string.IsNullOrWhiteSpace(warehouse) ? null : warehouse, properties,
-            () => S3ClientFactory.Resolve(s3, resolver), redact);
+            () => S3ClientFactory.ResolveReferences(s3, resolver),
+            [credential, separator >= 0 ? credential![(separator + 1)..] : null, token]);
 
         void Add(string name, string? value)
         {
@@ -156,6 +160,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     /// <summary>The table as its catalog holds it now, its files within reach of <see cref="Storage"/>; null when there is none.</summary>
     public Task<Table?> LoadAsync(CancellationToken ct) => Explained<Table?>("open", async () =>
     {
+        _run = ct;
         _catalog ??= await ConnectAsync(ct).ConfigureAwait(false);
         try
         {
@@ -196,13 +201,19 @@ internal sealed class IcebergTables : IAsyncDisposable
             return Decorated(new FileSystemCatalog(files));
         }
 
+        var store = _storage();
+        foreach (var secret in new[] { store.AccessKey, store.SecretKey, store.SessionToken }) _secrets.Add(secret);
+        _stores ??= new IcebergStores(store, Storage, RenewAsync, Clock);
+
         // The catalog does not dispose the handler it is given.
         _requests ??= new IcebergCatalogTimeout(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit);
-        return Decorated(await RestCatalog.ConnectAsync(
+        _rest = await RestCatalog.ConnectAsync(
             new RestCatalogOptions
             {
-                Uri = _uri, Warehouse = _warehouse, Properties = _properties, StorageResolver = Storage, HttpMessageHandler = _requests
-            }, ct).ConfigureAwait(false));
+                Uri = _uri, Warehouse = _warehouse, StorageResolver = Storage, HttpMessageHandler = _requests,
+                Properties = _stores.Delegated ? new Dictionary<string, string>([.. _properties, IcebergDelegation.Request]) : _properties
+            }, ct).ConfigureAwait(false);
+        return Decorated(_rest);
     }
 
     private ICatalog Decorated(ICatalog catalog) => CatalogDecorator?.Invoke(catalog) ?? catalog;
@@ -216,6 +227,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     {
         if (_uri is null) return;
 
+        var handedOut = HandedOut(table);
         string?[] locations =
         [
             table.Location, table.MetadataLocation,
@@ -226,16 +238,29 @@ internal sealed class IcebergTables : IAsyncDisposable
         foreach (var location in locations)
         {
             if (string.IsNullOrEmpty(location)) continue;
-            if (!Uri.TryCreate(location, UriKind.Absolute, out var uri) || uri.Scheme is not ("s3" or "s3a" or "s3n") || uri.Host.Length == 0)
+            if (!_stores!.Reach(location, handedOut))
                 throw new NotSupportedException(
                     $"The Iceberg table {DisplayName} is stored at '{ShownLocation(location)}', which dtpipe does not reach: a table of a REST " +
                     "catalog is read and written on S3 or a compatible store (s3://) only.");
-            if (!_buckets.Add(uri.Host)) continue;
-
-            _s3 ??= _storage();
-            Storage.Register(new S3TableFileSystem(_s3.Client, uri.Host));
         }
     }
+
+    /// <summary>What the catalog's answer hands out for the table's files, its secrets masked from here on.</summary>
+    private IcebergDelegation HandedOut(Table table)
+    {
+        var handedOut = IcebergDelegation.Of(_rest!, table);
+        foreach (var secret in handedOut.Secrets) _secrets.Add(secret);
+        return handedOut;
+    }
+
+    /// <summary>
+    /// Asks the catalog again for the keys of the table's files, by loading the table. A request to the store waits for it
+    /// and cannot pass its own cancellation, so it ends with the run's.
+    /// </summary>
+    private Task<IcebergDelegation> RenewAsync() => Explained("renew the store's keys of",
+        async () => HandedOut(await _rest!.LoadTableAsync(Identifier, _run).ConfigureAwait(false)), _run);
+
+    private string Redact(string? text) => SecretRedactor.For(_secrets)(text);
 
     private static string ShownLocation(string location)
         => Uri.TryCreate(location, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 ? location : "***";
@@ -268,14 +293,14 @@ internal sealed class IcebergTables : IAsyncDisposable
         {
             RestNotAuthorizedException unknown => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: the catalog refused the credentials (HTTP {unknown.StatusCode}). " +
-                $"Give them with --iceberg-credential or --iceberg-token. It says: {_redact(unknown.ServerMessage)}"),
+                $"Give them with --iceberg-credential or --iceberg-token. It says: {Redact(unknown.ServerMessage)}"),
             RestForbiddenException forbidden => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: the catalog does not allow it to this client (HTTP {forbidden.StatusCode}). " +
-                $"Grant the client the right on the table, or give another with --iceberg-credential or --iceberg-token. It says: {_redact(forbidden.ServerMessage)}"),
+                $"Grant the client the right on the table, or give another with --iceberg-credential or --iceberg-token. It says: {Redact(forbidden.ServerMessage)}"),
             RestCatalogException or HttpRequestException => new InvalidOperationException(
-                $"Failed to {verb} the Iceberg table {DisplayName}: {_redact(cause.Message)}"),
+                $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
             AmazonServiceException or AmazonClientException => new InvalidOperationException(
-                $"Failed to {verb} the Iceberg table {DisplayName}: its store answers {(_s3?.Redact ?? _redact)(cause.Message)}"),
+                $"Failed to {verb} the Iceberg table {DisplayName}: its store answers {Redact(cause.Message)}"),
             UnregisteredStorageLocationException outside => new NotSupportedException(
                 $"The Iceberg table {DisplayName} has a file at '{ShownLocation(outside.Location.ToString())}', outside the stores its metadata names, which dtpipe does not reach."),
             _ => null
@@ -290,6 +315,6 @@ internal sealed class IcebergTables : IAsyncDisposable
             case IDisposable disposable: disposable.Dispose(); break;
         }
         _requests?.Dispose();
-        _s3?.Client.Dispose();
+        _stores?.Dispose();
     }
 }

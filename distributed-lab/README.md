@@ -140,12 +140,11 @@ dtpipe -i iceberg:sales.orders \
   --iceberg-catalog http://lake.localtest.me/catalog --iceberg-warehouse lakehouse \
   --iceberg-oauth-uri http://idp.localtest.me/connect/token \
   --iceberg-credential lake-client:lake-client-lab-secret \
-  --s3-endpoint http://lake-store.localtest.me --s3-access-key lab-lake --s3-secret-key lake-lab-secret \
   -o orders.parquet
 ```
 
-Any Iceberg engine reads it the same way. The catalog hands out short-lived keys of the store, so DuckDB
-needs none of its own:
+The catalog hands out short-lived keys of the store, so no engine needs a key of its own. DuckDB reads
+the table the same way:
 
 ```sql
 INSTALL iceberg; LOAD iceberg;

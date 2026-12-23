@@ -1276,9 +1276,18 @@ Iceberg support is **experimental**: its options and its behaviour may change be
 The options of the REST catalog are refused with a directory, and so is user information in its
 URI. A credential stands for what it names: `${{NAME}}`, `${{keyring://alias}}`, `@file`.
 
-The files of a table of a REST catalog are read and written in S3 or a compatible store, with the
-`--s3-*` options of the [S3](#object-storage-s3-azure) provider. The credentials a catalog may hand
-out for its store are neither asked for nor used. A table stored elsewhere is refused.
+The files of a table of a REST catalog are read and written in S3 or a compatible store. A table
+stored elsewhere is refused. The keys of the store come from the first of these that gives any:
+
+1. `--s3-access-key` and `--s3-secret-key`, options of the [S3](#object-storage-s3-azure) provider.
+2. The catalog. dtpipe asks it for temporary keys
+   (`X-Iceberg-Access-Delegation: vended-credentials`), and asks again before they end, for as long
+   as the run lasts.
+3. The AWS credential chain.
+
+With the keys, a catalog also gives the endpoint, the region and the address style of the store;
+`--s3-endpoint`, `--s3-region` and `--s3-url-style` win over what it says. Given an access key,
+dtpipe asks the catalog for nothing and reads none of this.
 
 **Reading.** `-i iceberg:<namespace>.<table>` reads the table's current snapshot, or the one
 `--iceberg-snapshot` names; a snapshot the table does not have is refused, naming the current one.
