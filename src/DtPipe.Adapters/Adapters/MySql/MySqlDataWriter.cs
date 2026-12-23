@@ -388,7 +388,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 var srcIdx = IndexOfSourceColumn(targetCol.Name);
                 if (srcIdx < 0) continue;
                 names.Add(targetCol.Name);
-                types.Add(targetCol.InferredClrType ?? _columns![srcIdx].ClrType);
+                types.Add(HeldType(targetCol, _columns![srcIdx].ClrType));
                 nativeTypes.Add(targetCol.NativeType);
                 keeps.Add(ColumnKeeps.Of(types[^1], targetCol.Precision, targetCol.Scale));
                 sourceIndices.Add(srcIdx);
@@ -419,7 +419,8 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         for (var i = 0; i < names.Count; i++)
         {
             var source = _columns![_sourceIndices[i]];
-            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name, keeps[i]);
+            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name, keeps[i],
+                ColumnSpelling.Of(nativeTypes[i], source.Field));
             _bufferTable.Columns.Add(names[i], bufferType);
             _converters[i] = convert;
             _judged[i] = ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[i]);
@@ -436,19 +437,30 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// date at midnight. A batch's judged column goes through the same converter.
     /// </summary>
     internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string sourceColumn, ColumnKeeps keeps = default)
+        string? targetNativeType, Type targetType, Type sourceType, string sourceColumn, ColumnKeeps keeps = default, ColumnSpelling spelling = default)
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling)));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn));
+        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling));
         return (typeof(DateTime), v =>
         {
-            try { return intoDate(v) is DateOnly day ? day.ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
+            try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
             catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(sourceColumn, moment); }
         }
         );
+    }
+
+    // The type a value of the source is written as, where the one the column reads as would not do. A TINYINT(1) and a
+    // BIT(n) read as booleans and hold integers: a number goes to the integer they hold, never to the boolean that would
+    // write 1 for a 5. A TIME reads as a duration, which has no text form: a text goes to it as a time of day.
+    private static Type HeldType(TargetColumnInfo column, Type sourceType)
+    {
+        var read = column.InferredClrType ?? sourceType;
+        if (read == typeof(TimeSpan) && sourceType == typeof(string)) return typeof(TimeOnly);
+        if (read != typeof(bool) || sourceType == typeof(bool) || sourceType == typeof(string)) return read;
+        return column.NativeType.StartsWith("bit", StringComparison.OrdinalIgnoreCase) ? typeof(ulong) : typeof(sbyte);
     }
 
     // COLUMN_TYPE of a DATE column is the bare name; DATETIME shares its prefix, so the match is exact.

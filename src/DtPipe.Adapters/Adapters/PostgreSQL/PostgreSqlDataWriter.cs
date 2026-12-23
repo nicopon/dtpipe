@@ -126,6 +126,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         var tNames = new List<string>();
         var cTypes = new List<NpgsqlTypes.NpgsqlDbType>();
         var keeps = new List<ColumnKeeps>();
+        var nativeTypes = new List<string?>();
 
         if (targetInfo == null || !targetInfo.Exists)
         {
@@ -138,6 +139,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 tNames.Add(_columns[i].Name);
                 cTypes.Add(PostgreSqlColumns.WriteTypeOf(_columns[i].ClrType));
                 keeps.Add(default);
+                nativeTypes.Add(null);
             }
         }
         else
@@ -158,6 +160,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 tNames.Add(targetCol.Name);
                 cTypes.Add(PostgreSqlColumns.WriteTypeOf(targetCol.InferredClrType ?? sourceCol.ClrType));
                 keeps.Add(ColumnKeeps.Of(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.Precision, targetCol.Scale));
+                nativeTypes.Add(targetCol.NativeType.ToLowerInvariant());
             }
         }
 
@@ -170,9 +173,12 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         _judged = new bool[_targetToSourceMap.Length];
         for (int k = 0; k < _targetToSourceMap.Length; k++)
         {
-            var sourceClrType = _columns![_targetToSourceMap[k]].ClrType;
-            _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceClrType, _targetTypes[k], _columns[_targetToSourceMap[k]].Name, keeps[k]));
-            _judged[k] = ColumnConverterFactory.JudgesValues(sourceClrType, _targetTypes[k]);
+            var source = _columns![_targetToSourceMap[k]];
+            _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(
+                source.ClrType, _targetTypes[k], source.Name, keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)));
+            // A binary COPY carries a value under the column's own type: one of any other type is converted first, the
+            // exact widenings JudgesValues leaves to a driver included.
+            _judged[k] = source.ClrType != _targetTypes[k];
         }
 
         // Build per-column Arrow writers — sync Npgsql Write<T>(), zero boxing (columnar path)

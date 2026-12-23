@@ -639,11 +639,21 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN`, `Infinity`, `-Infinity`: JSON has no number for them | `jsonl:` writer | Filter it out, or read the column as text |
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
-| A value the existing column would round or cut: a decimal `2.5` into an `INTEGER`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds, a `TIMESTAMP` into a `VARCHAR` | `duck:` writer | A rounding or a cast in the source query or a SQL step |
+| A value the existing column does not give back: a decimal `2.5` into an `INTEGER`, `70000` into a `SMALLINT`, `5` into a `BOOLEAN`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds | The database writers but `sqlite:`, with or without a step | A rounding or a cast in the source query or a SQL step, or a wider column |
+| A value of a type the existing column has no conversion for: a binary into a text, a number into a time, a binary or a UUID, a time of day into a date | The database writers but `sqlite:` | A cast in the source query or a SQL step |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
 | A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
 | A text a column of numeric affinity would store as a `REAL` that rounds it | `sqlite:` writer | A `TEXT` column |
 | A decimal with more decimals than the existing column it goes to keeps: `1.23456` into a `DECIMAL(18,3)` | The database writers, under a strategy that keeps the table | Round it in a SQL step, or widen the column |
+
+Into an existing column of another type, a database writer but `sqlite:` writes a value the column
+gives back, and refuses any other, the same on every engine. A number goes into any number that
+holds it; a decimal or a `double` into a floating-point column takes the nearest number that column
+has. A boolean is the number 0 or 1; `TINYINT(1)` and `BIT(n)` of MySQL take the integer they hold.
+A date goes into a timestamp at midnight, and a date or a timestamp with no zone goes into a column
+with a zone in UTC, whatever the machine. Into a text column a date is written `2024-03-01`, a time
+of day `10:11:12.5`, a timestamp `2024-03-01 10:11:12.123456`, an instant the same followed by
+`+00:00`, a boolean `True` or `False`. A null always passes, so a refusal waits for the first value.
 
 A database decimal that declares no width, an Oracle `NUMBER` or a PostgreSQL `numeric`, reads as
 `decimal(38,18)`: 20 integer digits and 18 decimals. A value past either bound is refused, never

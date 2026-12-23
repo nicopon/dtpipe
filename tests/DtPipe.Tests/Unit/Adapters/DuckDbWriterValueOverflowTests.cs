@@ -66,16 +66,26 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
         Assert.Contains("Column 'n' cannot hold a value of the source.", output);
     }
 
+    [Fact]
+    public async Task A_Double_Past_The_Range_Of_A_Float_Column_Is_Refused_Naming_The_Column()
+    {
+        var target = CreateTarget("n", "FLOAT", "NULL");
+
+        var (code, output) = await AppendAsync(target, "select 2 as id, 1e300::DOUBLE as n");
+
+        Assert.Equal(1, code);
+        Assert.Contains("Column 'n' cannot hold a value of the source.", output);
+        Assert.Equal(["1 | NULL"], ReadBack(target, "n"));
+    }
+
     [Theory]
     [InlineData("DECIMAL(10,1)", "2.5", "INTEGER")]
     [InlineData("DECIMAL(10,1)", "-0.4", "UBIGINT")]
     [InlineData("DECIMAL(10,2)", "999.99", "SMALLINT")]
     [InlineData("VARCHAR", "2.5", "DECIMAL(5,0)")]
-    [InlineData("DOUBLE", "1e300", "FLOAT")]
     [InlineData("BIGINT", "9007199254740993", "DOUBLE")]
     [InlineData("INTEGER", "5", "BOOLEAN")]
     [InlineData("TIMESTAMP", "2024-01-02 22:30:00", "DATE")]
-    [InlineData("TIMESTAMP", "2024-01-02 00:00:00", "VARCHAR")]
     [InlineData("DECIMAL(10,1)[]", "[1.0, 2.5]", "INTEGER[]")]
     [InlineData("DOUBLE", "2.999", "DECIMAL(5,2)")]
     [InlineData("DOUBLE", "1.23456", "DECIMAL(18,3)")]
@@ -114,6 +124,10 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     [InlineData("VARCHAR", "4.290", "DECIMAL(10,2)", "4.29")]
     [InlineData("VARCHAR", "0.30000000000000004", "DOUBLE", "0.30000000000000004")]
     [InlineData("VARCHAR", "2024-01-02", "DATE", "2024-01-02")]
+    [InlineData("TIMESTAMP", "2024-01-02 00:00:00", "VARCHAR", "2024-01-02 00:00:00")]
+    [InlineData("DATE", "2024-01-02", "TIMESTAMP", "2024-01-02 00:00:00")]
+    [InlineData("HUGEINT", "1200", "BIGINT", "1200")]
+    [InlineData("INTEGER", "5", "HUGEINT", "5")]
     [InlineData("VARCHAR", "10:11:12.123456", "TIME", "10:11:12.123456")]
     [InlineData("VARCHAR", "170141183460469231731687303715884105727", "HUGEINT", "170141183460469231731687303715884105727")]
     public async Task A_Value_The_Column_Keeps_Is_Written(string sourceType, string value, string targetType, string expected)
@@ -151,9 +165,6 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
     // Values that fit their column, of a type the writer does not convert to the column's: the
     // appender would store their bytes at the width of their own type.
     [Theory]
-    [InlineData("HUGEINT", "BIGINT", "10", "10", "1200", "1225", "1250")]
-    [InlineData("DATE", "TIMESTAMP", "TIMESTAMP '2024-01-01 00:00:00'", "2024-01-01 00:00:00", "'2024-01-02'", "'2024-01-03'", "'2024-01-04'")]
-    [InlineData("INTEGER", "HUGEINT", "10", "10", "5", "6", "7")]
     [InlineData("TIMESTAMP", "TIME", "TIME '01:00:00'", "01:00:00", "'2024-01-02 13:45:00'", "'2024-01-03 13:45:00'", "'2024-01-04 13:45:00'")]
     [InlineData("VARCHAR", "DOUBLE", "1.5", "1.5", "'1,5'", "'2,5'", "'3,5'")]
     [InlineData("VARCHAR", "DECIMAL(10,2)", "1.5", "1.50", "'1,5'", "'2,5'", "'3,5'")]

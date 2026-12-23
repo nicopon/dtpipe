@@ -32,8 +32,8 @@ public sealed partial class PostgreSqlDataWriter
         // it is read through its field, never by its storage type. A decimal column is read through the
         // canonical reading of its column, which refuses a cell no decimal holds naming the column: the
         // array's own reading rounds it.
-        // A column the converter judges value by value (a text into a typed column, a binary number into an exact one, a
-        // timestamp into a date) is read cell by cell and goes through the column's converter (ColumnConverterFactory).
+        // A column of another type than its source's is read cell by cell and goes through the column's converter
+        // (ColumnConverterFactory); the column writers below only read arrays of the column's own CLR type.
         var opaque = new Field?[_targetToSourceMap!.Length];
         var decimals = new Func<int, object?>?[opaque.Length];
         var judged = new Func<int, object?>?[opaque.Length];
@@ -129,19 +129,18 @@ public sealed partial class PostgreSqlDataWriter
 
             // A Decimal128 column is read by WriteColumnarToCopy; any other array has no value the writer would pick.
             NpgsqlTypes.NpgsqlDbType.Numeric =>
-                (arr, row, w) => throw ColumnMismatch(sourceColumn, "numeric", arr, null, "a decimal type"),
+                (arr, _, _) => throw new InvalidOperationException(
+                    $"Column '{sourceColumn}' is numeric and the source sends {arr.Data.DataType.Name}, " +
+                    "which the writer does not convert: convert it in the query to a decimal type."),
 
             NpgsqlTypes.NpgsqlDbType.Text or NpgsqlTypes.NpgsqlDbType.Varchar
                 or NpgsqlTypes.NpgsqlDbType.Char or NpgsqlTypes.NpgsqlDbType.Name =>
                 (arr, row, w) => w.Write(((StringArray)arr).GetString(row)!, npgsqlType),
 
             NpgsqlTypes.NpgsqlDbType.Bytea =>
-                (arr, row, w) => w.Write(arr switch
-                {
-                    BinaryArray b => b.GetBytes(row).ToArray(),
-                    FixedSizeBinaryArray f => f.GetBytes(row).ToArray(),
-                    _ => throw ColumnMismatch(sourceColumn, "bytea", arr, null, "a binary type")
-                }, NpgsqlTypes.NpgsqlDbType.Bytea),
+                static (arr, row, w) => w.Write(
+                    arr is FixedSizeBinaryArray f ? f.GetBytes(row).ToArray() : ((BinaryArray)arr).GetBytes(row).ToArray(),
+                    NpgsqlTypes.NpgsqlDbType.Bytea),
 
             // DtPipe UUID convention: Binary(16) = RFC 4122 big-endian bytes
             // UUID: arrow.uuid extension uses FixedSizeBinaryType(16)
@@ -151,47 +150,24 @@ public sealed partial class PostgreSqlDataWriter
                         NpgsqlTypes.NpgsqlDbType.Uuid),
 
             NpgsqlTypes.NpgsqlDbType.Date =>
-                (arr, row, w) =>
-                {
-                    var dt = arr switch
-                    {
-                        Date32Array d32 => d32.GetDateOnly(row) ?? default,
-                        Date64Array d64 => d64.GetDateOnly(row) ?? default,
-                        _ => throw ColumnMismatch(sourceColumn, "date", arr, "DATE", "a date type")
-                    };
-                    w.Write(dt, NpgsqlTypes.NpgsqlDbType.Date);
-                }
-            ,
+                static (arr, row, w) => w.Write(((Date32Array)arr).GetDateOnly(row) ?? default, NpgsqlTypes.NpgsqlDbType.Date),
 
-            // Fix T19/T52: also handle Date64Array/Date32Array for Timestamp columns
+            // A Date64 reads as a DateTime, as a timestamp with no zone does.
             NpgsqlTypes.NpgsqlDbType.Timestamp =>
-                (arr, row, w) =>
+                static (arr, row, w) =>
                 {
-                    var dt = arr switch
-                    {
-                        TimestampArray ts => ts.GetTimestamp(row)?.DateTime ?? default,
-                        Date64Array d64 => d64.GetDateTime(row) ?? default,
-                        Date32Array d32 => d32.GetDateTime(row) ?? default,
-                        _ => throw ColumnMismatch(sourceColumn, "timestamp", arr, arr is StringArray ? "TIMESTAMP" : null, "a timestamp type")
-                    };
+                    var dt = arr is Date64Array d64
+                        ? d64.GetDateTime(row) ?? default
+                        : ((TimestampArray)arr).GetTimestamp(row)?.DateTime ?? default;
                     w.Write(DateTime.SpecifyKind(dt, DateTimeKind.Unspecified), NpgsqlTypes.NpgsqlDbType.Timestamp);
                 }
             ,
 
             NpgsqlTypes.NpgsqlDbType.TimestampTz =>
-                (arr, row, w) =>
+                static (arr, row, w) =>
                 {
-                    var dt = arr switch
-                    {
-                        TimestampArray ts => ts.GetTimestamp(row)?.DateTime ?? default,
-                        Date64Array d64 => d64.GetDateTime(row) ?? default,
-                        Date32Array d32 => d32.GetDateTime(row) ?? default,
-                        _ => throw ColumnMismatch(sourceColumn, "timestamptz", arr, arr is StringArray ? "TIMESTAMPTZ" : null, "a timestamp type")
-                    };
-                    var utc = dt.Kind == DateTimeKind.Unspecified
-                        ? DateTime.SpecifyKind(dt, DateTimeKind.Utc)
-                        : dt;
-                    w.Write(utc, NpgsqlTypes.NpgsqlDbType.TimestampTz);
+                    var dt = ((TimestampArray)arr).GetTimestamp(row)?.DateTime ?? default;
+                    w.Write(DateTime.SpecifyKind(dt, DateTimeKind.Utc), NpgsqlTypes.NpgsqlDbType.TimestampTz);
                 }
             ,
 
@@ -216,21 +192,5 @@ public sealed partial class PostgreSqlDataWriter
         {
             throw new ArrowValueException(sourceColumn, fault.ArrowType, fault.CauseTypeName, fault.Record);
         }
-    }
-
-    // A column is written from the array types it has a rule for: any other array has no value the
-    // writer would pick for it, and the conversion is the caller's to choose. `columnType` is the target
-    // column as the message names it. `castType` is the type a cast of the source column reaches when
-    // that cast is known to work for the received array; without it the message gives a hint that names
-    // no dialect, `convertTo` being the kind of type to reach.
-    private InvalidOperationException ColumnMismatch(
-        string sourceColumn, string columnType, IArrowArray source, string? castType, string convertTo)
-    {
-        var advice = castType is null
-            ? $"convert it in the query to {convertTo}"
-            : $"cast it in the query, CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, sourceColumn)} AS {castType})";
-        return new InvalidOperationException(
-            $"Column '{sourceColumn}' is {columnType} and the source sends {source.Data.DataType.Name}, " +
-            $"which the writer does not convert: {advice}.");
     }
 }

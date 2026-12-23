@@ -22,7 +22,8 @@ range, or a decimal with more digits than the column. The run writes none of its
 
 | Source | What happens |
 |:---|:---|
-| A type the writer does not convert (`HUGEINT` into `BIGINT`, `DATE` into `TIMESTAMP`) | Refused: cast it in the query, as in `CAST(total AS BIGINT)` |
+| Another type than the column's, whose value the column gives back (`HUGEINT` into `BIGINT`, `DATE` into `TIMESTAMP`, `TIMESTAMP` into `VARCHAR`) | Written |
+| A value the column would round or cut, or a type with no conversion (`TIMESTAMP` into `TIME`) | Refused: cast it in the query, as in `CAST(seen AS TIME)` |
 | `UHUGEINT`, `STRUCT`, `MAP`, `UNION`, `INTERVAL`, a list of these | Refused before the table is touched: cast to `VARCHAR` in a SQL step |
 | A list or an array of scalars | Written as a list |
 | `ENUM` | Written as text |

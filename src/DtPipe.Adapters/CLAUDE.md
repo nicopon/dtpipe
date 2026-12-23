@@ -91,9 +91,9 @@ unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused
   text that is not UTF-8.
 - A DuckDB type `DuckDbCellForm.ArrowForm` does not name is refused: never give it a text form, which
   would read whatever DuckDB's own parser takes.
-- A conversion that would round or cut a value refuses it, whose way out is a `CAST` in the query: the
-  writers' conversion (`ColumnConverterFactory`) for a text, a binary number into an exact column and a
-  timestamp into a date, then `DuckDbCellForm.Keeps` for the other pairs.
+- A conversion that would round or cut a value refuses it, whose way out is a `CAST` in the query. The writers'
+  conversion (`ColumnConverterFactory`) is the only judge of it: `DuckDbCellForm` adds what DuckDB's own types hold,
+  never a second opinion on a pair.
 
 `[CI: DuckDbWriterColumnTests, DuckDbWriterValueOverflowTests, WriteConformanceTests,
 CDataOwnershipTests]`

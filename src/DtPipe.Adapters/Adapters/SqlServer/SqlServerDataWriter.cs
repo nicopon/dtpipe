@@ -149,17 +149,19 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             var colName = _targetColumnNames[i];
             int srcIdx = -1;
             Type srcClrType = typeof(object);
+            var spelling = new ColumnSpelling(nativeTypes[i]);
             for (int s = 0; s < _columns!.Count; s++)
             {
                 if (string.Equals(_columns[s].Name, colName, StringComparison.OrdinalIgnoreCase))
                 {
                     srcIdx = s;
                     srcClrType = _columns[s].ClrType;
+                    spelling = ColumnSpelling.Of(nativeTypes[i], _columns[s].Field);
                     break;
                 }
             }
             _sourceIndices[i] = srcIdx;
-            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i]);
+            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i], spelling);
             _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i]);
         }
 
@@ -196,16 +198,16 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     /// midnight.
     /// </summary>
     internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string column, ColumnKeeps keeps = default)
+        string? targetNativeType, Type targetType, Type sourceType, string column, ColumnKeeps keeps = default, ColumnSpelling spelling = default)
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling)));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column));
+        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling));
         return (typeof(DateTime), v =>
         {
-            try { return intoDate(v) is DateOnly day ? day.ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
+            try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
             catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(column, moment); }
         }
         );
@@ -300,9 +302,9 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
 
     /// <summary>
     /// SqlBulkCopy reads each cell of the batch as its Arrow reading (an <c>arrow.uuid</c> column as a
-    /// <see cref="Guid"/>). A column whose type the writers' converter judges value by value (a text into a
-    /// typed column, a binary number into an exact one, a timestamp into a date) goes through the column's
-    /// converter; the bulk copy converts any other cell to the type of the column it goes to.
+    /// <see cref="Guid"/>). A cell of the column's own type goes as it is, and one of a number type the column's
+    /// holds whole is left to the bulk copy, which converts it exactly; any other goes through the column's
+    /// converter, which gives the column's type or refuses.
     /// </summary>
     public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {

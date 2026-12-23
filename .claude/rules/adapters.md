@@ -148,11 +148,15 @@ already rounded a number past its own digits.
 **A value reaches a column of another type by one conversion, on every path of a writer.**
 `ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
-inspector). It is exact where a part can be lost: a text reads by the readers' forms and only as what the
-column keeps, a double or a float into an exact column at the digits it guarantees (15, 7) or its shortest
-spelling, a timestamp into a date at midnight; the rest is refused naming the column, never left to a
-driver or a server that rounds in code 0. A writer hands the cells of each column `JudgesValues` names to
-that delegate, so a step before the writer changes no answer.
+inspector). The column gives the value back or the run stops naming the column, its native type and the source's
+Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
+float into an exact column at the digits it guarantees (15, 7) or its shortest spelling, any other number when it
+converts back, a timestamp into a date at midnight, a value into a text column as `ValueText` spells it. `Build`
+decides every pair, and one it does not name is refused, never left to a driver or a server that rounds in code 0.
+A writer hands the cells of each column `JudgesValues` names to that delegate, so a step before the writer changes no
+answer: every pair of different types, but an exact widening, which a driver converts whole. **A writer lists no pair
+of its own**, neither to judge nor to exempt: a list kept beside the converter let what it forgot through, in code 0.
+A binary COPY carries the column's own type, so the PostgreSQL writer converts the widenings too.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
 `[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
 `[local: validate_type_conformance.sh — ServerConformanceTests, with and without a step on the four servers]`
@@ -169,7 +173,7 @@ Full patterns: `EXTENDING.md`.
 - A writer implements `IDataWriter`: it receives batches (`WriteRecordBatchAsync`), and reads a cell through its column's reading
   (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
 - A database writer builds a `ColumnConverterFactory` converter once per column at init, never per-cell
-  `ValueConverter.ConvertValue()`, and hands it the cells of a column it judges.
+  `ValueConverter.ConvertValue()`, hands it the cells of a column `JudgesValues` names and lists no pair of types itself.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`.
 
 `[unchecked]` Help attributes are a contract for models: `src/DtPipe.Adapters/CLAUDE.md`.
