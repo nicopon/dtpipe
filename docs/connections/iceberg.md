@@ -46,15 +46,18 @@ directly. A catalog that serves one warehouse needs no `--iceberg-warehouse`.
 
 The catalog gives the table's location, and dtpipe reads and writes the files itself: in S3 or a
 compatible store (`s3://`), or in [Azure Data Lake Storage](#a-table-in-azure) (`abfss://`). The
-keys of an S3 store come from the first of these that gives any:
+keys of the store come from the first of these that gives any:
 
-1. **The options**: `--s3-access-key` and `--s3-secret-key`, as for `s3://`.
-2. **The catalog**, when it hands out temporary keys. The command above needs no other option.
-   dtpipe asks for new keys before the first ones end, so a run may last longer than they do.
-3. **The AWS credential chain**: see [Credentials](object-storage.md#credentials).
+1. **The options**: `--s3-access-key` and `--s3-secret-key`, as for `s3://`, or the `--azure-*`
+   ones, as for `azure:`.
+2. **The catalog**, when it hands out temporary keys: S3 keys, or a SAS for Azure. The command above
+   needs no other option. dtpipe asks for new keys before the first ones end, so a run may last
+   longer than they do.
+3. **The credential chain** of AWS or of Azure: see [Credentials](object-storage.md#credentials).
 
-A catalog that hands out keys also says how its store is reached. When the address it gives is not
-the one your machine uses, `--s3-endpoint` replaces it and the keys stay the catalog's.
+A catalog that hands out keys also says how its store is reached. When the address it gives for an
+S3 store is not the one your machine uses, `--s3-endpoint` replaces it and the keys stay the
+catalog's.
 
 A catalog may refuse to hand out keys to a client that lacks the right to the data: grant it the
 right, or give the store's own keys. In a job, those go in the `s3` block:
@@ -81,10 +84,10 @@ sales:
 > **Writing to Azure is not validated.** It is tested on the Azurite emulator only, and no engine
 > has read back a table dtpipe wrote to a real storage account. Check yours before you rely on it.
 
-A location `abfss://<container>@<account>.dfs.core.windows.net/…` is read and written with the
-`--azure-*` options, as `azure:` is: a connection string, a SAS token, or an account name and its
-key. Without any, the default Azure credential chain signs for the account the location names (see
-[Credentials](object-storage.md#credentials)). The keys a catalog hands out for Azure are not used.
+A location `abfss://<container>@<account>.dfs.core.windows.net/…` needs no option when the catalog
+hands out a SAS for it. When it hands out none, or to use your own key, give the `--azure-*`
+options, as for `azure:`: a connection string, a SAS token, or an account name and its key. With
+neither, the default Azure credential chain signs for the account the location names.
 
 ```bash
 dtpipe -i sales.parquet -o iceberg:shop.sales \
@@ -95,6 +98,11 @@ dtpipe -i sales.parquet -o iceberg:shop.sales \
 The location already says the endpoint, so `--azure-endpoint` is refused. A connection string says
 its own, and one for another account than the location's is refused: the files would go where the
 catalog does not look. In a job, these go in the `azure` block.
+
+A catalog that takes the tokens of Microsoft Entra needs no option of its own:
+`--iceberg-oauth-uri https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`, the
+application's identifier and secret in `--iceberg-credential`, and the scope the catalog expects in
+`--iceberg-oauth-scope`. This is not tested against Entra, and a managed identity is not supported.
 
 ## Reading a table
 

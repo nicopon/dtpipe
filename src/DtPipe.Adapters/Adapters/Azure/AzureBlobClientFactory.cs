@@ -37,11 +37,7 @@ internal static class AzureBlobClientFactory
         IStringContentResolver? resolver = null)
     {
         options = ResolveReferences(options, resolver);
-        if (uriDerivedServiceEndpoint is not null && !string.IsNullOrWhiteSpace(options.Endpoint))
-        {
-            throw new InvalidOperationException(
-                "Cannot combine '--azure-endpoint' with an 'abfss://' URI because the host already defines the Blob service endpoint.");
-        }
+        if (uriDerivedServiceEndpoint is not null) RefuseEndpoint(options);
 
         var redact = CreateRedactor(options);
 
@@ -81,6 +77,16 @@ internal static class AzureBlobClientFactory
         catch (Exception ex) when (ex is not InvalidOperationException)
         {
             throw new InvalidOperationException($"Failed to configure Azure Blob client: {redact(ex.Message)}");
+        }
+    }
+
+    /// <summary>Refuses <c>--azure-endpoint</c> beside an <c>abfss://</c> location, whose host is one.</summary>
+    internal static void RefuseEndpoint(AzureConnectionOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.Endpoint))
+        {
+            throw new InvalidOperationException(
+                "Cannot combine '--azure-endpoint' with an 'abfss://' URI because the host already defines the Blob service endpoint.");
         }
     }
 
@@ -129,13 +135,17 @@ internal static class AzureBlobClientFactory
     }
 
     private static Func<string?, string> CreateRedactor(AzureConnectionOptions options)
+        => SecretRedactor.For(Secrets(options.ConnectionString, options.AccountKey, options.SasToken));
+
+    /// <summary>Every text a message must not show of these credentials: each whole, and the secrets inside it.</summary>
+    internal static IReadOnlyList<string> Secrets(string? connectionString, string? accountKey, string? sasToken)
     {
         var sensitive = new List<string>();
 
-        if (!string.IsNullOrWhiteSpace(options.ConnectionString))
+        if (!string.IsNullOrWhiteSpace(connectionString))
         {
-            sensitive.Add(options.ConnectionString);
-            foreach (var segment in options.ConnectionString.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            sensitive.Add(connectionString);
+            foreach (var segment in connectionString.Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
                 var eq = segment.IndexOf('=');
                 if (eq <= 0 || eq == segment.Length - 1) continue;
@@ -150,19 +160,19 @@ internal static class AzureBlobClientFactory
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(options.AccountKey))
+        if (!string.IsNullOrWhiteSpace(accountKey))
         {
-            sensitive.Add(options.AccountKey);
+            sensitive.Add(accountKey);
         }
 
-        if (!string.IsNullOrWhiteSpace(options.SasToken))
+        if (!string.IsNullOrWhiteSpace(sasToken))
         {
-            sensitive.Add(options.SasToken);
-            sensitive.Add(options.SasToken.TrimStart('?'));
-            CollectSasSignatures(options.SasToken, sensitive);
+            sensitive.Add(sasToken);
+            sensitive.Add(sasToken.TrimStart('?'));
+            CollectSasSignatures(sasToken, sensitive);
         }
 
-        return SecretRedactor.For(sensitive);
+        return sensitive;
     }
 
     private static void CollectSasSignatures(string sas, List<string> target)

@@ -286,12 +286,18 @@ prefix is always needed.
   location of another store is refused. A fault goes through `Explained`, which prints a redacted message and never the
   library's exception.
 - **The store's keys are the options', else the catalog's, else the SDK chain's** (`IcebergStores`), and no catalog has a
-  name or an option of its own. The catalog is asked (`IcebergDelegation.Request`) only when the options give no S3 key and
-  no Azure secret; a SAS it hands out is masked and not used. Each S3 prefix it
-  gives keys for is a store registered apart, so the resolver picks the longest above a file (locations, never texts); `storage-credentials` win over
-  the table's `config`. The library keeps both and builds nothing from them. `VendedKeys` renews the keys by loading
-  the table again, before their end, inside the request that needs them: never copy its keys into a client, which would
-  outlive them. Every secret of an answer enters the redaction (`IcebergTables.HandedOut`) before a store is opened with it.
+  name or an option of its own. The catalog is asked (`IcebergDelegation.Request`), and what it hands out is used, only when
+  the options give no S3 key and no Azure secret (`IcebergStores.Asks`). Each prefix it gives keys for is a store
+  registered apart, so the resolver picks the longest above a file; `storage-credentials` win over the table's `config`.
+  The library keeps both and builds nothing from them. `IcebergLease` renews the keys by loading the table again, before
+  their end, inside the request that needs them: never copy its keys into a client, which would outlive them. The AWS SDK
+  asks a credential at each request (`VendedKeys`); the Azure SDK's one for a SAS does not, so `VendedSas` is a policy of
+  the pipeline that signs each try, on a client with no credential. Every secret of an answer enters the redaction (`IcebergTables.HandedOut`) before a store is opened with it.
+- **A prefix is compared as a location, never as a text** (`IcebergDelegation.ScopeOf`). The library takes
+  `https://<host>/<container>/…` and `abfss://<container>@<host>/…` for one location on the hosts it knows only, so an
+  `https` prefix is spelled as `abfss` first. A SAS is looked up under the location's host, then its account.
+- **The catalog may move the endpoint of an Azure account**, `adls.connection-string.<host>` read as the URL Iceberg's
+  Java client takes it for; it is the one way a lent SAS reaches an emulator.
 - **An Azure location is registered as the metadata names it** (`abfss://<container>@<host>`), never under the client's
   own `Location`: an emulator's is an `http` address no location matches. The client is `AzureBlobClientFactory`'s, so its
   redactor joins the run's. A connection string names its own endpoint, so one for another account than the location's is
