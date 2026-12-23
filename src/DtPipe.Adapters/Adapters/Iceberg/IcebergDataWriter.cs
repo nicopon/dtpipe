@@ -435,7 +435,9 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
               $"replaces, matches or removes the rows it read: this run committed nothing. Run it again. ({cause.Message})"),
         _ when _tables.Explain("commit to", cause, CancellationToken.None) is { } told => mayHaveCommitted
             ? new InvalidOperationException($"{told.Message}{Environment.NewLine}The run's rows may be in the table or not. " + KeptFiles)
-            : told,
+            : cause is TimeoutException or HttpIOException
+                ? new InvalidOperationException($"{told.Message} {IcebergTables.CommittedNothing}")
+                : told,
         _ => null
     };
 

@@ -311,6 +311,8 @@ internal sealed class IcebergTables : IAsyncDisposable
         }
     }
 
+    public const string CommittedNothing = "This run committed nothing.";
+
     /// <summary>The fault to raise for <paramref name="cause"/>, or null for one that says enough by itself.</summary>
     public Exception? Explain(string verb, Exception cause, CancellationToken ct)
     {
@@ -329,6 +331,10 @@ internal sealed class IcebergTables : IAsyncDisposable
             RestCatalogException or HttpRequestException => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
             AmazonServiceException or AmazonClientException or RequestFailedException => StoreAnswers(),
+            // The AWS SDK gives a request past its time limit, and a connection cut under an answer, without its own type.
+            // A request to the catalog never comes as either (IcebergCatalogTimeout).
+            TimeoutException when !ct.IsCancellationRequested => StoreFailed("its store did not answer in time."),
+            HttpIOException when !ct.IsCancellationRequested => StoreFailed($"the connection to its store broke. It says: {Redact(cause.Message)}"),
             // The Azure SDK wraps the faults of every try of a request in an AggregateException, a time-out as a cancellation.
             AggregateException { InnerException: RequestFailedException or IOException or OperationCanceledException }
                 when !ct.IsCancellationRequested => StoreAnswers(),
@@ -342,6 +348,10 @@ internal sealed class IcebergTables : IAsyncDisposable
 
         InvalidOperationException StoreAnswers()
             => new($"Failed to {verb} the Iceberg table {DisplayName}: its store answers {Redact(cause.Message)}");
+
+        // A run writes its files before its one commit; what a failure of the commit left is the writer's to say.
+        InvalidOperationException StoreFailed(string what)
+            => new($"Failed to {verb} the Iceberg table {DisplayName}: {what}" + (verb is "write" or "merge into" ? $" {CommittedNothing}" : ""));
     }
 
     public async ValueTask DisposeAsync()

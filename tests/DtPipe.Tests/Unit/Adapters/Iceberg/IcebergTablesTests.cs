@@ -106,6 +106,21 @@ public sealed class IcebergTablesTests : IDisposable
         (await open.Should().ThrowAsync<InvalidOperationException>()).WithMessage($"*has no snapshot 12*Its current snapshot is {current}.");
     }
 
+    /// <summary>A store that stops answering or cuts a connection is told with the table, and a write says what it committed.</summary>
+    [Fact]
+    public async Task A_Store_That_Times_Out_Or_Cuts_The_Connection_Is_Told_With_The_Table()
+    {
+        await using var tables = Open(_lake, "sales.orders");
+        Exception[] faults = [new TimeoutException("The operation was canceled."), new HttpIOException(HttpRequestError.ResponseEnded)];
+
+        foreach (var fault in faults)
+        {
+            tables.Explain("write", fault, default)!.Message.Should()
+                .StartWith("Failed to write the Iceberg table sales.orders").And.Contain("its store").And.EndWith(IcebergTables.CommittedNothing);
+            tables.Explain("read", fault, default)!.Message.Should().NotContain("committed");
+        }
+    }
+
     /// <summary>A sample answers as the run does, from the catalog alone: it creates no table and refuses the column the run refuses.</summary>
     [Fact]
     public async Task A_Sample_Creates_Nothing_And_Refuses_What_The_Run_Refuses()
