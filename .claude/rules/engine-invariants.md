@@ -102,6 +102,16 @@ branch's announcement. `--merge` relays batches the engine of each branch has ju
 guard of its own; a writer's column judges a batch of another field by the value (`TargetColumnGuard`,
 `.claude/rules/adapters.md`). `[CI: DeclaredTypeGuardTests, StepConformanceTests, SqlStepAnnouncedTypeTests]`
 
+## A step reads a branch once
+
+**A step two of whose inputs come from one branch is refused before the run, whatever the branches in between**
+(`PipelineValidator`), its `from` and its `ref` alike. A fan-out feeds its readers batch by batch through bounded
+channels, and a step may read one input to its end before another: the channel of the input that waits fills, stops the
+branch both come from, and the run never ends. An alias given twice has one channel, which its second reading finds
+empty, in code 0. Never let such a shape through because it passes on a few rows: they fit in the channels.
+`[CI: PipelineValidatorTests, validate_dag.sh]` `[unchecked: two steps that each load first what the other streams; two
+branches of one source that a distributed plan runs on two nodes]`
+
 ## RecordBatch ownership
 
 **Every `RecordBatch` has exactly one owner. The owner disposes it exactly once, then never touches

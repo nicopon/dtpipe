@@ -52,6 +52,19 @@ failed, so `DuckDbArrowResultReader` asks the result before ending: taken for th
 mid-stream exits 0 with part of its rows. `[CI: ReadConformanceTests, DuckDBSqlProcessorTests,
 validate_cancellation.sh]`
 
+## A cancelled run stops what its source and its target run
+
+**A call that can hold its thread where the token does not reach runs under `InterruptibleCall`
+(`DtPipe.Adapters.Shared`), with the engine's own function as its one parameter.** DuckDB and SQLite run in the process
+and watch no token; a server's driver watches it between two rows and reads the cells of a row synchronously. Passing the
+token to the driver is not enough: such a run ignored Ctrl-C until its query ended. The helper sends the interruption
+until the call returns and never after, since the next statement may be the rollback, and ends the call as a cancellation:
+a driver spells one as a fault of its own, which ends the run with 1 instead of 130. Never catch a fault to explain it
+without letting `OperationCanceledException` through. A base class holds the call for its adapters: `AdoColumnarReader`
+and `BaseSqlDataWriter` take the function from `Interrupt`.
+`[CI: CancelledQueryTests, InterruptibleCallTests, validate_cancellation.sh]`
+`[local: validate_type_conformance.sh — ServerCancellationTests]` `[unchecked: a new native or synchronous call outside it]`
+
 ## A bound pushed to a SQL source reads the head of the unbounded read
 
 **A dialect writes a scan's bound after the query's last clause, never around the query.**

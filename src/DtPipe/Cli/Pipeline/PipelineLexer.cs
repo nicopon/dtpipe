@@ -332,8 +332,8 @@ public class PipelineLexer
     /// A second '--from' opens a new branch, so '--from a --from b' yields two branches rather than
     /// one branch reading two sources — and the first is left with nothing to do. Writing it that
     /// way is a mistake for 'a,b', and the failure it would produce names a downstream component
-    /// instead of the flag. Consumers of a fan-out ('--from j -o dst') and the stages of a diamond
-    /// ('--from s --filter … --alias hi') all carry an alias, an output or a transformer, so only
+    /// instead of the flag. Consumers of a fan-out ('--from j -o dst') and its filtered
+    /// branches ('--from s --filter … --alias hi') all carry an alias, an output or a transformer, so only
     /// the empty branch is rejected.
     /// </summary>
     private static void RejectOrphanBranch(BranchSpec branch)

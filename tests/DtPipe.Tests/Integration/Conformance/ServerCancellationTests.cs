@@ -1,0 +1,119 @@
+using Apache.Arrow;
+using AwesomeAssertions;
+using DtPipe.Adapters.MySql;
+using DtPipe.Adapters.Oracle;
+using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Adapters.SqlServer;
+using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Models;
+using Microsoft.Extensions.Logging.Abstractions;
+using Oracle.ManagedDataAccess.Client;
+using Xunit;
+
+namespace DtPipe.Tests.Integration.Conformance;
+
+/// <summary>
+/// A statement a server still runs stops when the run is cancelled, and ends as a cancellation: a fault in the driver's
+/// words ends the run with exit 1. <c>tests/scripts/validate_type_conformance.sh</c> plays it with the endpoints of the
+/// test infrastructure; without them each case is skipped.
+/// </summary>
+[Collection("console-serial")]
+public sealed class ServerCancellationTests
+{
+    // Rows enough to fill the packets of the driver, then one that takes hours: the last row sent stops in the middle of a
+    // cell, which the driver waits for synchronously.
+    private static string RowsThenNone(string server) => server switch
+    {
+        "pg" => "SELECT i::bigint AS n FROM generate_series(1, 50000) i UNION ALL SELECT count(*) FROM generate_series(1, 200000) a, generate_series(1, 2000000) b WHERE (a + b) % 7 = 3",
+        "mysql" => "SELECT CAST(ORDINAL_POSITION AS SIGNED) AS n FROM information_schema.columns UNION ALL SELECT COUNT(*) FROM information_schema.columns a, information_schema.columns b, information_schema.columns c WHERE CRC32(CONCAT(a.COLUMN_NAME, b.COLUMN_NAME, c.COLUMN_NAME)) % 7 = 3",
+        "mssql" => "SELECT CAST(object_id AS bigint) AS n FROM sys.all_columns UNION ALL SELECT COUNT_BIG(*) FROM sys.all_columns a CROSS JOIN sys.all_columns b CROSS JOIN sys.all_columns c WHERE CHECKSUM(a.name, b.name, c.name) % 7 = 3",
+        "ora" => "SELECT object_id AS n FROM all_objects UNION ALL SELECT COUNT(*) FROM all_objects a, all_objects b, all_objects c WHERE ORA_HASH(a.object_name || b.object_name || c.object_name, 7) = 3",
+        _ => throw new ArgumentOutOfRangeException(nameof(server)),
+    };
+
+    [Theory]
+    [InlineData("pg")]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    [InlineData("ora")]
+    public async Task A_Read_That_Waits_For_Its_Next_Row_Stops(string server)
+    {
+        var connection = Connection(server);
+        var query = RowsThenNone(server);
+        await using IStreamReader reader = server switch
+        {
+            "pg" => new PostgreSqlReader(connection, query),
+            "mysql" => new MySqlReader(connection, query),
+            "mssql" => new SqlServerReader(connection, query, new SqlServerReaderOptions()),
+            _ => new OracleReader(connection, query, new OracleReaderOptions()),
+        };
+
+        await StopsAsync(async ct =>
+        {
+            await reader.OpenAsync(ct);
+            await foreach (var batch in reader.ReadRecordBatchesAsync(ct)) batch.Dispose();
+        });
+    }
+
+    [Fact]
+    public async Task A_Hook_Of_SqlServer_Stops()
+    {
+        await using var writer = new SqlServerDataWriter(Connection("mssql"), new SqlServerWriterOptions(), NullLogger<SqlServerDataWriter>.Instance, new SqlServerTypeConverter());
+
+        await StopsAsync(async ct => await writer.ExecuteCommandAsync("WAITFOR DELAY '00:05:00'", ct));
+    }
+
+    // Its bind of a whole batch is one statement, whose fault the writer explains: a cancellation is not such a fault.
+    [Fact]
+    public async Task An_Insert_Of_Oracle_Stops()
+    {
+        const string table = "CANCELLED_INSERT";
+        var connection = Connection("ora");
+        PipeColumnInfo[] columns = [new("N", typeof(int), false)];
+        await using var other = new OracleConnection(connection);
+        await other.OpenAsync(TestContext.Current.CancellationToken);
+        await ExecuteAsync(other, $"BEGIN EXECUTE IMMEDIATE 'DROP TABLE {table}'; EXCEPTION WHEN OTHERS THEN NULL; END;");
+        await ExecuteAsync(other, $"CREATE TABLE {table} (N NUMBER(10))");
+        await ExecuteAsync(other, $"""
+            CREATE TRIGGER {table}_SLOW BEFORE INSERT ON {table} DECLARE c NUMBER; BEGIN
+            SELECT COUNT(*) INTO c FROM all_objects a, all_objects b, all_objects d WHERE ORA_HASH(a.object_name || b.object_name || d.object_name, 7) = 3; END;
+            """);
+
+        var options = new OracleWriterOptions { Table = table, Strategy = OracleWriteStrategy.Append };
+        await using (var writer = new OracleDataWriter(connection, options, NullLogger<OracleDataWriter>.Instance, new OracleTypeConverter()))
+        {
+            await writer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+            await StopsAsync(async ct => await writer.WriteRecordBatchAsync(
+                new RecordBatch(ArrowSchemaFactory.Create(columns), [new Int32Array.Builder().Append(1).Build()], 1), ct));
+        }
+        await ExecuteAsync(other, $"DROP TABLE {table}");
+    }
+
+    private static async Task ExecuteAsync(OracleConnection connection, string sql)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static async Task StopsAsync(Func<CancellationToken, Task> run)
+    {
+        using var cts = new CancellationTokenSource();
+        var running = Task.Run(() => run(cts.Token), TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+        running.IsCompleted.Should().BeFalse("the statement must still run when it is cancelled: {0}", running.Exception?.Message);
+
+        await cts.CancelAsync();
+
+        var stopped = async () => await running.WaitAsync(TimeSpan.FromSeconds(20));
+        await stopped.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    private static string Connection(string server)
+    {
+        var endpoint = Environment.GetEnvironmentVariable("DTPIPE_CONFORMANCE_" + server.ToUpperInvariant());
+        if (string.IsNullOrEmpty(endpoint)) Assert.Skip("Played by validate_type_conformance.sh.");
+        return endpoint[(endpoint.IndexOf(':') + 1)..];
+    }
+}

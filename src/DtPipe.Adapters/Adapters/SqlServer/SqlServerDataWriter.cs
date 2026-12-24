@@ -283,7 +283,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         await EnsureConnectionOpenAsync(ct);
         using var cmd = new SqlCommand(command, (SqlConnection)_connection!);
         cmd.CommandTimeout = 0; // Disable timeout for maintenance commands
-        await cmd.ExecuteNonQueryAsync(ct);
+        await InterruptibleCall.RunAsync(cmd.Cancel, () => cmd.ExecuteNonQueryAsync(ct), ct);
     }
 
     protected override ValueTask DisposeResourcesAsync()

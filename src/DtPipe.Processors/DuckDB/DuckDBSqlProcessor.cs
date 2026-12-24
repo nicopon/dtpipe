@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Abstractions.Dag;
@@ -78,73 +79,78 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
             _conn = new DuckDBConnection("DataSource=:memory:");
             await _conn.OpenAsync(ct);
 
-            var spillBase = RunTempDirectory.Current ?? Path.GetTempPath();
-            _spillDirectory = Path.Combine(spillBase, $"dtpipe-duck-{Guid.NewGuid():N}");
-            Directory.CreateDirectory(_spillDirectory);
-
-            using (var cmd = _conn.CreateCommand())
-            {
-                // Export Arrow extension types faithfully (UUID -> FixedSizeBinary(16)+arrow.uuid)
-                cmd.CommandText = "SET arrow_lossless_conversion = true";
-                await cmd.ExecuteNonQueryAsync(ct);
-
-                // Configure a dedicated per-processor spill directory before locking configuration or running --duck-init.
-                var escapedSpill = _spillDirectory.Replace("'", "''");
-                cmd.CommandText = $"SET temp_directory = '{escapedSpill}'";
-                await cmd.ExecuteNonQueryAsync(ct);
-
-                if (_edgesOnly)
-                {
-                    // No file, database, extension or ATTACH: the query reads the channels its branch declares,
-                    // while DuckDB still spills to its dedicated temporary directory. Memory is bounded from the
-                    // container quota divided by the configured fragment concurrency so sibling runs stay within
-                    // the cgroup budget. The configuration is locked so the query cannot turn a setting back.
-                    if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and var available
-                        && DuckDbMemoryBudget.ComputeMemoryLimitBytes(available, DuckDbMemoryBudget.ConfiguredConcurrency()) is { } limitBytes)
-                    {
-                        _memoryLimitBytes = limitBytes;
-                        cmd.CommandText = $"SET memory_limit = '{DuckDbMemoryBudget.ToMegabytes(limitBytes)}MB'";
-                        await cmd.ExecuteNonQueryAsync(ct);
-                    }
-                    cmd.CommandText = "SET enable_external_access = false";
-                    await cmd.ExecuteNonQueryAsync(ct);
-                    cmd.CommandText = $"SET threads = {Environment.ProcessorCount}";
-                    await cmd.ExecuteNonQueryAsync(ct);
-                    cmd.CommandText = "SET lock_configuration = true";
-                    await cmd.ExecuteNonQueryAsync(ct);
-                }
-            }
-
-            await DuckInitSqlRunner.RunAsync(_conn, _initSql, _resolver, ct);
-
-            ValidateAliases();
-
-            if (_refAliases.Length > 0)
-                await RegisterRefTablesAsync(ct);
-
-            DuckDbArrowTableSource? mainSource = null;
-            if (!string.IsNullOrEmpty(_mainAlias))
-                mainSource = await RegisterStreamingTableAsync(_mainAlias, _mainChannelAlias, ct);
-
-            mainSource?.BeginPrepare();
-            try
-            {
-                _logger.LogDebug("DuckDBSqlProcessor: Inspecting schema from prepared statement...");
-                _resultReader = new DuckDbArrowResultReader(_conn, _query, _logger);
-                _resultSchema = _resultReader.Prepare();
-            }
-            finally
-            {
-                mainSource?.EndPrepare();
-            }
-
-            _columns = ArrowSchemaFactory.ToPipeColumns(_resultSchema).ToList();
+            await InterruptibleCall.RunAsync(_conn.NativeConnection.Interrupt, () => PrepareQueryAsync(_conn, ct), ct);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "DuckDBSqlProcessor: OpenAsync FAILED: {Message}", ex.Message);
             throw;
         }
+    }
+
+    private async Task PrepareQueryAsync(DuckDBConnection conn, CancellationToken ct)
+    {
+        var spillBase = RunTempDirectory.Current ?? Path.GetTempPath();
+        _spillDirectory = Path.Combine(spillBase, $"dtpipe-duck-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(_spillDirectory);
+
+        using (var cmd = conn.CreateCommand())
+        {
+            // Export Arrow extension types faithfully (UUID -> FixedSizeBinary(16)+arrow.uuid)
+            cmd.CommandText = "SET arrow_lossless_conversion = true";
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            // Configure a dedicated per-processor spill directory before locking configuration or running --duck-init.
+            var escapedSpill = _spillDirectory.Replace("'", "''");
+            cmd.CommandText = $"SET temp_directory = '{escapedSpill}'";
+            await cmd.ExecuteNonQueryAsync(ct);
+
+            if (_edgesOnly)
+            {
+                // No file, database, extension or ATTACH: the query reads the channels its branch declares,
+                // while DuckDB still spills to its dedicated temporary directory. Memory is bounded from the
+                // container quota divided by the configured fragment concurrency so sibling runs stay within
+                // the cgroup budget. The configuration is locked so the query cannot turn a setting back.
+                if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and var available
+                    && DuckDbMemoryBudget.ComputeMemoryLimitBytes(available, DuckDbMemoryBudget.ConfiguredConcurrency()) is { } limitBytes)
+                {
+                    _memoryLimitBytes = limitBytes;
+                    cmd.CommandText = $"SET memory_limit = '{DuckDbMemoryBudget.ToMegabytes(limitBytes)}MB'";
+                    await cmd.ExecuteNonQueryAsync(ct);
+                }
+                cmd.CommandText = "SET enable_external_access = false";
+                await cmd.ExecuteNonQueryAsync(ct);
+                cmd.CommandText = $"SET threads = {Environment.ProcessorCount}";
+                await cmd.ExecuteNonQueryAsync(ct);
+                cmd.CommandText = "SET lock_configuration = true";
+                await cmd.ExecuteNonQueryAsync(ct);
+            }
+        }
+
+        await DuckInitSqlRunner.RunAsync(conn, _initSql, _resolver, ct);
+
+        ValidateAliases();
+
+        if (_refAliases.Length > 0)
+            await RegisterRefTablesAsync(ct);
+
+        DuckDbArrowTableSource? mainSource = null;
+        if (!string.IsNullOrEmpty(_mainAlias))
+            mainSource = await RegisterStreamingTableAsync(_mainAlias, _mainChannelAlias, ct);
+
+        mainSource?.BeginPrepare();
+        try
+        {
+            _logger.LogDebug("DuckDBSqlProcessor: Inspecting schema from prepared statement...");
+            _resultReader = new DuckDbArrowResultReader(conn, _query, _logger);
+            _resultSchema = _resultReader.Prepare();
+        }
+        finally
+        {
+            mainSource?.EndPrepare();
+        }
+
+        _columns = ArrowSchemaFactory.ToPipeColumns(_resultSchema).ToList();
     }
 
     // ── Input registration ───────────────────────────────────────────────────────────

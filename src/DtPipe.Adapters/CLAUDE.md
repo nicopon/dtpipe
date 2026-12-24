@@ -57,6 +57,13 @@ process runs one pipeline at a time. The token is checked between rows (`ct.Thro
 and passed to the COPY's start and completion, on the direct and the upsert path alike.
 `[unchecked]`
 
+## The PostgreSQL reader cancels its COPY from another connection
+
+During a COPY, Npgsql's cancel sends the server nothing and ends only its asynchronous reads, while the exporter reads a
+cell synchronously. `PostgreSqlReader.CancelOnTheServer` asks the server with `pg_cancel_backend`, matching the statement
+as well as the process: behind a pooler the number the driver knows may be another session's.
+`[local: validate_type_conformance.sh — ServerCancellationTests]`
+
 ## A reader stopped before its end cancels its command
 
 - **A reader stopped before its end cancels its command before releasing it.** A driver that closes a reader

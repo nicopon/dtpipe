@@ -276,7 +276,7 @@ public class PipelineLexerTests
     [Fact]
     public void Parse_RepeatedFromWithPopulatedBranches_IsAccepted()
     {
-        // Diamond and fan-out both repeat --from; each branch carries an alias or an output.
+        // A fan-out repeats --from; each branch carries an alias or an output.
         var args = new[] {
             "-i", "s.csv", "--alias", "s",
             "--from", "s", "--filter", "row.x > 1", "--alias", "hi",

@@ -11,6 +11,7 @@ set -e
 # Case 6: Ctrl-C during an Append into a Delta table exits 130 and adds no version to its log.
 # Case 7: Ctrl-C during an Upsert into a Delta table, while it gathers the source's keys, exits 130 the same way.
 # Case 8: Ctrl-C during an Append into an Iceberg table exits 130 and adds no version of its metadata.
+# Case 9: Ctrl-C while a query of duck:, sqlite: or --sql has not given its first row exits 130.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -39,7 +40,7 @@ fi
 A="$ARTIFACTS_DIR"
 
 cleanup() {
-    rm -f "$A"/*.csv "$A"/*.log
+    rm -f "$A"/*.csv "$A"/*.log "$A"/*.sqlite
     rm -rf "$A/delta" "$A/iceberg"
     if [ -n "${PROC:-}" ]; then
         kill "$PROC" 2>/dev/null || true
@@ -288,6 +289,41 @@ if [ "$(find "$A/iceberg" -type f | sort)" != "$FILES" ]; then
     fail "Iceberg Ctrl-C: the table's files, a version included, are not those of the first run"
 fi
 pass "Iceberg Ctrl-C: exit code 130, no version, no file left"
+
+# ----------------------------------------
+# Case 9: SIGINT while a query computes its first row
+# ----------------------------------------
+echo "--- [9] Ctrl-C before the first row ---"
+# Each runs for minutes. The engine is in the process and watches no token: it has to be interrupted.
+DUCK="SELECT count(*) AS n FROM range(200000000000) t(i) WHERE hash(i) % 7 = 3"
+SQLITE="WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 20000000000) SELECT count(*) AS n FROM c"
+rm -f "$A/first.sqlite"
+"$DTPIPE" -i generate:1 -o "sqlite:$A/first.sqlite" --table t --no-stats > "$A/run.log" 2>&1 || { tail -5 "$A/run.log"; fail "creating the SQLite base"; }
+interrupt_before_first_row() {
+    local label=$1
+    shift
+    launch_interruptible "$DTPIPE" "$@" -o null: --no-stats > "$A/first.log" 2>&1 &
+    PROC=$!
+    sleep 2
+    if ! ps -p $PROC > /dev/null; then
+        tail -5 "$A/first.log"
+        fail "$label: the query finished before SIGINT could be delivered"
+    fi
+    kill -INT $PROC 2>/dev/null || true
+    set +e
+    wait_bounded $PROC
+    EXIT=$?
+    set -e
+    PROC=""
+    if [ "$EXIT" -ne 130 ]; then
+        tail -5 "$A/first.log"
+        fail "$label Ctrl-C before the first row: exit code $EXIT, expected 130"
+    fi
+    pass "$label Ctrl-C before the first row: exit code 130"
+}
+interrupt_before_first_row "duck:" -i "duck::memory:" --query "$DUCK"
+interrupt_before_first_row "sqlite:" -i "sqlite:$A/first.sqlite" --query "$SQLITE"
+interrupt_before_first_row "--sql" -i generate:1 --alias s --from s --sql "$DUCK"
 
 echo ""
 echo "All cancellation checks passed."

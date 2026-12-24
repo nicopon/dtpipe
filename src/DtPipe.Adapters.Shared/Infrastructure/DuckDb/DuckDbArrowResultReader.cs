@@ -53,6 +53,7 @@ public sealed class DuckDbArrowResultReader : IDisposable
     /// Prepares the statement and reads its schema, which it returns. Must be called before
     /// <see cref="ReadRecordBatchesAsync"/>.
     /// </summary>
+    /// <remarks>It binds the query, which may read files: a caller runs it under <see cref="InterruptibleCall"/>.</remarks>
     public Schema Prepare()
     {
         if (DuckDbArrowNative.DuckDBPrepare(_connection.NativeConnection, _query, out var stmt) != DuckDBState.Success)
@@ -140,24 +141,17 @@ public sealed class DuckDbArrowResultReader : IDisposable
 
         await Task.Yield();
 
-        var result = ExecuteStreaming(ct);
+        // The execute runs the query up to its first rows, and a fetch up to the next ones: either lasts as long as the
+        // query needs, and may read a channel of the run.
+        Action interrupt = _connection.NativeConnection.Interrupt;
+        var result = InterruptibleCall.Run(interrupt, ExecuteStreaming, ct);
         try
         {
-            while (true)
-            {
-                ct.ThrowIfCancellationRequested();
-
-                // Extracted as a non-async unsafe method: an async iterator cannot take the
-                // address of a local (&ffiArray).
-                var batch = FetchAndConvertChunk(result);
-                if (batch is null)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    ThrowIfStreamFailed(result);
-                    yield break;
-                }
+            Func<RecordBatch?> fetch = () => NextBatch(result);
+            while (InterruptibleCall.Run(interrupt, fetch, ct) is { } batch)
                 yield return batch;
-            }
+            // A stream the cancellation cut may read as the end of the rows.
+            ct.ThrowIfCancellationRequested();
         }
         finally
         {
@@ -165,17 +159,13 @@ public sealed class DuckDbArrowResultReader : IDisposable
         }
     }
 
-    // The execute runs the query up to its first rows, so it can read a channel too. Here and in the fetch, a
-    // stream cut by the run's cancellation is that cancellation, whatever DuckDB says of it: neither a fault
-    // of the query nor the end of its rows.
-    private DuckDBResult ExecuteStreaming(CancellationToken ct)
+    private DuckDBResult ExecuteStreaming()
     {
         if (DuckDbArrowNative.DuckDBExecutePreparedStreaming(_statement!, out var result) != DuckDBState.Success)
         {
             var errPtr = DuckDbArrowNative.DuckDBResultError(ref result);
             var msg = errPtr != IntPtr.Zero ? Marshal.PtrToStringUTF8(errPtr) : "unknown error";
             DuckDbArrowNative.DuckDBDestroyResult(ref result);
-            ct.ThrowIfCancellationRequested();
             throw new InvalidOperationException($"DuckDB streaming execute failed: {msg}");
         }
 
@@ -185,6 +175,13 @@ public sealed class DuckDbArrowResultReader : IDisposable
                 "Result is correct but fully buffered in DuckDB memory before the first batch.");
 
         return result;
+    }
+
+    private RecordBatch? NextBatch(DuckDBResult result)
+    {
+        var batch = FetchAndConvertChunk(result);
+        if (batch is null) ThrowIfStreamFailed(result);
+        return batch;
     }
 
     // duckdb_fetch_chunk answers NULL both at the end of the rows and when the stream failed: only the

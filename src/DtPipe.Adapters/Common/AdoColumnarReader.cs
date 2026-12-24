@@ -13,6 +13,7 @@ using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -47,16 +48,23 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     public abstract Task OpenAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// Interrupts what the source runs for this reader, from another thread than the one that waits for it
+    /// (<see cref="InterruptibleCall"/>). A driver watches the token between two rows and reads the cells of a row
+    /// synchronously, so one that crosses two packets holds the run as long as the query needs for the second.
+    /// </summary>
+    protected virtual void Interrupt() => Command?.Cancel();
+
+    /// <summary>
     /// Executes <see cref="Statement"/> through <see cref="Command"/> on the open connection, bounded form
     /// first (<see cref="BoundedStatement"/>), and records the text the source accepted.
     /// </summary>
     protected async Task<DbDataReader> ExecuteStatementAsync(CommandBehavior behavior, CancellationToken ct, Func<Task>? afterRefusal = null)
     {
-        var (reader, text) = await BoundedStatement.RunAsync(Statement, sql =>
+        var (reader, text) = await InterruptibleCall.RunAsync(Interrupt, () => BoundedStatement.RunAsync(Statement, sql =>
         {
             Command!.CommandText = sql;
             return Command.ExecuteReaderAsync(behavior, ct);
-        }, BoundedStatement.IsRefusal, ct, afterRefusal);
+        }, BoundedStatement.IsRefusal, ct, afterRefusal), ct);
         AcceptedStatement = text;
         return reader;
     }
@@ -87,12 +95,13 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
         // wraps the read of a batch and never the consumer of the stream.
         await using var batches = AdoToArrow.ReadToArrowBatchesAsync(Reader, Config, GetConsumerFactory(), ct)
             .GetAsyncEnumerator(ct);
+        Func<Task<bool>> next = () => batches.MoveNextAsync().AsTask();
         while (true)
         {
             bool hasBatch;
             try
             {
-                hasBatch = await batches.MoveNextAsync();
+                hasBatch = await InterruptibleCall.RunAsync(Interrupt, next, ct);
             }
             catch (ArrowValueException fault)
             {

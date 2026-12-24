@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using DtPipe.Adapters.Common;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -76,6 +77,11 @@ public sealed partial class DuckDataSourceReader : IStreamReader, IRequiresOptio
         if (_connection.State != System.Data.ConnectionState.Open)
             await _connection.OpenAsync(ct);
 
+        await InterruptibleCall.RunAsync(_connection.NativeConnection.Interrupt, () => OpenStatementAsync(ct), ct);
+    }
+
+    private async Task OpenStatementAsync(CancellationToken ct)
+    {
         // Cap memory to prevent Jetsam overcommit kills when multiple branches run concurrently
         using (var limitCmd = _connection.CreateCommand())
         {

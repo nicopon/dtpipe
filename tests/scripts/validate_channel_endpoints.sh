@@ -95,13 +95,14 @@ expect_rows "$A/t4.csv" 9 "topology 4: merge"
 expect_rows "$A/t5a.csv" 6 "topology 5a: fan-out consumer A"
 expect_rows "$A/t5b.csv" 6 "topology 5b: fan-out consumer B"
 
-# [6] Diamond: source → two sql branches → merged output
+# [6] Two sources → a sql branch over each → merged output
 "$DTPIPE" -i "csv:$A/src.csv" --column-types "Id:int32" --alias src \
+  -i "csv:$A/src.csv" --column-types "Id:int32" --alias src2 \
   --from src --sql "SELECT Id FROM src WHERE Id <= 3" --alias hi \
-  --from src --sql "SELECT Id FROM src WHERE Id >= 2" --alias lo \
+  --from src2 --sql "SELECT Id FROM src2 WHERE Id >= 2" --alias lo \
   --from hi,lo --merge \
   -o "$A/t6.csv" --no-stats > /dev/null 2>&1 || fail "topology 6 failed"
-expect_rows "$A/t6.csv" 6 "topology 6: diamond"
+expect_rows "$A/t6.csv" 6 "topology 6: merge of two sql branches"
 
 # [7] Join feeding fan-out
 "$DTPIPE" -i "csv:$A/src.csv" --column-types "Id:int32" --alias m \

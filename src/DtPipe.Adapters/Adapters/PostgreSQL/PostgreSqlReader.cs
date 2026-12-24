@@ -8,6 +8,7 @@ using Apache.Arrow.Types;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Reflection;
 using DtPipe.Adapters.Common;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -25,6 +26,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     public long MaxBatchBytes { get; set; }
 
     private readonly string _connectionString;
+    // The one the read-only session was opened with.
+    private string _sessionConnectionString = "";
     private readonly SourceStatement _statement;
     // The text the server accepted at open, which the COPY runs.
     private string _query;
@@ -32,6 +35,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     internal string AcceptedStatement => _query;
     private readonly int _timeout;
     private NpgsqlConnection? _connection;
+    private long _recordsRead;
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
@@ -62,7 +66,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         else
             csb.Options = "-c default_transaction_read_only=on";
 
-        _connection = new NpgsqlConnection(csb.ConnectionString);
+        _sessionConnectionString = csb.ConnectionString;
+        _connection = new NpgsqlConnection(_sessionConnectionString);
         await _connection.OpenAsync(ct);
 
         // Introspect the query schema using SchemaOnly first before launching binary copy, which then
@@ -176,60 +181,76 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         var copySql = $"COPY ({_query}) TO STDOUT (FORMAT BINARY)";
         await using var exporter = await _connection.BeginBinaryExportAsync(copySql, ct);
 
-        int targetBatchSize = BatchSize;
-        long maxBatchBytes = MaxBatchBytes;
-        long record = 0;
-
         // Fixed part of a row's size, from the Arrow schema; variable-width columns add their
         // payload per value through the AddBytes callback below (see the dual bound in the inner loop).
         int fixedBytesPerRow = 0;
         for (int i = 0; i < Columns.Count; i++)
             fixedBytesPerRow += Apache.Arrow.Ado.ArrowByteSize.FixedWidth(Schema.FieldsList[i].DataType);
 
+        // The exporter reads a cell synchronously, where the token does not reach it: a row whose cells cross two
+        // packets holds the run as long as the query needs for the second.
+        Func<Task<(RecordBatch? Batch, bool Ended)>> next = () => ReadBatchAsync(exporter, fixedBytesPerRow, ct);
         while (true)
         {
-            long batchBytes = 0;
-            void AddBytes(long n) => batchBytes += n;
+            var (batch, ended) = await InterruptibleCall.RunAsync(() => CancelOnTheServer(_connection.ProcessID, copySql), next, ct);
+            if (batch is not null) yield return batch;
+            if (ended) break;
+        }
+    }
 
-            var readers = new (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build)[Columns.Count];
-            for (int i = 0; i < Columns.Count; i++)
-                readers[i] = BuildBinaryColumnReader(_plans[i], Schema.FieldsList[i], AddBytes);
+    // Asks the server, on a connection of its own: during a COPY Npgsql's cancel sends the server nothing and ends only its
+    // asynchronous reads. The statement is matched as well as the process, which a pooler between the two may number its own way.
+    private void CancelOnTheServer(int process, string statement)
+    {
+        using var connection = new NpgsqlConnection(_sessionConnectionString);
+        connection.Open();
+        using var cancel = new NpgsqlCommand(
+            "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = @process AND query <> '' AND left(@statement, length(query)) = query",
+            connection);
+        cancel.Parameters.AddWithValue("process", process);
+        cancel.Parameters.AddWithValue("statement", statement);
+        cancel.ExecuteNonQuery();
+    }
 
-            int rowsInBuffer = 0;
-            bool streamEnded = false;
-            while (rowsInBuffer < targetBatchSize)
+    // The next rows of the export, or none when it holds no more.
+    private async Task<(RecordBatch? Batch, bool Ended)> ReadBatchAsync(NpgsqlBinaryExporter exporter, int fixedBytesPerRow, CancellationToken ct)
+    {
+        int targetBatchSize = BatchSize;
+        long maxBatchBytes = MaxBatchBytes;
+        long batchBytes = 0;
+        void AddBytes(long n) => batchBytes += n;
+
+        var readers = new (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build)[Columns!.Count];
+        for (int i = 0; i < readers.Length; i++)
+            readers[i] = BuildBinaryColumnReader(_plans[i], Schema!.FieldsList[i], AddBytes);
+
+        int rowsInBuffer = 0;
+        bool streamEnded = false;
+        while (rowsInBuffer < targetBatchSize)
+        {
+            var startRowVt = exporter.StartRowAsync(ct);
+            int startRowResult = startRowVt.IsCompletedSuccessfully ? startRowVt.Result : await startRowVt;
+            if (startRowResult == -1)
             {
-                var startRowVt = exporter.StartRowAsync(ct);
-                int startRowResult = startRowVt.IsCompletedSuccessfully ? startRowVt.Result : await startRowVt;
-                if (startRowResult == -1)
-                {
-                    streamEnded = true;
-                    break;
-                }
-
-                ReadRow(exporter, readers, ++record);
-                rowsInBuffer++;
-                batchBytes += fixedBytesPerRow;
-
-                // Dual bound: flush on row count or on the soft byte cap, whichever hits first.
-                if (maxBatchBytes > 0 && batchBytes >= maxBatchBytes)
-                    break;
-            }
-
-            if (rowsInBuffer == 0)
+                streamEnded = true;
                 break;
-
-            var arrays = new IArrowArray[Columns.Count];
-            for (int i = 0; i < Columns.Count; i++)
-            {
-                arrays[i] = readers[i].Build();
             }
 
-            yield return new RecordBatch(Schema, arrays, rowsInBuffer);
+            ReadRow(exporter, readers, ++_recordsRead);
+            rowsInBuffer++;
+            batchBytes += fixedBytesPerRow;
 
-            if (streamEnded)
+            // Dual bound: flush on row count or on the soft byte cap, whichever hits first.
+            if (maxBatchBytes > 0 && batchBytes >= maxBatchBytes)
                 break;
         }
+
+        if (rowsInBuffer == 0) return (null, true);
+
+        var arrays = new IArrowArray[readers.Length];
+        for (int i = 0; i < arrays.Length; i++)
+            arrays[i] = readers[i].Build();
+        return (new RecordBatch(Schema, arrays, rowsInBuffer), streamEnded);
     }
 
     /// <summary>
