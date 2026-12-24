@@ -150,6 +150,9 @@ public sealed class ServerConformanceTests : IDisposable
     private const string Moment = "TIMESTAMP '2024-03-01 10:11:12.123456'";
     private const string Bytes = @"'\x01\x02'::BLOB";
 
+    // A point as MySQL stores and reads one: its SRID, 0, then its WKB.
+    private const string Point = @"'\x00\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\xF0\x3F\x00\x00\x00\x00\x00\x00\x00\x40'::BLOB";
+
     private static readonly string[] Roads = ["row", "columnar"];
 
     /// <summary>
@@ -207,7 +210,11 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "UUID", "duck", "1.5::DECIMAL(10,2)", "named"),
         ("pg", "TIME", "duck", "5::BIGINT", "named"),
         ("pg", "INTEGER", "duck", "[1, 2]", "named"),
+        ("pg", "BYTEA", "duck", "[1, 2]", "named"),
         ("pg", "TIMESTAMP(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("pg", "MONEY", "duck", "12345.67::DECIMAL(10,2)", "named"),
+        ("pg", "OID", "text", "1234", "named"),
+        ("pg", "JSON", "duck", "1234::INTEGER", "1234"),
         ("mssql", "NVARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mssql", "DATETIMEOFFSET", "duck", Moment, "2024-03-01T10:11:12.1234560+00:00"),
         ("mssql", "BIT", "duck", "5::INTEGER", "named"),
@@ -217,6 +224,8 @@ public sealed class ServerConformanceTests : IDisposable
         ("mysql", "VARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mysql", "VARCHAR(60)", "duck", Bytes, "named"),
         ("mysql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mysql", "GEOMETRY", "duck", Point, "POINT(1 2)"),
+        ("mysqlstd", "GEOMETRY", "duck", Point, "POINT(1 2)"),
         ("mysqlstd", "TINYINT(1)", "duck", "5::INTEGER", "5"),
         ("mysqlstd", "TIME(6)", "duck", "TIME '10:11:12.5'", "10:11:12.500000"),
         ("mysqlstd", "DATE", "duck", "TIME '10:11:12'", "named"),
@@ -381,8 +390,15 @@ public sealed class ServerConformanceTests : IDisposable
             var table = $"tcc_typed_{cell}_{road}";
             await RecreateAsync(engine, ComponentSelector.Select(endpoint, engine).Cleaned, table, column);
 
-            // MySQL reads a TINYINT(1) as a boolean: what it holds is the integer.
-            var read = column == "TINYINT(1)" ? "CAST(v AS SIGNED) AS v" : "v";
+            // MySQL reads a TINYINT(1) as a boolean: what it holds is the integer. The reader refuses a money and an oid
+            // naming the column, which would pass for the writer's refusal.
+            var read = column switch
+            {
+                "TINYINT(1)" => "CAST(v AS SIGNED) AS v",
+                "MONEY" or "OID" => "v::text AS v",
+                "GEOMETRY" => "ST_AsText(v) AS v",
+                _ => "v",
+            };
 
             string[] mode = server == "mysqlstd" ? ["--insert-mode", "Standard"] : [];
             string[] step = road == "columnar" ? ["--filter", "true"] : [];
@@ -504,8 +520,9 @@ public sealed class ServerConformanceTests : IDisposable
     private static async Task<(int Exit, bool Named)> RunAsync(string[] args)
     {
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(args));
-        // Oracle folds an unquoted name to upper case, and its writer names the column so.
-        return (exit, captured.Contains("'v'", StringComparison.OrdinalIgnoreCase));
+        // The report of the target's schema names a column of another type too, before the run writes a row.
+        var fault = captured.IndexOf("Error: ->", StringComparison.Ordinal);
+        return (exit, fault >= 0 && captured.IndexOf("'v'", fault, StringComparison.Ordinal) >= 0);
     }
 
     private static void Judge(string expected, string? knownFalse, string columnar, string rows)

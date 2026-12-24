@@ -466,6 +466,7 @@ public class FilterDataTransformerTests : IDisposable
     [InlineData("`${row.d} ${row.h}` == '2025-12-31 23:59:59.5'", new[] { 3 })]
     [InlineData("String(row.h) + [row.d].join('') == '09:00:002023-06-15'", new[] { 1 })]
     [InlineData("row.d.Year == 2024 && row.d.AddDays(1) == '2024-03-02' && row.d.ToString('dd/MM/yyyy') == '01/03/2024'", new[] { 2 })]
+    [InlineData("row.d.ToString() == '2024-03-01' && row.h.ToString() == '10:11:45' && row.d.toString('dd/MM/yyyy') == '01/03/2024'", new[] { 2 })]
     public async Task A_Date_And_A_Time_Compare_By_The_Text_Every_Step_Writes(string expression, int[] kept)
     {
         var columns = new List<PipeColumnInfo> { new("n", typeof(int), false), new("d", typeof(DateOnly), true), new("h", typeof(TimeOnly), true), new("e", typeof(DateOnly), true) };

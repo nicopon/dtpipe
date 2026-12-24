@@ -40,11 +40,12 @@ public static class CompositeCellJson
         => IsComposite(value) ? Render(value!) : value;
 
     /// <summary>
-    /// Wraps a per-column cell converter so a composite reaching a scalar column becomes JSON
-    /// before the driver ever sees it. Built once per column, like the converter it wraps.
+    /// Wraps the cell converter of a column of <paramref name="target"/>, built once per column like the converter:
+    /// a composite is JSON in a text column. It has no form in any other, so <paramref name="inner"/> gets it there and
+    /// refuses it by its type, as it refuses every pair it has no conversion for.
     /// </summary>
-    public static Func<object?, object?> Wrap(Func<object?, object?> inner)
-        => v => IsComposite(v) ? Render(v!) : inner(v);
+    public static Func<object?, object?> Wrap(Func<object?, object?> inner, Type target)
+        => target == typeof(string) ? v => IsComposite(v) ? Render(v!) : inner(v) : inner;
 
     /// <summary>
     /// True when a field holds a composite Arrow type.

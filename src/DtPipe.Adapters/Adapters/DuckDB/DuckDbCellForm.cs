@@ -95,7 +95,7 @@ internal sealed class DuckDbCellForm
         if (_element is not null) return Elements;
 
         var exact = ColumnConverterFactory.Build(source, _clr, Field.Name, _keeps);
-        var convert = _isElement ? exact : CompositeCellJson.Wrap(exact);
+        var convert = _isElement ? exact : CompositeCellJson.Wrap(exact, _clr);
         return value =>
         {
             object? converted;

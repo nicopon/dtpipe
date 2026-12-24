@@ -148,8 +148,8 @@ already rounded a number past its own digits.
 **A value reaches a column of another type by one conversion, on every path of a writer.**
 `ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
-inspector). The column gives the value back or the run stops naming the column, its native type and the source's
-Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
+inspector). The column gives the value back or the run stops naming the column as its source spells it
+(`BaseSqlDataWriter.SourceName`), its native type and the source's Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
 float into an exact column at the digits it guarantees (15, 7) or its shortest spelling, any other number when it
 converts back, a timestamp into a date at midnight, a value into a text column as `ValueText` spells it. `Build`
 decides every pair, and one it does not name is refused, never left to a driver or a server that rounds in code 0.
@@ -158,6 +158,8 @@ answer: every pair of different types, but an exact widening, which a driver con
 of its own**, neither to judge nor to exempt: a list kept beside the converter let what it forgot through, in code 0.
 A time or a timestamp of the column's own type is judged as well where the column keeps fewer digits of a second than
 the microsecond. A binary COPY carries the column's own type, so the PostgreSQL writer converts the widenings too.
+A type its table does not name is taken for text, and the server says whether it reads one (`PostgreSqlColumns.TakesText`):
+a column that does not takes no value, since a COPY reads the characters of a text as the bytes of a number, in code 0.
 SQLite's columns hold an affinity and no type: its writer refuses only a text its affinity would round.
 `[CI: ColumnConverterFactoryTests, ColumnConverterBinaryNumberTests, DuckDbWriterValueOverflowTests]`
 `[local: validate_type_conformance.sh — ServerConformanceTests, with and without a step on the four servers]`

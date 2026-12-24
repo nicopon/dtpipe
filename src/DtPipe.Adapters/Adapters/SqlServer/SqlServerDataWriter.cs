@@ -149,6 +149,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             var colName = _targetColumnNames[i];
             int srcIdx = -1;
             Type srcClrType = typeof(object);
+            var srcName = colName;
             var spelling = new ColumnSpelling(nativeTypes[i]);
             for (int s = 0; s < _columns!.Count; s++)
             {
@@ -156,12 +157,13 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
                 {
                     srcIdx = s;
                     srcClrType = _columns[s].ClrType;
+                    srcName = SourceName(_columns[s]);
                     spelling = ColumnSpelling.Of(nativeTypes[i], _columns[s].Field);
                     break;
                 }
             }
             _sourceIndices[i] = srcIdx;
-            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, colName, keeps[i], spelling);
+            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, srcName, keeps[i], spelling);
             _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i], keeps[i]);
         }
 
@@ -202,9 +204,9 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling), bufferType));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling));
+        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling);
         return (typeof(DateTime), v =>
         {
             try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }

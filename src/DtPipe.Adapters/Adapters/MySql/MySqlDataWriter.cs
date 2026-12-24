@@ -419,7 +419,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         for (var i = 0; i < names.Count; i++)
         {
             var source = _columns![_sourceIndices[i]];
-            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, source.Name, keeps[i],
+            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, SourceName(source), keeps[i],
                 ColumnSpelling.Of(nativeTypes[i], source.Field));
             _bufferTable.Columns.Add(names[i], bufferType);
             _converters[i] = convert;
@@ -441,9 +441,9 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     {
         var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
         if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling)));
+            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling), bufferType));
 
-        var intoDate = CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling));
+        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling);
         return (typeof(DateTime), v =>
         {
             try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }

@@ -50,7 +50,9 @@ public class CheckpointBenchmarks
         _batches = BuildBatches().ToList();
         _serialisedBatches = _batches.Select(Serialise).ToList();
 
+        // A checkpoint file as the store writes one: its header, then its frames.
         using var file = new MemoryStream();
+        file.Write(_header);
         long counter = 0;
         foreach (var b in _serialisedBatches) CheckpointCipher.WriteFrame(file, _key, _header, counter++, b);
         _encryptedFile = file.ToArray();

@@ -396,9 +396,9 @@ in one spelling, the shortest digits or ISO 8601. An object is refused there: re
 
 A script reads a date or a time of day as an object with the members of the .NET value:
 `row.d.Year`, `row.d.AddDays(1)`, `row.d.ToString('dd/MM/yyyy')`. Its text is `2024-03-01` or
-`10:11:12.5`, so it compares to a text: `row.d > '2024-01-01'`. A timestamp, a column declared
-`d:date` included, is a JavaScript `Date`, which no text compares to: use
-`row.t > new Date('2024-01-01')`.
+`10:11:12.5`, from `row.d.ToString()` as from `String(row.d)`, so it compares to a text:
+`row.d > '2024-01-01'`. A timestamp, a column declared `d:date` included, is a JavaScript `Date`,
+which no text compares to: use `row.t > new Date('2024-01-01')`.
 
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the
@@ -648,6 +648,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | A value the existing column does not give back: a decimal `2.5` into an `INTEGER`, `70000` into a `SMALLINT`, `5` into a `BOOLEAN`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds | The database writers but `sqlite:`, with or without a step | A rounding or a cast in the source query or a SQL step, or a wider column |
 | A time or a timestamp with more digits of a second than the existing column keeps: `10:11:12.5` into an Oracle `DATE`, a MySQL `DATETIME`, a SQL Server `datetime2(0)`, a PostgreSQL `timestamp(0)`; past the millisecond into a `datetime` | The database writers but `sqlite:`, with or without a step | Cut it in the source query or a SQL step, `date_trunc('second', seen)`, or a column that keeps the fraction |
 | A value of a type the existing column has no conversion for: a binary into a text, a number into a time, a binary or a UUID, a time of day into a date | The database writers but `sqlite:` | A cast in the source query or a SQL step |
+| Any value into an existing column whose type takes no text: `money`, `oid`, `jsonb`, a network, geometric or range type, an array | `pg:` writer | A `text` column, cast in the database |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
 | A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
 | A text a column of numeric affinity would store as a `REAL` that rounds it | `sqlite:` writer | A `TEXT` column |
