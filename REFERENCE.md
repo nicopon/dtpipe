@@ -1212,6 +1212,11 @@ between and commits the next one, up to 10 times, unless one of them changed the
 protocol. Any other strategy and a run that creates the table fail instead, naming the version that
 won, and commit nothing: an `Upsert` and an `Ignore` chose their rows from the version they read.
 
+**A commit whose answer is lost.** When the store fails on the commit, or finds its version taken,
+the run reads that version back. One that holds the run's own commit ends the run as a success. If
+the run cannot tell whether its commit was made, it exits `1`, says that its rows may be in the
+table or not, and leaves its files: look at the table's versions before you run it again.
+
 **Into an existing table**, every strategy but `Recreate` writes every column of the table under
 the same name and type. A column missing, added or of another type is refused, each one named: the
 columns do not evolve, and a decimal of another width is refused rather than rounded. These

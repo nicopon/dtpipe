@@ -191,7 +191,9 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   another width or timestamp of another unit goes into the column the announcement fixed, the engine having refused a value the column would not keep; a wall clock where
   the column holds instants, or the reverse, is refused naming the column. `[CI: DeltaDataWriterTests]`
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
-  disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
+  disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. **A data file is
+  deleted only when no version can name it**: a taken name and a fault are both read back (`CreateCommitAsync`), since a
+  store can create a commit and lose the answer, and an unknown outcome keeps the files. The conflict
   rules are in the class's comment. A batch goes to its file's writer as it comes, never gathered or concatenated: the file closes between two batches once its
   written bytes and the writer's open row group (`OpenRowGroupBytes`) reach the target. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
   the columns it is given are the table's (`DeltaColumns.ToPipeColumns`), so a wall clock is INT64 microseconds and

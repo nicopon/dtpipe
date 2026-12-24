@@ -31,7 +31,8 @@ public interface IDeltaStore
     /// <summary>
     /// Creates a file with <paramref name="content"/> only if none has its key, atomically: true when this call created
     /// it, false when a file was there, whose content is left as it was. A commit is created this way, so two writers
-    /// that race for one version never both win it.
+    /// that race for one version never both win it. Neither false nor a fault says the file is another writer's: a
+    /// remote store can create it, lose the answer and ask again. A caller that has to know reads the file back.
     /// </summary>
     Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct);
 
