@@ -3,6 +3,7 @@ using Bogus;
 using Bogus.Bson;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
 using DtPipe.Transformers.Arrow.Fake;
 using AwesomeAssertions;
 using Xunit;
@@ -881,5 +882,31 @@ public class FakeDataTransformerTests
         using var res2 = await t2.TransformBatchAsync(batch2, TestContext.Current.CancellationToken);
 
         TestBatchBuilder.GetVal(res1!, 1, 0).Should().Be(TestBatchBuilder.GetVal(res2!, 1, 0));
+    }
+
+    /// <summary>A cell a template reads has the text every step writes, <c>ValueText</c>: never .NET's own.</summary>
+    [Fact]
+    public async Task Transform_Template_Writes_A_Cell_As_Every_Step_Writes_Its_Text()
+    {
+        var text = await RenderTemplate(new DateOnly(2024, 3, 1), new TimeOnly(10, 11, 12, 500), new DateTime(2024, 7, 2, 3, 4, 5).AddTicks(1234560));
+
+        text.Should().Be("2024-03-01 10:11:12.5 2024-07-02 03:04:05.123456");
+    }
+
+    [Fact]
+    public async Task Transform_Template_Refuses_A_Cell_With_No_Text_Naming_Both_Columns()
+    {
+        var act = () => RenderTemplate(new byte[] { 1 });
+
+        (await act.Should().ThrowAsync<InvalidCastException>()).WithMessage("*'text'*{c0}*Byte[]*");
+    }
+
+    private static async Task<object?> RenderTemplate(params object[] cells)
+    {
+        var columns = cells.Select((cell, i) => new PipeColumnInfo($"c{i}", cell.GetType(), true)).ToList();
+        var template = string.Join(' ', columns.Select(c => $"{{{c.Name}}}"));
+        var transformer = new FakeDataTransformer(new FakeOptions { Fake = [$"text:{template}"] });
+        await transformer.InitializeAsync(columns);
+        return StepRows.TransformOne(transformer, columns, cells)![^1];
     }
 }

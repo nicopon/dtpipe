@@ -408,7 +408,8 @@ which no text compares to: use `row.t > new Date('2024-01-01')`.
 nearest double, `random.bool` under an integer 0 or 1, and a template's text reads as the column's
 type. A value the column cannot take, such as a boolean under `double` or a UUID under `decimal`,
 stops the run naming the column and the generator. A column `--fake` creates takes its generator's
-type.
+type. A template (`--fake "Label:{First} {Birth}"`) writes the cells it reads as `--format` does,
+and refuses a binary, a struct or a list the same way.
 
 Inference applies one rule to a number on every text reader, over the whole sample. A column is a
 `double` when a `double` writes each value back with the same digits. Otherwise it is a `decimal`

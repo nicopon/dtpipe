@@ -24,8 +24,9 @@ sub-namespace.
 - **The text of a value has one source, `ValueText` (Core)**: a cell `--format` or `--mask` writes, and a date or a
   time of day a script compares or concatenates (`JsTemporalValue`, which `JsEngineProvider` hands over for them),
   the text the database writers write too. Never call `ToString()` on a cell: .NET spells a date month first and drops
-  the seconds of a time. A value a script returns under a text column keeps the ISO form of `ProducedValue`.
-  `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests]`
+  the seconds of a time. A `--fake` template writes the cells it reads by it too. A value a script returns under a text
+  column keeps the ISO form of `ProducedValue`.
+  `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests, FakeDataTransformerTests]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.
