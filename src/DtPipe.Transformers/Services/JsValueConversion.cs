@@ -19,7 +19,8 @@ namespace DtPipe.Transformers.Services;
 /// <list type="bullet">
 /// <item>a whole number past <see cref="MaxSafeInteger"/> is a <c>BigInt</c>: it computes and compares exactly, and the
 /// engine refuses to mix it with a number;</item>
-/// <item>a decimal whose digits a number does not keep is a <see cref="JsWideDecimal"/>, which no calculation reads.</item>
+/// <item>a decimal whose digits a number does not keep is a <see cref="JsWideDecimal"/>, which no calculation reads;</item>
+/// <item>a timestamp is a <c>Date</c>, which stops at the millisecond and carries the rest (<see cref="JsDateRest"/>).</item>
 /// </list>
 /// </summary>
 internal static class JsValueConversion
@@ -54,6 +55,8 @@ internal static class JsValueConversion
         BigInteger n => Whole(n),
         string str => JsString.Create(str),
         bool flag => flag ? JsBoolean.True : JsBoolean.False,
+        DateTime moment => JsDateRest.Date(engine, moment),
+        DateTimeOffset instant => JsDateRest.Date(engine, instant.UtcDateTime),
         _ => JsValue.FromObject(engine, val)
     };
 
@@ -154,6 +157,7 @@ internal static class JsValueConversion
             JsTypes.Boolean => val.AsBoolean(),
             _ => val switch
             {
+                JsDate date => JsDateRest.ToDateTime(date),
                 JsArray items => Elements(items, depth),
                 JsObject or RowViewObject => Members((ObjectInstance)val, depth),
                 _ => val.ToObject()
@@ -191,11 +195,11 @@ internal static class JsValueConversion
     public sealed class Nested : IObjectConverter
     {
         public static readonly Type[] HandledTypes =
-            [typeof(long), typeof(ulong), typeof(decimal), typeof(Int128), typeof(UInt128)];
+            [typeof(long), typeof(ulong), typeof(decimal), typeof(Int128), typeof(UInt128), typeof(DateTime), typeof(DateTimeOffset)];
 
         public bool TryConvert(Engine engine, object value, [NotNullWhen(true)] out JsValue? result)
         {
-            result = value is long or ulong or decimal or Int128 or UInt128
+            result = value is long or ulong or decimal or Int128 or UInt128 or DateTime or DateTimeOffset
                 ? ClrToJsValue(engine, value)
                 : null;
             return result is not null;

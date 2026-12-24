@@ -412,8 +412,10 @@ digit for digit. A calculation follows JavaScript, whose numbers hold about 15 d
 - A decimal with more digits than a number keeps, such as `12345678901234567.891`, gives its exact
   text and its exact JSON. A calculation or a comparison is refused, naming the column:
   `parseFloat(row.amount) > 100` takes the nearest number.
+- A `Date` stops at the millisecond: a timestamp a script moves, or makes from another, has no
+  microseconds.
 
-`JSON.stringify({ ...row })` writes every digit of a number.
+`JSON.stringify({ ...row })` writes every digit of a number, and a timestamp to the millisecond.
 
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the

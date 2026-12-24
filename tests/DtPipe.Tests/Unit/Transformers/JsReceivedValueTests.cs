@@ -21,7 +21,7 @@ public class JsReceivedValueTests : IDisposable
 
     public void Dispose() => _js.Dispose();
 
-    /// <summary>Values a JavaScript number does not hold, beside a small one that it does.</summary>
+    /// <summary>Values a JavaScript number or a <c>Date</c> does not hold, beside a small one that both do.</summary>
     private static readonly (PipeColumnInfo Column, object Value)[] Received =
     [
         (new("small", typeof(long), true), 5L),
@@ -31,6 +31,9 @@ public class JsReceivedValueTests : IDisposable
         (new("whole", typeof(decimal), true, Precision: 20, Scale: 0), 12345678901234567891m),
         (new("m", typeof(decimal), true, Precision: 20, Scale: 3), 12345678901234567.891m),
         (new("padded", typeof(decimal), true, Precision: 38, Scale: 19), 236.3000000000000000000m),
+        (new("t", typeof(DateTime), true), new DateTime(2024, 7, 2, 3, 4, 5).AddTicks(1234560)),
+        (new("before1970", typeof(DateTime), true), new DateTime(1970, 1, 1).AddTicks(-10)),
+        (new("z", typeof(DateTimeOffset), true), new DateTimeOffset(2024, 7, 2, 3, 4, 5, TimeSpan.Zero).AddTicks(1234560)),
         (new("items", typeof(List<long>), true), new List<object?> { 9007199254740993L }),
     ];
 
@@ -85,6 +88,12 @@ public class JsReceivedValueTests : IDisposable
     [InlineData("v:string:JSON.stringify({ i: row.i, m: row.m, items: row.items })", """{"i":9007199254740993,"m":12345678901234567.891,"items":[9007199254740993]}""")]
     public async Task What_JavaScript_Does_Exactly_Is_Exact(string compute, object expected)
         => Assert.Equal(expected, await Compute(compute));
+
+    [Fact]
+    public async Task A_Date_A_Script_Moves_Is_What_It_Computed_To_The_Millisecond()
+        => Assert.Equal(
+            new DateTime(2024, 7, 2, 3, 0, 5, 123),
+            await Compute("v:datetime:const d = row.t; d.setMinutes(0); return d;"));
 
     [Fact]
     public async Task A_Filter_Compares_A_Whole_Number_Past_The_Safe_Integers_Exactly()
