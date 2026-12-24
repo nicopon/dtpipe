@@ -430,12 +430,12 @@ run_test "T135" "$DTPIPE -i artifacts/test_data.duckdb --query \"SELECT * FROM g
 
 echo -e "\n### Advanced Fan-out and Routing Tests ###"
 
-# T136: Diamond pattern (fan-out -> filter -> join )
+# T136: [ERROR] A step that reads two branches of one source
 run_test "T136" "$DTPIPE -i artifacts/test_data.csv --alias src \
   --from src --filter 'row.Score > 500' --alias high \
   --from src --filter 'row.Score <= 500' --alias low \
   --from high --ref low --sql \"SELECT 'high' as segment, count(*) as n FROM high UNION ALL SELECT 'low', count(*) FROM low\" \
-  -o artifacts/output_t136.csv"
+  -o artifacts/output_t136.csv" "reads 'src' more than once"
 
 # T137: Triple fan-out (3 consumers of same source)
 run_test "T137" "$DTPIPE -i artifacts/test_data.csv --alias src \

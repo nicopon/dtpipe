@@ -130,6 +130,9 @@ come out in any order: add an `--sql` step with an `ORDER BY` if the order matte
   branch that produces it, one that writes it, and one that joins.
 - **`--sql` streams one `--from` source.** Read the others with `--ref`; `--from a,b --sql` is
   refused. `--merge` takes several `--from` sources.
+- **A step reads a branch once.** `--from s,s` is refused, and so is a step whose inputs are two
+  branches of `s`: one can wait for the other, and the run would never end. Do both in one
+  `--sql` step over `s`, or open the source twice: `-i src --alias s1 -i src --alias s2`.
 - **A flag belongs to the stage it sits in.** Reader options go before the alias, writer options
   after `-o`. A flag given twice in one stage is refused, and so is a branch flag such as
   `--alias` given twice anywhere in the branch.
@@ -143,7 +146,7 @@ come out in any order: add an `--sql` step with an `ORDER BY` if the order matte
 | Join | `-i main --alias m  -i ref --alias r  --from m --ref r --sql "…" -o dst` |
 | Merge | `-i a --alias a  -i b --alias b  --from a,b --merge -o dst` |
 | Fan-out | `-i src --alias s  --from s -o dstA  --from s -o dstB` |
-| Diamond | `-i src --alias s  --from s --filter '…' --alias hi  --from s --filter '…' --alias lo  --from hi --ref lo --sql "…" -o dst` |
+| One source compared with itself | `-i src --alias s  --from s --sql "WITH t AS (SELECT * FROM s) SELECT … FROM t JOIN t AS other ON …" -o dst` |
 | Join, then fan-out | `… --from m --ref r --sql "…" --alias j  --from j -o dstA  --from j -o dstB` |
 
 Every shape can be saved as a YAML job with `--export-job`: see

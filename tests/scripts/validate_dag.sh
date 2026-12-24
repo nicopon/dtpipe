@@ -59,7 +59,7 @@ run_sql_test() {
     $check_func "$A/sql_out.csv" "duckdb"
 }
 
-cleanup() { rm -f "$A"/*.csv "$A"/*.parquet "$A"/*.arrow "$A"/*.duckdb "$A"/*.jsonl; }
+cleanup() { rm -f "$A"/*.csv "$A"/*.log "$A"/*.parquet "$A"/*.arrow "$A"/*.duckdb "$A"/*.jsonl; }
 trap cleanup EXIT
 
 # ----------------------------------------
@@ -186,26 +186,37 @@ COUNT_PT=$(csv_rows "$A/t6_passthru.csv")
 check_t6 "$A/t6_sql.csv" "duckdb"
 
 # ----------------------------------------
-# Topology 7: Diamond (fan-out → filter → join)
+# Topology 7: Two halves of one source in one step
 # ----------------------------------------
-echo "--- [7] Diamond (fan-out → two filtered branches → SQL join) ---"
+echo "--- [7] Two halves of one source: two branches of it are refused, the two ways out run ---"
+# Enough rows to outgrow the channels between the branches: a shape that waits for itself passes on a few.
+T7_QUERY="SELECT i AS id, i % 100 AS score FROM range(300000) r(i)"
+T7_COUNTS="SELECT count(*) AS n FROM hi UNION ALL SELECT count(*) FROM lo"
 check_t7() {
-    # hi_cnt must be a single-row COUNT over the Score>0 branch. random.number yields
-    # [0,1) floats so the split itself is data-dependent (often 100/0) — but a silent
-    # query override (SELECT * FROM src) would return 100 ROWS, which rows==1 rejects.
-    local count=$(csv_rows "$1")
-    local cnt=$(awk -F',' 'NR==2{gsub(/\r/,"");print $1}' "$1")
-    if [ "$count" -eq 1 ] && [ "$cnt" -ge 0 ] && [ "$cnt" -le 100 ]; then
-        pass "Diamond ($2): hi_cnt = $cnt (single-row COUNT over filtered branch)"
-    else
-        fail "Diamond ($2): expected 1 row with numeric hi_cnt in [0..100], got rows=$count cnt=$cnt"
-    fi
+    wait_visible "$1"
+    local counts=$(tail -n +2 "$1" | tr -d '\r' | tr '\n' ' ')
+    [ "$counts" = "150000 150000 " ] && pass "Halves ($2): 150000 and 150000" || fail "Halves ($2): got '$counts'"
 }
-"$DTPIPE" -i "generate:100" --fake "Id:random.number" --fake "Score:random.number" --drop "GenerateIndex" -o "$A/t7_src.parquet" --no-stats
 
-run_sql_test "T7: Diamond" \
-  "-i \"parquet:$A/t7_src.parquet\" --alias s --from s --filter \"row.Score > 0\" --alias hi --from s --filter \"row.Score <= 0\" --alias lo --from hi --ref lo --sql \"SELECT COUNT(*) AS hi_cnt FROM hi\"" \
-  check_t7
+T7_EXIT=0
+"$DTPIPE" -i "duck::memory:" -q "$T7_QUERY" --alias s \
+  --from s --filter "row.score >= 50" --alias hi --from s --filter "row.score < 50" --alias lo \
+  --from hi --ref lo --sql "$T7_COUNTS" -o "$A/t7_refused.csv" --no-stats > "$A/t7_refused.log" 2>&1 || T7_EXIT=$?
+[ "$T7_EXIT" -eq 1 ] || fail "Two branches of one source: exit code $T7_EXIT, expected 1"
+tr -s '[:space:]' ' ' < "$A/t7_refused.log" | grep -qF "reads 's' more than once, as 'hi' and 'lo'" \
+  || fail "Two branches of one source: the refusal does not name them: $(head -3 "$A/t7_refused.log")"
+[ ! -e "$A/t7_refused.csv" ] || fail "Two branches of one source: refused, yet the target exists"
+pass "Two branches of one source: refused, named, nothing written"
+
+"$DTPIPE" -i "duck::memory:" -q "$T7_QUERY" --alias s1 -i "duck::memory:" -q "$T7_QUERY" --alias s2 \
+  --from s1 --filter "row.score >= 50" --alias hi --from s2 --filter "row.score < 50" --alias lo \
+  --from hi --ref lo --sql "$T7_COUNTS" -o "$A/t7_two_reads.csv" --no-stats
+check_t7 "$A/t7_two_reads.csv" "source opened twice"
+
+"$DTPIPE" -i "duck::memory:" -q "$T7_QUERY" --alias s \
+  --from s --sql "WITH t AS (SELECT * FROM s), hi AS (SELECT * FROM t WHERE score >= 50), lo AS (SELECT * FROM t WHERE score < 50) $T7_COUNTS" \
+  -o "$A/t7_cte.csv" --no-stats
+check_t7 "$A/t7_cte.csv" "one SQL step"
 
 # ----------------------------------------
 # Topology 8: Join → fan-out

@@ -867,6 +867,12 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 > written *and* joined on takes two branches — one that produces it, one that writes it — plus the
 > branch that joins. See [DAG pipelines](./docs/guides/dag.md).
 
+> **A step reads a branch once, whatever the branches in between.** `--from s,s`, `--from s --ref s`
+> and a step two of whose inputs both come from `s` are refused before anything is read, naming the
+> step, `s` and the two inputs: one reading can wait for the other, and the run would never end.
+> Open the source again in a branch of its own, or do both readings in one `--sql` step over `s`,
+> through a CTE. Several branches may read `s`, as long as no step reads two of them.
+
 #### Binding a fragment's boundary
 
 | Option | Description |

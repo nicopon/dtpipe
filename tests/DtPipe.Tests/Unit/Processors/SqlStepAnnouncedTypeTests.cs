@@ -137,22 +137,6 @@ public sealed class SqlStepAnnouncedTypeTests : IDisposable
         Assert.Contains("--merge: channels 'a' and 'b' do not share a schema: column 'v' is utf8 in 'a' and int32 in 'b'", output);
     }
 
-    // The second branch sorts the source both read, so its first batch comes once the merge has read the first branch.
-    [Fact]
-    public async Task A_Merge_Reads_A_Branch_Before_The_Next_One_Has_Sent_A_Batch()
-    {
-        var target = Path.Combine(_dir, "merged.csv");
-
-        var (code, output) = await RunAsync([
-            "-i", "duck::memory:", "-q", "select i as id from range(200000) r(i)", "--alias", "s",
-            "--from", "s", "--alias", "x",
-            "--from", "s", "--sql", "select * from s order by id desc", "--alias", "y",
-            "--from", "x,y", "--merge", "-o", $"csv:{target}", "--no-stats"]).WaitAsync(TimeSpan.FromMinutes(2));
-
-        Assert.True(code == 0, output);
-        Assert.Equal(400_001, File.ReadLines(target).Count());
-    }
-
     [Fact]
     public void DuckDB_Reads_Cells_Alike_Across_A_Zone_A_Precision_Or_Text_As_Binary_But_Not_A_Unit_Scale_Or_Layout()
     {

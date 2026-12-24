@@ -310,6 +310,45 @@ public class PipelineValidatorTests
         Assert.Empty(Validate(new BranchDefinition { Alias = "main", Input = "a.csv", Output = "null:" }));
     }
 
+    /// <summary>
+    /// Two inputs of a step drawn from one branch wait for each other: the step reads one to its end while the other's
+    /// channel fills and stops the branch both come from. The branch named is the nearest they share.
+    /// </summary>
+    [Theory]
+    [InlineData("s | m:s,s", "m", "s", "'s' and 's'")]
+    [InlineData("s | j:s+s", "j", "s", "'s' and 's'")]
+    [InlineData("s | t:s | j:s+t", "j", "s", "'s' and 't'")]
+    [InlineData("s | a:s | b:s | m:a,b", "m", "s", "'a' and 'b'")]
+    [InlineData("s | r | k:s+r | a:k | b:k | m:a+b", "m", "k", "'a' and 'b'")]
+    public void AStepThatReadsABranchMoreThanOnce_IsRejected(string shape, string step, string shared, string ways)
+    {
+        var error = Assert.Single(Validate(Shape(shape)));
+
+        Assert.Contains($"Branch '{step}' reads '{shared}' more than once, as {ways}", error);
+    }
+
+    [Theory]
+    [InlineData("s | a:s | b:s")]
+    [InlineData("s | r | a:s+r | b:s+r")]
+    [InlineData("s | r | k:s+r | a:k | b:k")]
+    public void ABranchReadBySeveralStepsThatDoNotMeet_IsAccepted(string shape) => Assert.Empty(Validate(Shape(shape)));
+
+    /// <summary>Branches written "alias:from,from+ref"; one nothing reads writes to a file.</summary>
+    private static BranchDefinition[] Shape(string shape)
+    {
+        var branches = shape.Split(" | ").Select(b => b.Split([':', '+'])).ToList();
+        var read = branches.SelectMany(b => b.Skip(1)).SelectMany(l => l.Split(',')).ToHashSet();
+        return [.. branches.Select(b => new BranchDefinition
+        {
+            Alias = b[0],
+            Input = b.Length == 1 ? $"{b[0]}.csv" : null,
+            Output = read.Contains(b[0]) ? null : $"{b[0]}.out.csv",
+            StreamingAliases = b.Length > 1 ? b[1].Split(',') : [],
+            RefAliases = b.Length > 2 ? b[2].Split(',') : [],
+            ProcessorName = b.Length > 2 ? "sql" : b.Length > 1 && b[1].Contains(',') ? "merge" : null,
+        })];
+    }
+
     // ── At most one unbound arrow:- reader, and one writer ──────────────────
 
     [Fact]

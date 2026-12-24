@@ -117,7 +117,8 @@ public static class PipelineValidator
         }
 
         // 5. Loop detection
-        if (HasCycle(dag))
+        var cyclic = HasCycle(dag);
+        if (cyclic)
             errors.Add("Circular dependency detected in pipeline graph.");
 
         // 6. Cursor state file uniqueness
@@ -165,8 +166,53 @@ public static class PipelineValidator
             errors.Add($"More than one branch writes 'arrow:-' (stdout): {string.Join(", ", stdoutWriters)}. "
                      + "Only one writer of stdout is possible; bind each to its own location with --bind-output.");
 
+        // 10. A step reads a branch once, whatever the branches in between.
+        if (!cyclic) errors.AddRange(BranchesReadMoreThanOnce(dag));
+
         return errors;
     }
+
+    /// <summary>
+    /// One refusal for each step two of whose inputs come from one branch, naming the nearest they share.
+    /// The rows of a branch go to all its readers batch by batch, through channels that hold a few batches. A step may read
+    /// one input to its end before another: the channel of the one that waits fills, stops the branch both come from, and the
+    /// run never ends. An alias given twice has one channel, which its second reading finds empty.
+    /// </summary>
+    private static IEnumerable<string> BranchesReadMoreThanOnce(JobDagDefinition dag)
+    {
+        var sources = SourcesOf(dag);
+        foreach (var branch in dag.Branches)
+        {
+            var inputs = sources[branch.Alias].Select(alias => (Alias: alias, Origins: OriginsOf(alias, sources))).ToList();
+            List<string> ReadingsOf(string origin) =>
+                [.. inputs.Where(i => i.Origins.Contains(origin, StringComparer.OrdinalIgnoreCase)).Select(i => $"'{i.Alias}'")];
+
+            var shared = inputs.SelectMany(i => i.Origins).FirstOrDefault(origin => ReadingsOf(origin).Count > 1);
+            if (shared is null) continue;
+
+            yield return $"Branch '{branch.Alias}' reads '{shared}' more than once, as {string.Join(" and ", ReadingsOf(shared))}: "
+                       + "a step reads a branch once, since one reading can wait for the other without end. Give the second reading a copy of "
+                       + $"'{shared}' under another alias, which opens its source again, or do both in one SQL step over "
+                       + $"'{shared}', whose query may read a CTE of it several times.";
+        }
+    }
+
+    /// <summary><paramref name="alias"/>, then the branches its rows come from, the nearest first.</summary>
+    private static List<string> OriginsOf(string alias, Dictionary<string, List<string>> sources)
+    {
+        var origins = new List<string> { alias };
+        for (var i = 0; i < origins.Count; i++)
+        {
+            if (!sources.TryGetValue(origins[i], out var upstream)) continue;
+            origins.AddRange(upstream.Except(origins, StringComparer.OrdinalIgnoreCase));
+        }
+        return origins;
+    }
+
+    private static Dictionary<string, List<string>> SourcesOf(JobDagDefinition dag) => dag.Branches.ToDictionary(
+        b => b.Alias,
+        b => b.StreamingAliases.Concat(b.RefAliases).ToList(),
+        StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The ways in to each processor the catalogue actually carries, in YAML and on the command line.
@@ -186,10 +232,7 @@ public static class PipelineValidator
 
     private static bool HasCycle(JobDagDefinition dag)
     {
-        var adj = dag.Branches.ToDictionary(
-            b => b.Alias,
-            b => b.StreamingAliases.Concat(b.RefAliases).ToList(),
-            StringComparer.OrdinalIgnoreCase);
+        var adj = SourcesOf(dag);
 
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var stack = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
