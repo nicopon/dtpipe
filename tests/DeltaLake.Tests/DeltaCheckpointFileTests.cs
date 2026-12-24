@@ -156,7 +156,7 @@ public sealed class DeltaCheckpointFileTests : IDisposable
     {
         public List<string> CommittedKeys { get; } = [];
         public string Location => inner.Location;
-        public IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string? startFrom = null, CancellationToken ct = default)
+        public IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string startFrom, CancellationToken ct)
             => inner.ListAsync(prefix, startFrom, ct);
         public Task<byte[]?> ReadAllBytesAsync(string key, CancellationToken ct = default) => inner.ReadAllBytesAsync(key, ct);
         public DeltaStoreInput OpenRead(string key) => inner.OpenRead(key);

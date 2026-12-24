@@ -22,11 +22,11 @@ bytes between nodes.
   `DtPipe.PipelineNode` before moving it.
 - `DefaultFlowControlService`/`FlowControlOptions` (namespace `TransportR.Hub`) ship inside
   the `TransportR.Hub` package.
-- **The coordinator and every `DtPipe.PipelineNode` it drives run the same TransportR version; when they
-  cannot move at once, the coordinator, which hosts the hub, moves first.** A node's refresh needs a hub of its
-  own release: an older hub writes the connection's older expiry between the call's two steps, and its sweep can
-  end the transfers of a client it then finds expired. Mixed versions also lose the resume of a transfer after a
-  transient cut of a node's link, and nothing reports it. `[unchecked: mixed versions - a refresh against an older hub, the resume after a cut]`
+- **The coordinator, which hosts the hub, moves before its nodes.** TransportR keeps every 1.x hub compatible with
+  every 1.x client and asks for the hubs first; within one application its packages move together. A node built on a
+  0.x TransportR is outside that promise: against a 1.x hub it runs a pipeline and resumes a transfer after its link
+  is cut, and nothing more of it is claimed. A 0.x hub under a 1.x node is not covered. `[unchecked: every mix of
+  versions, and a node of an earlier release renewing its registration]`
 - **A reverse proxy in front of the hub must accept `Expect: 100-continue`.** The client sends it on
   every write stream, and a proxy that answers `417` fails all of them. `[unchecked]`
 - **A reverse proxy that filters by path must let `DataPlaneRoutes.Prefix` through whole**, `/api` staying the
