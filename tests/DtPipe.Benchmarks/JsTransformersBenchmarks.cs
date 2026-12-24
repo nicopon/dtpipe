@@ -116,7 +116,7 @@ public class JsTransformersBenchmarks
         await _expandJsSpread.InitializeAsync(_expandWideCols);
 
         _windowAgg = new WindowDataTransformer(
-            new WindowOptions { Count = WindowSize, Script = "return [ { id: rows[0].id, amount: rows.reduce((s, r) => s + r.amount, 0) / rows.length } ];" },
+            new WindowOptions { Count = WindowSize, Script = "return [ { ...rows[0], amount: rows.reduce((s, r) => s + r.amount, 0) / rows.length } ];" },
             _jsProvider);
         await _windowAgg.InitializeAsync(_wideCols);
 

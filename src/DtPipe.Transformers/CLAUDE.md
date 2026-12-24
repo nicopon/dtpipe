@@ -24,8 +24,14 @@ sub-namespace.
 - **The text of a value has one source, `ValueText` (Core)**: a cell `--format` or `--mask` writes, and a date or a
   time of day a script compares or concatenates (`JsTemporalValue`, which `JsEngineProvider` hands over for them),
   the text the database writers write too. Never call `ToString()` on a cell: .NET spells a date month first and drops
-  the seconds of a time. A value a script returns under a text column keeps the ISO form of `ProducedValue`.
-  `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests]`
+  the seconds of a time. A `--fake` template writes the cells it reads by it too. A value a script returns under a text
+  column keeps the ISO form of `ProducedValue`.
+  `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests, FakeDataTransformerTests]`
+- **A cell crosses to a script and back in one place, `JsValueConversion`**: what a script receives, what it hands
+  back, and the refusal of `undefined`, for the four JavaScript steps, both row views and the values Jint converts
+  itself (a member of a struct, an element of a list). A value handed back as it came is the value received, and none
+  becomes a JavaScript number that is not it: a new type goes there, never in a step or a view, where a lossy
+  `JsNumber.Create` or `ToObject()` rounds in silence. `[CI: JsReceivedValueTests, JsColumnReaderTests]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.

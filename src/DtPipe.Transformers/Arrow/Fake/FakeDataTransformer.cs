@@ -7,6 +7,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using Bogus;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Transformers.Services;
 using DtPipe.Core.Models;
@@ -493,6 +494,15 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
             $"{fault.Message} Choose a generator of the column's type, or write to a new column.", fault);
     }
 
+    private InvalidCastException NoTextForm(Field target, int column, object value)
+    {
+        var name = _columnNameToIndex!.First(c => c.Value == column).Key;
+        return new InvalidCastException(
+            $"Column '{target.Name}' is produced by --fake, and the placeholder {{{name}}} reads a value of type {value.GetType().Name}, " +
+            "which has no text form: its text would be the name of its type. " +
+            "Write it as text first, with --compute, or convert it in the SQL query.");
+    }
+
     private void ProcessTemplateColumns(RecordBatch batch, Schema batchSchema, IArrowArray[] resultArrays, int rowCount)
     {
         var sb = new StringBuilder(128);
@@ -532,8 +542,9 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
                     else
                     {
                         var val = ReadTemplateCell(seg.ColumnIndex, colIdx, row, batch, batchSchema, resultArrays, inputReaders, outputReaders);
-                        if (val is not null)
-                            sb.Append(val);
+                        if (val is null) continue;
+                        if (ValueText.HasNone(val)) throw NoTextForm(targetField, seg.ColumnIndex, val);
+                        sb.Append(ValueText.Of(val));
                     }
                 }
 

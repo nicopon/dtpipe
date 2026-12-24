@@ -47,6 +47,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
     private Dictionary<string, JsValue>? _overrides;
     private HashSet<JsValue>? _definedKeys;
     private HashSet<string>? _deletedColumns;
+    private Dictionary<string, JsValue>? _wideNumbers;
 
     protected RowViewObject(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount, ErrorConstructor refErrorCtor)
         : base(engine)
@@ -69,8 +70,22 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
 
     public bool HasOverrides => _overrides is { Count: > 0 } || _definedKeys is { Count: > 0 } || _deletedColumns is { Count: > 0 };
 
+    /// <summary>
+    /// By column, what the script read in the row the view stands on that a JavaScript number does not hold
+    /// (<see cref="JsValueConversion.IsWideNumber"/>): a refused calculation names these columns.
+    /// </summary>
+    public IReadOnlyDictionary<string, JsValue> WideNumbers => _wideNumbers ??= new Dictionary<string, JsValue>(StringComparer.Ordinal);
+
     /// <summary>The value of column <paramref name="idx"/> in the row the view stands on.</summary>
     protected abstract JsValue ReadColumn(int idx);
+
+    private JsValue Read(int idx)
+    {
+        var value = ReadColumn(idx);
+        if (JsValueConversion.IsWideNumber(value))
+            (_wideNumbers ??= new Dictionary<string, JsValue>(StringComparer.Ordinal))[_columnNames[idx]] = value;
+        return value;
+    }
 
     /// <summary>
     /// Ends the writes of the row the view leaves: they are cleared and the prototype is
@@ -80,6 +95,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
     {
         _overrides?.Clear();
         _deletedColumns?.Clear();
+        _wideNumbers?.Clear();
         if (_definedKeys is { Count: > 0 })
         {
             foreach (var key in _definedKeys)
@@ -104,7 +120,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
                 return overVal;
 
             if ((_deletedColumns is null || !_deletedColumns.Contains(name)) && _nameToIndex.TryGetValue(name, out int idx))
-                return ReadColumn(idx);
+                return Read(idx);
 
             for (var proto = Prototype; proto is not null; proto = proto.Prototype)
             {
@@ -225,7 +241,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
                 return new PropertyDescriptor(overVal, PropertyFlag.ConfigurableEnumerableWritable);
 
             if ((_deletedColumns is null || !_deletedColumns.Contains(name)) && _nameToIndex.TryGetValue(name, out int idx))
-                return new PropertyDescriptor(ReadColumn(idx), PropertyFlag.ConfigurableEnumerableWritable);
+                return new PropertyDescriptor(Read(idx), PropertyFlag.ConfigurableEnumerableWritable);
         }
 
         return PropertyDescriptor.Undefined;
@@ -314,7 +330,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
 
             var val = _overrides != null && _overrides.TryGetValue(name, out var overVal)
                 ? overVal
-                : ReadColumn(i);
+                : Read(i);
             yield return new KeyValuePair<JsValue, PropertyDescriptor>(
                 key,
                 new PropertyDescriptor(val, PropertyFlag.ConfigurableEnumerableWritable));
@@ -437,8 +453,8 @@ internal sealed class ArrowRowObjectInstance : RowViewObject
                     : i => i32.IsNull(i) ? JsValue.Null : JsNumber.Create(i32.Values[i]);
             case Int64Array i64:
                 return i64.NullCount == 0
-                    ? i => JsNumber.Create(i64.Values[i])
-                    : i => i64.IsNull(i) ? JsValue.Null : JsNumber.Create(i64.Values[i]);
+                    ? i => JsValueConversion.Whole(i64.Values[i])
+                    : i => i64.IsNull(i) ? JsValue.Null : JsValueConversion.Whole(i64.Values[i]);
             case Int16Array i16:
                 return i16.NullCount == 0
                     ? i => JsNumber.Create(i16.Values[i])
@@ -461,12 +477,12 @@ internal sealed class ArrowRowObjectInstance : RowViewObject
                     : i => u32.IsNull(i) ? JsValue.Null : JsNumber.Create((double)u32.Values[i]);
             case UInt64Array u64:
                 return u64.NullCount == 0
-                    ? i => JsNumber.Create((double)u64.Values[i])
-                    : i => u64.IsNull(i) ? JsValue.Null : JsNumber.Create((double)u64.Values[i]);
+                    ? i => JsValueConversion.Whole(u64.Values[i])
+                    : i => u64.IsNull(i) ? JsValue.Null : JsValueConversion.Whole(u64.Values[i]);
             case Decimal128Array dec:
                 return dec.NullCount == 0
-                    ? i => JsNumber.Create(dec.GetValue(i)!.Value)
-                    : i => dec.IsNull(i) ? JsValue.Null : JsNumber.Create(dec.GetValue(i)!.Value);
+                    ? i => JsValueConversion.Decimal(engine, dec.GetValue(i)!.Value)
+                    : i => dec.IsNull(i) ? JsValue.Null : JsValueConversion.Decimal(engine, dec.GetValue(i)!.Value);
             case StringArray s:
                 return s.NullCount == 0
                     ? i => JsString.Create(s.GetString(i))

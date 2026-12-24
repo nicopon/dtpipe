@@ -353,11 +353,11 @@ sits in, wherever it falls among the step's flags.
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
-| `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**: an array of plain values is refused |
-| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates. Undeclared keys are not in the output schema and are dropped |
+| `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**: an array of plain values is refused, and so is an object that leaves a column `undefined`; `null` is an empty value |
+| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates, which every row object then sets. Undeclared keys are not in the output schema and are dropped |
 | `--window-count` | `5` | Accumulate N rows, then run `--window-script` over them |
 | `--window-key` | `"CustomerId"` | Run `--window-script` each time this column's value changes |
-| `--window-script` | `"rows.map(...)"` | JavaScript over the accumulated rows (`rows`); must return an array of rows |
+| `--window-script` | `"rows.map(...)"` | JavaScript over the accumulated rows (`rows`); must return an array of rows, each with every column: one left `undefined` is an error, `null` is an empty value. `{ ...rows[0], total: t }` keeps the columns it does not name |
 
 #### Fake values
 
@@ -403,12 +403,27 @@ A script reads a date or a time of day as an object with the members of the .NET
 `row.d > '2024-01-01'`. A timestamp, a column declared `d:date` included, is a JavaScript `Date`,
 which no text compares to: use `row.t > new Date('2024-01-01')`.
 
+A value a script hands back as it came, copied by `{ ...row }` included, is the value it received,
+digit for digit. A calculation follows JavaScript, whose numbers hold about 15 digits:
+
+- A whole number past `Number.MAX_SAFE_INTEGER` (9007199254740991) is a `BigInt`. It compares to any
+  number exactly. `row.id + 1` is refused, naming the column: `BigInt(row.id) + 1n` computes exactly
+  on every row, `parseFloat(row.id) + 1` on the nearest number.
+- A decimal with more digits than a number keeps, such as `12345678901234567.891`, gives its exact
+  text and its exact JSON. A calculation or a comparison is refused, naming the column:
+  `parseFloat(row.amount) > 100` takes the nearest number.
+- A `Date` stops at the millisecond: a timestamp a script moves, or makes from another, has no
+  microseconds.
+
+`JSON.stringify({ ...row })` writes every digit of a number, and a timestamp to the millisecond.
+
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the
 nearest double, `random.bool` under an integer 0 or 1, and a template's text reads as the column's
 type. A value the column cannot take, such as a boolean under `double` or a UUID under `decimal`,
 stops the run naming the column and the generator. A column `--fake` creates takes its generator's
-type.
+type. A template (`--fake "Label:{First} {Birth}"`) writes the cells it reads as `--format` does,
+and refuses a binary, a struct or a list the same way.
 
 Inference applies one rule to a number on every text reader, over the whole sample. A column is a
 `double` when a `double` writes each value back with the same digits. Otherwise it is a `decimal`

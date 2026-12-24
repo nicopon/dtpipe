@@ -11,7 +11,7 @@ internal static class JsAstAnalyzer
     private static readonly HashSet<string> PureGlobals = new(StringComparer.Ordinal)
     {
         "row", "Math", "Number", "String", "Boolean", "JSON",
-        "parseInt", "parseFloat", "isNaN", "isFinite",
+        "BigInt", "parseInt", "parseFloat", "isNaN", "isFinite",
         "undefined", "NaN", "Infinity"
     };
 

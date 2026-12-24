@@ -102,6 +102,10 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (_unnestPlan != null && retypedInputIndices.Any(idx => idx != _unnestPlan.TargetColumnIndex))
             _unnestPlan = null;
 
+        // A declared column the unnest does not fill is one no expression sets: the script path refuses it.
+        if (_unnestPlan != null && Enumerable.Range(_inputColumnCount, updatedColumns.Count - _inputColumnCount).Any(idx => idx != _unnestPlan.TargetColumnIndex))
+            _unnestPlan = null;
+
         UsesNativeFastPath = _unnestPlan != null;
         _engineCache.AddOrUpdate(engine, CreateState(engine, initialFunctions));
 
@@ -223,14 +227,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
             outArrays[plan.TargetColumnIndex] = ArrowColumnOperations.SliceArray(listArr.Values, offsets[0], outLen);
 
-            for (int c = _inputColumnCount; c < outColCount; c++)
-            {
-                if (c == plan.TargetColumnIndex) continue;
-                var nulls = ProducedColumn.For(outFields[c]);
-                for (int r = 0; r < outLen; r++) nulls.AppendNull();
-                outArrays[c] = nulls.Build();
-            }
-
             return new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, outLen);
         }
         catch
@@ -299,7 +295,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                     ReportKeysWithNoColumn(obj, stage0.SourceExpression);
 
                     for (int c = 0; c < colCount; c++)
-                        JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]));
+                        JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
 
                     outRowCount++;
                 }
@@ -352,7 +348,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                                 var obj = item.AsObject();
                                 ReportKeysWithNoColumn(obj, stage.SourceExpression);
                                 for (int c = 0; c < colCount; c++)
-                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]));
+                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
                                 outRowCount++;
                             }
                         }
@@ -386,6 +382,9 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         }
     }
 
+    private const string UndefinedAdvice =
+        "Each row object sets every column, null for an empty one: { ...row, tag: t } keeps the ones it does not name.";
+
     private List<object?[]> ExtractStageObjects(IEnumerable<JsValue> elements, string expression, JsString[] colJsKeys)
     {
         var list = new List<object?[]>();
@@ -403,7 +402,11 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             ReportKeysWithNoColumn(obj, expression);
             var row = new object?[colJsKeys.Length];
             for (int c = 0; c < colJsKeys.Length; c++)
-                row[c] = JsValueConversion.JsValueToClr(obj.Get(colJsKeys[c]));
+            {
+                // Undefined goes on as it is: a later --expand may set the column, and the cell refuses it otherwise.
+                var val = obj.Get(colJsKeys[c]);
+                row[c] = val.IsUndefined() ? val : JsValueConversion.JsValueToClr(val);
+            }
             list.Add(row);
         }
         return list;

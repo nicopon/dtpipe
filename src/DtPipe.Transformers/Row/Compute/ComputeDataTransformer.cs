@@ -321,7 +321,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 {
                     var result = engine.CallAndSettle(state.Functions[proc.Index], JsValue.Undefined, state.ArrowArg);
                     ValidateComputeResult(result, _columnNames![proc.ColumnIndex]);
-                    JsValueConversion.AppendJsValueToBuilder(appenders[p], result);
+                    JsValueConversion.AppendJsValueToBuilder(appenders[p], result, "the script", UndefinedAdvice);
                 }
                 catch (Exception ex)
                 {
@@ -346,17 +346,12 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         }
     }
 
+    private const string UndefinedAdvice =
+        "Return a value, or null for an empty one: a body with statements needs an explicit 'return', and a function "
+        + "must be called to give its result.";
+
     private static void ValidateComputeResult(JsValue result, string columnName)
     {
-        // null is a value a script may mean; undefined is the absence of one. Writing it as NULL
-        // would drop the data without a trace, so it stops the run and names the column.
-        if (result.IsUndefined())
-        {
-            throw new InvalidOperationException(
-                "the script returned undefined. Return a value, or null for an empty one: a body with "
-                + "statements needs an explicit 'return', and a function must be called to give its result.");
-        }
-
         if (result.IsNumber())
         {
             double d = result.AsNumber();
