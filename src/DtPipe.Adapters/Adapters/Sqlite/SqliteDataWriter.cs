@@ -93,6 +93,8 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         _typeMapper = typeMapper;
     }
 
+    protected override void Interrupt() => SqliteConnectionHelper.Interrupt(_connection);
+
     protected override IDbConnection CreateConnection(string connectionString)
     {
         return new SqliteConnection(connectionString);
@@ -166,11 +168,11 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
             var cells = new Func<int, object?>[batch.ColumnCount];
             for (var i = 0; i < cells.Length; i++)
                 cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
-            await InsertAsync(batch.Length, (row, column) => cells[column](row), ct);
+            await InterruptibleCall.RunAsync(Interrupt, () => InsertAsync(batch.Length, (row, column) => cells[column](row), ct), ct);
         }
     }
 
-    private async ValueTask InsertAsync(int count, Func<int, int, object?> cell, CancellationToken ct)
+    private async Task InsertAsync(int count, Func<int, int, object?> cell, CancellationToken ct)
     {
         if (_connection!.State != ConnectionState.Open) await ((DbConnection)_connection).OpenAsync(ct);
 
@@ -248,7 +250,12 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     {
         await using var connection = new SqliteConnection(_connectionString);
         await connection.OpenAsync(ct);
+        return await InterruptibleCall.RunAsync(
+            () => SqliteConnectionHelper.Interrupt(connection), () => InspectAsync(connection, ct), ct);
+    }
 
+    private async Task<TargetSchemaInfo?> InspectAsync(SqliteConnection connection, CancellationToken ct)
+    {
         var tableName = _options.Table;
 
         // Check if table exists

@@ -242,18 +242,19 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             if (!_initSqlApplied)
             {
                 _initSqlApplied = true;
-                await DuckInitSqlRunner.RunAsync((System.Data.Common.DbConnection)_connection, _options.InitSql, _resolver, ct);
+                var connection = (DuckDBConnection)_connection;
+                await InterruptibleCall.RunAsync(connection.NativeConnection.Interrupt,
+                    () => DuckInitSqlRunner.RunAsync(connection, _options.InitSql, _resolver, ct), ct);
             }
         }
     }
 
     private async Task ExecuteNonQueryAsync(string sql, CancellationToken ct)
     {
-        if (_connection == null) throw new InvalidOperationException("Connection not open");
-        using var cmd = _connection.CreateCommand();
+        if (_connection is not DuckDBConnection connection) throw new InvalidOperationException("Connection not open");
+        using var cmd = connection.CreateCommand();
         cmd.CommandText = sql;
-        if (cmd is System.Data.Common.DbCommand dbCmd) await dbCmd.ExecuteNonQueryAsync(ct);
-        else cmd.ExecuteNonQuery();
+        await InterruptibleCall.RunAsync(connection.NativeConnection.Interrupt, () => cmd.ExecuteNonQueryAsync(ct), ct);
     }
 
     private async Task ApplyWriteStrategyAsync(CancellationToken ct)

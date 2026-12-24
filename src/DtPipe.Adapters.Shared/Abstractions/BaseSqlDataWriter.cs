@@ -1,4 +1,5 @@
 using System.Data;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Models;
 using DtPipe.Core.Helpers;
 using System.Text;
@@ -468,10 +469,21 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
 
     // Helpers for Strategy Implementation
 
-    protected async Task ExecuteNonQueryAsync(string sql, CancellationToken ct)
+    /// <summary>
+    /// Interrupts the statement the connection runs, from another thread than the one that waits for it
+    /// (<see cref="InterruptibleCall"/>). Nothing by default: the driver of a server cancels its statement on the token.
+    /// </summary>
+    protected virtual void Interrupt() { }
+
+    protected Task ExecuteNonQueryAsync(string sql, CancellationToken ct)
     {
         if (_connection == null) throw new InvalidOperationException("Connection not initialized");
-        using var cmd = _connection.CreateCommand();
+        return InterruptibleCall.RunAsync(Interrupt, () => ExecuteStatementAsync(_connection, sql, ct), ct);
+    }
+
+    private static async Task ExecuteStatementAsync(IDbConnection connection, string sql, CancellationToken ct)
+    {
+        using var cmd = connection.CreateCommand();
         cmd.CommandText = sql;
         if (cmd is System.Data.Common.DbCommand dbCmd)
         {

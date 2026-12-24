@@ -5,6 +5,7 @@ using Apache.Arrow;
 using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -39,6 +40,8 @@ public sealed class SqliteReader : AdoColumnarReader
         _queryTimeout = queryTimeout;
     }
 
+    protected override void Interrupt() => SqliteConnectionHelper.Interrupt(Connection);
+
     public override async Task OpenAsync(CancellationToken ct = default)
     {
         Connection = new SqliteConnection(_connectionString);
@@ -53,7 +56,7 @@ public sealed class SqliteReader : AdoColumnarReader
         var clrTypes = new Type[Reader.FieldCount];
         for (int i = 0; i < clrTypes.Length; i++)
             clrTypes[i] = Reader.GetFieldType(i);
-        await ResolveColumnsTypedByANullAsync(clrTypes, ct);
+        await InterruptibleCall.RunAsync(Interrupt, () => ResolveColumnsTypedByANullAsync(clrTypes, ct), ct);
 
         var columns = new List<PipeColumnInfo>(clrTypes.Length);
         for (int i = 0; i < clrTypes.Length; i++)
