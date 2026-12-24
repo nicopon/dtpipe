@@ -177,6 +177,22 @@ public class CompositeStringContentResolverTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_Whole_Value_That_Spells_A_Variable_Is_That_Text()
+    {
+        Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_TABLE", "csv:elsewhere.csv");
+        try
+        {
+            Assert.Equal("DTPIPE_CLI_TEST_TABLE", await _resolver.ResolveAsync("DTPIPE_CLI_TEST_TABLE"));
+            using (LaunchValues.Arm(new Dictionary<string, string> { ["REGION"] = "EU" }))
+                Assert.Equal("REGION", await _resolver.ResolveAsync("REGION"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_TABLE", null);
+        }
+    }
+
+    [Fact]
     public async Task EnvVar_Set_To_Nothing_Is_Set()
     {
         Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_EMPTY", "");

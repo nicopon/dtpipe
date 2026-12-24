@@ -112,6 +112,9 @@ depend on the context.
 Steps are composable: a keyring block can itself contain `${{ENV_VAR}}` placeholders that are
 resolved afterwards.
 
+A variable is read inside `${{…}}` alone: `-o NAME` writes to a target called `NAME`, whether or
+not a variable has that name, and `-o '${{NAME}}'` to the one the variable holds.
+
 A `${{…}}` that nothing resolves (a variable that is not set, an alias the keyring does not hold)
 stops the run with exit code `1`, naming it, before anything is written. A variable set to an empty
 text resolves to it.

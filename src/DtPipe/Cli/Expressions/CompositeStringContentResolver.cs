@@ -9,7 +9,7 @@ namespace DtPipe.Cli.Expressions;
 /// <summary>
 /// Resolves string values through a sequential composite pipeline:
 /// 1. @file → load file content
-/// 2. Full string exact match through interpolators (e.g. keyring://alias)
+/// 2. A whole value that names a scheme, through the interpolators (e.g. keyring://alias)
 /// 3. Inline substitution through interpolators (e.g. ${{ENV_VAR}}, ${{cursor://path}})
 /// A token nothing resolves is refused by its name: left as written, it would name a file or a table. Only the reading
 /// that probes a job's cursors (<see cref="CursorInterpolator.Probe"/>), which runs without the keyring, leaves it.
@@ -53,9 +53,10 @@ public sealed class CompositeStringContentResolver : IStringContentResolver
             if (edgesOnly) throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
             s = await File.ReadAllTextAsync(s[1..], ct);
         }
-        else
+        else if (VariableTokens.IsReference(s))
         {
-            // 2. Exact Match (e.g. keyring://... without ${{}})
+            // 2. A whole value that names a scheme (keyring://... without ${{}}). A value that names none is never asked of
+            // the chain, whose environment answers any name: a table called USER would become the host's user.
             foreach (var interpolator in chain)
             {
                 var resolved = await interpolator.TryResolveAsync(s, ct);
