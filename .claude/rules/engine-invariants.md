@@ -194,6 +194,14 @@ or none, and `CarriesLiteralSecret` refuses a text that holds one. The network t
 `[CI: ConnectionStringSanitizerTests, IdentityKeyShapeTests, PipelineNode.Tests NetTraceTests, validate_secret_redaction.sh]` Detail:
 `src/DtPipe.Core/CLAUDE.md`.
 
+## A token nothing resolves is refused
+
+**A `${{…}}` that nothing resolves stops the run by its name**, in `CompositeStringContentResolver`, the one
+resolver of a command line and of a job file, and in Core's fallback: left as written, it names a file or a
+table and the run succeeds. An interpolator that does not know a token answers `null`; it never hands the
+token back. Only a job read as written (`interpolate: false`) and the cursor probe keep it.
+`[CI: CompositeStringContentResolverTests, InterpolationUnificationTests]` `[local: validate_interpolation.sh]`
+
 ## A parameter value is confined by its type
 **A value is confined by its type, never by where its token stands.** A type other than `enum`
 admits no quote, no statement separator and no end that forms a comment (`--`, `/*`); an `instant`
@@ -204,7 +212,7 @@ literal. **A `${{param://…}}` cites its own branch's declaration**: `Parameter
 job's text before anything is resolved otherwise, and branches that declare one name declare it alike
 (`Union`), so the loader arms the job's union once (`ParameterScope`). A declaration may say `cursor: per-value` (an `enum` only) or `cursor: shared`, and two declarations of one name say it alike, absent included. **It fails closed**:
 `ParameterInterpolator` throws, naming the parameter, for a name not declared, a value missing without
-a default or refused by its type; it never answers `null`, which would leave a literal token to be written. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
+a default or refused by its type; it never answers `null`, which would refuse the token without saying why. **An adapter never sees a parameter**, only the text once substituted. Never judge a place
 (a query, a location, a prefix): it guesses the grammar of each provider and is never complete.
 **A cursor's state file keeps the values of the parameters declared by the branches linked to its
 own, by `from`, `ref` or a token that reads it**, either way and transitively, as the coordinator keeps

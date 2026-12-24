@@ -523,12 +523,23 @@ public class InterpolationUnificationTests
         }
     }
 
-    /// <summary>F11 — unknown variables are left verbatim (composite semantics).</summary>
-    [Fact]
-    public void Unknown_Var_Left_Verbatim()
+    /// <summary>
+    /// F11 — an unknown variable is refused in any text value, one the engine resolves again and one it takes as written alike.
+    /// </summary>
+    [Theory]
+    [InlineData("  input: ${{DTPIPE_DEFINITELY_UNSET_VAR_42}}\n  output: out.csv\n")]
+    [InlineData("  input: in.csv\n  output: sqlite:out.db\n  provider-options:\n    sqlite-writer:\n      table: ${{DTPIPE_DEFINITELY_UNSET_VAR_42}}\n")]
+    public void Unknown_Var_Is_Refused_By_Name(string branch)
     {
-        var yaml = "main:\n  input: ${{DTPIPE_DEFINITELY_UNSET_VAR_42}}\n  output: out.csv\n";
-        var jobs = JobFileParser.ParseContent(yaml);
+        var refused = Assert.ThrowsAny<Exception>(() => JobFileParser.ParseContent("main:\n" + branch));
+        Assert.Contains("${{DTPIPE_DEFINITELY_UNSET_VAR_42}} names an environment variable that is not set", refused.Message);
+    }
+
+    /// <summary>A job read as written (an export, the designer) keeps the reference: nothing is resolved, so nothing is refused.</summary>
+    [Fact]
+    public void Unknown_Var_Is_Kept_In_A_Job_Read_As_Written()
+    {
+        var jobs = JobFileParser.ParseContent("main:\n  input: ${{DTPIPE_DEFINITELY_UNSET_VAR_42}}\n  output: out.csv\n", interpolate: false);
         Assert.Equal("${{DTPIPE_DEFINITELY_UNSET_VAR_42}}", jobs["main"].Input);
     }
 }

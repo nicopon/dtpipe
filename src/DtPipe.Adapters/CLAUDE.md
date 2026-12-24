@@ -35,7 +35,13 @@ sees through symbolic and hard links, which a path comparison does not. **Never 
 (`System.IO.DisableFileLocking`) **and never point a file adapter at a FIFO**: the lock can refuse the
 process at the other end. A boundary between processes is stdio (`arrow:-`) or a named pipe
 (`arrow:pipe://<name>`). `[local: run_catalog_tests.sh T81]` `[CI: validate_bind.sh]`
-`[unchecked: DuckDB reading a file from inside a query, which takes no .NET lock]`
+
+DuckDB reading a file from inside a query takes no .NET lock, so `WriterOutput.ForLocalFile`, which every file writer
+but `arrow:` opens its target through, **never empties a target that holds data**: it holds the target for the lock,
+writes beside it and renames at `CommitAsync`. A target that holds nothing is written in place, which leaves devices
+and pipes alone. Never compare the paths of a source and a target, nor read them out of the SQL, to find a cycle.
+`[CI: LocalFileOutputTests]` `[unchecked: a file mounted by itself in a container, which takes a copy; Windows]`
+
 ## The `arrow:` writer declares its schema from the first batch
 
 The writer opens its IPC writer on the first `WriteRecordBatchAsync` with that batch's schema, a
@@ -191,7 +197,9 @@ brings the Azure store, the data files, the columns, the keys and the gates.
   another width or timestamp of another unit goes into the column the announcement fixed, the engine having refused a value the column would not keep; a wall clock where
   the column holds instants, or the reverse, is refused naming the column. `[CI: DeltaDataWriterTests]`
 - **A run publishes one commit, at the end of `CompleteAsync`, through `CreateIfAbsentAsync`**, never on a flush or a
-  disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. The conflict
+  disposal; a failed or cancelled run commits nothing and its `DisposeAsync` deletes its data files. **A data file is
+  deleted only when no version can name it**: a taken name and a fault are both read back (`CreateCommitAsync`), since a
+  store can create a commit and lose the answer, and an unknown outcome keeps the files. The conflict
   rules are in the class's comment. A batch goes to its file's writer as it comes, never gathered or concatenated: the file closes between two batches once its
   written bytes and the writer's open row group (`OpenRowGroupBytes`) reach the target. The data files go through `ParquetDataWriter`, never through a copy of its mapping:
   the columns it is given are the table's (`DeltaColumns.ToPipeColumns`), so a wall clock is INT64 microseconds and

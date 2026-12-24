@@ -45,7 +45,7 @@ internal static class ParameterScope
 /// Resolves a <c>${{param://name}}</c> against the declarations of its job (<see cref="ParameterScope"/>): the value given for the
 /// run (<see cref="ParameterOverride"/>), else the declared default, judged by <see cref="ParameterValues.Resolve"/>. It fails
 /// closed: a name the job does not declare, and a value that is missing or that its type refuses, throw an error naming the
-/// parameter. It never answers <c>null</c>, which would leave the token to a later resolver and be written as text.
+/// parameter. It never answers <c>null</c>, which would have the token refused without saying why.
 /// </summary>
 public sealed class ParameterInterpolator : IStringInterpolator
 {

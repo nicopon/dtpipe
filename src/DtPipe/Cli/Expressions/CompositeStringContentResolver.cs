@@ -11,6 +11,8 @@ namespace DtPipe.Cli.Expressions;
 /// 1. @file → load file content
 /// 2. Full string exact match through interpolators (e.g. keyring://alias)
 /// 3. Inline substitution through interpolators (e.g. ${{ENV_VAR}}, ${{cursor://path}})
+/// A token nothing resolves is refused by its name: left as written, it would name a file or a table. Only the reading
+/// that probes a job's cursors (<see cref="CursorInterpolator.Probe"/>), which runs without the keyring, leaves it.
 /// </summary>
 public sealed class CompositeStringContentResolver : IStringContentResolver
 {
@@ -91,12 +93,25 @@ public sealed class CompositeStringContentResolver : IStringContentResolver
 
             if (resolvedValue is null && edgesOnly)
                 throw new InvalidOperationException(EdgesOnlyScope.VariableRefusal(token.Expression));
+            if (resolvedValue is null && !CursorInterpolator.IsProbing)
+                throw new InvalidOperationException(Unresolved(token.Expression));
             sb.Append(resolvedValue ?? s.Substring(token.Index, token.Length));
             lastIndex = token.Index + token.Length;
         }
 
         sb.Append(s, lastIndex, s.Length - lastIndex);
         return sb.ToString();
+    }
+
+    /// <summary>The refusal of a token nothing resolves: it names the token, never a value.</summary>
+    private static string Unresolved(string expression)
+    {
+        var token = "${{" + expression + "}}";
+        if (!VariableTokens.IsReference(expression))
+            return $"{token} names an environment variable that is not set: set it where this command runs.";
+        return expression.StartsWith(KeyringInterpolator.Scheme, StringComparison.OrdinalIgnoreCase)
+            ? $"{token} names an alias the keyring does not hold: store it first (dtpipe secret set)."
+            : $"{token} is a reference nothing here resolves.";
     }
 }
 

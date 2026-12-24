@@ -11,6 +11,7 @@ namespace DtPipe.Tests.Unit.Cli;
 /// Single-use <c>fragment-standby</c> protocol over a dedicated control pipe: announces readiness,
 /// exits 0 on EOF, rejects malformed launches with exit 2, and runs a pipeline once with armed values.
 /// </summary>
+[Collection("console-serial")]
 public sealed class FragmentStandbyTests : IDisposable
 {
     private readonly string _dir = Directory.CreateTempSubdirectory("dtpipe-standby-").FullName;

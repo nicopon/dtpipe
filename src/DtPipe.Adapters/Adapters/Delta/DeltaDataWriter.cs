@@ -31,7 +31,7 @@ namespace DtPipe.Adapters.Delta;
 /// names them. <see cref="CompleteAsync"/> closes them and creates the next version only if no other
 /// writer has (<see cref="IDeltaStore.CreateIfAbsentAsync"/>): that is the run's one publication, never made on a flush
 /// or a disposal. A failed or cancelled run commits nothing, and <see cref="DisposeAsync"/> deletes its files as best
-/// it can. An Append with no row into an existing table creates no version, nor does an Upsert or an Ignore that adds
+/// it can, unless the commit was asked for and its outcome is unknown (<see cref="CreateCommitAsync"/>). An Append with no row into an existing table creates no version, nor does an Upsert or an Ignore that adds
 /// and removes nothing; any other run creates exactly one.
 /// </para>
 /// <para>
@@ -108,7 +108,8 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     private FileSink? _sink;
     private readonly List<string> _written = [];
     private readonly List<DeltaAddFile> _removed = [];
-    private bool _completed;
+    // A version names the run's files, or may: they are not the run's to delete any more.
+    private bool _keepsFiles;
 
     public DeltaDataWriter(IDeltaStore store, DeltaWriterOptions options, ILogger? logger = null)
         : this(store, options, RowGroupBytes, TargetFileBytes, logger)
@@ -275,13 +276,12 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         };
         if (changesNothing)
         {
-            _completed = true;
+            _keepsFiles = true;
             return;
         }
 
         ct.ThrowIfCancellationRequested();
         var version = await CommitAsync(added, ct).ConfigureAwait(false);
-        _completed = true;
         await CheckpointAsync(version, ct).ConfigureAwait(false);
     }
 
@@ -293,7 +293,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         foreach (var sink in _sinks)
             await sink.DisposeAsync().ConfigureAwait(false);
 
-        if (_completed) return;
+        if (_keepsFiles) return;
         foreach (var key in _written)
         {
             try { await _store.DeleteAsync(key, CancellationToken.None).ConfigureAwait(false); }
@@ -579,8 +579,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         for (var attempt = 1; ; attempt++)
         {
             var content = DeltaLogJson.WriteActions(Actions(added, DateTimeOffset.UtcNow));
-            // Not cancellable once begun: the version is created whole or not at all.
-            if (await _store.CreateIfAbsentAsync(DeltaLogFile.CommitKey(version), content, CancellationToken.None).ConfigureAwait(false))
+            if (await CreateCommitAsync(version, content).ConfigureAwait(false))
                 return version;
 
             var (latest, changed) = await CommitsSinceAsync(version, ct).ConfigureAwait(false);
@@ -605,6 +604,40 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
             ct.ThrowIfCancellationRequested();
             version = latest + 1;
         }
+    }
+
+    /// <summary>
+    /// Creates <paramref name="version"/> with <paramref name="content"/>: true when the version is this run's, false when it is
+    /// another writer's. A store can create the version and lose the answer: it then throws, or sends the creation again and
+    /// finds the name taken by this very commit. So any answer but "created" reads the version back, whose content tells whose
+    /// it is. When it cannot be read, or is not there while a creation may still be on its way, the run's rows may be in the
+    /// table or not: the run fails saying so, and its files stay.
+    /// </summary>
+    private async ValueTask<bool> CreateCommitAsync(long version, byte[] content)
+    {
+        var key = DeltaLogFile.CommitKey(version);
+        Exception? fault = null;
+        byte[]? found = null;
+        _keepsFiles = true;
+        // Neither call is cancellable: the version is created whole or not at all, and a run that asked for it has to know.
+        try
+        {
+            if (await _store.CreateIfAbsentAsync(key, content, CancellationToken.None).ConfigureAwait(false)) return true;
+        }
+        catch (Exception ex) { fault = ex; }
+
+        try { found = await _store.ReadAllBytesAsync(key, CancellationToken.None).ConfigureAwait(false); }
+        catch (Exception ex) { fault ??= ex; }
+
+        if (found is null)
+            throw new InvalidOperationException(
+                $"The commit of version {version} of the Delta table at '{_store.Location}' got no answer that tells whether it was made: " +
+                "the run's rows may be in the table or not. Look at the table's versions before running it again. The files the run wrote " +
+                $"are left where they are, since a version may name them.{(fault is null ? "" : $" ({fault.Message})")}", fault);
+
+        if (found.AsSpan().SequenceEqual(content)) return true;
+        _keepsFiles = false;
+        return false;
     }
 
     /// <summary>

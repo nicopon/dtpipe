@@ -112,6 +112,10 @@ depend on the context.
 Steps are composable: a keyring block can itself contain `${{ENV_VAR}}` placeholders that are
 resolved afterwards.
 
+A `${{…}}` that nothing resolves (a variable that is not set, an alias the keyring does not hold)
+stops the run with exit code `1`, naming it, before anything is written. A variable set to an empty
+text resolves to it.
+
 ### Compatibility matrix
 
 Not all mechanisms are available in every context:
@@ -131,10 +135,9 @@ Not all mechanisms are available in every context:
 > → cursor, in that order), applied to each scalar as it is read. They reach every **text** value —
 > `input`, `output`, `query`, and every `provider-options` entry, `separator` included. They do not
 > reach a key the loader converts to another type: `batch-size: ${{SIZE}}` fails with the token
-> quoted back, because the token is what `int` is asked to parse. Unresolved variables are left
-> verbatim. Full-value replacement (`@file` and `keyring://alias` without braces) only works for
-> specific string fields that pass through the CLI resolver (connection strings, queries, hooks,
-> and transformer scripts).
+> quoted back, because the token is what `int` is asked to parse. Full-value replacement (`@file`
+> and `keyring://alias` without braces) only works for specific string fields that pass through the
+> CLI resolver (connection strings, queries, hooks, and transformer scripts).
 >
 > `--export-job` writes the reference, never the value it resolves to — on both entry points.
 
@@ -493,7 +496,7 @@ DuckDB.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
+| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour. Nothing guarantees the rows of a table that one run both reads and empties: the source may read it once emptied, and the run succeeds with no row |
 | `--table` | `"users"` | Override target table name (default: `export`) |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
@@ -700,6 +703,15 @@ is nothing to compare and no mode line is printed. `Recreate` still looks at the
 once, to warn when that table has columns the source lacks or a primary key the run does not
 recreate. The key of the new table is the one `--key` names, never the old table's; indexes,
 defaults and storage settings of the old table are not carried over.
+
+### Writing over a local file
+
+`csv:`, `jsonl:` and `parquet:` replace a file that holds data by a complete one only. The run
+writes beside it, in a file of the same name followed by `.dtpipe-partial`, and gives it the name
+when it ends: a run that fails or is cancelled leaves the file as it was, and a SQL query may read
+the file its own run writes. The folder must be writable and have room for both files. A new file,
+an empty one, a device and a pipe are written in place, so a run that fails leaves there what it
+wrote.
 
 ### File globs
 
@@ -1211,6 +1223,11 @@ every key the table holds commits nothing.
 between and commits the next one, up to 10 times, unless one of them changed the table's columns or
 protocol. Any other strategy and a run that creates the table fail instead, naming the version that
 won, and commit nothing: an `Upsert` and an `Ignore` chose their rows from the version they read.
+
+**A commit whose answer is lost.** When the store fails on the commit, or finds its version taken,
+the run reads that version back. One that holds the run's own commit ends the run as a success. If
+the run cannot tell whether its commit was made, it exits `1`, says that its rows may be in the
+table or not, and leaves its files: look at the table's versions before you run it again.
 
 **Into an existing table**, every strategy but `Recreate` writes every column of the table under
 the same name and type. A column missing, added or of another type is refused, each one named: the

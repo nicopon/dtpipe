@@ -74,7 +74,7 @@ internal static class NodeBricks
 
     /// <summary>
     /// The secret <paramref name="reference"/> names (<c>${{NAME}}</c>, <c>keyring://alias</c> or <c>@file</c>), read once, or why not;
-    /// <paramref name="what"/> is how the text calls it ("client secret", "key"). A reference the resolver leaves as it was (a variable
+    /// <paramref name="what"/> is how the text calls it ("client secret", "key"). A reference that names nothing (a variable
     /// that is not set, an alias the keyring lacks) is refused by name: left alone it would pass for the secret and fail at the
     /// provider like a wrong one. No message carries a file's path, which may be a secret pasted after the <c>@</c>.
     /// </summary>
@@ -90,12 +90,10 @@ internal static class NodeBricks
         }
         if (string.IsNullOrEmpty(secret)) return (null, $"The {what} resolves to nothing.");
 
-        var unresolved = VariableTokens.Expressions(secret).FirstOrDefault()
-            ?? (secret.StartsWith("keyring://", StringComparison.OrdinalIgnoreCase) ? secret : null);
-        if (unresolved is null) return (secret, null);
-        var shown = ConnectionStringSanitizer.Sanitize(unresolved);
-        return (null, VariableTokens.IsReference(unresolved)
-            ? $"The {what} names {shown}, which the keyring does not hold: store it first (dtpipe secret set), or name a variable or a file."
-            : $"The {what} names the variable {shown}, which is not set here: export it where this command runs (read -rs {shown} && export {shown}).");
+        // The resolver refuses a ${{…}} by itself, and hands back a whole value keyring://alias whose alias is missing.
+        var unresolved = secret.StartsWith(KeyringInterpolator.Scheme, StringComparison.OrdinalIgnoreCase) ? secret : null;
+        return unresolved is null
+            ? (secret, null)
+            : (null, $"The {what} names {ConnectionStringSanitizer.Sanitize(unresolved)}, which the keyring does not hold: store it first (dtpipe secret set), or name a variable or a file.");
     }
 }

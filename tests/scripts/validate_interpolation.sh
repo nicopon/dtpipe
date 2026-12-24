@@ -96,14 +96,35 @@ rows=$(tail -n +2 "$A/cursor_cli.csv" | wc -l | tr -d ' ')
 [ "$rows" = "3" ] && pass "cursor default fallback applied (3 rows via default connstring)" \
     || fail "cursor fallback produced $rows rows (expected 3)"
 
-# ── [4] Unresolved var left verbatim in YAML text ─────────────────────────
-echo "--- [4] unresolved var left verbatim ---"
-cat > "$A/unres.yaml" <<'EOF'
+# ── [4] A variable that is not set is refused, never written as a name ─────
+echo "--- [4] unset variable refused by name, nothing written ---"
+cat > "$A/unset_connection.yaml" <<EOF
 main:
-  input: ${{DTPIPE_NEVER_SET_777}}
+  input: csv:$A/src.csv
+  output: "csv:$A/unset_\${{DTPIPE_NEVER_SET_777}}.csv"
 EOF
-grep -q 'input: ${{DTPIPE_NEVER_SET_777}}' "$A/unres.yaml" && pass "unresolved token preserved in YAML text" \
-    || fail "yaml heredoc escaping broken"
+cat > "$A/unset_option.yaml" <<EOF
+main:
+  input: csv:$A/src.csv
+  output: "csv:$A/unset_option.csv"
+  provider-options:
+    csv-writer:
+      separator: "\${{DTPIPE_NEVER_SET_777}}"
+EOF
+
+# refused <label> <command...>: exit 1, the variable named, no target written.
+refused() {
+    local label="$1" out code=0
+    shift
+    out=$("$@" 2>&1) || code=$?
+    [ "$code" -eq 1 ] || fail "$label: exit $code instead of 1: $out"
+    grep -qF '${{DTPIPE_NEVER_SET_777}}' <<< "$out" || fail "$label: the variable is not named: $out"
+    if compgen -G "$A/unset_*.csv" > /dev/null; then fail "$label: a target was written"; fi
+    pass "$label"
+}
+refused "command line" "$DTPIPE" -i "csv:$A/src.csv" -o "csv:$A/unset_"'${{DTPIPE_NEVER_SET_777}}.csv' --no-stats
+refused "job, connection string" "$DTPIPE" --job "$A/unset_connection.yaml" --no-stats
+refused "job, provider option" "$DTPIPE" --job "$A/unset_option.yaml" --no-stats
 
 echo ""
 echo "All interpolation checks passed."

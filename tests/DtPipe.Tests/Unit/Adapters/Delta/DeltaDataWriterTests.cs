@@ -483,6 +483,97 @@ public sealed class DeltaDataWriterTests : IDisposable
         Log(table).Should().HaveCount(2);
     }
 
+    /// <summary>
+    /// The commit is created and its answer is lost: the store throws, or sends the creation again and finds the name taken by
+    /// the run's own commit. The run committed either way, once, and its files stay.
+    /// </summary>
+    [Theory]
+    [InlineData(DeltaWriteStrategy.Truncate, LostAnswer.NameTaken)]
+    [InlineData(DeltaWriteStrategy.Truncate, LostAnswer.Fault)]
+    [InlineData(DeltaWriteStrategy.Append, LostAnswer.NameTaken)]
+    [InlineData(DeltaWriteStrategy.Append, LostAnswer.Fault)]
+    public async Task A_Commit_Whose_Answer_Is_Lost_Is_The_Runs_Own(DeltaWriteStrategy strategy, LostAnswer lost)
+    {
+        var table = Table();
+        await WriteAsync(table, IdLabel, [[1, "a"]]);
+
+        await using (var writer = Writer(new LostAnswerStore(new LocalDeltaStore(table), lost), strategy))
+        {
+            await writer.InitializeAsync(IdLabel, Ct);
+            await writer.WriteRecordBatchAsync(Batch(IdLabel, [2, "b"]), Ct);
+            await writer.CompleteAsync(Ct);
+        }
+
+        Log(table).Should().HaveCount(2, "the run commits once");
+        (await Rows(table)).Should().Equal(strategy == DeltaWriteStrategy.Truncate ? ["2 | b"] : ["1 | a", "2 | b"]);
+    }
+
+    /// <summary>
+    /// Whether the version was created stays unknown, since it cannot be read back or is not there yet: the run fails saying so
+    /// and deletes no file, which a version may name.
+    /// </summary>
+    [Theory]
+    [InlineData(LostAnswer.FaultThenUnreadable, 2)]
+    [InlineData(LostAnswer.FaultBeforeCreation, 1)]
+    public async Task A_Commit_Whose_Outcome_Is_Unknown_Fails_And_Keeps_The_Files(LostAnswer lost, int versions)
+    {
+        var table = Table();
+        await WriteAsync(table, IdLabel, [[1, "a"]]);
+
+        var writer = Writer(new LostAnswerStore(new LocalDeltaStore(table), lost), DeltaWriteStrategy.Truncate);
+        try
+        {
+            await writer.InitializeAsync(IdLabel, Ct);
+            await writer.WriteRecordBatchAsync(Batch(IdLabel, [2, "b"]), Ct);
+
+            var complete = async () => await writer.CompleteAsync(Ct);
+
+            (await complete.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+                .Contain("version 1").And.Contain("may be in the table or not").And.Contain("the connection was closed");
+        }
+        finally
+        {
+            await writer.DisposeAsync();
+        }
+
+        Log(table).Should().HaveCount(versions);
+        Parquet(table).Should().HaveCount(2, "a version may name the run's file");
+        (await Rows(table)).Should().Equal(versions == 2 ? "2 | b" : "1 | a");
+    }
+
+    public enum LostAnswer
+    {
+        NameTaken,
+        Fault,
+        FaultThenUnreadable,
+        FaultBeforeCreation,
+    }
+
+    /// <summary>A store that loses the answer to the creation of a commit, as a remote one does when its connection drops.</summary>
+    private sealed class LostAnswerStore(IDeltaStore inner, LostAnswer lost) : IDeltaStore
+    {
+        private bool _asked;
+
+        public string Location => inner.Location;
+        public IAsyncEnumerable<DeltaStoreFile> ListAsync(string prefix, string startFrom, CancellationToken ct) => inner.ListAsync(prefix, startFrom, ct);
+        public DeltaStoreInput OpenRead(string key) => inner.OpenRead(key);
+        public DeltaStoreOutput OpenWrite(string key) => inner.OpenWrite(key);
+        public Task DeleteAsync(string key, CancellationToken ct) => inner.DeleteAsync(key, ct);
+
+        public Task<byte[]?> ReadAllBytesAsync(string key, CancellationToken ct)
+            => _asked && lost == LostAnswer.FaultThenUnreadable
+                ? throw new IOException("the store does not answer")
+                : inner.ReadAllBytesAsync(key, ct);
+
+        public async Task<bool> CreateIfAbsentAsync(string key, ReadOnlyMemory<byte> content, CancellationToken ct)
+        {
+            if (_asked) return await inner.CreateIfAbsentAsync(key, content, ct);
+            _asked = true;
+            if (lost != LostAnswer.FaultBeforeCreation) (await inner.CreateIfAbsentAsync(key, content, ct)).Should().BeTrue();
+            return lost == LostAnswer.NameTaken ? false : throw new IOException("the connection was closed");
+        }
+    }
+
     [Fact]
     public async Task A_Run_Beaten_To_The_Creation_Of_The_Table_Fails()
     {
@@ -806,6 +897,8 @@ public sealed class DeltaDataWriterTests : IDisposable
         string table, DeltaWriteStrategy? strategy = null, DeltaWallClock? wallClock = null,
         long rowGroupBytes = DeltaDataWriter.RowGroupBytes, long targetFileBytes = DeltaDataWriter.TargetFileBytes)
         => new(new LocalDeltaStore(table), new DeltaWriterOptions { Strategy = strategy, WallClock = wallClock }, rowGroupBytes, targetFileBytes);
+
+    private static DeltaDataWriter Writer(IDeltaStore store, DeltaWriteStrategy strategy) => new(store, new DeltaWriterOptions { Strategy = strategy });
 
     private static async Task WriteAsync(
         string table, IReadOnlyList<PipeColumnInfo> columns, object?[][] rows,

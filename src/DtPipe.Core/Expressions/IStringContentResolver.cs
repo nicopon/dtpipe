@@ -11,7 +11,8 @@ public interface IStringContentResolver
 /// Resolves string values through a sequential pipeline:
 /// 1. @file → load file content
 /// 2. ${{ENV_VAR}} → substitute environment variables
-/// keyring:// standalone and ${{keyring://...}} pass through unchanged (no SecretsManager in Core).
+/// A token it cannot resolve is refused by its name, ${{keyring://...}} included (no SecretsManager in Core):
+/// left as written, it would name a file or a table. A whole value keyring://... is no token and passes through.
 /// </summary>
 public sealed class DefaultStringContentResolver : IStringContentResolver
 {
@@ -31,9 +32,8 @@ public sealed class DefaultStringContentResolver : IStringContentResolver
         return InterpolationPattern.Replace(s, m =>
         {
             var expr = m.Groups[1].Value.Trim();
-            if (expr.StartsWith("keyring://", StringComparison.OrdinalIgnoreCase))
-                return m.Value;
-            return Environment.GetEnvironmentVariable(expr) ?? m.Value;
+            return Environment.GetEnvironmentVariable(expr) ?? throw new InvalidOperationException(
+                $"{m.Value} names no environment variable that is set, and nothing else is resolved here.");
         });
     }
 }
