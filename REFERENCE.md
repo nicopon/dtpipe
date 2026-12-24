@@ -704,6 +704,15 @@ once, to warn when that table has columns the source lacks or a primary key the 
 recreate. The key of the new table is the one `--key` names, never the old table's; indexes,
 defaults and storage settings of the old table are not carried over.
 
+### Writing over a local file
+
+`csv:`, `jsonl:` and `parquet:` replace a file that holds data by a complete one only. The run
+writes beside it, in a file of the same name followed by `.dtpipe-partial`, and gives it the name
+when it ends: a run that fails or is cancelled leaves the file as it was, and a SQL query may read
+the file its own run writes. The folder must be writable and have room for both files. A new file,
+an empty one, a device and a pipe are written in place, so a run that fails leaves there what it
+wrote.
+
 ### File globs
 
 A local input whose **file name** carries `*` or `?` is read as one stream over every file it

@@ -21,7 +21,8 @@ internal abstract class WriterOutput
 
     /// <summary>
     /// Ends an output that is not going to be committed, so that nothing written to its stream afterwards is
-    /// sent anywhere. No effect after <see cref="CommitAsync"/>, nor on a local file, which keeps what it holds.
+    /// sent anywhere. No effect after <see cref="CommitAsync"/>. A local file that held nothing keeps what was
+    /// written to it; one that held data is left as it was.
     /// </summary>
     public virtual ValueTask AbandonAsync() => ValueTask.CompletedTask;
 
@@ -46,6 +47,13 @@ internal abstract class WriterOutput
             bufferSize,
             fileOptions);
 
+    /// <summary>
+    /// A local file. The target is opened without being emptied, under a lock that refuses a file this pipeline or
+    /// another run reads or writes. A target that holds nothing (a new file, a device, a pipe) is written in place. One
+    /// that holds data is replaced by a complete file only: the content goes beside it and takes its name in
+    /// <see cref="CommitAsync"/>, so a query that opens the target by itself, which the lock does not see, reads it
+    /// whole, and a run that fails leaves it as it was.
+    /// </summary>
     private sealed class LocalWriterOutput(
         string outputPath,
         bool createDirectory,
@@ -56,8 +64,13 @@ internal abstract class WriterOutput
         int bufferSize,
         FileOptions fileOptions) : WriterOutput
     {
+        private const string PartialSuffix = ".dtpipe-partial";
+
         private string _resolvedPath = outputPath;
         private bool _createdFile;
+        // Both null when the target is written in place: the target, held for its lock, and the file written beside it.
+        private FileStream? _held;
+        private FileStream? _beside;
 
         public override bool IsLocal => true;
 
@@ -92,11 +105,49 @@ internal abstract class WriterOutput
                     Directory.CreateDirectory(directory); // no-op if already exists
             }
 
-            Stream stream = fileOptions == FileOptions.None
-                ? new FileStream(_resolvedPath, FileMode.Create, FileAccess.Write, FileShare.None)
-                : new FileStream(_resolvedPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize, fileOptions);
-            _createdFile = true;
-            return stream;
+            var target = Create(_resolvedPath, FileMode.OpenOrCreate);
+            if (!target.CanSeek || target.Length == 0)
+            {
+                _createdFile = true;
+                return target;
+            }
+
+            _held = target;
+            // Beside the file itself, never beside a link to it, whose name the replacement would take.
+            var file = File.ResolveLinkTarget(Path.GetFullPath(_resolvedPath), returnFinalTarget: true)?.FullName ?? _resolvedPath;
+            return _beside = Create(file + PartialSuffix, FileMode.Create);
+        }
+
+        private FileStream Create(string path, FileMode mode)
+            => new(path, mode, FileAccess.Write, FileShare.None, bufferSize, fileOptions);
+
+        public override async ValueTask CommitAsync(CancellationToken ct = default)
+        {
+            if (_beside is not { } beside) return;
+            await beside.DisposeAsync();
+            var file = beside.Name[..^PartialSuffix.Length];
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(beside.Name, File.GetUnixFileMode(file));
+            await _held!.DisposeAsync();
+            try { File.Move(beside.Name, file, overwrite: true); }
+            catch (IOException)
+            {
+                // A file mounted by itself in a container cannot be renamed over: it takes the content instead.
+                File.Copy(beside.Name, file, overwrite: true);
+                File.Delete(beside.Name);
+            }
+            _beside = null;
+        }
+
+        public override async ValueTask AbandonAsync()
+        {
+            if (_beside is { } beside)
+            {
+                await beside.DisposeAsync();
+                File.Delete(beside.Name);
+                _beside = null;
+            }
+            // Held alone when the file beside it could not be created.
+            if (_held is not null) await _held.DisposeAsync();
         }
 
         public override void Discard()
