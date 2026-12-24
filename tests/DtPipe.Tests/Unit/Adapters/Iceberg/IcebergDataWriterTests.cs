@@ -117,6 +117,7 @@ public sealed class IcebergDataWriterTests : IDisposable
 
         (await RowsAsync(_lake, Orders)).Should().Equal("1 | a", "2 | b", "3 | ours", "4 | ours");
         var table = Load(_lake, Orders);
+        Assert.NotNull(table.Resolver);
         var named = (await new TableScan(table.Metadata, table.Resolver).PlanFilesAsync()).Tasks;
         DataFiles(_lake, Orders).Select(Path.GetFileName).Should().BeEquivalentTo(named.Select(t => Path.GetFileName(t.File.FilePath)));
         named.Select(t => t.FirstRowId).Should().OnlyHaveUniqueItems().And.NotContainNulls();

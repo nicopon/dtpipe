@@ -82,12 +82,14 @@ public sealed partial class ArmedDeploymentTests
         }
 
         var judged = await LaunchAsync();
+        Assert.NotNull(judged.Causes);
         Assert.Contains(judged.Causes, c => c.Code == LaunchCauses.ProtectionMismatch);
 
         _required = DataPlaneProtections.EncryptedPsk;
         Restart();
         var required = await LaunchAsync();
 
+        Assert.NotNull(required.Causes);
         Assert.DoesNotContain(required.Causes, c => c.Code == LaunchCauses.ProtectionMismatch);
         var cause = Assert.Single(required.Causes, c => c.Code == LaunchCauses.NoEligibleReplica);
         Assert.Equal(("n", "p@n"), (cause.Node, cause.Fragment));
