@@ -112,6 +112,10 @@ depend on the context.
 Steps are composable: a keyring block can itself contain `${{ENV_VAR}}` placeholders that are
 resolved afterwards.
 
+A `${{…}}` that nothing resolves (a variable that is not set, an alias the keyring does not hold)
+stops the run with exit code `1`, naming it, before anything is written. A variable set to an empty
+text resolves to it.
+
 ### Compatibility matrix
 
 Not all mechanisms are available in every context:
@@ -131,10 +135,9 @@ Not all mechanisms are available in every context:
 > → cursor, in that order), applied to each scalar as it is read. They reach every **text** value —
 > `input`, `output`, `query`, and every `provider-options` entry, `separator` included. They do not
 > reach a key the loader converts to another type: `batch-size: ${{SIZE}}` fails with the token
-> quoted back, because the token is what `int` is asked to parse. Unresolved variables are left
-> verbatim. Full-value replacement (`@file` and `keyring://alias` without braces) only works for
-> specific string fields that pass through the CLI resolver (connection strings, queries, hooks,
-> and transformer scripts).
+> quoted back, because the token is what `int` is asked to parse. Full-value replacement (`@file`
+> and `keyring://alias` without braces) only works for specific string fields that pass through the
+> CLI resolver (connection strings, queries, hooks, and transformer scripts).
 >
 > `--export-job` writes the reference, never the value it resolves to — on both entry points.
 

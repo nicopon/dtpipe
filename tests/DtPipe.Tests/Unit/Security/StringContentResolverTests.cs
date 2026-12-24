@@ -59,11 +59,12 @@ public class DefaultStringContentResolverTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task EnvVar_Missing_KeepsLiteral()
+    public async Task EnvVar_Missing_Is_Refused_By_Name()
     {
         Environment.SetEnvironmentVariable("DTPIPE_TEST_MISSING_VAR", null);
-        var result = await DefaultStringContentResolver.Instance.ResolveAsync("SET k='${{DTPIPE_TEST_MISSING_VAR}}'");
-        Assert.Equal("SET k='${{DTPIPE_TEST_MISSING_VAR}}'", result);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DefaultStringContentResolver.Instance.ResolveAsync("SET k='${{DTPIPE_TEST_MISSING_VAR}}'"));
+        Assert.Contains("${{DTPIPE_TEST_MISSING_VAR}}", refused.Message);
     }
 
     [Fact]
@@ -75,11 +76,11 @@ public class DefaultStringContentResolverTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task KeyringInlineInterpolation_PassesThrough()
+    public async Task KeyringInline_Is_Refused_Where_There_Is_No_Keyring()
     {
-        // ${{keyring://...}} is not substituted by DefaultStringContentResolver
-        var result = await DefaultStringContentResolver.Instance.ResolveAsync("SET k='${{keyring://my-key}}'");
-        Assert.Equal("SET k='${{keyring://my-key}}'", result);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            DefaultStringContentResolver.Instance.ResolveAsync("SET k='${{keyring://my-key}}'"));
+        Assert.Contains("${{keyring://my-key}}", refused.Message);
     }
 
     [Fact]
@@ -158,11 +159,35 @@ public class CompositeStringContentResolverTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task EnvVar_Missing_KeepsLiteral()
+    public async Task EnvVar_Missing_Is_Refused_By_Name()
     {
         Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_MISSING", null);
-        var result = await _resolver.ResolveAsync("SET k='${{DTPIPE_CLI_TEST_MISSING}}'");
-        Assert.Equal("SET k='${{DTPIPE_CLI_TEST_MISSING}}'", result);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _resolver.ResolveAsync("SET k='${{DTPIPE_CLI_TEST_MISSING}}'"));
+        Assert.Contains("${{DTPIPE_CLI_TEST_MISSING}} names an environment variable that is not set", refused.Message);
+    }
+
+    [Theory]
+    [InlineData("keyring://no-such-alias", "the keyring does not hold")]
+    [InlineData("vault://no-such-scheme", "nothing here resolves")]
+    public async Task A_Reference_Nothing_Resolves_Is_Refused_By_Name(string expression, string why)
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => _resolver.ResolveAsync("SET k='${{" + expression + "}}'"));
+        Assert.Contains("${{" + expression + "}}", refused.Message);
+        Assert.Contains(why, refused.Message);
+    }
+
+    [Fact]
+    public async Task EnvVar_Set_To_Nothing_Is_Set()
+    {
+        Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_EMPTY", "");
+        try
+        {
+            Assert.Equal("SET k=''", await _resolver.ResolveAsync("SET k='${{DTPIPE_CLI_TEST_EMPTY}}'"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DTPIPE_CLI_TEST_EMPTY", null);
+        }
     }
 
     [Fact]

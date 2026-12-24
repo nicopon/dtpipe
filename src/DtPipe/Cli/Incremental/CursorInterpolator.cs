@@ -22,6 +22,9 @@ public sealed class CursorInterpolator : IStringInterpolator
     /// <summary>The scope <see cref="Record"/> or <see cref="Probe"/> opened around the tokens resolved now; null outside it.</summary>
     private static readonly AsyncLocal<Recording?> Current = new();
 
+    /// <summary>True inside <see cref="Probe"/>, whose reading resolves what it can and refuses nothing.</summary>
+    internal static bool IsProbing => Current.Value is { Probing: true };
+
     public Task<string?> TryResolveAsync(string expression, CancellationToken ct)
     {
         if (expression.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
@@ -41,7 +44,7 @@ public sealed class CursorInterpolator : IStringInterpolator
         if (names) Current.Value?.Cite(path);
 
         // 0. A reading that only learns which file each token cites: nothing is read, noted or refused
-        if (Current.Value is { Probing: true })
+        if (IsProbing)
             return defaultValue ?? "";
 
         // 1. A value given for the run

@@ -681,7 +681,7 @@ public sealed class StudioServerTests : IAsyncLifetime
         // Another request of the same studio, while the sample runs: it resolves nothing of the sample's.
         var (_, vars) = await SendAsync(Request(HttpMethod.Post, "/api/variables", body: new { yaml = "main:\n  input: \"csv:${{STUDIO_T_PASS}}\"\n", path = "a.yaml" }));
         Assert.False(vars.GetProperty("variables")[0].GetProperty("defined").GetBoolean());
-        Assert.Equal("${{STUDIO_T_PASS}}", await Resolve("STUDIO_T_PASS"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Resolve("STUDIO_T_PASS"));
         Assert.Null(Environment.GetEnvironmentVariable("STUDIO_T_PASS"));
 
         release.SetResult();

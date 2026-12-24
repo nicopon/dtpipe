@@ -25,7 +25,8 @@ public static partial class JobFileParser
     /// <param name="secretsManager">Optional secrets manager to resolve keyring:// references.</param>
     /// <param name="interpolate">
     /// False loads the job as written, leaving every <c>${{…}}</c> token in place. A caller that is
-    /// going to WRITE the job back out passes false; one that is going to RUN it does not.
+    /// going to WRITE the job back out passes false; one that is going to RUN it does not, and a
+    /// token nothing resolves is then refused by its name.
     /// </param>
     /// <param name="state">The state file a command line gives beside the job, as <see cref="ParseContent"/> takes it.</param>
     /// <returns>Dictionary of JobDefinitions keyed by branch alias.</returns>
