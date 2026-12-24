@@ -496,7 +496,7 @@ DuckDB.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour |
+| `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour. Nothing guarantees the rows of a table that one run both reads and empties: the source may read it once emptied, and the run succeeds with no row |
 | `--table` | `"users"` | Override target table name (default: `export`) |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
