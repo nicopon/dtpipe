@@ -30,7 +30,12 @@ public class JsEngineProvider : IJsEngineProvider
                 .TimeoutInterval(TimeSpan.FromSeconds(5));
             cfg.TimeZone = TimeZoneInfo.Utc;
             cfg.SetWrapObjectHandler(JsTemporalValue.Wrap);
+            cfg.AddObjectConverter(new JsValueConversion.Nested(), JsValueConversion.Nested.HandledTypes);
         });
+
+        // JSON.stringify writes a whole number past a JavaScript number's digits as the number it is: JavaScript
+        // refuses to write a BigInt at all, which would stop JSON.stringify({ ...row }) on a large identifier.
+        engine.Execute("Object.defineProperty(BigInt.prototype, 'toJSON', { value() { return JSON.rawJSON(this.toString()); } });");
 
         // An engine serves every script of its thread for as long as the provider lives, so its realm is
         // frozen before the first script: none can leave state there for the next call.

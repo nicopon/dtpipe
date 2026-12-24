@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Numerics;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
@@ -64,7 +65,15 @@ internal static class ProducedValue
         if (clr == typeof(uint)) return v => (uint)Integer(field, v, uint.MinValue, uint.MaxValue);
         if (clr == typeof(ulong)) return v => (ulong)Integer(field, v, ulong.MinValue, ulong.MaxValue);
         if (clr == typeof(Int128)) return v => Integer(field, v, Int128.MinValue, Int128.MaxValue);
-        if (clr == typeof(UInt128)) return v => v is UInt128 u ? u : (UInt128)Integer(field, v, Int128.Zero, Int128.MaxValue);
+        if (clr == typeof(UInt128))
+        {
+            return v => v switch
+            {
+                UInt128 u => u,
+                BigInteger b when b.Sign >= 0 && b <= UInt128.MaxValue => (UInt128)b,
+                _ => (UInt128)Integer(field, v, Int128.Zero, Int128.MaxValue),
+            };
+        }
         if (clr == typeof(float)) return v => Float(field, v);
         if (clr == typeof(double)) return v => Double(field, v);
         if (clr == typeof(decimal))
@@ -107,7 +116,7 @@ internal static class ProducedValue
         double d => d.ToString("R", Invariant),
         float f => f.ToString("R", Invariant),
         decimal m => m.ToString(Invariant),
-        sbyte or short or int or long or byte or ushort or uint or ulong or Int128 or UInt128
+        sbyte or short or int or long or byte or ushort or uint or ulong or Int128 or UInt128 or BigInteger
             => ((IFormattable)value).ToString(null, Invariant),
         Guid g => g.ToString("D"),
         DateTime dt => dt.ToString("O", Invariant),
@@ -146,6 +155,7 @@ internal static class ProducedValue
             ulong i => i,
             Int128 i => i,
             UInt128 u => u <= (UInt128)Int128.MaxValue ? (Int128)u : throw Overflow(field),
+            BigInteger b => b >= Int128.MinValue && b <= Int128.MaxValue ? (Int128)b : throw Overflow(field),
             double d => WholeNumber(d),
             float f => WholeNumber(f),
             decimal m => decimal.Truncate(m) == m ? (Int128)m : null,
@@ -206,8 +216,8 @@ internal static class ProducedValue
         switch (value)
         {
             case decimal m: return m;
-            case double d: return Shortest(field, d.ToString("R", Invariant), double.IsFinite(d));
-            case float f: return Shortest(field, f.ToString("R", Invariant), float.IsFinite(f));
+            case double d: return TryShortest(d, out var ofDouble) ? ofDouble : throw Overflow(field);
+            case float f: return TryShortest(f.ToString("R", Invariant), float.IsFinite(f), out var ofFloat) ? ofFloat : throw Overflow(field);
             case string s: return TextNumber.TryReadDecimal(s, out var read) ? read : throw Refused(field, value);
             case bool: throw Refused(field, value);
         }
@@ -217,10 +227,15 @@ internal static class ProducedValue
 
     // The decimal a binary number's shortest spelling writes, every digit of it kept: "R" spells 1e-7 and
     // 1e21 with an exponent, which the decimal reading of a text refuses.
-    private static decimal Shortest(Field field, string spelling, bool finite)
-        => finite && decimal.TryParse(spelling, NumberStyles.Float, Invariant, out var m) && TextNumber.KeepsDigits(spelling, m)
-            ? m
-            : throw Overflow(field);
+    private static bool TryShortest(string spelling, bool finite, out decimal read)
+    {
+        read = default;
+        return finite && decimal.TryParse(spelling, NumberStyles.Float, Invariant, out read) && TextNumber.KeepsDigits(spelling, read);
+    }
+
+    /// <summary>The decimal a double becomes under a decimal column, which is also what a script's number gives back.</summary>
+    public static bool TryShortest(double value, out decimal read)
+        => TryShortest(value.ToString("R", Invariant), double.IsFinite(value), out read);
 
     private static Guid Uuid(Field field, object value) => value switch
     {

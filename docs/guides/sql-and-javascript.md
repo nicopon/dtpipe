@@ -96,6 +96,10 @@ timestamp is a JavaScript `Date`, and so is a column declared `d:date`: compare 
 `row.seen > new Date('2024-01-01')`. Against a text the comparison is always false, and the filter
 keeps nothing.
 
+A large identifier, past 9007199254740991, is a `BigInt`: it compares as usual, and a calculation on
+it needs `BigInt(row.id) + 1n`. What a script receives in each case:
+[REFERENCE.md](../../REFERENCE.md#type-hints).
+
 Past one expression, write statements with an explicit `return`, in a file. A null arrives as
 `null`, so guard against it. `scripts/band.js`:
 

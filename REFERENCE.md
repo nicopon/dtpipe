@@ -403,6 +403,18 @@ A script reads a date or a time of day as an object with the members of the .NET
 `row.d > '2024-01-01'`. A timestamp, a column declared `d:date` included, is a JavaScript `Date`,
 which no text compares to: use `row.t > new Date('2024-01-01')`.
 
+A value a script hands back as it came, copied by `{ ...row }` included, is the value it received,
+digit for digit. A calculation follows JavaScript, whose numbers hold about 15 digits:
+
+- A whole number past `Number.MAX_SAFE_INTEGER` (9007199254740991) is a `BigInt`. It compares to any
+  number exactly. `row.id + 1` is refused, naming the column: `BigInt(row.id) + 1n` computes exactly
+  on every row, `parseFloat(row.id) + 1` on the nearest number.
+- A decimal with more digits than a number keeps, such as `12345678901234567.891`, gives its exact
+  text and its exact JSON. A calculation or a comparison is refused, naming the column:
+  `parseFloat(row.amount) > 100` takes the nearest number.
+
+`JSON.stringify({ ...row })` writes every digit of a number.
+
 `--fake` over a column that exists keeps the column's type and converts its value by these rules:
 `random.number` under a `double` column writes the same number, `finance.amount` under `double` the
 nearest double, `random.bool` under an integer 0 or 1, and a template's text reads as the column's
