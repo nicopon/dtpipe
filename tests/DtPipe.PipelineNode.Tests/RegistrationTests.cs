@@ -16,7 +16,7 @@ public class RegistrationTests
 
         Assert.True(await node.IsRegisteredAsync(TestContext.Current.CancellationToken));
 
-        await host.Host.Services.GetRequiredService<IStateStore>().DeleteClientAsync(node.ClientId);
+        await host.Host.Services.GetRequiredService<IStateStore>().ExpireClientAsync(node.ClientId);
 
         Assert.False(await node.IsRegisteredAsync(TestContext.Current.CancellationToken));
     }

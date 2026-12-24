@@ -100,7 +100,7 @@ public class RefreshRegistrationTests
         await using var _host = host;
         rights.BySubject["node-x"] = ["before"];
         await using var node = await ConnectAsync(host, jwt, "node-x");
-        await host.Host.Services.GetRequiredService<IStateStore>().DeleteClientAsync(node.ClientId);
+        await host.Host.Services.GetRequiredService<IStateStore>().ExpireClientAsync(node.ClientId);
         Assert.False(await node.IsRegisteredAsync());
 
         rights.BySubject["node-x"] = ["after"];
