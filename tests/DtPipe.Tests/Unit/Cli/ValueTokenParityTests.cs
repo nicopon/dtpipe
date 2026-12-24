@@ -72,15 +72,15 @@ public class ValueTokenParityTests
     }
 
     [Fact]
-    public void OptionBinder_Unknown_Flag_Strict_Throws_And_Lenient_Skips()
+    public void OptionBinder_Skips_A_Token_Nothing_Declares()
     {
         var registry = new FlagRegistry();
+        registry.Register(new FlagDef("--sep", System.Array.Empty<string>(), FlagArity.Scalar, FlagScope.PerBranch, "separator"));
+
         var target = new BindTarget();
+        OptionBinder.BindCli(target, new[] { "--nope", "--sep", ";" }, registry, strict: true, lineFlags: LineFlags());
 
-        OptionBinder.BindCli(target, new[] { "--nope" }, registry); // lenient: skipped
-
-        Assert.Throws<InvalidOperationException>(() =>
-            OptionBinder.BindCli(target, new[] { "--nope" }, registry, strict: true, lineFlags: LineFlags()));
+        Assert.Equal(";", target.Sep);
     }
 
     /// <summary>
@@ -107,7 +107,7 @@ public class ValueTokenParityTests
 
         var target = new BindTarget();
         OptionBinder.BindCli(target, new[] { "-i", "csv:x.csv", "--sep", ";", "--limit", "5" },
-            registry, "csv", strict: true, lineFlags: LineFlags());
+            registry, strict: true, lineFlags: LineFlags());
 
         Assert.Equal(";", target.Sep);
     }
@@ -121,7 +121,7 @@ public class ValueTokenParityTests
         registry.Register(new FlagDef("--sep", System.Array.Empty<string>(), FlagArity.Scalar, FlagScope.PerBranch, "separator"));
 
         var target = new BindTarget();
-        OptionBinder.BindCli(target, new[] { "--limit", "--sep", ";" }, registry, "csv", lineFlags: LineFlags());
+        OptionBinder.BindCli(target, new[] { "--limit", "--sep", ";" }, registry, lineFlags: LineFlags());
 
         Assert.Equal("", target.Sep);
     }

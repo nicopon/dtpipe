@@ -828,7 +828,7 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--no-stats` | | Suppress progress bars and transfer statistics |
 | `--metrics-path` | `metrics.json` | Write structured execution results to a JSON file |
 | `--log` | `pipeline.log` | Write log output to a file. The log belongs to the process, so a job file has no key for it |
-| `--strict-bindings` | | Non-zero exit on the two binding faults that are otherwise tolerated: a flag nothing declares that consumes no value (one followed by a value is refused by the parser either way), and a job file's unrecognized `provider-options` or transformer `options` key (a warning otherwise). A flag that exists but is not an option of the branch's component is refused with or without it |
+| `--strict-bindings` | | Non-zero exit on the two binding faults that are otherwise tolerated: a flag nothing declares that consumes no value, wherever it stands on the line and beside `--job` too (one followed by a value is refused by the parser either way), and a job file's unrecognized `provider-options` or transformer `options` key (a warning otherwise). A flag that exists but is not an option of the branch's component is refused with or without it |
 | `--dry-run` | `10` | Run the pipeline over N source rows with the writer neutralised — see [Sample Mode](#sample-mode-and-materialisation) |
 | `--ignore-nulls` | | Skip transformations when the input cell is NULL |
 | `--session` | `mission-7` | Name the session materialised artefacts belong to |

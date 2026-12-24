@@ -507,7 +507,7 @@ public static class PipelineToJobConverter
         foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionsType))
             registry.Register(def);
 
-        OptionBinder.BindCli(instance, args, registry, prefix, lineFlags: lineFlags);
+        OptionBinder.BindCli(instance, args, registry, lineFlags: lineFlags);
         return OptionObjectExporter.CollectChanged(instance);
     }
 

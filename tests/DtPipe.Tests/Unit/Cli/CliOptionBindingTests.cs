@@ -50,7 +50,7 @@ public class CliOptionBindingTests
             registry.Register(def);
 
         var instance = Activator.CreateInstance(optionsType)!;
-        OptionBinder.BindCli(instance, tokens, registry, component);
+        OptionBinder.BindCli(instance, tokens, registry);
 
         AssertBound(prop.GetValue(instance), expected,
             $"'{tokens[0]}' was recognized for '{component}' and left {optionsType.Name}.{propertyName} untouched.");
@@ -73,7 +73,7 @@ public class CliOptionBindingTests
             registry.Register(def);
 
         var fromCli = Activator.CreateInstance(optionsType)!;
-        OptionBinder.BindCli(fromCli, tokens, registry, component);
+        OptionBinder.BindCli(fromCli, tokens, registry);
 
         // A job file keys provider options by property name, never by flag.
         var yamlValue = tokens.Length > 1 ? tokens[1] : "true";
