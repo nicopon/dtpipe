@@ -1,257 +1,281 @@
 {
-  "recorded": "2026-11-11T10:51:29Z",
+  "recorded": "2026-12-23T23:57:16Z",
   "machine_fingerprint": "Darwin/arm64/Apple M5 Pro/18c",
   "benchmarks": {
+    "AdoToArrowConversionBenchmarks.FixedWidthColumns": {
+      "mean_ns": 3436830.023,
+      "min_ns": 3434904.945,
+      "stddev_ns": 1835.959,
+      "allocated_bytes": 1365837
+    },
+    "AdoToArrowConversionBenchmarks.StringColumns": {
+      "mean_ns": 3532679.579,
+      "min_ns": 3522208.66,
+      "stddev_ns": 10962.19,
+      "allocated_bytes": 2781387
+    },
+    "AdoToArrowConversionBenchmarks.TemporalColumns": {
+      "mean_ns": 3216473.469,
+      "min_ns": 3212341.633,
+      "stddev_ns": 4289.334,
+      "allocated_bytes": 1609283
+    },
     "ArrowAdoBenchmarks.BindInt32Column": {
-      "mean_ns": 12857.061,
-      "min_ns": 12840.295,
-      "stddev_ns": 14.601,
+      "mean_ns": 13590.682,
+      "min_ns": 13528.476,
+      "stddev_ns": 57.945,
       "allocated_bytes": 72000
     },
     "ArrowAdoBenchmarks.BuildConfigDefault": {
-      "mean_ns": 71.767,
-      "min_ns": 71.708,
-      "stddev_ns": 0.053,
+      "mean_ns": 73.109,
+      "min_ns": 73.005,
+      "stddev_ns": 0.142,
       "allocated_bytes": 672
     },
     "ArrowAdoBenchmarks.BuildConfigNoOverrides": {
-      "mean_ns": 56.859,
-      "min_ns": 56.843,
-      "stddev_ns": 0.015,
+      "mean_ns": 57.586,
+      "min_ns": 57.497,
+      "stddev_ns": 0.109,
       "allocated_bytes": 448
     },
     "ArrowAdoBenchmarks.ReadToArrowBatches": {
-      "mean_ns": 2018081.977,
-      "min_ns": 2015010.254,
-      "stddev_ns": 4660.599,
-      "allocated_bytes": 423494
+      "mean_ns": 2065718.154,
+      "min_ns": 2059496.91,
+      "stddev_ns": 10249.536,
+      "allocated_bytes": 261755
     },
     "ArrowAdoBenchmarks.ReadToArrowBatchesNoOverrides": {
-      "mean_ns": 2029143.501,
-      "min_ns": 2022102.051,
-      "stddev_ns": 10304.436,
-      "allocated_bytes": 423517
+      "mean_ns": 2054155.22,
+      "min_ns": 2038892.418,
+      "stddev_ns": 13269.104,
+      "allocated_bytes": 261755
     },
     "ArrowAdoBenchmarks.RecordBatchReaderIterate": {
-      "mean_ns": 14818.646,
-      "min_ns": 14803.895,
-      "stddev_ns": 14.276,
-      "allocated_bytes": 73328
+      "mean_ns": 13614.626,
+      "min_ns": 13588.834,
+      "stddev_ns": 38.635,
+      "allocated_bytes": 73416
+    },
+    "ArrowTakeBenchmarks.DecodeEnum": {
+      "mean_ns": 46139.921,
+      "min_ns": 45765.223,
+      "stddev_ns": 325.986,
+      "allocated_bytes": 124809
+    },
+    "ArrowTakeBenchmarks.Filter": {
+      "mean_ns": 77167.85,
+      "min_ns": 76970.546,
+      "stddev_ns": 227.874,
+      "allocated_bytes": 196582
+    },
+    "ArrowTakeBenchmarks.Sample": {
+      "mean_ns": 18672.679,
+      "min_ns": 18617.105,
+      "stddev_ns": 48.359,
+      "allocated_bytes": 43032
     },
     "CheckpointBenchmarks.CipherOnly": {
-      "mean_ns": 1373196.75,
-      "min_ns": 1369910.318,
-      "stddev_ns": 3528.996,
-      "allocated_bytes": 20673498
+      "mean_ns": 1474669.515,
+      "min_ns": 1417187.256,
+      "stddev_ns": 51550.789,
+      "allocated_bytes": 20672416
     },
     "CheckpointBenchmarks.MaterialiseEncrypted": {
-      "mean_ns": 2272936.849,
-      "min_ns": 2269604.652,
-      "stddev_ns": 3363.463,
-      "allocated_bytes": 38026939
+      "mean_ns": 2199713.922,
+      "min_ns": 2184010.418,
+      "stddev_ns": 13762.71,
+      "allocated_bytes": 38026747
     },
     "CheckpointBenchmarks.MaterialiseUnencrypted": {
-      "mean_ns": 1063908.502,
-      "min_ns": 1056059.734,
-      "stddev_ns": 11364.144,
-      "allocated_bytes": 32220280
+      "mean_ns": 1010239.407,
+      "min_ns": 1003355.185,
+      "stddev_ns": 7657.342,
+      "allocated_bytes": 32219833
     },
-    "FormatDataTransformerBenchmarks.Transform": {
-      "mean_ns": 71.49,
-      "min_ns": 71.42,
-      "stddev_ns": 0.083,
-      "allocated_bytes": 456
+    "CheckpointBenchmarks.ReadEncrypted": {
+      "mean_ns": 1110722.928,
+      "min_ns": 1109454.59,
+      "stddev_ns": 1269.86,
+      "allocated_bytes": 11832539
+    },
+    "FormatDataTransformerBenchmarks.TransformBatch": {
+      "mean_ns": 150479.865,
+      "min_ns": 150342.153,
+      "stddev_ns": 119.317,
+      "allocated_bytes": 275455
+    },
+    "JsTransformersBenchmarks.Compute_Columnar_Wide_Arith_JintParallel": {
+      "mean_ns": 149110.257,
+      "min_ns": 147865.692,
+      "stddev_ns": 1750.461,
+      "allocated_bytes": 419990
+    },
+    "JsTransformersBenchmarks.Compute_Columnar_Wide_Complex_JintParallel": {
+      "mean_ns": 172952.138,
+      "min_ns": 170899.801,
+      "stddev_ns": 2661.746,
+      "allocated_bytes": 259513
+    },
+    "JsTransformersBenchmarks.Compute_Columnar_Wide_Impure_JintSeq": {
+      "mean_ns": 258507.982,
+      "min_ns": 257565.877,
+      "stddev_ns": 869.595,
+      "allocated_bytes": 296088
+    },
+    "JsTransformersBenchmarks.Compute_Columnar_Wide_String_JintParallel": {
+      "mean_ns": 282975.905,
+      "min_ns": 280170.919,
+      "stddev_ns": 2634.417,
+      "allocated_bytes": 1242207
+    },
+    "JsTransformersBenchmarks.Expand_Columnar_Wide_JsFallback": {
+      "mean_ns": 26733668.417,
+      "min_ns": 26688985.688,
+      "stddev_ns": 38754.077,
+      "allocated_bytes": 61366568
+    },
+    "JsTransformersBenchmarks.Expand_Columnar_Wide_NativeUnnest": {
+      "mean_ns": 1036742.106,
+      "min_ns": 1026867.717,
+      "stddev_ns": 9027.173,
+      "allocated_bytes": 2669938
+    },
+    "JsTransformersBenchmarks.Filter_Columnar_Wide_Compound": {
+      "mean_ns": 302998.339,
+      "min_ns": 302658.671,
+      "stddev_ns": 311.5,
+      "allocated_bytes": 204124
+    },
+    "JsTransformersBenchmarks.Filter_Columnar_Wide_MethodCall": {
+      "mean_ns": 336283.583,
+      "min_ns": 336230.814,
+      "stddev_ns": 62.359,
+      "allocated_bytes": 204125
+    },
+    "JsTransformersBenchmarks.Window_Columnar_Wide_Agg": {
+      "mean_ns": 283888.217,
+      "min_ns": 282343.079,
+      "stddev_ns": 2580.203,
+      "allocated_bytes": 319028
+    },
+    "JsTransformersBenchmarks.Window_Columnar_Wide_MapSpread": {
+      "mean_ns": 5721621.305,
+      "min_ns": 5703009.43,
+      "stddev_ns": 30174.349,
+      "allocated_bytes": 11533370
     },
     "ParquetReaderCellBenchmarks.P0_OpenOnly": {
-      "mean_ns": 48596.559,
-      "min_ns": 48492.79,
-      "stddev_ns": 116.818,
-      "allocated_bytes": 27878
-    },
-    "ParquetReaderCellBenchmarks.P10_Convert_Decimal_TypedMatchingScale": {
-      "mean_ns": 5831089.086,
-      "min_ns": 5807316.406,
-      "stddev_ns": 20604.282,
-      "allocated_bytes": 4737566
+      "mean_ns": 54429.699,
+      "min_ns": 54213.123,
+      "stddev_ns": 214.438,
+      "allocated_bytes": 13985
     },
     "ParquetReaderCellBenchmarks.P1_WholeStage": {
-      "mean_ns": 41665432.718,
-      "min_ns": 41051833.308,
-      "stddev_ns": 627531.771,
-      "allocated_bytes": 90325919
-    },
-    "ParquetReaderCellBenchmarks.P2_DecodeOnly": {
-      "mean_ns": 24574870.219,
-      "min_ns": 24446184.875,
-      "stddev_ns": 179762.928,
-      "allocated_bytes": 55901593
-    },
-    "ParquetReaderCellBenchmarks.P3_ArrowConversion": {
-      "mean_ns": 15762610.677,
-      "min_ns": 15748434.906,
-      "stddev_ns": 21293.125,
-      "allocated_bytes": 34447437
-    },
-    "ParquetReaderCellBenchmarks.P4_ArrowConversion_Typed": {
-      "mean_ns": 14329458.333,
-      "min_ns": 14324909.5,
-      "stddev_ns": 6703.759,
-      "allocated_bytes": 30251202
-    },
-    "ParquetReaderCellBenchmarks.P5_Convert_Guid": {
-      "mean_ns": 1457185.275,
-      "min_ns": 1438451.66,
-      "stddev_ns": 16823.043,
-      "allocated_bytes": 7890716
-    },
-    "ParquetReaderCellBenchmarks.P6_Convert_Decimal": {
-      "mean_ns": 10553519.734,
-      "min_ns": 10532352.203,
-      "stddev_ns": 19411.469,
-      "allocated_bytes": 11552672
-    },
-    "ParquetReaderCellBenchmarks.P7_Convert_String": {
-      "mean_ns": 1207168.811,
-      "min_ns": 1199599.449,
-      "stddev_ns": 7134.625,
-      "allocated_bytes": 6313057
-    },
-    "ParquetReaderCellBenchmarks.P8_Convert_Guid_NoAlloc": {
-      "mean_ns": 138066.176,
-      "min_ns": 137784.658,
-      "stddev_ns": 252.792,
-      "allocated_bytes": 1057448
-    },
-    "ParquetReaderCellBenchmarks.P9_Convert_Decimal_Typed": {
-      "mean_ns": 9892648.208,
-      "min_ns": 9795048.812,
-      "stddev_ns": 109202.554,
-      "allocated_bytes": 9454996
+      "mean_ns": 1189578.098,
+      "min_ns": 1184764.08,
+      "stddev_ns": 6010.995,
+      "allocated_bytes": 1426867
     },
     "PgToCsvCellBenchmarks.A1_ArrowBuild_FiveColumns": {
-      "mean_ns": 317748.163,
-      "min_ns": 317331.543,
-      "stddev_ns": 382.059,
-      "allocated_bytes": 802273
+      "mean_ns": 290866.363,
+      "min_ns": 288242.869,
+      "stddev_ns": 2484.968,
+      "allocated_bytes": 802239
     },
     "PgToCsvCellBenchmarks.A2_ArrowBuild_Guid": {
-      "mean_ns": 28735.993,
-      "min_ns": 28602.989,
-      "stddev_ns": 214.639,
-      "allocated_bytes": 180871
+      "mean_ns": 23908.396,
+      "min_ns": 23833.038,
+      "stddev_ns": 127.052,
+      "allocated_bytes": 180861
     },
     "PgToCsvCellBenchmarks.A3_ArrowBuild_Decimal": {
-      "mean_ns": 174763.401,
-      "min_ns": 174641.602,
-      "stddev_ns": 105.784,
-      "allocated_bytes": 148892
+      "mean_ns": 177312.873,
+      "min_ns": 176342.438,
+      "stddev_ns": 1153.269,
+      "allocated_bytes": 148877
     },
     "PgToCsvCellBenchmarks.A4_ArrowBuild_String": {
-      "mean_ns": 62657.606,
-      "min_ns": 61608.131,
-      "stddev_ns": 1529.425,
-      "allocated_bytes": 198526
-    },
-    "PgToCsvCellBenchmarks.B1_Bridge_AsExecutorDoes": {
-      "mean_ns": 343592.563,
-      "min_ns": 343002.014,
-      "stddev_ns": 547.703,
-      "allocated_bytes": 811035
+      "mean_ns": 50310.201,
+      "min_ns": 50250.796,
+      "stddev_ns": 51.885,
+      "allocated_bytes": 198485
     },
     "PgToCsvCellBenchmarks.B2_Bridge_ViaViewToArray": {
-      "mean_ns": 324781.691,
-      "min_ns": 323002.096,
-      "stddev_ns": 1668.238,
-      "allocated_bytes": 728403
+      "mean_ns": 123426.47,
+      "min_ns": 123196.482,
+      "stddev_ns": 203.904,
+      "allocated_bytes": 647634
     },
     "PgToCsvCellBenchmarks.B3_Bridge_ExtractionOnly": {
-      "mean_ns": 313313.768,
-      "min_ns": 311744.446,
-      "stddev_ns": 1360.187,
-      "allocated_bytes": 597332
+      "mean_ns": 246179.864,
+      "min_ns": 245119.853,
+      "stddev_ns": 1138.532,
+      "allocated_bytes": 515412
     },
     "PgToCsvCellBenchmarks.B4_Extract_Guid": {
-      "mean_ns": 56954.317,
-      "min_ns": 56724.927,
-      "stddev_ns": 245.929,
-      "allocated_bytes": 147456
+      "mean_ns": 65928.099,
+      "min_ns": 65696.945,
+      "stddev_ns": 207.951,
+      "allocated_bytes": 65537
     },
     "PgToCsvCellBenchmarks.B5_Extract_Decimal": {
-      "mean_ns": 34126.483,
-      "min_ns": 33884.404,
-      "stddev_ns": 321.771,
-      "allocated_bytes": 65536
+      "mean_ns": 66727.302,
+      "min_ns": 66605.87,
+      "stddev_ns": 193.836,
+      "allocated_bytes": 65537
     },
     "PgToCsvCellBenchmarks.B6_Extract_String": {
-      "mean_ns": 66620.851,
-      "min_ns": 66529.699,
-      "stddev_ns": 79.139,
+      "mean_ns": 33600.532,
+      "min_ns": 33235.814,
+      "stddev_ns": 394.752,
       "allocated_bytes": 155761
     },
     "PgToCsvCellBenchmarks.B7_Extract_Int32": {
-      "mean_ns": 37393.525,
-      "min_ns": 36502.424,
-      "stddev_ns": 939.332,
-      "allocated_bytes": 49152
+      "mean_ns": 33784.46,
+      "min_ns": 32876.2,
+      "stddev_ns": 1463.9,
+      "allocated_bytes": 49153
     },
     "PgToCsvCellBenchmarks.B8_Bridge_RowsToColumnar": {
-      "mean_ns": 432635.837,
-      "min_ns": 431822.652,
-      "stddev_ns": 705.747,
-      "allocated_bytes": 803678
+      "mean_ns": 438915.222,
+      "min_ns": 437229.35,
+      "stddev_ns": 1832.474,
+      "allocated_bytes": 510085
     },
     "PgToCsvCellBenchmarks.C1_CsvWrite": {
-      "mean_ns": 242097.785,
-      "min_ns": 240400.228,
-      "stddev_ns": 1627.453,
-      "allocated_bytes": 279139
+      "mean_ns": 432004.272,
+      "min_ns": 405180.806,
+      "stddev_ns": 23613.547,
+      "allocated_bytes": 797029
     },
     "SampleTapOverheadBenchmarks.ColumnarChain_Ordinary": {
-      "mean_ns": 1676724.419,
-      "min_ns": 1658219.889,
-      "stddev_ns": 16179.775,
-      "allocated_bytes": 3408123
+      "mean_ns": 2480645.671,
+      "min_ns": 2478007.812,
+      "stddev_ns": 2299.073,
+      "allocated_bytes": 3416336
     },
     "SampleTapOverheadBenchmarks.ColumnarChain_SampleRecording": {
-      "mean_ns": 1681433.159,
-      "min_ns": 1656443.033,
-      "stddev_ns": 21660.278,
-      "allocated_bytes": 3408355
+      "mean_ns": 2480518.392,
+      "min_ns": 2474609.375,
+      "stddev_ns": 5864.77,
+      "allocated_bytes": 3416517
     },
     "SampleTapOverheadBenchmarks.ColumnarChain_SampleSated": {
-      "mean_ns": 1648343.41,
-      "min_ns": 1646526.976,
-      "stddev_ns": 1624.394,
-      "allocated_bytes": 3408355
-    },
-    "SampleTapOverheadBenchmarks.RowChain_Ordinary": {
-      "mean_ns": 11398667.755,
-      "min_ns": 11385878.266,
-      "stddev_ns": 11571.248,
-      "allocated_bytes": 59236771
-    },
-    "SampleTapOverheadBenchmarks.RowChain_SampleRecording": {
-      "mean_ns": 14101439.779,
-      "min_ns": 14072030.914,
-      "stddev_ns": 40564.38,
-      "allocated_bytes": 59237003
-    },
-    "SampleTapOverheadBenchmarks.RowChain_SampleSated": {
-      "mean_ns": 12985833.654,
-      "min_ns": 12750355.148,
-      "stddev_ns": 229753.576,
-      "allocated_bytes": 59237003
+      "mean_ns": 2478190.538,
+      "min_ns": 2475530.926,
+      "stddev_ns": 3696.314,
+      "allocated_bytes": 3416658
     },
     "TypeConverterBenchmarks.ColumnConverterDelegate": {
-      "mean_ns": 12711.317,
-      "min_ns": 12630.369,
-      "stddev_ns": 104.446,
+      "mean_ns": 12822.549,
+      "min_ns": 12805.65,
+      "stddev_ns": 20.064,
       "allocated_bytes": 72000
     },
     "TypeConverterBenchmarks.ConvertValueDirectCall": {
-      "mean_ns": 15958.118,
-      "min_ns": 15950.476,
-      "stddev_ns": 6.797,
+      "mean_ns": 15996.9,
+      "min_ns": 15968.367,
+      "stddev_ns": 26.636,
       "allocated_bytes": 72000
     }
   }
