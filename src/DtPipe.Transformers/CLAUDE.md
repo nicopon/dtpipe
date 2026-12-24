@@ -28,7 +28,7 @@ sub-namespace.
   column keeps the ISO form of `ProducedValue`.
   `[CI: FormatDataTransformerTests, MaskDataTransformerTests, FilterDataTransformerTests, FakeDataTransformerTests]`
 - **A cell crosses to a script and back in one place, `JsValueConversion`**: what a script receives, what it hands
-  back, for the four JavaScript steps, both row views and the values Jint converts
+  back, and the refusal of `undefined`, for the four JavaScript steps, both row views and the values Jint converts
   itself (a member of a struct, an element of a list). A value handed back as it came is the value received, and none
   becomes a JavaScript number that is not it: a new type goes there, never in a step or a view, where a lossy
   `JsNumber.Create` or `ToObject()` rounds in silence. `[CI: JsReceivedValueTests, JsColumnReaderTests]`

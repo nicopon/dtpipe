@@ -315,6 +315,9 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         return AppendResultArrayToBuilders(result, appenders, state.ColJsKeys);
     }
 
+    private const string UndefinedAdvice =
+        "Each row object sets every column, null for an empty one: { ...rows[0], total: t } keeps the ones it does not name.";
+
     private static int AppendResultArrayToBuilders(
         JsValue result,
         ProducedColumn[] appenders,
@@ -329,7 +332,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             if (!item.IsObject()) continue;
             var obj = item.AsObject();
             for (int c = 0; c < colJsKeys.Length; c++)
-                JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(colJsKeys[c]));
+                JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(colJsKeys[c]), "--window-script", UndefinedAdvice);
             emitted++;
         }
         return emitted;

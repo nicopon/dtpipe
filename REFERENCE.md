@@ -353,11 +353,11 @@ sits in, wherever it falls among the step's flags.
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
-| `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**: an array of plain values is refused |
-| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates. Undeclared keys are not in the output schema and are dropped |
+| `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**: an array of plain values is refused, and so is an object that leaves a column `undefined`; `null` is an empty value |
+| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates, which every row object then sets. Undeclared keys are not in the output schema and are dropped |
 | `--window-count` | `5` | Accumulate N rows, then run `--window-script` over them |
 | `--window-key` | `"CustomerId"` | Run `--window-script` each time this column's value changes |
-| `--window-script` | `"rows.map(...)"` | JavaScript over the accumulated rows (`rows`); must return an array of rows |
+| `--window-script` | `"rows.map(...)"` | JavaScript over the accumulated rows (`rows`); must return an array of rows, each with every column: one left `undefined` is an error, `null` is an empty value. `{ ...rows[0], total: t }` keeps the columns it does not name |
 
 #### Fake values
 

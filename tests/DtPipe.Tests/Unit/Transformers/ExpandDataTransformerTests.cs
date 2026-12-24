@@ -264,6 +264,66 @@ public class ExpandDataTransformerTests
         Assert.True(ExpandDataTransformer.MovesAsIs(nonNullInt, nonNullInt));
     }
 
+    [Theory]
+    [InlineData("[{ ...row, Name: row.Name.nope }]")]
+    [InlineData("[{ Id: row.Id }]")]
+    public async Task An_Object_That_Leaves_A_Column_Undefined_Is_An_Error_Naming_The_Column(string script)
+    {
+        var transformer = await Ready(script);
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "a" }));
+
+        Assert.Contains("--expand returned undefined for column 'Name'", refusal.Message);
+    }
+
+    [Fact]
+    public async Task An_Explicit_Null_Is_An_Empty_Value()
+    {
+        var transformer = await Ready("[{ ...row, Name: null }]");
+
+        Assert.Equal([1, null], Assert.Single(StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "a" })));
+    }
+
+    /// <summary>The rule holds on the cell written: an expression may leave a column to a later one, and not for good.</summary>
+    [Theory]
+    [InlineData("[{ ...row, First: 'f', Last: 'l' }]", "f", "l")]
+    [InlineData("[{ ...row, First: 'f' }]", "f", null)]
+    public async Task A_Column_An_Expression_Leaves_Undefined_Is_For_A_Later_One_To_Set(string second, string first, string? last)
+    {
+        var transformer = new ExpandDataTransformer(
+            new ExpandOptions
+            {
+                Expand = ["[{ Id: row.Id, Name: row.Name }]", second],
+                ExpandTypes = new(StringComparer.OrdinalIgnoreCase) { ["First"] = "string", ["Last"] = "string" },
+            },
+            _realJsProvider);
+        await transformer.InitializeAsync(ReadyColumns);
+
+        if (last is null)
+            Assert.Contains("column 'Last'", Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "a" })).Message);
+        else
+            Assert.Equal([1, "a", first, last], Assert.Single(StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "a" })));
+    }
+
+    /// <summary>The columnar path of a plain unnest runs no script, so it takes only what a script would have set.</summary>
+    [Fact]
+    public async Task A_Declared_Column_No_Expression_Sets_Is_Refused_On_A_Plain_Unnest_Too()
+    {
+        List<PipeColumnInfo> columns = [new("tags", typeof(List<string>), false)];
+        var transformer = new ExpandDataTransformer(
+            new ExpandOptions
+            {
+                Expand = ["row.tags.map(t => ({ ...row, tag: t }))"],
+                ExpandTypes = new(StringComparer.OrdinalIgnoreCase) { ["tag"] = "string", ["other"] = "string" },
+            },
+            _realJsProvider);
+        await transformer.InitializeAsync(columns);
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, columns, new object?[] { new List<object?> { "a" } }));
+
+        Assert.Contains("column 'other'", refusal.Message);
+    }
+
     private static readonly List<PipeColumnInfo> ReadyColumns = [new("Id", typeof(int), false), new("Name", typeof(string), true)];
 
     private async Task<ExpandDataTransformer> Ready(string script)

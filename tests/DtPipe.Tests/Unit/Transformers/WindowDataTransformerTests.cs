@@ -197,4 +197,26 @@ public class WindowDataTransformerTests : IDisposable
         rowOut.Should().Equal(expected);
         batchOut.Should().Equal(expected);
     }
+
+    [Theory]
+    [InlineData("rows.map(r => ({ ...r, Val: r.Name.nope }))")]
+    [InlineData("rows.map(r => ({ Name: r.Name }))")]
+    public async Task An_Object_That_Leaves_A_Column_Undefined_Is_An_Error_Naming_The_Column(string script)
+    {
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => OneWindow(script));
+
+        refusal.Message.Should().Contain("--window-script returned undefined for column 'Val'");
+    }
+
+    [Fact]
+    public async Task An_Explicit_Null_Is_An_Empty_Value()
+        => Assert.Equal(["a", null], Assert.Single(await OneWindow("rows.map(r => ({ ...r, Val: null }))")));
+
+    private async Task<List<object?[]>> OneWindow(string script)
+    {
+        List<PipeColumnInfo> columns = [new("Name", typeof(string), true), new("Val", typeof(int), true)];
+        var transformer = new WindowDataTransformer(new WindowOptions { Count = 1, Script = script }, _jsProvider);
+        await transformer.InitializeAsync(columns);
+        return StepRows.Transform(transformer, columns, new object?[] { "a", 1 });
+    }
 }

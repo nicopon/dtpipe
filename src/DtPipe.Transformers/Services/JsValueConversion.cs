@@ -180,11 +180,20 @@ internal static class JsValueConversion
     }
 
     /// <summary>
-    /// Appends a script's result to its column: null for null or undefined, else the value under
-    /// <see cref="ProducedValue"/>'s table.
+    /// Appends what a script gives a column, under <see cref="ProducedValue"/>'s table: the one rule of every step that
+    /// writes a script's cell. Null is a value a script may mean. Undefined is the absence of one, a misspelt property
+    /// most often: written as null it would empty the column without a trace, so it stops the run.
     /// </summary>
-    public static void AppendJsValueToBuilder(ProducedColumn column, JsValue val)
+    /// <param name="column">The column the value lands in.</param>
+    /// <param name="val">The value the script gives it.</param>
+    /// <param name="source">What returned the value, to open the message of the refusal.</param>
+    /// <param name="advice">What to write instead, to end it.</param>
+    /// <exception cref="InvalidOperationException"><paramref name="val"/> is undefined; the message names the column.</exception>
+    public static void AppendJsValueToBuilder(ProducedColumn column, JsValue val, string source, string advice)
     {
+        if (val.IsUndefined())
+            throw new InvalidOperationException($"{source} returned undefined for column '{column.Field.Name}'. {advice}");
+
         column.Append(JsValueToClr(val));
     }
 
