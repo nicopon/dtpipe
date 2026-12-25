@@ -21,6 +21,6 @@ public class WindowOptions : ITransformerOptions
     [ComponentOption("--window-key", Description = "Column name to use for key-based windowing (flush when key changes)")]
     public string? Key { get; set; }
 
-    [ComponentOption("--window-script", Description = "Javascript script to execute on the accumulated window (variable 'rows'). Must return array of rows.")]
+    [ComponentOption("--window-script", Description = "Javascript script to execute on the accumulated window (variable 'rows'). Must return an array of row objects; [] writes none.")]
     public string? Script { get; set; }
 }

@@ -212,6 +212,48 @@ public class WindowDataTransformerTests : IDisposable
     public async Task An_Explicit_Null_Is_An_Empty_Value()
         => Assert.Equal(["a", null], Assert.Single(await OneWindow("rows.map(r => ({ ...r, Val: null }))")));
 
+    [Theory]
+    [InlineData("const n = rows.length; rows.map(r => r);", "it returned undefined")]
+    [InlineData("return null", "it returned null")]
+    [InlineData("({ ...rows[0] })", "it returned a single object")]
+    [InlineData("new Set(rows)", "it returned a single object")]
+    [InlineData("rows.map(r => r.Val)", "an element of the array is a number")]
+    [InlineData("[null]", "an element of the array is null")]
+    public async Task A_Script_That_Returns_No_Array_Of_Row_Objects_Is_Refused(string script, string what)
+    {
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => OneWindow(script));
+
+        refusal.Message.Should().Contain("--window-script expects").And.Contain("to return an array of row objects").And.Contain(what);
+    }
+
+    [Fact]
+    public async Task An_Empty_Array_Writes_No_Row() => Assert.Empty(await OneWindow("[]"));
+
+    [Fact]
+    public async Task A_List_A_Cell_Holds_Is_Judged_By_Its_Elements()
+    {
+        List<PipeColumnInfo> columns = [new("Tags", typeof(List<string>), true)];
+        var transformer = new WindowDataTransformer(new WindowOptions { Count = 1, Script = "rows[0].Tags" }, _jsProvider);
+        await transformer.InitializeAsync(columns);
+
+        var refusal = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, columns, new object?[] { new List<string> { "a" } }));
+
+        refusal.Message.Should().Contain("an element of the array is a string");
+    }
+
+    [Fact]
+    public async Task A_Key_No_Column_Carries_Is_Said_Once()
+    {
+        var (_, said) = await ConsoleSerialLock.CaptureAsync(async () =>
+        {
+            await OneWindow("[{ ...rows[0], total: 1 }, { ...rows[0], total: 2 }, { ...rows[0], late: 3 }]");
+            return 0;
+        });
+
+        said.Split("sets 'total', which is not a column of the output").Should().HaveCount(2);
+        said.Should().Contain("sets 'late'").And.Contain("--window-script").And.Contain("--compute \"total:null\"");
+    }
+
     private async Task<List<object?[]>> OneWindow(string script)
     {
         List<PipeColumnInfo> columns = [new("Name", typeof(string), true), new("Val", typeof(int), true)];

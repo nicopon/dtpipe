@@ -17,6 +17,11 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private readonly IJsEngineProvider _jsEngineProvider;
     private readonly ConditionalWeakTable<Engine, CompiledWindowState> _engineCache = new();
 
+    private readonly ScriptRows _rows = new(
+        "--window-script",
+        "Return one object per row, as 'rows.map(r => ({ ...r }))', or [] to write none.",
+        key => $"Add the column before the window, --compute \"{key}:null\" --compute-types \"{key}:string\", to keep it.");
+
     private readonly List<object?[]> _buffer = new();
     private object? _lastKey = null;
 
@@ -39,6 +44,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         await base.InitializeAsync(sourceColumns, cancellationToken);
 
         _columnNames = sourceColumns.Select(c => c.Name).ToArray();
+        _rows.SetColumns(_columnNames);
 
         if (!string.IsNullOrWhiteSpace(_options.Script))
         {
@@ -148,7 +154,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(windowCount));
-                        outRowCount += AppendResultArrayToBuilders(result, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!, state.ColJsKeys);
                         pos += windowCount;
                     }
                 }
@@ -216,7 +222,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(runLen));
-                        outRowCount += AppendResultArrayToBuilders(result, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!, state.ColJsKeys);
                         _lastKey = runKey;
                         pos = runEnd;
                     }
@@ -312,25 +318,23 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             rowPool[i].SetRow(_buffer[i]);
 
         var result = EvaluateWindow(engine, state.Function, state.RowWindow(_buffer.Count));
-        return AppendResultArrayToBuilders(result, appenders, state.ColJsKeys);
+        return AppendResultArrayToBuilders(engine, result, appenders, state.ColJsKeys);
     }
 
     private const string UndefinedAdvice =
         "Each row object sets every column, null for an empty one: { ...rows[0], total: t } keeps the ones it does not name.";
 
-    private static int AppendResultArrayToBuilders(
+    private int AppendResultArrayToBuilders(
+        Engine engine,
         JsValue result,
         ProducedColumn[] appenders,
         JsString[] colJsKeys)
     {
-        if (!result.IsArray()) return 0;
-
+        var script = _options.Script!.Trim();
         int emitted = 0;
-        var array = result.AsArray();
-        foreach (var item in array)
+        foreach (var item in _rows.Elements(engine, result, script))
         {
-            if (!item.IsObject()) continue;
-            var obj = item.AsObject();
+            var obj = _rows.Row(item, script);
             for (int c = 0; c < colJsKeys.Length; c++)
                 JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(colJsKeys[c]), "--window-script", UndefinedAdvice);
             emitted++;
