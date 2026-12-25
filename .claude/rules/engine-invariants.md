@@ -200,6 +200,8 @@ or none, and `CarriesLiteralSecret` refuses a text that holds one. The network t
 resolver of a command line and of a job file, and in Core's fallback: left as written, it names a file or a
 table and the run succeeds. An interpolator that does not know a token answers `null`; it never hands the
 token back. Only a job read as written (`interpolate: false`) and the cursor probe keep it.
+**A whole value is a reference by its scheme alone** (`keyring://…`): a bare word is the text the author wrote, and never
+goes to the chain, where the environment answers any name.
 `[CI: CompositeStringContentResolverTests, InterpolationUnificationTests]` `[local: validate_interpolation.sh]`
 
 ## A parameter value is confined by its type

@@ -65,6 +65,7 @@ public class PipelineLexer
         // flag does not consume a value (it is kept as a boolean in RawArgs for OptionBinder), so
         // whatever follows it arrives here as a bare token.
         string? lastUnknownFlag = null;
+        string? firstUnknownFlag = null;
 
         // The switch last seen, if it was the immediately preceding token. A switch takes no value,
         // so a `true`/`false` after it arrives as a bare token and would be read as a query.
@@ -205,6 +206,7 @@ public class PipelineLexer
 
                     // Unknown flag — store as boolean, captured in RawArgs for OptionBinder.
                     lastUnknownFlag = token;
+                    firstUnknownFlag ??= token;
                     globalDict[token] = "true";
                     if (!seenPerStage.TryGetValue(token, out var unknownStages))
                     {
@@ -267,6 +269,14 @@ public class PipelineLexer
         if (currentBranchArgs.Count > 0)
             branches.Add(BuildBranch(currentBranchFlags, currentBranchArgs));
 
+        // Judged here, the one place that reads the whole line: a component's binder sees the tokens of its own stage,
+        // and none of a line that runs a job file.
+        var globals = MapGlobals(globalDict);
+        if (globals.StrictBindings && firstUnknownFlag != null)
+            throw new InvalidOperationException(
+                $"Unrecognized flag '{firstUnknownFlag}': no component and no command declares it. Check its spelling "
+              + "(see 'dtpipe --help'), or leave --strict-bindings out to have unknown flags ignored.");
+
         var jobFile = globalDict.TryGetValue("--job", out var job) ? job?.ToString() : null;
         foreach (var branch in branches)
         {
@@ -275,15 +285,15 @@ public class PipelineLexer
             RejectReaderFlagsWithoutAReader(branch);
         }
 
-        return new ParsedPipeline(MapGlobals(globalDict), branches);
+        return new ParsedPipeline(globals, branches);
     }
 
     /// <summary>
     /// A job file is the source of the branches: the conversion loads them from it and never opens the
     /// branches of the line, so a flag of a branch given beside <c>--job</c> would be lexed, validated
     /// and dropped, with exit 0. It is refused, named as typed. Only the engine controls the conversion
-    /// applies to the loaded job (<see cref="EngineOverrideFlags"/>) stay; an unrecognised switch is
-    /// not a flag of the grammar and keeps the policy of any other line.
+    /// applies to the loaded job (<see cref="EngineOverrideFlags"/>) stay; an unrecognised switch has the
+    /// verdict of any other line, given before this one.
     /// </summary>
     private void RejectBranchFlagsBesideAJobFile(BranchSpec branch, string jobFile)
     {

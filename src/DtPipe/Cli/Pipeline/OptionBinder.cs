@@ -32,26 +32,22 @@ public static class OptionBinder
     /// <para>
     /// A stage slice is never made only of the component's own flags: it opens with the boundary
     /// token that defined it (<c>-i</c> for the reader, <c>-o</c> for the writer) and carries the
-    /// engine and structural flags written alongside. Judging those against the component's
-    /// registry alone is what made <c>--strict-bindings</c> exit 1 on every command line there is,
-    /// on the very first token — so a token absent from <paramref name="registry"/> is classified
-    /// against <paramref name="lineFlags"/> before anything is decided about it.
+    /// engine and structural flags written alongside: a token absent from <paramref name="registry"/>
+    /// is skipped, with its value when <paramref name="lineFlags"/> says it takes one.
     /// </para>
     /// <para>
-    /// A token the line declares is skipped with its value, whoever owns it. A token the line does
-    /// not declare is unrecognized, and strict mode refuses it. The narrower fault — a flag that
-    /// exists but belongs to another component, so it binds nothing here — is refused earlier and
-    /// unconditionally by <see cref="PipelineToJobConverter"/>, which names what the component does
-    /// accept; a second verdict on it here would be one more message to keep in step for nothing.
+    /// No verdict on such a token belongs here. One nothing declares is refused under
+    /// <c>--strict-bindings</c> by <see cref="PipelineLexer"/>, which reads the whole line; one that
+    /// belongs to another component, so it binds nothing here, by <see cref="PipelineToJobConverter"/>,
+    /// which names what the component does accept.
     /// </para>
     /// </remarks>
-    public static void BindCli(object target, string[] args, FlagRegistry registry, string prefix = "", bool strict = false, FlagRegistry? lineFlags = null)
+    public static void BindCli(object target, string[] args, FlagRegistry registry, bool strict = false, FlagRegistry? lineFlags = null)
     {
         var type = target.GetType();
         var props = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
         // Inverse of flag-def generation: canonical name (+ explicit aliases) → property.
         var flagMap = BuildFlagToPropertyMap(props, type);
-        var component = string.IsNullOrEmpty(prefix) ? type.Name : prefix;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -61,14 +57,8 @@ public static class OptionBinder
             var def = registry.Lookup(token);
             if (def == null)
             {
-                var foreign = lineFlags?.Lookup(token);
                 // Its value token is no more ours than the flag itself.
-                if (foreign is { ConsumesNextToken: true }) i++;
-
-                if (strict && lineFlags != null && foreign == null)
-                    throw new InvalidOperationException(
-                        $"Unrecognized flag '{token}' for component '{component}'. " +
-                        "Check the provider prefix and flag spelling (see 'dtpipe --help'), or remove --strict-bindings to skip unknown flags.");
+                if (lineFlags?.Lookup(token) is { ConsumesNextToken: true }) i++;
                 continue;
             }
 

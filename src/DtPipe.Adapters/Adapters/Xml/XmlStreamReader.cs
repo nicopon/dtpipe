@@ -59,8 +59,6 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        var encoding = Encoding.GetEncoding(_options.Encoding);
-
         if (string.IsNullOrEmpty(_filePath) || _filePath == "-")
         {
             if (!Console.IsInputRedirected)
@@ -77,10 +75,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             _stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, _options.BufferSize, FileOptions.None);
         }
 
-        InitializePathMatcher();
-        _stream = new FragmentXmlStream(_stream);
-
-        _xmlReader = XmlReader.Create(_stream, _xmlReaderSettings);
+        _xmlReader = Opened(_stream);
 
         InitializePathMatcher();
 
@@ -168,9 +163,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             // STDIN: We cannot reset. We must have already opened it in OpenAsync
             if (_xmlReader == null)
             {
-                var standardInput = Console.OpenStandardInput();
-                var fragmentStream = new FragmentXmlStream(standardInput);
-                _xmlReader = XmlReader.Create(fragmentStream, _xmlReaderSettings);
+                _xmlReader = Opened(Console.OpenStandardInput());
             }
             return;
         }
@@ -192,9 +185,27 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             throw new FileNotFoundException($"XML file not found: {_filePath}", _filePath);
 
         _stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, _options.BufferSize, FileOptions.None);
-        var fragStream = new FragmentXmlStream(_stream);
-        _xmlReader = XmlReader.Create(fragStream, _xmlReaderSettings);
+        _xmlReader = Opened(_stream);
     }
+
+    /// <summary>
+    /// A document says its own encoding, by its mark or its declaration, UTF-8 when it says none: the option overrides it
+    /// when it names another than its default.
+    /// </summary>
+    private XmlReader Opened(Stream stream)
+    {
+        var fragments = new FragmentXmlStream(stream);
+        return string.Equals(_options.Encoding, new XmlReaderOptions().Encoding, StringComparison.OrdinalIgnoreCase)
+            ? XmlReader.Create(fragments, _xmlReaderSettings)
+            : XmlReader.Create(TextDecoding.Read(fragments, _options.Encoding, "XML", _filePath), _xmlReaderSettings);
+    }
+
+    // The framework gives no other sign of it. Worded otherwise, the fault stays its own, which names the line too.
+    private static bool IsUndecodable(XmlException fault) =>
+        fault.Message.StartsWith("Invalid character in the given encoding", StringComparison.Ordinal);
+
+    private UndecodableTextException Undecodable(XmlException fault) =>
+        TextDecoding.Refusal("XML", _filePath, fault.LineNumber, "the encoding the document declares, UTF-8 when it declares none");
 
     private void InitializePathMatcher()
     {
@@ -233,11 +244,40 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
     }
 
+    private async Task<bool> NextNodeAsync()
+    {
+        try
+        {
+            return await _xmlReader!.ReadAsync();
+        }
+        catch (XmlException fault) when (IsUndecodable(fault))
+        {
+            throw Undecodable(fault);
+        }
+    }
+
+    /// <summary>The record of the matched element the reader stands on, consumed entirely.</summary>
+    private object? ReadMatched()
+    {
+        try
+        {
+            // subReader itself is unfortunately not fully async for all operations in some .NET versions
+            // but its base reader is.
+            using var subReader = _xmlReader!.ReadSubtree();
+            subReader.Read(); // Must be called once to position on the element
+            return ParseElement(subReader, "");
+        }
+        catch (XmlException fault) when (IsUndecodable(fault))
+        {
+            throw Undecodable(fault);
+        }
+    }
+
     private async IAsyncEnumerable<object?> EnumerateRawRecordsAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         if (_xmlReader == null) yield break;
 
-        while (await _xmlReader.ReadAsync())
+        while (await NextNodeAsync())
         {
             if (ct.IsCancellationRequested) yield break;
 
@@ -251,15 +291,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
                 if (IsMatch())
                 {
-                    // For matched elements, we consume them entirely with ReadSubtree
-                    using (var subReader = _xmlReader.ReadSubtree())
-                    {
-                        // subReader itself is unfortunately not fully async for all operations in some .NET versions
-                        // but its base reader is.
-                        subReader.Read(); // Must be called once to position on the element
-                        object? record = ParseElement(subReader, "");
-                        if (record != null) yield return record;
-                    }
+                    if (ReadMatched() is { } record) yield return record;
 
                     // After ReadSubtree, decrement depth since we're done with the matched element
                     _depth--;

@@ -158,6 +158,12 @@ for the writers' converter: `NumberStyles.Number` alone reads `1,5` as 15. Infer
 `double` and a `decimal` there too, one rule for every text reader, judged off the text: a decimal has
 already rounded a number past its own digits.
 
+**A text reader decodes its input through `TextDecoding`** (`DtPipe.Adapters`, `Common/`), which refuses the bytes the
+encoding does not decode, naming the line and `--encoding`. Never open a `StreamReader` over a source with an encoding of
+the framework's: its decoder, and the one a byte order mark switches it to, hand on U+FFFD in code 0. XML keeps the
+framework's detection of the document's own encoding, whose decoder refuses, and gives that refusal the same words.
+`[CI: UndecodableTextTests]` `[unchecked: a new text reader that bypasses it]`
+
 **A value reaches a column of another type by one conversion, on every path of a writer.**
 `ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its

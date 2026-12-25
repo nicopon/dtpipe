@@ -105,7 +105,7 @@ public class ProviderConfigurationService
                 {
                     var tempRegistry = new Pipeline.FlagRegistry();
                     foreach (var f in contributor.GetFlagDefs()) tempRegistry.Register(f);
-                    Pipeline.OptionBinder.BindCli(instance, stageArgs, tempRegistry, factory.ComponentName,
+                    Pipeline.OptionBinder.BindCli(instance, stageArgs, tempRegistry,
                         strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
 
                     foreach (var extraType in activeOptionTypes.Skip(1))
@@ -113,7 +113,7 @@ public class ProviderConfigurationService
                         var extraInstance = _registry.Get(extraType);
                         var extraFlags = new Pipeline.FlagRegistry();
                         foreach (var f in CliOptionBuilder.GenerateFlagDefsForType(extraType)) extraFlags.Register(f);
-                        Pipeline.OptionBinder.BindCli(extraInstance, stageArgs, extraFlags, factory.ComponentName,
+                        Pipeline.OptionBinder.BindCli(extraInstance, stageArgs, extraFlags,
                             strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
                         _registry.RegisterByType(extraType, extraInstance);
                     }

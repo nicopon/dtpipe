@@ -580,6 +580,26 @@ public class PipelineLexerTests
         Assert.Contains("'ja.yaml' is the source of the branches", ex.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The lexer alone reads the whole line: a component's binder sees the tokens of its own stage and none beside a
+    /// job file, so a verdict left to it lets the other places through with exit 0.
+    /// </summary>
+    [Theory]
+    [InlineData("--job ja.yaml --foo")]
+    [InlineData("--foo --job ja.yaml")]
+    [InlineData("-i generate:2 --foo -o x.csv")]
+    [InlineData("-i generate:2 --filter a --foo -o x.csv")]
+    [InlineData("-i generate:2 --alias s --from s --sql q --foo -o x.csv")]
+    [InlineData("-i generate:2 -o x.csv --export-job j.yaml --foo")]
+    public void A_Flag_Nothing_Declares_Is_Refused_Under_Strict_Bindings_Wherever_It_Stands(string line)
+    {
+        var args = line.Split(' ');
+        Assert.NotNull(_lexer.Parse(args));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => _lexer.Parse([.. args, "--strict-bindings"]));
+        Assert.Contains("Unrecognized flag '--foo'", ex.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_Bind_Compression_Flags_Reach_The_Globals_Beside_A_Job_File()
     {

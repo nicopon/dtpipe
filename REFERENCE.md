@@ -112,6 +112,9 @@ depend on the context.
 Steps are composable: a keyring block can itself contain `${{ENV_VAR}}` placeholders that are
 resolved afterwards.
 
+A variable is read inside `${{…}}` alone: `-o NAME` writes to a target called `NAME`, whether or
+not a variable has that name, and `-o '${{NAME}}'` to the one the variable holds.
+
 A `${{…}}` that nothing resolves (a variable that is not set, an alias the keyring does not hold)
 stops the run with exit code `1`, naming it, before anything is written. A variable set to an empty
 text resolves to it.
@@ -291,7 +294,7 @@ strings:
 | `--unsafe-query` | | Allow non-SELECT queries (stored procs, etc.) |
 | `--csv-separator` | `","` | CSV field separator |
 | `--csv-has-header` | `false` | Whether the CSV has a header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
-| `--encoding` | `ISO-8859-1` | Text file encoding |
+| `--encoding` | `ISO-8859-1` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares). A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
@@ -828,7 +831,7 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--no-stats` | | Suppress progress bars and transfer statistics |
 | `--metrics-path` | `metrics.json` | Write structured execution results to a JSON file |
 | `--log` | `pipeline.log` | Write log output to a file. The log belongs to the process, so a job file has no key for it |
-| `--strict-bindings` | | Non-zero exit on the two binding faults that are otherwise tolerated: a flag nothing declares that consumes no value (one followed by a value is refused by the parser either way), and a job file's unrecognized `provider-options` or transformer `options` key (a warning otherwise). A flag that exists but is not an option of the branch's component is refused with or without it |
+| `--strict-bindings` | | Non-zero exit on the two binding faults that are otherwise tolerated: a flag nothing declares that consumes no value, wherever it stands on the line and beside `--job` too (one followed by a value is refused by the parser either way), and a job file's unrecognized `provider-options` or transformer `options` key (a warning otherwise). A flag that exists but is not an option of the branch's component is refused with or without it |
 | `--dry-run` | `10` | Run the pipeline over N source rows with the writer neutralised — see [Sample Mode](#sample-mode-and-materialisation) |
 | `--ignore-nulls` | | Skip transformations when the input cell is NULL |
 | `--session` | `mission-7` | Name the session materialised artefacts belong to |

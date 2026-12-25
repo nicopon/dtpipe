@@ -30,6 +30,8 @@ declares). The file is the source of the branches: `PipelineToJobConverter.Conve
 reads the branches of the line, so the lexer refuses, naming it as typed, every flag of a branch given
 beside `--job` that `EngineOverrideFlags.All` does not list. That list is what the conversion applies
 to the loaded job; a control joins it only when the conversion reads it, never the other way round.
+A flag nothing declares is the lexer's to refuse under `--strict-bindings`, on every line: a component's binder sees its own
+stage alone, and none of a `--job` line.
 `--export-job <file>` serialises the CLI pipeline through `JobFileWriter` and exits without running; a blank file name is refused.
 `[CI: PipelineLexerTests]`
 
