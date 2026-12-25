@@ -5,7 +5,8 @@ set -e
 # F9 — dialect-aware upsert convergence: the same CSV source is upserted twice into
 # every available driver; final row counts must equal the source row count (conflicts
 # resolved, no duplicates). A table that is all key, which an Upsert has nothing to update in,
-# keeps its rows.
+# keeps its rows. A table that does not exist is created with its key, by a run that names no
+# strategy as by an Upsert and an Ignore.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/require.sh
@@ -85,9 +86,27 @@ check_keys_only() { # label, connstring
     pass "[$label] key-only table upserted"
 }
 
+check_missing_table() { # label, connstring
+    local label="$1" cs="$2" strategy cnt
+    local run=("$DTPIPE" -i "generate:$ROWS" --rename GenerateIndex:Id --compute "Val:'v' + row.Id"
+        -o "$cs" --table up_missing --key Id --no-stats)
+    for strategy in "" Upsert Ignore; do
+        "${run[@]}" --strategy Recreate --post-exec "DROP TABLE up_missing" > /dev/null 2>&1 \
+            || fail "[$label] could not leave the table missing"
+        "${run[@]}" ${strategy:+--strategy "$strategy"} > /dev/null 2>&1 \
+            || fail "[$label] ${strategy:-no strategy}: a missing table was not created"
+        # The key refuses the same rows a second time, whether the run then fails or skips them.
+        "${run[@]}" --strategy Append > /dev/null 2>&1 || true
+        cnt=$("$DTPIPE" -i "$cs" --query "SELECT COUNT(*) AS cnt FROM up_missing" -o csv:- --no-stats 2>/dev/null | tail -1 | tr -d '\r')
+        [ "$cnt" = "$ROWS" ] || fail "[$label] ${strategy:-no strategy}: expected $ROWS rows under the created key, got $cnt"
+    done
+    pass "[$label] missing table created with its key: no strategy, Upsert, Ignore"
+}
+
 # Always-available file drivers exercise the dialect builders in-process.
 check_target "duckdb"  "duck:$A/up.duckdb"   "up_tbl"
 check_keys_only "duckdb" "duck:$A/up.duckdb"
+check_missing_table "duckdb" "duck:$A/up.duckdb"
 
 # SQLite requires a pre-existing PRIMARY KEY (same contract as server drivers).
 rm -f "$A/up.db"
@@ -104,6 +123,7 @@ cnt=$(tail -n +2 "$out" | head -1 | tr -d ' \r')
 [ "$cnt" = "$ROWS" ] || fail "[sqlite] expected $ROWS rows after double upsert, got $cnt"
 pass "[sqlite] $ROWS rows after double upsert (no duplicates)"
 check_keys_only "sqlite" "sqlite:$A/up.db"
+check_missing_table "sqlite" "sqlite:$A/up.db"
 
 # Server drivers when the persistent infra is reachable.
 if nc -z localhost 5440 2>/dev/null; then
@@ -121,6 +141,7 @@ if nc -z localhost 5440 2>/dev/null; then
     [ "$cnt" = "$ROWS" ] || fail "[postgres] expected $ROWS rows after double upsert, got $cnt"
     pass "[postgres] $ROWS rows after double upsert (no duplicates)"
     check_keys_only "postgres" "$PG"
+    check_missing_table "postgres" "$PG"
 else
     echo "SKIP: postgres infra not reachable (start tests/infra)"
 fi
@@ -140,18 +161,21 @@ if nc -z 127.0.0.1 3306 2>/dev/null; then
     [ "$cnt" = "$ROWS" ] || fail "[mysql] expected $ROWS rows after double upsert, got $cnt"
     pass "[mysql] $ROWS rows after double upsert (no duplicates)"
     check_keys_only "mysql" "$MYSQL"
+    check_missing_table "mysql" "$MYSQL"
 else
     echo "SKIP: mysql infra not reachable (start tests/infra)"
 fi
 
 if nc -z localhost 1434 2>/dev/null; then
     check_keys_only "mssql" "$MSSQL"
+    check_missing_table "mssql" "$MSSQL"
 else
     echo "SKIP: sql server infra not reachable (start tests/infra)"
 fi
 
 if nc -z localhost 1522 2>/dev/null; then
     check_keys_only "oracle" "$ORA"
+    check_missing_table "oracle" "$ORA"
 else
     echo "SKIP: oracle infra not reachable (start tests/infra)"
 fi

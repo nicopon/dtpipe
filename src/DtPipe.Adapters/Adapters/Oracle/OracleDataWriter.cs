@@ -89,25 +89,17 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
         _sourceColumns = _columns!.ToArray();
-        TargetSchemaInfo? result = null;
-        switch (_options.Strategy)
+        var result = _options.Strategy switch
         {
-            case OracleWriteStrategy.Recreate:
-                result = await base.ApplyRecreateStrategyAsync(ct);
-                break;
-            case OracleWriteStrategy.Truncate:
-                result = await base.ApplyTruncateStrategyAsync(ct);
-                break;
-            case OracleWriteStrategy.Append:
-                result = await base.ApplyAppendStrategyAsync(ct);
-                break;
-            case OracleWriteStrategy.DeleteThenInsert:
-                result = await base.ApplyDeleteThenInsertStrategyAsync(ct);
-                break;
-            case OracleWriteStrategy.Upsert:
-            case OracleWriteStrategy.Ignore:
-                await ApplyUpsertIgnoreStrategyAsync(ct);
-                break;
+            OracleWriteStrategy.Recreate => await ApplyRecreateStrategyAsync(ct),
+            OracleWriteStrategy.Truncate => await ApplyTruncateStrategyAsync(ct),
+            OracleWriteStrategy.DeleteThenInsert => await ApplyDeleteThenInsertStrategyAsync(ct),
+            _ => await ApplyAppendStrategyAsync(ct),
+        };
+
+        if (_options.Strategy is OracleWriteStrategy.Upsert or OracleWriteStrategy.Ignore)
+        {
+            await ResolveMergeKeysAsync(ct);
         }
 
         await SyncFromTargetAsync(ct);
@@ -129,7 +121,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         catch (OracleException ex) when (ex.Number == 942) { /* ORA-00942: table or view does not exist */ }
     }
 
-    private async Task ApplyUpsertIgnoreStrategyAsync(CancellationToken ct)
+    private async Task ResolveMergeKeysAsync(CancellationToken ct)
     {
         // 1. Sync columns from target
         var targetInfo = await InspectTargetAsync(ct);
