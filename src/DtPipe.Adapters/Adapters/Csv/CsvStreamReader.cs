@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 using CsvHelper;
 using CsvHelper.Configuration;
 using DtPipe.Adapters.Common;
@@ -63,11 +62,9 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     public async Task OpenAsync(CancellationToken ct = default)
     {
-        var encoding = Encoding.GetEncoding(_options.Encoding);
-
         if (_input.IsStdio)
         {
-            _streamReader = new StreamReader(await _input.OpenReadAsync(ct), encoding);
+            _streamReader = Decoded(await _input.OpenReadAsync(ct));
         }
         else
         {
@@ -81,7 +78,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
                     $"CSV file has no header line, so it declares no columns: {_input.DisplayName}. "
                     + "A file holding only a header row is read normally, as zero rows.");
             }
-            _streamReader = new StreamReader(_stream, encoding, detectEncodingFromByteOrderMarks: true, bufferSize: 65536, leaveOpen: true);
+            _streamReader = Decoded(_stream, bufferSize: 65536, leaveOpen: true);
         }
 
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
@@ -135,7 +132,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             }
             // A remote input's fault is never a type that cannot be inferred: taken for one, it would end in text
             // columns and exit code 0 over an object that changed or could not be read.
-            catch (Exception ex) when (_input.IsLocal && !ct.IsCancellationRequested)
+            // Nor are bytes the encoding does not decode: the read would refuse them, or a bound would hide them.
+            catch (Exception ex) when (_input.IsLocal && !ct.IsCancellationRequested && ex is not UndecodableTextException)
             {
                 _logger.LogWarning(ex, "Auto column-type inference failed, falling back to string columns.");
             }
@@ -151,6 +149,9 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }).ToList();
         Schema = ArrowSchemaFactory.Create(Columns);
     }
+
+    private StreamReader Decoded(Stream stream, int bufferSize = -1, bool leaveOpen = false) =>
+        TextDecoding.Read(stream, _options.Encoding, "CSV", _input.DisplayName, bufferSize, leaveOpen);
 
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
@@ -234,7 +235,6 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         if (sampleRows <= 0 || !_input.CanReopen)
             return new Dictionary<string, string>();
 
-        var encoding = Encoding.GetEncoding(_options.Encoding);
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
             Delimiter = _options.Separator,
@@ -245,7 +245,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
         // Use a separate stream handle so we don't interfere with the main reader
         await using var fs = await _input.OpenReadAsync(ct);
-        using var sr = new StreamReader(fs, encoding);
+        using var sr = Decoded(fs);
         using var csv = new CsvReader(sr, config);
 
         string[] headers;

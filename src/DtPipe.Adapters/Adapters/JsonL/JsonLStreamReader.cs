@@ -1,6 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Types;
@@ -167,8 +166,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             // STDIN: We cannot reset. If we already have a stream, we keep it.
             if (_streamReader == null)
             {
-                var encoding = Encoding.GetEncoding(_options.Encoding);
-                _streamReader = new StreamReader(await _input.OpenReadAsync(ct), encoding);
+                _streamReader = Decoded(await _input.OpenReadAsync(ct));
             }
             return;
         }
@@ -190,11 +188,17 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
                 _stream = null;
             }
 
-            var encoding2 = Encoding.GetEncoding(_options.Encoding);
             _stream = await _input.OpenReadAsync(ct);
-            _streamReader = new StreamReader(_stream, encoding2, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            _streamReader = Decoded(_stream, leaveOpen: true);
         }
     }
+
+    private StreamReader Decoded(Stream stream, bool leaveOpen = false) =>
+        TextDecoding.Read(stream, _options.Encoding, "JSONL", _input.DisplayName, leaveOpen: leaveOpen);
+
+    private IAsyncEnumerable<JsonElement> ElementsOf(Stream stream, string[] pathParts, CancellationToken ct) =>
+        JsonStreamingPathReader.StreamArrayAsync(
+            TextDecoding.ReadUtf8(stream, _options.Encoding, "JSON", _input.DisplayName), pathParts, ct);
 
     private async Task InferSchemaAsync(CancellationToken ct)
     {
@@ -288,13 +292,12 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
         Dictionary<string, object?>? merged = null;
         int count = 0;
-        var encoding = Encoding.GetEncoding(_options.Encoding);
 
         if (string.IsNullOrEmpty(_options.Path))
         {
             // Classic JSONL: read N lines from a fresh stream
             await using var fs = await _input.OpenReadAsync(ct);
-            using var sr = new StreamReader(fs, encoding);
+            using var sr = Decoded(fs);
 
             while (count < sampleRows && !ct.IsCancellationRequested)
             {
@@ -314,7 +317,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             var pathParts = _options.Path.Split('.', StringSplitOptions.RemoveEmptyEntries);
             await using var fs = await _input.OpenReadAsync(ct);
 
-            await foreach (var element in JsonStreamingPathReader.StreamArrayAsync(fs, pathParts, ct))
+            await foreach (var element in ElementsOf(fs, pathParts, ct))
             {
                 var converted = ToValue(element);
                 if (converted is Dictionary<string, object?> d)
@@ -383,7 +386,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             // inference pass) leaves it positioned for the next one (the real pass) to continue from.
             var pathParts = _options.Path.Split('.', StringSplitOptions.RemoveEmptyEntries);
             _pathElementEnumerator ??= _isResetSupported
-                ? JsonStreamingPathReader.StreamArrayAsync(_stream!, pathParts, _pathElementsCts.Token).GetAsyncEnumerator()
+                ? ElementsOf(_stream!, pathParts, _pathElementsCts.Token).GetAsyncEnumerator()
                 : EnumeratePathElementsFromStdinAsync(pathParts, _pathElementsCts.Token).GetAsyncEnumerator();
 
             while (!ct.IsCancellationRequested && await _pathElementEnumerator.MoveNextAsync())

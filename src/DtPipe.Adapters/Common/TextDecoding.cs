@@ -1,0 +1,142 @@
+using System.Text;
+
+namespace DtPipe.Adapters.Common;
+
+/// <summary>An input holds bytes its encoding does not decode.</summary>
+internal sealed class UndecodableTextException(string message) : Exception(message);
+
+/// <summary>
+/// How every text reader decodes its input. Bytes the encoding does not decode stop the read, naming the line and the
+/// option that says the encoding; a framework decoder left to its default hands on U+FFFD instead, a wrong value in code
+/// 0. The characters before the fault are handed on first, so a read bounded before it is not refused. A byte order mark
+/// says the encoding, whatever the option names.
+/// </summary>
+internal static class TextDecoding
+{
+    /// <summary>The text of <paramref name="stream"/>, for a reader that takes characters.</summary>
+    public static StreamReader Read(Stream stream, string encoding, string format, string name, int bufferSize = -1, bool leaveOpen = false) =>
+        new(stream, new CheckedEncoding(encoding, format, name), detectEncodingFromByteOrderMarks: false, bufferSize, leaveOpen);
+
+    /// <summary>The same text in UTF-8, for a reader that takes bytes. The stream stays its owner's to dispose.</summary>
+    public static Stream ReadUtf8(Stream stream, string encoding, string format, string name) =>
+        Encoding.CreateTranscodingStream(stream, new CheckedEncoding(encoding, format, name), new UTF8Encoding(false), leaveOpen: true);
+
+    public static UndecodableTextException Refusal(string format, string name, long line, string encoding) =>
+        new($"{format} line {line} of {(name is "" or "-" ? "the standard input" : name)} holds bytes that are not text in {encoding}. "
+            + "Give the encoding the text is written in with '--encoding' (ISO-8859-1, UTF-16…).");
+
+    /// <summary>An encoding by its name, whose decoder skips what it does not decode and keeps where the first fault stands.</summary>
+    private static Encoding Of(string name) => Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, new FaultMark());
+
+    // UTF-32 before UTF-16, whose mark opens the other's.
+    private static readonly Encoding[] _marked = [Of("utf-8"), Of("utf-32"), Of("utf-32BE"), Of("utf-16"), Of("utf-16BE")];
+
+    /// <summary>An encoding as a <see cref="StreamReader"/> and a transcoding stream take one: only its decoder is asked for.</summary>
+    private sealed class CheckedEncoding(string named, string format, string name) : Encoding
+    {
+        private readonly Encoding _named = Of(named);
+
+        public override Decoder GetDecoder() => new CheckedDecoder(_named, (line, encoding) => Refusal(format, name, line, encoding));
+
+        // The mark may name another encoding than the option, and the bytes held to look for one come out with the next block.
+        public override int GetMaxCharCount(int byteCount) => Math.Max(_named.GetMaxCharCount(byteCount), byteCount) + CheckedDecoder.HeadLength;
+
+        public override int GetMaxByteCount(int charCount) => _named.GetMaxByteCount(charCount);
+        public override int GetByteCount(char[] chars, int index, int count) => throw new NotSupportedException();
+        public override int GetBytes(char[] chars, int charIndex, int charCount, byte[] bytes, int byteIndex) => throw new NotSupportedException();
+        public override int GetCharCount(byte[] bytes, int index, int count) => throw new NotSupportedException();
+        public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex) => throw new NotSupportedException();
+    }
+
+    private sealed class CheckedDecoder(Encoding named, Func<long, string, Exception> refusal) : Decoder
+    {
+        /// <summary>The bytes the longest byte order mark takes.</summary>
+        public const int HeadLength = 4;
+
+        private readonly byte[] _head = new byte[HeadLength];
+        private int _held;
+        private Encoding _encoding = named;
+        private Decoder? _decoder;
+        private long _line = 1;
+        private bool _stopped;
+
+        public override int GetChars(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush)
+        {
+            var written = 0;
+            if (_decoder is null)
+            {
+                var taken = Math.Min(HeadLength - _held, bytes.Length);
+                bytes[..taken].CopyTo(_head.AsSpan(_held));
+                _held += taken;
+                bytes = bytes[taken..];
+                if (_held < HeadLength && !flush) return 0;
+
+                written = Decode(Unmarked(_head.AsSpan(0, _held)), chars, flush: false);
+            }
+            if (!_stopped) written += Decode(bytes, chars[written..], flush);
+
+            // Handed on before the refusal, which the next call gives; a flush has no next call.
+            return _stopped && (written == 0 || flush) ? throw refusal(_line, _encoding.WebName) : written;
+        }
+
+        /// <summary>Opens the decoder the byte order mark names, or the option's, on what follows the mark.</summary>
+        private ReadOnlySpan<byte> Unmarked(ReadOnlySpan<byte> head)
+        {
+            var mark = 0;
+            foreach (var marked in _marked)
+            {
+                if (!head.StartsWith(marked.Preamble)) continue;
+                _encoding = marked;
+                mark = marked.Preamble.Length;
+                break;
+            }
+            _decoder = _encoding.GetDecoder();
+            return head[mark..];
+        }
+
+        private int Decode(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush)
+        {
+            var written = _decoder!.GetChars(bytes, chars, flush);
+            if (((FaultMarkBuffer)_decoder.FallbackBuffer).At is { } at)
+            {
+                // The decoder went on past the fault: what follows it is counted, and left out. All of the block follows a
+                // fault that began in the block before.
+                written = at < 0 ? 0 : written - _encoding.GetDecoder().GetCharCount(bytes[at..], flush);
+                _stopped = true;
+            }
+            _line += chars[..written].Count('\n');
+            return written;
+        }
+
+        public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex) =>
+            GetChars(bytes, byteIndex, byteCount, chars, charIndex, flush: false);
+
+        public override int GetChars(byte[] bytes, int byteIndex, int byteCount, char[] chars, int charIndex, bool flush) =>
+            GetChars(bytes.AsSpan(byteIndex, byteCount), chars.AsSpan(charIndex), flush);
+
+        public override int GetCharCount(byte[] bytes, int index, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class FaultMark : DecoderFallback
+    {
+        public override int MaxCharCount => 0;
+
+        public override DecoderFallbackBuffer CreateFallbackBuffer() => new FaultMarkBuffer();
+    }
+
+    private sealed class FaultMarkBuffer : DecoderFallbackBuffer
+    {
+        /// <summary>Where the first fault stands in the block being decoded, negative when it began in the block before.</summary>
+        public int? At { get; private set; }
+
+        public override bool Fallback(byte[] bytesUnknown, int index)
+        {
+            At ??= index;
+            return false;
+        }
+
+        public override int Remaining => 0;
+        public override char GetNextChar() => '\0';
+        public override bool MovePrevious() => false;
+    }
+}

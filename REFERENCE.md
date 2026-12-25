@@ -294,7 +294,7 @@ strings:
 | `--unsafe-query` | | Allow non-SELECT queries (stored procs, etc.) |
 | `--csv-separator` | `","` | CSV field separator |
 | `--csv-has-header` | `false` | Whether the CSV has a header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
-| `--encoding` | `ISO-8859-1` | Text file encoding |
+| `--encoding` | `ISO-8859-1` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares). A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |

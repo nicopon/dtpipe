@@ -87,6 +87,16 @@ This applies to CSV, JSONL and XML. `--max-sample` sets how many rows inference 
 
 The type names and the rules: [REFERENCE.md](../../REFERENCE.md#type-hints).
 
+## Encoding
+
+```bash
+dtpipe -i clients.csv --encoding ISO-8859-1 -o clients.parquet
+```
+
+A text file is read as UTF-8, or as its byte order mark says. Bytes the encoding does not decode
+stop the run, naming the line. An XML document's own declaration counts, unless `--encoding` names
+another encoding than UTF-8.
+
 ## Nested values
 
 A list or a nested object keeps its shape where the target has one (a Parquet list, struct or map, a
