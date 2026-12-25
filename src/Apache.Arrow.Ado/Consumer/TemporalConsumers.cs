@@ -75,32 +75,50 @@ public sealed class Date64Consumer : BaseAdoConsumer<Date64Array.Builder, Date64
     }
 }
 
+/// <summary>A moment that carries digits below the unit its column counts in, which reading it would drop.</summary>
+public sealed class FinerThanUnitException() : OverflowException("The value carries digits below the unit of its column.");
+
 public sealed class TimestampConsumer : BaseAdoConsumer<TimestampArray.Builder, TimestampArray, TimestampType>
 {
+    private readonly long _ticks;
     private TemporalRead _read;
 
     public TimestampConsumer(int columnIndex, TimestampType type)
-        : base(columnIndex, type, new TimestampArray.Builder(type)) { }
+        : base(columnIndex, type, new TimestampArray.Builder(type))
+        => _ticks = type.Unit switch
+        {
+            TimeUnit.Second => TimeSpan.TicksPerSecond,
+            TimeUnit.Millisecond => TimeSpan.TicksPerMillisecond,
+            TimeUnit.Microsecond => TimeSpan.TicksPerMicrosecond,
+            _ => 1
+        };
+
     protected override void ConsumeValue(DbDataReader reader)
     {
         switch (TemporalReads.Resolve(ref _read, reader, ColumnIndex))
         {
             case TemporalRead.DateTime:
-                Builder.Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(reader.GetDateTime(ColumnIndex)));
+                Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(reader.GetDateTime(ColumnIndex)));
                 return;
             case TemporalRead.DateTimeOffset:
-                Builder.Append(reader.GetFieldValue<DateTimeOffset>(ColumnIndex));
+                Append(reader.GetFieldValue<DateTimeOffset>(ColumnIndex));
                 return;
         }
 
         var obj = reader.GetValue(ColumnIndex);
         if (obj is DateTimeOffset dto)
-            Builder.Append(dto);
+            Append(dto);
         else if (obj is DateTime dt)
             // Not new DateTimeOffset(dt): it resolves a zone-less value against the local zone.
-            Builder.Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(dt));
+            Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(dt));
         else
             throw TemporalReads.CannotRead(obj, "a timestamp");
+    }
+
+    private void Append(DateTimeOffset moment)
+    {
+        if (moment.Ticks % _ticks != 0) throw new FinerThanUnitException();
+        Builder.Append(moment);
     }
 }
 

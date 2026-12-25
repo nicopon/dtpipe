@@ -20,7 +20,7 @@ public class TemporalReadTests
 {
     public static TheoryData<DateTime> WallClocks =>
     [
-        new DateTime(2024, 2, 29, 23, 59, 59, DateTimeKind.Unspecified).AddTicks(1_234_567),
+        new DateTime(2024, 2, 29, 23, 59, 59, DateTimeKind.Unspecified).AddTicks(1_234_560),
         new DateTime(1900, 1, 1, 0, 0, 0, DateTimeKind.Utc),
         new DateTime(2024, 7, 14, 12, 0, 0, DateTimeKind.Local),
     ];
@@ -41,7 +41,7 @@ public class TemporalReadTests
     [Fact]
     public void A_DateTimeOffset_Reads_Alike_Through_GetFieldValue_And_GetValue()
     {
-        var value = new DateTimeOffset(2024, 3, 31, 1, 30, 0, TimeSpan.FromHours(-9.5)).AddTicks(42);
+        var value = new DateTimeOffset(2024, 3, 31, 1, 30, 0, TimeSpan.FromHours(-9.5)).AddTicks(40);
         var type = new TimestampType(TimeUnit.Microsecond, "UTC");
         var typed = Declaring(typeof(DateTimeOffset));
         typed.Setup(r => r.GetFieldValue<DateTimeOffset>(0)).Returns(value);
@@ -49,6 +49,16 @@ public class TemporalReadTests
         Assert.Equal(
             Cell(new TimestampConsumer(0, type), Boxed(value)),
             Cell(new TimestampConsumer(0, type), typed.Object));
+    }
+
+    [Fact]
+    public void A_Moment_Finer_Than_The_Unit_Of_Its_Column_Is_Refused()
+    {
+        var type = new TimestampType(TimeUnit.Microsecond, "UTC");
+        var moment = new DateTimeOffset(2024, 3, 31, 1, 30, 0, TimeSpan.Zero).AddTicks(42);
+
+        foreach (var value in new object[] { moment, moment.UtcDateTime })
+            Assert.Throws<FinerThanUnitException>(() => Cell(new TimestampConsumer(0, type), Boxed(value)));
     }
 
     [Fact]
