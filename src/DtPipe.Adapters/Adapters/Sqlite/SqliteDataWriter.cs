@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Apache.Arrow;
-using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -17,7 +16,6 @@ namespace DtPipe.Adapters.Sqlite;
 
 public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 {
-    private long _recordsWritten;
 
     /// <summary>
     /// A column the type table has no row for is refused (<see cref="SqliteColumns.Refusal"/>). A date and a time of day are
@@ -26,29 +24,35 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
         => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? SqliteColumns.Refusal(f));
 
-    // Whether a decimal bound to this column lands as a double. Under REAL affinity SQLite turns the text
-    // of a decimal into one whatever it rounds; INTEGER and NUMERIC keep a text they would round, TEXT any.
-    private bool[]? _decimalBecomesDouble;
-
-    private async ValueTask<bool[]> DecimalBecomesDoubleAsync(CancellationToken ct)
+    /// <summary>
+    /// A column takes a value as it comes, since SQLite types the cell and not the column, but for what its affinity would
+    /// change without a word: a decimal under REAL affinity, whose text becomes a double whatever it rounds (INTEGER and
+    /// NUMERIC keep a text they would round, TEXT any); a text under a numeric affinity (INTEGER, REAL or NUMERIC), stored as a
+    /// number when it reads as one, an INTEGER when it is one that fits, else a REAL, which keeps 15 digits; and a NaN, which
+    /// any column stores as NULL.
+    /// </summary>
+    protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
     {
-        var target = await InspectTargetAsync(ct);
-        return _columns!.Select(c =>
-            target?.Columns.FirstOrDefault(t => string.Equals(t.Name, c.Name, StringComparison.OrdinalIgnoreCase)) is not { } column
-            || _typeMapper.MapFromProviderType(column.NativeType) == typeof(double)).ToArray();
-    }
+        var (name, native) = (column.SourceName, column.Target.NativeType);
+        var decimalBecomesDouble = _typeMapper.MapFromProviderType(native) == typeof(double);
+        var textBecomesNumber = HasNumericAffinity(native);
 
-    // Whether a text bound to this column becomes a number: a column whose affinity is numeric (INTEGER, REAL or
-    // NUMERIC) stores a text that reads as a number as an INTEGER when it is one that fits, else as a REAL, which keeps
-    // 15 digits. A text that does not read as a number is kept as it is, whatever the column declares.
-    private bool[]? _textBecomesNumber;
+        return column with { Target = column.Target with { Field = null }, Keep = Kept };
 
-    private async ValueTask<bool[]> TextBecomesNumberAsync(CancellationToken ct)
-    {
-        var target = await InspectTargetAsync(ct);
-        return _columns!.Select(c =>
-            target?.Columns.FirstOrDefault(t => string.Equals(t.Name, c.Name, StringComparison.OrdinalIgnoreCase)) is { } column
-            && HasNumericAffinity(column.NativeType)).ToArray();
+        object Kept(object value) => value switch
+        {
+            double.NaN or float.NaN => throw new ValueNotKeptException(
+                $"Column '{name}' would store the source's NaN as NULL: filter the value out, or read the column as text " +
+                "(declare it 'string', or cast it in the query)."),
+            decimal number when decimalBecomesDouble && !TextNumber.DoubleHolds(number.ToString(CultureInfo.InvariantCulture), out _)
+                => throw new ValueNotKeptException(
+                    $"Column '{name}' is {native}, which SQLite stores as a double, and the source sends a number one would round: keep it as text " +
+                    "(declare the column 'string', or cast it in the query)."),
+            string text when textBecomesNumber && RoundedAsNumber(text) => throw new ValueNotKeptException(
+                $"Column '{name}' is {native}, whose numeric affinity would store a number the source sends as a REAL, which rounds it: " +
+                "write it to a TEXT column, or round it in the query."),
+            _ => value
+        };
     }
 
     // SQLite's rules of affinity, in their order: INT, then CHAR, CLOB or TEXT, then BLOB or no type, then numeric.
@@ -67,7 +71,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
            && !TextNumber.TryReadInteger<long>(text, out _)
            && !TextNumber.DoubleHolds(text, out _);
 
-    private static object? ToBindValue(object? value) => value switch
+    private static object ToBindValue(object value) => value switch
     {
         DateOnly d => d.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
         TimeOnly t => t.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture),
@@ -157,30 +161,30 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     }
 
     /// <summary>
-    /// Inserts the records of a batch one by one, which is how SQLite takes them, in one transaction: a cell reads
-    /// as its column's reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the
-    /// batch. The writer owns the batch and disposes it.
+    /// Inserts the records of a batch one by one, which is how SQLite takes them, in one transaction, each cell read as its
+    /// target's column. The writer owns the batch and disposes it.
     /// </summary>
     public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {
             if (batch.Length == 0) return;
-            var cells = new Func<int, object?>[batch.ColumnCount];
-            for (var i = 0; i < cells.Length; i++)
-                cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
-            await InterruptibleCall.RunAsync(Interrupt, () => InsertAsync(batch.Length, (row, column) => cells[column](row), ct), ct);
+            var conversion = await ConversionAsync(ct);
+            await InterruptibleCall.RunAsync(Interrupt, () => InsertAsync(conversion, batch, ct), ct);
         }
     }
 
-    private async Task InsertAsync(int count, Func<int, int, object?> cell, CancellationToken ct)
+    private async Task InsertAsync(TargetConversion conversion, RecordBatch batch, CancellationToken ct)
     {
         if (_connection!.State != ConnectionState.Open) await ((DbConnection)_connection).OpenAsync(ct);
 
+        var cells = conversion.Read(batch).Select(c => c.Reader()).ToArray();
+        var columns = conversion.Columns.Select(c => new PipeColumnInfo(c.Target.Name, typeof(object), true, c.Target.IsCaseSensitive)).ToList();
+
         await using var transaction = await ((DbConnection)_connection).BeginTransactionAsync(ct);
 
-        var paramNames = string.Join(", ", Enumerable.Range(0, _columns!.Count).Select(i => $"@p{i}"));
-        var columnNames = string.Join(", ", _columns.Select(c => SqlIdentifierHelper.GetSafeIdentifier(_dialect, c)));
+        var paramNames = string.Join(", ", Enumerable.Range(0, columns.Count).Select(i => $"@p{i}"));
+        var columnNames = string.Join(", ", columns.Select(c => SqlIdentifierHelper.GetSafeIdentifier(_dialect, c)));
 
         using var cmd = (SqliteCommand)_connection.CreateCommand();
         cmd.Transaction = (SqliteTransaction)transaction;
@@ -194,7 +198,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         {
             // F9: conflict-clause shape is dialect-owned; VALUES stay writer-side params.
             sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames}) ");
-            sql.Append(_dialect.BuildParameterizedConflictClause(_keyColumns, _columns));
+            sql.Append(_dialect.BuildParameterizedConflictClause(_keyColumns, columns));
         }
         else
         {
@@ -202,38 +206,16 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         }
 
         cmd.CommandText = sql.ToString();
-        _decimalBecomesDouble ??= await DecimalBecomesDoubleAsync(ct);
-        _textBecomesNumber ??= await TextBecomesNumberAsync(ct);
-
-        for (int i = 0; i < _columns.Count; i++)
+        for (var i = 0; i < columns.Count; i++)
         {
             cmd.Parameters.Add(new SqliteParameter($"@p{i}", null));
         }
 
-        for (var row = 0; row < count; row++)
+        for (var row = 0; row < batch.Length; row++)
         {
-            _recordsWritten++;
-            for (int i = 0; i < _columns.Count; i++)
+            for (var i = 0; i < cells.Length; i++)
             {
-                var value = cell(row, i);
-                // SQLite stores a NaN as NULL, with no error of its own.
-                if (value is double.NaN or float.NaN)
-                    throw new ColumnValueRefusedException(
-                        $"Record {_recordsWritten}", _columns[i].Name, value.GetType().Name.ToLowerInvariant(),
-                        "holds NaN, which SQLite stores as NULL",
-                        "Filter the value out, or read the column as text: declare it 'string', or cast it in the source query.");
-                if (value is decimal number && _decimalBecomesDouble[i]
-                    && !TextNumber.DoubleHolds(number.ToString(CultureInfo.InvariantCulture), out _))
-                    throw new ColumnValueRefusedException(
-                        $"Record {_recordsWritten}", _columns[i].Name, "decimal",
-                        "holds a number a SQLite REAL column would round",
-                        "Keep it as text: declare the column 'string', or cast it in the source query.");
-                if (value is string text && _textBecomesNumber[i] && RoundedAsNumber(text))
-                    throw new ColumnValueRefusedException(
-                        $"Record {_recordsWritten}", _columns[i].Name, "string",
-                        "holds a number this column's numeric affinity would store as a REAL, which rounds it",
-                        "Keep it as text: write it to a TEXT column, or round it in the source query.");
-                cmd.Parameters[i].Value = ToBindValue(CompositeCellJson.RenderIfComposite(value)) ?? DBNull.Value;
+                cmd.Parameters[i].Value = cells[i](row) is { } value ? ToBindValue(CompositeCellJson.RenderIfComposite(value)!) : DBNull.Value;
             }
             await cmd.ExecuteNonQueryAsync(ct);
         }
@@ -291,8 +273,10 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 !notNull && !isPk,
                 isPk,
                 false,
-                ExtractMaxLength(dataType)
-            ));
+                ExtractMaxLength(dataType))
+            {
+                Field = _typeMapper.FieldOf(colName, dataType, null, null, !notNull && !isPk)
+            });
         }
 
         long? rowCount = null;
