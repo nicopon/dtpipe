@@ -208,8 +208,10 @@ run_test "T29" "$DTPIPE -i artifacts/test_data.csv --expand \"row.FirstName.spli
 echo -e "\n### DAG & Fan-out Tests ###"
 # T30: DAG fan-out: one source routed to two different file targets simultaneously
 run_test "T30" "$DTPIPE -i artifacts/test_data.csv --alias src --from src -o artifacts/output_t30_a.parquet --from src -o artifacts/output_t30_b.csv"
-# T31: Compute serializes the entire row as a JSON object into a new column
-run_test "T31" "$DTPIPE -i artifacts/test_data.csv --compute \"Data:row\" -o artifacts/output_t31.csv"
+# T31: [ERROR] Compute returns an object into a text column: refused, naming the way to write it
+run_test "T31" "$DTPIPE -i artifacts/test_data.csv --compute \"Data:row\" -o artifacts/output_t31.csv" "Return JSON.stringify"
+# T31b: Compute serializes the entire row as JSON text into a new column
+run_test "T31b" "$DTPIPE -i artifacts/test_data.csv --compute \"Data:JSON.stringify({ ...row })\" -o artifacts/output_t31b.csv"
 # T32: DuckDB heterogeneous JOIN: PostgreSQL × SQL Server 
 run_test "T32" "$DTPIPE -i \"$PG\" -q \"SELECT * FROM users_test\" --alias p -i \"$MSSQL\" -q \"SELECT * FROM users_test\" --alias m --from p --ref m --sql \"SELECT p.*, m.credit_card FROM p JOIN m ON p.id = m.id\" -o artifacts/output_t32.csv"
 # T33: DuckDB SQL predicate filter on Parquet with string equality
@@ -335,7 +337,7 @@ run_test "T88" "$DTPIPE -i artifacts/test_data.csv --rename \"NonExistent:New\" 
 # succeeds. Without --table it died on a missing target table, exercising nothing.
 run_test "T89" "$DTPIPE -i artifacts/test_data.csv -o artifacts/output_t89.duckdb --table \"output_t89\" --no-schema-validation"
 # T90: Invalid Compute Script (Syntax Error)
-run_test "T90" "$DTPIPE -i artifacts/test_data.csv --compute \"Score:{ row.Score \" -o null" "Unexpected token"
+run_test "T90" "$DTPIPE -i artifacts/test_data.csv --compute \"Score:{ row.Score \" -o null" "Unexpected end of input"
 # T105: [ERROR] filter references a column dropped upstream: must fail, not silently drop every row
 run_test "T105" "$DTPIPE -i artifacts/test_data.csv --drop \"Email\" --filter \"row.Email.includes('@')\" -o artifacts/output_t105.csv" "Column 'Email' not found in schema"
 
