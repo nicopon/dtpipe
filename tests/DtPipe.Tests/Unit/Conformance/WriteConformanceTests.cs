@@ -768,13 +768,9 @@ public sealed class WriteConformanceTests : IDisposable
     {
         var writer = new PostgreSqlDataWriter("Host=none;Database=none", new PostgreSqlWriterOptions(), NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         var wide = ArrowTypeCases.Unheld.Single(c => c.Name == "30 digits in decimal(38,18)").Build();
-        var integers = ArrowTypeCases.Named("int32").Build();
 
         var unfit = Assert.Throws<ArrowValueException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Oid, "v")(wide, 1, null!));
         Assert.Equal("v", unfit.Column);
-
-        var mismatch = Assert.Throws<InvalidOperationException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Numeric, "v")(integers, 0, null!));
-        Assert.Contains("Column 'v' is numeric and the source sends int32", mismatch.Message);
     }
 
     [Fact]

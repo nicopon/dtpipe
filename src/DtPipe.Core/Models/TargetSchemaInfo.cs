@@ -1,3 +1,5 @@
+using Apache.Arrow;
+
 namespace DtPipe.Core.Models;
 
 /// <summary>
@@ -44,4 +46,14 @@ public sealed record TargetColumnInfo(
     int? Precision = null,
     int? Scale = null,
     bool IsCaseSensitive = false
-);
+)
+{
+    /// <summary>What a cell of the column is, or null when the target names no type of its own and takes a value as it comes.</summary>
+    public Field? Field { get; init; }
+
+    /// <summary>The digits of a second a time or a timestamp keeps, which its field's unit does not say.</summary>
+    public int? FractionDigits { get; init; }
+
+    /// <summary>False for a type no value of the pipeline has a form for: the column takes nulls alone.</summary>
+    public bool TakesValues { get; init; } = true;
+}

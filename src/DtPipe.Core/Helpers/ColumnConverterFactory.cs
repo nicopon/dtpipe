@@ -69,6 +69,9 @@ public static class ColumnConverterFactory
         if (source is null || source == typeof(object))
             return ByValueType(column);
 
+        if (target == typeof(decimal) && source == target && column.Keeps.Scale is not null)
+            return Each(v => Kept((decimal)v, column));
+
         if (target == source || target.IsAssignableFrom(source))
             return CutsFraction(source, column.Keeps) ? Each(WholeFraction(source, column)) : static v => v ?? DBNull.Value;
 

@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Models;
 
@@ -8,7 +11,7 @@ namespace DtPipe.Core.Abstractions;
 /// <param name="MaxPrecision">Widest precision the engine accepts.</param>
 /// <param name="MaxScale">Largest scale the engine accepts, never above the precision.</param>
 /// <param name="BareIsExact">Whether the keyword alone is an exact type of no fixed width.</param>
-public sealed record DecimalSpelling(string Keyword, int MaxPrecision, int MaxScale, bool BareIsExact = false)
+public sealed partial record DecimalSpelling(string Keyword, int MaxPrecision, int MaxScale, bool BareIsExact = false)
 {
     /// <summary>
     /// The declaration for a column that declares no width. It holds every value such a column carries:
@@ -28,6 +31,15 @@ public sealed record DecimalSpelling(string Keyword, int MaxPrecision, int MaxSc
            && p >= 1 && p <= MaxPrecision && s >= 0 && s <= p && s <= MaxScale
             ? $"{Keyword}({p},{s})"
             : null;
+
+    /// <summary>The precision and scale a declaration such as <c>DECIMAL(10,2)</c> spells, or null when it spells none.</summary>
+    public static (int Precision, int Scale)? WidthOf(string nativeType)
+        => DeclaredWidth().Match(nativeType) is { Success: true } width
+            ? (int.Parse(width.Groups[1].ValueSpan, CultureInfo.InvariantCulture), int.Parse(width.Groups[2].ValueSpan, CultureInfo.InvariantCulture))
+            : null;
+
+    [GeneratedRegex(@"\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$")]
+    private static partial Regex DeclaredWidth();
 }
 
 /// <summary>
@@ -69,6 +81,15 @@ public interface ITypeMapper
     /// Example: "TIMESTAMP" → typeof(DateTime), "VARCHAR2" → typeof(string)
     /// </summary>
     Type MapFromProviderType(string providerType);
+
+    /// <summary>The native type a <c>CREATE TABLE</c> or an <c>ADD COLUMN</c> gives a column of <paramref name="field"/>.</summary>
+    string NativeTypeOf(Field field) => MapToProviderType(new PipeColumnInfo(field));
+
+    /// <summary>
+    /// What a cell of the column <paramref name="name"/> of the native type <paramref name="nativeType"/> is, or null for a
+    /// type the dialect's table does not name.
+    /// </summary>
+    Field? FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable) => null;
 
     /// <summary>
     /// Builds the full native type string from schema parameters.

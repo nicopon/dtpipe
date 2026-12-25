@@ -1,4 +1,5 @@
 using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Tests.Fixtures;
 using DtPipe.Tests.Helpers;
@@ -37,7 +38,7 @@ public class PostgreSqlWriterInterruptedRunTests(GlobalDatabaseFixture fixture)
         await writer.InitializeAsync(columns);
         await writer.WriteRecordBatchAsync(first);
         await writer.WriteRecordBatchAsync(second);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await writer.WriteRecordBatchAsync(last));
+        var ex = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () => await writer.WriteRecordBatchAsync(last));
 
         Assert.Contains("Column 'n' is bytea and the source sends int32", ex.Message);
         Assert.Equal(["1 | ", "2 | ", "3 | ", "4 | "], await ReadBackAsync(connectionString));

@@ -25,6 +25,18 @@ public sealed class ColumnValueRefusedException(
     string where, string column, string sourceType, string problem, string remedy, Exception? inner = null)
     : InvalidOperationException($"{where}: column '{column}' ({sourceType}) {problem}. {remedy}", inner)
 {
+    private readonly string? _refusal;
+
+    /// <summary>
+    /// The refusal of a value by the writers' conversion, whose <paramref name="refusal"/> already names the column, both types
+    /// and the way out: only the record is added.
+    /// </summary>
+    public ColumnValueRefusedException(string where, string column, string sourceType, string refusal)
+        : this(where, column, sourceType, "is not converted", refusal)
+        => _refusal = $"{where}: {refusal}";
+
+    public override string Message => _refusal ?? base.Message;
+
     public string Where { get; } = where;
     public string Column { get; } = column;
     public string SourceType { get; } = sourceType;

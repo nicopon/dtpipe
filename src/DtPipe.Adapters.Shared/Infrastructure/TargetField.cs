@@ -1,0 +1,22 @@
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Arrow;
+
+namespace DtPipe.Adapters.Shared.Infrastructure;
+
+/// <summary>The field of a target's column, from the CLR type its dialect's table reads and the width its catalog reports.</summary>
+public static class TargetField
+{
+    // The digits a Decimal256 holds: half of them on each side of the point is past what a decimal has there.
+    private const int WidestPrecision = 76;
+
+    /// <summary>
+    /// What a cell of the column <paramref name="name"/> is. A decimal past the digits a Decimal128 holds is a Decimal256 of
+    /// the same scale, which says as much of any <see cref="decimal"/>.
+    /// </summary>
+    public static Field Of(string name, Type clr, int? precision, int? scale, bool nullable)
+        => clr == typeof(decimal) && precision > ArrowTypeMap.DefaultDecimalType.Precision && scale is >= 0 and int s
+            ? new Field(name, new Decimal256Type(WidestPrecision, Math.Min(s, WidestPrecision / 2)), nullable)
+            : ArrowTypeMapper.GetField(name, clr, nullable, precision, scale);
+}
