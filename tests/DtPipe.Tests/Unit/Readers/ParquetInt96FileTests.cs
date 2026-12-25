@@ -1,3 +1,4 @@
+using DtPipe.Core.Abstractions;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
@@ -33,6 +34,38 @@ public sealed class ParquetInt96FileTests : IDisposable
 
         Assert.True(code == 0, output);
         Assert.Equal(File.ReadAllBytes(Path.Combine(Fixtures, "int96-wall-clocks.jsonl")), File.ReadAllBytes(target));
+    }
+
+    [Fact]
+    public async Task An_Int96_Reads_In_A_Struct_And_In_A_List_Beside_A_Binary_Of_Its_Width()
+    {
+        var target = Path.Combine(_dir, "nested.jsonl");
+
+        var (code, output) = await PipeRun.RunAsync(
+            "-i", Path.Combine(Fixtures, "int96-nested.parquet"), "-o", $"jsonl:{target}", "--no-stats");
+
+        Assert.True(code == 0, output);
+        Assert.Equal(
+        [
+            """{"s":{"t":"2024-01-02T03:04:05.1234560","b":"MTIzNDU2Nzg5MDEy"},"l":["2024-01-02T03:04:05.1234560",null,"1969-12-31T23:59:59.9999990"]}""",
+            """{"s":null,"l":[]}""",
+            """{"s":{"t":null,"b":null},"l":null}""",
+        ], File.ReadAllLines(target));
+    }
+
+    [Fact]
+    public async Task An_Int96_Finer_Than_The_Microsecond_Is_Refused_By_Its_Column()
+    {
+        await using var reader = new ParquetStreamReader(Path.Combine(Fixtures, "int96-nanoseconds.parquet"));
+        await reader.OpenAsync();
+
+        var refusal = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () =>
+        {
+            await foreach (var batch in reader.ReadRecordBatchesAsync()) batch.Dispose();
+        });
+
+        Assert.Equal("seen", refusal.Column);
+        Assert.Contains("below the microsecond", refusal.Message);
     }
 
     [Fact]

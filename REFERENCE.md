@@ -658,10 +658,9 @@ it in the source query: `CAST(seen AS datetime2(6))`, `CAST(seen AS TIMESTAMP(6)
 
 `parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any
 element as the composite it is, and a UUID as one at every depth. An INT96 timestamp is read at the
-microsecond, rounded down: one before 1970 that carries sub-microseconds reads 1 µs below the value
-that rounding toward zero would give. It refuses when it opens, naming the column: an interval, a
-union, a variant and a decimal of more than 76 digits. Parquet is read from its end, so `parquet:-`
-is refused: write the stream to a file first, or pass `arrow:-`.
+microsecond, whatever its year, and refused when it has digits below it. It refuses when it opens,
+naming the column: an interval, a union, a variant and a decimal of more than 76 digits. Parquet is
+read from its end, so `parquet:-` is refused: write the stream to a file first, or pass `arrow:-`.
 
 `--dry-run` refuses in the same words.
 

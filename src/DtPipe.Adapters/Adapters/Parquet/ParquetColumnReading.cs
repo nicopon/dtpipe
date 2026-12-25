@@ -17,7 +17,7 @@ namespace DtPipe.Adapters.Parquet;
 /// </summary>
 internal sealed class ParquetColumnReading
 {
-    private enum How { AsRead, Retyped, Nulls }
+    private enum How { AsRead, Retyped, Nulls, Int96 }
 
     private readonly How _how;
     private readonly Field _stored;
@@ -44,12 +44,14 @@ internal sealed class ParquetColumnReading
         if (stored.DataType is Apache.Arrow.Types.NullType && column.IsLeaf && NullsOf(column.Element) is { } physical)
             return new ParquetColumnReading(How.Nulls, stored, new Field(stored.Name, physical, true));
 
-        var announced = Announce(stored);
+        var moments = ParquetInt96.Of(column, stored);
+        var announced = Announce(moments);
         if (!ArrowTypeMap.HasValueReading(CanonicalForm.Of(announced).DataType))
             throw Refused(column.Name, ArrowTypeMap.Spell(announced.DataType));
 
         return new ParquetColumnReading(
-            ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
+            !ReferenceEquals(moments, stored) ? How.Int96
+            : ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
             stored, announced);
     }
 
@@ -70,6 +72,14 @@ internal sealed class ParquetColumnReading
                 nulls.Reserve(length);
                 for (var row = 0; row < length; row++) nulls.AppendNull();
                 return nulls.Build();
+            case How.Int96:
+                try { read = ParquetInt96.Read(array, Announced); }
+                catch
+                {
+                    array.Dispose();
+                    throw;
+                }
+                break;
             case How.Retyped:
                 try { read = ParquetArrays.Retyped(array, Announced.DataType); }
                 catch

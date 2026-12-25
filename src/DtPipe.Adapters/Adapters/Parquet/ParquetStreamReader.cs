@@ -32,8 +32,9 @@ public class ParquetStreamReader : IStreamReader
         // One row group at a time: what is held is a window of pages and a batch, not several row groups.
         MaxConcurrentRowGroups = 1,
         DecimalOutput = DecimalOutputKind.Decimal128,
-        // An INT96 is read as EngineeredWood counts it, in microseconds at the floor, so an instant before 1970 that carries
-        // sub-microseconds reads 1 us below the toward-zero rule of TemporalUnits. Never decode the bytes here to restore that rounding.
+        // The bytes of an INT96, which ParquetInt96 counts: EngineeredWood drops what lies below the microsecond, and its
+        // nanoseconds stop at 2262.
+        Int96Output = Int96OutputKind.FixedSizeBinary,
         ExtensionRegistry = Registry(),
     };
 
@@ -184,6 +185,10 @@ public class ParquetStreamReader : IStreamReader
             for (var i = 0; i < done; i++) announced[i].Dispose();
             for (var i = done + 1; i < taken.Length; i++) taken[i].Dispose();
 
+            if (fault is ArrowValueException { CauseTypeName: ParquetInt96.Finer } finer)
+                throw new ColumnValueRefusedException(
+                    $"A record of '{_input.DisplayName}'", finer.Column, "int96", "holds nanoseconds below the microsecond, which a timestamp is read at",
+                    "Read it through DuckDB, which truncates it, for example with --sql over read_parquet.", finer);
             if (fault is ArrowValueException refusal)
                 throw ColumnValueRefusedException.Unfit(refusal, _announced!, $"A record of '{_input.DisplayName}'", RemedyFor(refusal));
             throw;
