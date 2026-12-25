@@ -140,7 +140,7 @@ public sealed record DataContract
         File.WriteAllText(path, node.ToJsonString(_write) + Environment.NewLine);
     }
 
-    /// <summary>Reads a contract written by <see cref="Write"/>.</summary>
+    /// <summary>Reads a contract written by <see cref="Write"/>, refusing by name a file that is not one.</summary>
     public static DataContract Read(string path)
     {
         var root = JsonNode.Parse(File.ReadAllText(path)) as JsonObject
@@ -151,11 +151,16 @@ public sealed record DataContract
             throw new InvalidOperationException(
                 $"Contract file '{path}' is version {version}; this build reads up to {CurrentVersion}.");
 
+        var hash = root["hash"]?.GetValue<string>()
+            ?? throw new InvalidOperationException($"Contract file '{path}' has no hash.");
+        if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigit))
+            throw new InvalidOperationException(
+                $"Contract file '{path}' has a hash that is not a SHA-256, 64 hexadecimal digits: capture it again with --contract-save.");
+
         return new DataContract
         {
             Version = version,
-            Hash = root["hash"]?.GetValue<string>()
-                ?? throw new InvalidOperationException($"Contract file '{path}' has no hash."),
+            Hash = hash,
             SchemaSource = root["schemaSource"]?.GetValue<string>() ?? "batch",
             Enforcement = root["enforcement"]?.GetValue<string>(),
             Producer = root["producer"]?.GetValue<string>(),

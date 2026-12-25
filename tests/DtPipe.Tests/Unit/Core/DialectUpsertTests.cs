@@ -1,6 +1,7 @@
 using DtPipe.Core.Abstractions;
 using DtPipe.Adapters.DuckDB;
 using DtPipe.Adapters.MySql;
+using DtPipe.Adapters.Oracle;
 using DtPipe.Adapters.PostgreSQL;
 using DtPipe.Adapters.SqlServer;
 using DtPipe.Adapters.Sqlite;
@@ -154,5 +155,18 @@ public class DialectUpsertTests
     public void MySql_Quote_Doubles_Embedded_Backtick()
     {
         Assert.Equal("`we``ird`", new MySqlDialect().Quote("we`ird"));
+    }
+
+    [Fact]
+    public void An_Upsert_With_Nothing_To_Update_Is_An_Ignore_In_Every_Dialect()
+    {
+        static MergeSpec KeyOnly(MergeMode mode) => new("\"tgt\"", "\"stage\"", ["Id"], [Id], mode);
+        ISqlDialect[] dialects = [new PostgreSqlDialect(), new DuckDbDialect(), new SqlServerDialect(), new MySqlDialect(), new SqliteDialect()];
+        foreach (var dialect in dialects)
+            Assert.Equal(dialect.BuildStagingMerge(KeyOnly(MergeMode.Ignore)), dialect.BuildStagingMerge(KeyOnly(MergeMode.Upsert)));
+
+        Assert.Equal("ON CONFLICT (\"Id\") DO NOTHING", new SqliteDialect().BuildParameterizedConflictClause(["Id"], [Id]));
+        string Oracle(bool isUpsert) => OracleSqlBuilder.BuildMergeSql("\"tgt\"", [Id], ["Id"], new OracleDialect(), isUpsert, default).Sql;
+        Assert.Equal(Oracle(isUpsert: false), Oracle(isUpsert: true));
     }
 }

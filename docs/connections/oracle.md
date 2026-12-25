@@ -28,8 +28,7 @@ dtpipe -i invoices.parquet \
   --table invoices --strategy Upsert --key INVOICE_ID
 ```
 
-`--insert-mode` picks how rows land: `Standard`, `Bulk`, or `Append` (direct-path). A preview sets
-the source session read-only.
+`--insert-mode` picks how rows land: `Standard`, `Bulk`, or `Append` (direct-path).
 
 ## Names fold to upper case
 

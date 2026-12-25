@@ -479,8 +479,8 @@ same rule wherever the target has no composite type of its own: it is written as
 rendering never changes it: Parquet still writes a real `LIST`, `STRUCT` or `MAP` for a column typed
 as one, and only falls back to JSON text for a shape it was given no element type for.
 
-To land a nested object as something other than text — a PostgreSQL `jsonb`, a typed column per
-field — name it in the pipeline rather than relying on the target:
+A PostgreSQL `json` or `jsonb` column already there takes that text. To land a nested object as a
+typed column per field, name it in the pipeline rather than relying on the target:
 
 ```bash
 dtpipe -i events.jsonl \
@@ -531,7 +531,7 @@ DuckDB.
 | `--auto-migrate` | | `ALTER TABLE` to add missing columns automatically. See [Schema modes](#schema-modes) |
 | `--strict-schema` | | Abort the run on any schema incompatibility. See [Schema modes](#schema-modes) |
 | `--no-schema-validation` | | Skip target inspection entirely. See [Schema modes](#schema-modes) |
-| `--pre-exec` | `"TRUNCATE ..."` | SQL script to run **before** the pipeline starts |
+| `--pre-exec` | `"TRUNCATE ..."` | SQL script to run **before** the target is read: the run judges and writes what it leaves |
 | `--post-exec` | `"ANALYZE ..."` | SQL script to run **after** a successful transfer |
 | `--on-error-exec` | `"..."` | SQL script to run on pipeline error |
 | `--finally-exec` | `"..."` | SQL script to run regardless of outcome |
@@ -542,9 +542,12 @@ DuckDB.
 | `--parquet-pages` | `V1Plain` | **(Parquet and Delta writers)** The pages of the file: `V1Plain` (default), which every reader takes, or `V2`, smaller files a dtpipe up to 1.26 cannot read. See [Collection columns](#collection-columns) and [Delta Lake](#delta-lake) |
 | `--iceberg-catalog` | `https://catalog.example.com` | **(Iceberg reader and writer)** The catalog that holds the table: a REST catalog's URI, or a local directory. Its other options: see [Apache Iceberg](#apache-iceberg) |
 
-> `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
-> file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
-> `--pre-exec` which runs on the target DB after connection).
+> `--pre-exec`, `--post-exec` etc. accept inline SQL or `@` and a file path (`@scripts/pre.sql`).
+> `--duck-init` runs on the DuckDB connection before reads or writes (unlike `--pre-exec` which
+> runs on the target DB after connection).
+>
+> From `--pre-exec` on, a run that stops keeps what the hook did and runs `--on-error-exec` and
+> `--finally-exec`, a `--strict-schema` refusal included.
 
 ### Identifier casing
 
@@ -673,7 +676,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | A value the existing column does not give back: a decimal `2.5` into an `INTEGER`, `70000` into a `SMALLINT`, `5` into a `BOOLEAN`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds | The database writers but `sqlite:`, with or without a step | A rounding or a cast in the source query or a SQL step, or a wider column |
 | A time or a timestamp with more digits of a second than the existing column keeps: `10:11:12.5` into an Oracle `DATE`, a MySQL `DATETIME`, a SQL Server `datetime2(0)`, a PostgreSQL `timestamp(0)`; past the millisecond into a `datetime` | The database writers but `sqlite:`, with or without a step | Cut it in the source query or a SQL step, `date_trunc('second', seen)`, or a column that keeps the fraction |
 | A value of a type the existing column has no conversion for: a binary into a text, a number into a time, a binary or a UUID, a time of day into a date | The database writers but `sqlite:` | A cast in the source query or a SQL step |
-| Any value into an existing column whose type takes no text: `money`, `oid`, `jsonb`, a network, geometric or range type, an array | `pg:` writer | A `text` column, cast in the database |
+| Any value into an existing column whose type takes no text: `money`, `oid`, a network, geometric or range type, an array | `pg:` writer | A `text` column, cast in the database |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
 | A double whose 15 significant digits are more decimals than the existing column keeps: `1.23456` into a `DECIMAL(18,3)`, `2.5` into an `INTEGER`. `0.30000000000000004` into a `DECIMAL(18,2)` is written `0.30` | The database writers but `sqlite:` | A rounding in the source query or a SQL step |
 | A text a column of numeric affinity would store as a `REAL` that rounds it | `sqlite:` writer | A `TEXT` column |
@@ -1633,13 +1636,13 @@ dtpipe -i pg:"Host=db;Database=app" --query "SELECT * FROM orders" \
 | | During a sample run |
 |:---|:---|
 | The writer | Never initialised, written to or completed: no file is created, no table created or migrated. The target is inspected for the compatibility report |
-| Hooks | None of `--pre-exec`, `--post-exec`, `--on-error-exec`, `--finally-exec` runs |
+| Hooks | None of `--pre-exec`, `--post-exec`, `--on-error-exec`, `--finally-exec` runs, so a target `--pre-exec` would create or alter is judged as it stands |
 | Column types | Asked of the writer as the run asks; a refusal names every column and the cast that fixes it |
 | Cursor, metrics | Not advanced, not written |
-| The source | A query or an init script carrying `DELETE`, `UPDATE`, `DROP`, `TRUNCATE`, `ALTER`, `INSERT` or `ATTACH` is refused, a SQL step's own included. An `@file`, `${{NAME}}` or `keyring://` value is read to be judged by what it holds, just before the source would read it. PostgreSQL, Oracle, MySQL (`SET TRANSACTION READ ONLY`) and SQLite (`PRAGMA query_only`) also get a read-only session. SQL Server has none, so there the verb scan is the only guarantee |
+| The source | A query or an init script carrying `DELETE`, `UPDATE`, `DROP`, `TRUNCATE`, `ALTER`, `INSERT` or `ATTACH` is refused, a SQL step's own included. An `@file`, `${{NAME}}` or `keyring://` value is read to be judged by what it holds, just before the source would read it. The PostgreSQL and SQLite readers also open their session read-only, in a run as in a sample; for every other source the verb scan is the only guarantee |
 
-The run states which of the two guarantees it had: a verb scan cannot prove a query read-only
-(`SELECT my_function()` passes it).
+The run reports the verb scan, which cannot prove a query read-only (`SELECT my_function()` passes
+it).
 
 ### Materialising a point in the pipeline
 

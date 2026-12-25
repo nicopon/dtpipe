@@ -367,8 +367,19 @@ public class ContractCommand : Command
                 return 1;
             }
 
-            var contract = DataContract.Read(path);
-            var schema = contract.ToArrowSchema();
+            DataContract contract;
+            Apache.Arrow.Schema schema;
+            try
+            {
+                contract = DataContract.Read(path);
+                schema = contract.ToArrowSchema();
+            }
+            catch (Exception ex)
+            {
+                _console.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+                return 1;
+            }
+
 
             _console.MarkupLine($"[bold]{Markup.Escape(contract.Hash)}[/]");
             _console.MarkupLine($"[grey]source {Markup.Escape(contract.SchemaSource)}"

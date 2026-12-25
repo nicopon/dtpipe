@@ -210,9 +210,14 @@ public class JobExecutor
 
         var channelRegistry = _serviceProvider.GetRequiredService<IMemoryChannelRegistry>();
         var linearPipelineService = new LinearPipelineService(_contributors, _serviceProvider, channelRegistry, registry, host);
-        var exitCode = await linearPipelineService.ExecuteAsync(run, ct);
-        if (branchFailures is not null && linearPipelineService.Failure is { } why)
-            branchFailures[run.Alias ?? "main"] = why;
-        return exitCode;
+        try
+        {
+            return await linearPipelineService.ExecuteAsync(run, ct);
+        }
+        finally
+        {
+            if (branchFailures is not null && linearPipelineService.Failure is { } why)
+                branchFailures[run.Alias ?? "main"] = why;
+        }
     }
 }

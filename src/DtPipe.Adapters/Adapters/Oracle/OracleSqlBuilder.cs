@@ -39,7 +39,7 @@ internal static class OracleSqlBuilder
         }
         sb.Append(") ");
 
-        if (isUpsert)
+        if (MergeSpec.ModeFor(isUpsert ? MergeMode.Upsert : MergeMode.Ignore, keyColumns, columns) == MergeMode.Upsert)
         {
             sb.Append("WHEN MATCHED THEN UPDATE SET ");
             var nonKeys = columns.Where(c => !keyColumns.Contains(c.Name, StringComparer.OrdinalIgnoreCase)).ToList();

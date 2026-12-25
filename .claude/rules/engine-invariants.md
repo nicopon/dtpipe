@@ -167,8 +167,8 @@ its rows as in the real run, and the bound `N` applies to a source reader only
 (`IStreamReaderFactory.IsSource`), never to a branch reading another, a processor or a checkpoint.
 
 Safety is a **read-side** problem: a source can mutate (`DELETE … RETURNING`, `--duck-init`,
-`ATTACH`). `SampleModeSafetyGate` classifies the resolved source SQL; `ReadOnlySessionSql` lets the
-server refuse. **The verdict is read before the reader opens**: opening it plays the source's own init
+`ATTACH`). `SampleModeSafetyGate` classifies the resolved source SQL; nothing executes
+`ReadOnlySessionSql`. **The verdict is read before the reader opens**: opening it plays the source's own init
 (`--duck-init`), so a refusal given after the open reports a statement that already ran. **Never report
 a guarantee that is sometimes absent as always there.**
 

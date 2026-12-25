@@ -138,7 +138,7 @@ public class DryRunCliController
         _console.MarkupLine("[green]Sample run complete. The writer was neutralised — no data was written to the target.[/]");
         _console.MarkupLine(result.Enforcement == DtPipe.Sessions.ReadOnlyEnforcement.ServerEnforced
             ? "[grey]Source protection: the database session was read-only — the server itself refused writes.[/]"
-            : "[grey]Source protection: a conservative verb scan only. This engine has no read-only session, so source-side effects are not proven absent.[/]");
+            : "[grey]Source protection: a conservative verb scan only, so source-side effects are not proven absent.[/]");
     }
 
     private void WaitIfInteractive(string message)

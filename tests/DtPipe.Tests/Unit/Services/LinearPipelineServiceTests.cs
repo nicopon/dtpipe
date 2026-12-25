@@ -345,11 +345,13 @@ public class LinearPipelineServiceTests
         var (service, _, _) = BuildService(new StubReaderFactory(() => new BlockingReader()));
 
         // Reader resolution throws ahead of the fault handler, so this one surfaces as the
-        // exception itself rather than through Failure — unlike the writer site below.
+        // exception itself, and as Failure for a caller that reads no console.
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.ExecuteAsync(new BranchRun(new JobDefinition { Input = "Server=srvA;Database=A;User Id=u;Password=hunter2" }), CancellationToken.None));
 
         Assert.DoesNotContain("hunter2", ex.Message, StringComparison.Ordinal);
         Assert.Contains("Server=srvA", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", service.Failure!, StringComparison.Ordinal);
+        Assert.Contains("Server=srvA", service.Failure!, StringComparison.Ordinal);
     }
 
     [Fact]

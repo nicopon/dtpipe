@@ -41,4 +41,19 @@ public class ExecuteYamlJobRealRunTests
         Assert.StartsWith("Branch 'main': ", error);
         Assert.Contains("dtpipe-absent", error);
     }
+
+    [Fact]
+    public async Task A_Branch_That_Fails_Before_Its_Run_Is_Named_With_Its_Reason()
+    {
+        var tools = BuildTools();
+
+        var json = await tools.DryRun("main:\n  input: \"nope:x\"\n  output: \"null:\"\n", ct: TestContext.Current.CancellationToken);
+
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("success").GetBoolean());
+        var error = root.GetProperty("error").GetString();
+        Assert.StartsWith("Branch 'main': ", error);
+        Assert.Contains("No reader factory resolved for input 'nope:x'", error);
+    }
 }

@@ -3,7 +3,7 @@ set -e
 
 # validate_schema.sh
 # Tests: strict-schema enforcement, no-schema-validation bypass, auto-migrate (add column).
-# SQLite tests run without Docker. Postgres tests require Docker.
+# SQLite and DuckDB tests run without Docker. Postgres tests require Docker.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/require.sh
@@ -103,6 +103,27 @@ sqlite3 "$MIG_TGT" "CREATE TABLE data (id INTEGER, val TEXT);"
 sqlite3 "$MIG_TGT" ".schema data" | grep -q "new_col" \
   && pass "SQLite auto-migrate: new_col added" \
   || fail "SQLite auto-migrate: new_col NOT added"
+
+# ----------------------------------------
+# 3b. DuckDB auto-migrate (the table named bare and by its schema)
+# ----------------------------------------
+echo "--- [3b] DuckDB auto-migrate ---"
+DUCK_TGT="$ARTIFACTS_DIR/mig_target.duckdb"
+DUCK_CSV="$ARTIFACTS_DIR/mig_duck.csv"
+rm -f "$DUCK_TGT"
+
+printf 'id,val\n1,A\n' > "$DUCK_CSV"
+"$DTPIPE" -i "$DUCK_CSV" -o "duck:$DUCK_TGT" --table "data" 2>/dev/null
+
+for TABLE in data main.data; do
+    COLUMN="new_${TABLE//./_}"
+    printf 'id,val,%s\n2,B,x\n' "$COLUMN" > "$DUCK_CSV"
+    "$DTPIPE" -i "$DUCK_CSV" -o "duck:$DUCK_TGT" --table "$TABLE" --auto-migrate
+    "$DTPIPE" -i "duck:$DUCK_TGT" --query "SELECT column_name FROM information_schema.columns" -o csv:- 2>/dev/null \
+        | grep -q "$COLUMN" \
+        && pass "DuckDB auto-migrate on --table $TABLE: $COLUMN added" \
+        || fail "DuckDB auto-migrate on --table $TABLE: $COLUMN NOT added"
+done
 
 # ----------------------------------------
 # 4. Postgres strict-schema (Docker required)

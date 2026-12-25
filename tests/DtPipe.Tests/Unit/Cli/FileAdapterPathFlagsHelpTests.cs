@@ -31,7 +31,7 @@ public sealed class FileAdapterPathFlagsHelpTests
         var help = captured.ToString();
 
         Assert.DoesNotMatch(new Regex(@"^\s*--(jsonl|xml)(\s|$)", RegexOptions.Multiline), help);
-        Assert.Contains("--jsonl-encoding", help, StringComparison.Ordinal);
+        Assert.Contains("--jsonl-indented", help, StringComparison.Ordinal);
         Assert.Contains("--xml-namespaces", help, StringComparison.Ordinal);
     }
 }

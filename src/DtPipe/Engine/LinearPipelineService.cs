@@ -71,7 +71,17 @@ public class LinearPipelineService
         using var internalCts = CancellationTokenSource.CreateLinkedTokenSource(token);
         _internalCts = internalCts;
         using var workCts = CancellationTokenSource.CreateLinkedTokenSource(internalCts.Token, run.UserCancellation);
-        return await ExecuteCoreAsync(run, workCts.Token);
+        try
+        {
+            return await ExecuteCoreAsync(run, workCts.Token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A branch stopped before its run: the host still receives the exception, and a caller
+            // that reads no console reads the reason here.
+            Failure = DtPipe.Core.Infrastructure.Diagnostics.ExceptionChainFlattener.Format(ex);
+            throw;
+        }
     }
 
     private async Task<int> ExecuteCoreAsync(BranchRun run, CancellationToken token)
