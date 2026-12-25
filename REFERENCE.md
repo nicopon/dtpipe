@@ -518,7 +518,7 @@ DuckDB.
 | Flag | Syntax | Description |
 |:---|:---|:---|
 | `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour. A database table that does not exist is created from the source's columns, whatever the strategy, with the columns `--key` names as its primary key. Nothing guarantees the rows of a table that one run both reads and empties: the source may read it once emptied, and the run succeeds with no row |
-| `--table` | `"users"` | Override target table name (default: `export`) |
+| `--table` | `"users"` | Override target table name (default: `export`). A database writer reads `table` or `schema.table` in the database it is connected to, whose own name may come first (`mydb.public.users`; `main.users` on SQLite, which has no schema), and `duck:` up to `catalog.schema.table`. A name of another database is refused before anything is written, in `--dry-run` too. A part that holds a dot goes in quotes: `'"a.b"'` |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
 | `--csv-null-value` | `"NULL"` | **(CSV only)** Text written for a null value (default: empty) |
@@ -852,7 +852,7 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--batch-size` | `50000` | Rows per batch (default: 32,768) |
 | `--max-batch-bytes` | `268435456` | Soft byte cap per read batch: a batch flushes when either `--batch-size` rows **or** this many bytes accumulate, whichever comes first. `0` (default) disables the byte cap. Bounds memory when rows carry large text/blob columns. Estimate is approximate — the row that crosses the bound is kept. Applies to the wire-decode readers (PostgreSQL `COPY`, and the ADO readers: MySQL, Oracle, SQL Server, SQLite) and the row→columnar bridge. |
 | `--no-stats` | | Suppress progress bars and transfer statistics |
-| `--metrics-path` | `metrics.json` | Write structured execution results to a JSON file |
+| `--metrics-path` | `metrics.json` | Write structured execution results to a JSON file. The file tells of one branch: a run whose several branches would each write one is refused before it starts, on the command line and with `--job`. In a job file, `metrics-path` on one branch alone measures that branch |
 | `--log` | `pipeline.log` | Write log output to a file. The log belongs to the process, so a job file has no key for it |
 | `--strict-bindings` | | Non-zero exit on the two binding faults that are otherwise tolerated: a flag nothing declares that consumes no value, wherever it stands on the line and beside `--job` too (one followed by a value is refused by the parser either way), and a job file's unrecognized `provider-options` or transformer `options` key (a warning otherwise). A flag that exists but is not an option of the branch's component is refused with or without it |
 | `--dry-run` | `10` | Run the pipeline over N source rows with the writer neutralised — see [Sample Mode](#sample-mode-and-materialisation) |

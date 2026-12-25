@@ -5,22 +5,10 @@ namespace DtPipe.Adapters.MySql;
 
 public sealed partial class MySqlDataWriter
 {
-    /// <summary>
-    /// Resolves the database and table names for information_schema lookups. An empty database
-    /// means "the connection's default", which information_schema spells as DATABASE().
-    /// </summary>
-    private (string Schema, string Table) SplitTableName()
-    {
-        var raw = (_options.Table ?? string.Empty).Trim();
-        var parts = raw.Split('.', 2);
-        return parts.Length == 2
-            ? (parts[0].Trim('`'), parts[1].Trim('`'))
-            : (string.Empty, raw.Trim('`'));
-    }
-
     protected override async Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct = default)
     {
-        var (schema, table) = SplitTableName();
+        // An empty schema is the connection's own, which information_schema spells DATABASE().
+        var (schema, table) = await PlaceRequestedTableAsync(ct);
 
         // A separate connection, as the other SQL writers do: introspection must not disturb the
         // state (or open transaction) of the connection the write path is using.
@@ -132,7 +120,7 @@ public sealed partial class MySqlDataWriter
 
     private async Task<Dictionary<string, List<string>>> LoadUniqueIndexesAsync(CancellationToken ct)
     {
-        var (schema, table) = SplitTableName();
+        var (schema, table) = await PlaceRequestedTableAsync(ct);
         await using var connection = new MySqlConnection(_connectionString);
         await connection.OpenAsync(ct);
         return await LoadUniqueIndexesAsync(connection, schema, table, ct);

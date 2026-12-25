@@ -115,6 +115,13 @@ empty, in code 0. Never let such a shape through because it passes on a few rows
 `[CI: PipelineValidatorTests, validate_dag.sh]` `[unchecked: two steps that each load first what the other streams; two
 branches of one source that a distributed plan runs on two nodes]`
 
+## A file a branch writes is its own
+
+**Two branches that would write one file are refused before the run** (`PipelineValidator`): they run at once and interleave
+in it. A state or a contract file takes one path per branch (`BranchPathClaims`); a metrics file tells of one branch and names
+none, so a run where several would write theirs is refused whatever the paths.
+`[CI: PipelineValidatorTests, CursorStateValidatorTests, validate_options.sh]`
+
 ## RecordBatch ownership
 
 **Every `RecordBatch` has exactly one owner. The owner disposes it exactly once, then never touches

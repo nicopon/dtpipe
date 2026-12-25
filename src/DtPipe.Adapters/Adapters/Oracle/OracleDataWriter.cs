@@ -74,6 +74,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override async Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct)
     {
+        var placed = await PlaceRequestedTableAsync(ct);
         try
         {
             var resolved = await OracleSchemaInspector.ResolveTargetTableAsync(OracleConnection, _options.Table, ct);
@@ -81,8 +82,8 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         }
         catch (OracleException ex) when (ex.Number == 6550 || ex.Number == 6564 || ex.Message.Contains("ORA-06550") || ex.Message.Contains("ORA-06564"))
         {
-            // Object doesn't exist yet - return raw input
-            return ("", _options.Table);
+            // Object doesn't exist yet
+            return placed;
         }
     }
 

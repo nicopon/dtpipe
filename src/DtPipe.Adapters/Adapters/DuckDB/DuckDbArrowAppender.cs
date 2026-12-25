@@ -25,16 +25,17 @@ internal sealed class DuckDbArrowAppender : IDisposable
     }
 
     /// <summary>
-    /// Opens the appender of a table, found on the connection's search path when <paramref name="schema"/> is null.
+    /// Opens the appender of a table, found on the connection's search path for what <paramref name="catalog"/> or
+    /// <paramref name="schema"/> leaves null.
     /// <paramref name="columns"/> are the table's in its order, each with the source column that fills it.
     /// </summary>
     /// <exception cref="InvalidOperationException">DuckDB has no such table to write to, its columns are not those
     /// given, or one of them takes no value of a source.</exception>
     public static DuckDbArrowAppender Open(
-        DuckDBNativeConnection connection, string? schema, string table,
+        DuckDBNativeConnection connection, string? catalog, string? schema, string table,
         IReadOnlyList<(TargetColumnInfo Target, DuckDbColumnSource? Source)> columns, ILogger logger)
     {
-        var state = Appenders.DuckDBAppenderCreateExt(connection, null!, schema!, table, out var appender);
+        var state = Appenders.DuckDBAppenderCreateExt(connection, catalog!, schema!, table, out var appender);
         var opened = new List<DuckDbTargetColumn>(columns.Count);
         try
         {
@@ -44,8 +45,7 @@ internal sealed class DuckDbArrowAppender : IDisposable
             var count = Appenders.DuckDBAppenderColumnCount(appender);
             if (count != (ulong)columns.Count)
                 throw new InvalidOperationException(
-                    $"DuckDB writes {count} columns of '{table}' and its catalog lists {columns.Count}: a generated column is not " +
-                    "written, and a table of the same name in another schema is told apart by naming its schema.");
+                    $"DuckDB writes {count} columns of '{table}' and its catalog lists {columns.Count}: a generated column is not written.");
 
             for (var i = 0; i < columns.Count; i++)
                 opened.Add(new DuckDbTargetColumn(

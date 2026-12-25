@@ -12,8 +12,7 @@ using System.IO;
 /// </summary>
 /// <remarks>
 /// The branches of a DAG run concurrently, so a shared path is not a last-writer-wins situation
-/// but two writers interleaving into one file. <c>--metrics-path</c> is the measured case: the
-/// JSON comes out corrupt.
+/// but two writers interleaving into one file, which comes out corrupt.
 ///
 /// <para>
 /// This lives apart from its callers because the alternative is a copy per flag. The

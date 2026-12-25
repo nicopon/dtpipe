@@ -15,6 +15,26 @@ dtpipe -i sales.parquet -o duck:analytics.duckdb --table sales
 dtpipe -i "duck::memory:" --query "SELECT 1 AS id" -o out.csv      # in memory, no file
 ```
 
+## Naming the table
+
+`--table` reads as DuckDB reads a name, up to `catalog.schema.table`. A database attached with
+`--duck-init` is a catalog, under its `AS` name:
+
+```bash
+dtpipe -i sales.parquet -o duck:local.duckdb \
+  --duck-init "ATTACH 'warehouse.duckdb' AS lake" --table lake.main.sales
+```
+
+| `--table` | The table |
+|:---|:---|
+| `sales` | In the current schema, `main` unless `--duck-init` ran a `USE`. A table of that name in another schema or an attached database is not looked at |
+| `staging.sales`, `lake.sales` | In the schema `staging`, or in the attached database `lake`. A name that is both a schema and a database is refused: write the three parts |
+| `lake.main.sales` | In that database and that schema |
+| `'"a.b"'`, `'lake.main."a.b"'` | A part whose own name holds a dot goes in double quotes |
+
+A missing table is created where its name says; its database and its schema must exist. A database
+attached `READ_ONLY` refuses the run, and nothing is written elsewhere.
+
 ## Writing into an existing table
 
 A value its column cannot hold stops the run with exit `1`, naming the column: a number out of

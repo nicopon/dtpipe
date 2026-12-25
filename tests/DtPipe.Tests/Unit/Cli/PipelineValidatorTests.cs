@@ -30,6 +30,36 @@ public class PipelineValidatorTests
     }
 
     /// <summary>
+    /// A metrics file tells of one branch. The branches run at once, so one path for several was written by all of them
+    /// together, and no path at all could be read back as JSON.
+    /// </summary>
+    [Theory]
+    [InlineData("m.json", "m.json", true)]
+    [InlineData("a.json", "b.json", true)]
+    [InlineData("m.json", null, false)]
+    [InlineData(null, null, false)]
+    public void SeveralBranchesWritingAMetricsFile_AreRejected(string? first, string? second, bool refused)
+    {
+        var dag = new JobDagDefinition { Branches = [new BranchDefinition { Alias = "one" }, new BranchDefinition { Alias = "two" }] };
+        var jobs = new Dictionary<string, JobDefinition>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["one"] = new() { Input = "a.csv", Output = "null:", MetricsPath = first },
+            ["two"] = new() { Input = "b.csv", Output = "null:", MetricsPath = second }
+        };
+
+        var errors = PipelineValidator.Validate(dag, jobs, []);
+
+        if (!refused)
+        {
+            Assert.Empty(errors);
+            return;
+        }
+        var error = Assert.Single(errors);
+        Assert.Contains("--metrics-path", error);
+        Assert.Contains("'one', 'two'", error);
+    }
+
+    /// <summary>
     /// A ref has no consumer but a processor. Without one the referenced branch was read in full
     /// and thrown away, and the run reported success over a result missing its columns — the shape
     /// '--from a --ref b --query "&lt;join&gt;"' produced, where --sql was meant.

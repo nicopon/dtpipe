@@ -67,14 +67,14 @@ override a job are listed in [REFERENCE.md](../../REFERENCE.md#execution--statis
 dtpipe has no scheduler: `cron`, a CI job or an orchestrator starts it, and reads the result.
 
 ```bash
-dtpipe --job nightly.yaml --metrics-path metrics.json --log run.log --strict-bindings
+dtpipe --job load-people.yaml --metrics-path metrics.json --log run.log --strict-bindings
 echo "exit=$?"     # 0 success · 1 failure · 130 cancelled
 ```
 
 | Flag | Gives |
 |:---|:---|
 | [Exit code](../concepts.md#exit-codes) | `0`, `1` or `130`. A cancelled run never reports success |
-| `--metrics-path run.json` | Rows read and written, throughput, peak memory, duration |
+| `--metrics-path run.json` | Rows read and written, throughput, peak memory, duration. For a job of one branch: a job of several is refused, unless `metrics-path` stands on one branch alone in the file |
 | `--log run.log` | The run's log in a file |
 | `--strict-bindings` | Fails the run on an undeclared flag or an unknown option key, instead of a warning nobody reads |
 

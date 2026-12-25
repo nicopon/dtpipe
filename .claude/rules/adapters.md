@@ -162,6 +162,16 @@ writer's dispatch names the strategies that empty or drop the table and sends th
 leaves a null strategy with none, and the run fails at its first row on a table nobody created.
 `[local: validate_upsert_dialect.sh — no strategy, Upsert and Ignore into a missing table, on every engine]`
 
+## A table name reaches its table or is refused
+
+**A name the connection cannot place is refused before the target is touched, in a sample too, and never taken for the literal
+name of a table**: that wrote the rows into a table nobody named, in code 0. `QualifiedTableName.Split` is the one splitting, by
+the quotes of the dialect; `BaseSqlDataWriter.PlaceRequestedTableAsync` places the parts for every server writer and SQLite, and an
+engine says only whether it has schemas (`HasSchemas`) and its own database's name (`OwnDatabaseAsync`). Never split a `--table` in
+a writer, and place it before asking the engine for it: SQL Server finds the table of another database and gives an identifier that
+names another table in this one. DuckDB places a name itself: `src/DtPipe.Adapters/CLAUDE.md`.
+`[CI: QualifiedTableNameTests, DuckDbWriterTableNameTests]` `[local: validate_type_conformance.sh — ServerTableNameTests]`
+
 ## A value a type cannot hold
 
 **A value a reader or a writer cannot carry stops the run with `ColumnValueRefusedException`: where it

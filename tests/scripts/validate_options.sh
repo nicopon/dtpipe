@@ -6,6 +6,8 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/lib/require.sh"
+require_tools python3
 ARTIFACTS_DIR="$SCRIPT_DIR/artifacts/options"
 mkdir -p "$ARTIFACTS_DIR"
 
@@ -172,9 +174,35 @@ echo "--- [7] --metrics-path ---"
   && pass "--metrics-path: metrics.json created" \
   || fail "--metrics-path: metrics.json not created"
 
-grep -qi "ReadCount" "$ARTIFACTS_DIR/metrics.json" \
-  && pass "--metrics-path: ReadCount present in JSON" \
-  || fail "--metrics-path: ReadCount missing from JSON"
+python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); sys.exit(m["ReadCount"] != 50 or m["WriteCount"] != 50)' \
+  "$ARTIFACTS_DIR/metrics.json" \
+  && pass "--metrics-path: the file is JSON and counts the rows read and written" \
+  || fail "--metrics-path: the file of a linear run is not the JSON of its 50 rows"
+
+# Several branches: refused before anything is read or written, on the command line and under --job.
+cat > "$ARTIFACTS_DIR/metrics_dag.yaml" <<YAML
+one:
+  input: "generate:5"
+  output: "csv:$ARTIFACTS_DIR/metrics_one.csv"
+two:
+  input: "generate:5"
+  output: "csv:$ARTIFACTS_DIR/metrics_two.csv"
+YAML
+expect_metrics_refusal() {
+  local label="$1" out rc=0
+  shift
+  rm -f "$ARTIFACTS_DIR"/metrics_dag.json "$ARTIFACTS_DIR"/metrics_one.csv "$ARTIFACTS_DIR"/metrics_two.csv
+  out=$("$DTPIPE" "$@" --metrics-path "$ARTIFACTS_DIR/metrics_dag.json" --no-stats 2>&1) || rc=$?
+  if [ "$rc" -eq 1 ] && grep -q -- "--metrics-path" <<< "$out" \
+     && [ ! -e "$ARTIFACTS_DIR/metrics_dag.json" ] && [ ! -e "$ARTIFACTS_DIR/metrics_one.csv" ] && [ ! -e "$ARTIFACTS_DIR/metrics_two.csv" ]; then
+    pass "--metrics-path: several branches refused before the run, $label"
+  else
+    fail "--metrics-path: several branches not refused before the run, $label (exit $rc)"
+  fi
+}
+expect_metrics_refusal "command line" \
+  -i generate:5 -o "csv:$ARTIFACTS_DIR/metrics_one.csv" -i generate:5 -o "csv:$ARTIFACTS_DIR/metrics_two.csv"
+expect_metrics_refusal "--job" --job "$ARTIFACTS_DIR/metrics_dag.yaml"
 
 # ----------------------------------------
 # [8] --strict-bindings surfaces unknown flags

@@ -55,8 +55,16 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     }
 
 
+    protected override async Task<string?> OwnDatabaseAsync(CancellationToken ct)
+    {
+        await EnsureConnectionOpenAsync(ct);
+        return _connection!.Database;
+    }
+
     protected override async Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct)
     {
+        var placed = await PlaceRequestedTableAsync(ct);
+
         // 1. Try native resolution using OBJECT_SCHEMA_NAME/OBJECT_NAME
         var resolved = await ResolveTableNativeAsync(_connection as SqlConnection, _options.Table, ct);
         if (resolved != null)
@@ -64,8 +72,8 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             return resolved.Value;
         }
 
-        // 2. Fallback parsing for non-existent tables
-        return ParseTableName(_options.Table);
+        // 2. A table that does not exist, in dbo by default
+        return placed.Schema.Length == 0 ? ("dbo", placed.Table) : placed;
     }
 
     private static async Task<(string Schema, string Table)?> ResolveTableNativeAsync(SqlConnection? connection, string inputName, CancellationToken ct)
@@ -91,15 +99,6 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             }
         }
         return null;
-    }
-
-    private static (string Schema, string Table) ParseTableName(string tableName)
-    {
-        // Simple fallback parser
-        if (string.IsNullOrWhiteSpace(tableName)) return ("dbo", tableName); // dbo is default
-        var parts = tableName.Split('.');
-        if (parts.Length == 2) return (parts[0].Trim('[', ']'), parts[1].Trim('[', ']'));
-        return ("dbo", tableName.Trim('[', ']'));
     }
 
     private async Task EnsureBulkCopyInitializedAsync(CancellationToken ct)

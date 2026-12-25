@@ -100,11 +100,11 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         return new SqliteConnection(connectionString);
     }
 
-    protected override Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct)
-    {
-        // SQLite doesn't really use schemas in the same way (usually just 'main')
-        return Task.FromResult((string.Empty, _options.Table));
-    }
+    protected override Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct) => PlaceRequestedTableAsync(ct);
+
+    // The writer attaches no other database, so the file's own is the one qualifier.
+    protected override bool HasSchemas => false;
+    protected override Task<string?> OwnDatabaseAsync(CancellationToken ct) => Task.FromResult<string?>("main");
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
@@ -150,8 +150,9 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 
     private async Task<bool> TableExistsAsync(CancellationToken ct)
     {
+        var (_, table) = await PlaceRequestedTableAsync(ct);
         using var existsCmd = (DbCommand)_connection!.CreateCommand();
-        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{_options.Table}'";
+        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{table.Replace("'", "''")}'";
         return await existsCmd.ExecuteScalarAsync(ct) != null;
     }
 
@@ -256,18 +257,19 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 
     private async Task<TargetSchemaInfo?> InspectAsync(SqliteConnection connection, CancellationToken ct)
     {
-        var tableName = _options.Table;
+        var (_, tableName) = await PlaceRequestedTableAsync(ct);
+        var quotedName = Dialect.Quote(tableName);
 
         // Check if table exists
         using var existsCmd = connection.CreateCommand();
-        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{tableName}'";
+        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{tableName.Replace("'", "''")}'";
         var exists = await existsCmd.ExecuteScalarAsync(ct) != null;
 
         if (!exists) return new TargetSchemaInfo([], false, null, null, null);
 
         // Get columns using PRAGMA table_info
         using var columnsCmd = connection.CreateCommand();
-        columnsCmd.CommandText = $"PRAGMA table_info(\"{tableName}\")";
+        columnsCmd.CommandText = $"PRAGMA table_info({quotedName})";
 
         var pkColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var columns = new List<TargetColumnInfo>();
@@ -297,7 +299,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         try
         {
             using var countCmd = connection.CreateCommand();
-            countCmd.CommandText = $"SELECT COUNT(*) FROM \"{tableName}\"";
+            countCmd.CommandText = $"SELECT COUNT(*) FROM {quotedName}";
             var countResult = await countCmd.ExecuteScalarAsync(ct);
             rowCount = countResult == null ? null : Convert.ToInt64(countResult);
         }

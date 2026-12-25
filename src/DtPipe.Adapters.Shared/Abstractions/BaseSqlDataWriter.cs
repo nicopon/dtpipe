@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.Shared.Abstractions;
 /// Abstract base class for SQL-based DataWriters that share common lifecycle logic:
 /// Connection management, Table resolution, Strategy handling (Recreate/Truncate/etc.), and Schema introspection.
 /// </summary>
-public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator
+public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, ITargetGate
 {
     protected readonly string _connectionString;
     protected IDbConnection? _connection;
@@ -37,6 +37,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     public virtual async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
         if (_cachedSchema != null) return _cachedSchema;
+        await PlaceRequestedTableAsync(ct);
         _cachedSchema = await InspectTargetInternalAsync(ct);
         return _cachedSchema;
     }
@@ -187,6 +188,53 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     /// If table doesn't exist, returns the parsed strategy intention.
     /// </summary>
     protected abstract Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct);
+
+    /// <summary>Whether a table's name takes a schema ahead of it, or what the engine calls one.</summary>
+    protected virtual bool HasSchemas => true;
+
+    /// <summary>
+    /// The name that stands for the connection's own database ahead of <c>schema.table</c>, or null when the engine has no
+    /// such part.
+    /// </summary>
+    protected virtual Task<string?> OwnDatabaseAsync(CancellationToken ct) => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// The schema (empty: the connection's default) and the table <c>--table</c> names, bare, or a refusal of a name this
+    /// connection does not hold. Asked before the engine is: an engine may find the table of another database and give an
+    /// identifier that means another one in this database.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The name is outside the connection, or is no name.</exception>
+    protected async Task<(string Schema, string Table)> PlaceRequestedTableAsync(CancellationToken ct)
+    {
+        var text = (GetRequestedTableSpec() ?? string.Empty).Trim();
+        if (text.Length == 0) return (string.Empty, text);
+
+        var quoted = Dialect.Quote("x");
+        var parts = QualifiedTableName.Split(text, quoted[0], quoted[^1]);
+        var most = HasSchemas ? 2 : 1;
+        var own = parts.Length == most + 1 ? await OwnDatabaseAsync(ct) : null;
+        if (own is not null && string.Equals(parts[0], own, StringComparison.OrdinalIgnoreCase)) parts = parts[1..];
+        if (parts.Length > most)
+            throw new InvalidOperationException(
+                $"--table '{text}' names a table outside this connection, which holds {(HasSchemas ? "schema.table" : "table")}" +
+                $"{(own is null ? "" : $" of its own database '{own}'")}: connect to the database that holds it. A part whose own name " +
+                $"holds a dot goes in quotes, as in {Dialect.Quote("a.b")}.");
+        return parts.Length == 2 ? (parts[0], parts[1]) : (string.Empty, parts[0]);
+    }
+
+    /// <summary>A name outside the connection is refused in a sample as in the run.</summary>
+    public async Task<IReadOnlyList<TargetRefusal>> RefuseAgainstTargetAsync(Apache.Arrow.Schema schema, CancellationToken ct = default)
+    {
+        try
+        {
+            await PlaceRequestedTableAsync(ct);
+            return [];
+        }
+        catch (InvalidOperationException ex)
+        {
+            return [new TargetRefusal(null, ex.Message)];
+        }
+    }
 
     protected virtual string BuildQuotedTableName(string schema, string table)
     {
