@@ -82,6 +82,19 @@ internal static class PostgreSqlColumns
 
     private static readonly Row Default = ByClr[typeof(string)];
 
+    // The types the reader reads as text whose binary form is not that text: a COPY sends a text to one under its own type,
+    // which Npgsql encodes (a jsonb, a jsonpath and an ltree take a version byte first, a bit string its length).
+    private static readonly Dictionary<string, NpgsqlDbType> Encoded = new(StringComparer.Ordinal)
+    {
+        ["jsonb"] = NpgsqlDbType.Jsonb,
+        ["jsonpath"] = NpgsqlDbType.JsonPath,
+        ["ltree"] = NpgsqlDbType.LTree,
+        ["lquery"] = NpgsqlDbType.LQuery,
+        ["ltxtquery"] = NpgsqlDbType.LTxtQuery,
+        ["bit"] = NpgsqlDbType.Bit,
+        ["varbit"] = NpgsqlDbType.Varbit,
+    };
+
     /// <summary>The row that reads the type the server reports, or null when the reader has none: the column is refused.</summary>
     public static Row? Reading(NpgsqlDbType reported) => ByReported.GetValueOrDefault(reported);
 
@@ -95,6 +108,13 @@ internal static class PostgreSqlColumns
     public static NpgsqlDbType WriteTypeOf(Type clrType) => RowOf(clrType).Db;
 
     /// <summary>
+    /// The type a value is written under into a column a target reports by this name: the column's own where a text is
+    /// not its binary form, else the CLR type's.
+    /// </summary>
+    public static NpgsqlDbType WriteTypeOf(Type clrType, string providerType) =>
+        clrType == typeof(string) && Encoded.TryGetValue(BareName(providerType), out var encoded) ? encoded : WriteTypeOf(clrType);
+
+    /// <summary>
     /// The CLR type of a column a target reports by this name (<c>udt_name</c> or <c>data_type</c>, a length or precision
     /// ignored), a string when the table names none.
     /// </summary>
@@ -104,7 +124,7 @@ internal static class PostgreSqlColumns
     /// Whether the table names a type a target reports by this name. One it does not name is taken for text, which the
     /// server alone confirms (<see cref="TakesText"/>).
     /// </summary>
-    public static bool Names(string providerType) => ByName.ContainsKey(BareName(providerType));
+    public static bool Names(string providerType) => ByName.ContainsKey(BareName(providerType)) || Encoded.ContainsKey(BareName(providerType));
 
     /// <summary>
     /// The SQL condition that a value of the type <c>t</c> of <c>pg_type</c> has its own text as its binary form, so a

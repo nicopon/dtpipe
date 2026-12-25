@@ -158,7 +158,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 map.Add(i);
                 tTypes.Add(targetCol.InferredClrType ?? sourceCol.ClrType);
                 tNames.Add(targetCol.Name);
-                cTypes.Add(PostgreSqlColumns.WriteTypeOf(targetCol.InferredClrType ?? sourceCol.ClrType));
+                cTypes.Add(PostgreSqlColumns.WriteTypeOf(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.NativeType));
                 keeps.Add(ColumnKeeps.Of(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.Precision, targetCol.Scale));
                 nativeTypes.Add(targetCol.NativeType.ToLowerInvariant());
             }
