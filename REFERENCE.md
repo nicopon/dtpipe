@@ -518,7 +518,7 @@ DuckDB.
 | Flag | Syntax | Description |
 |:---|:---|:---|
 | `--strategy` | `Append` | Write strategy. One of: `Append`, `Truncate`, `DeleteThenInsert`, `Recreate`, `Upsert`, `Ignore`. **Database targets, `delta:` and `iceberg:`** — a file or object writer replaces its target and refuses the flag rather than accepting one it cannot honour. A database table that does not exist is created from the source's columns, whatever the strategy, with the columns `--key` names as its primary key. Nothing guarantees the rows of a table that one run both reads and empties: the source may read it once emptied, and the run succeeds with no row |
-| `--table` | `"users"` | Override target table name (default: `export`) |
+| `--table` | `"users"` | Override target table name (default: `export`). A database writer reads `table` or `schema.table` in the database it is connected to, whose own name may come first (`mydb.public.users`; `main.users` on SQLite, which has no schema), and `duck:` up to `catalog.schema.table`. A name of another database is refused before anything is written, in `--dry-run` too. A part that holds a dot goes in quotes: `'"a.b"'` |
 | `--csv-header` | `false` | **(CSV only)** Whether to write the header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--csv-quote` | `"'"` | **(CSV only)** Quote character (default: `"`) |
 | `--csv-null-value` | `"NULL"` | **(CSV only)** Text written for a null value (default: empty) |

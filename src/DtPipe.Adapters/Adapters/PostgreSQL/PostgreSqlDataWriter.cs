@@ -63,8 +63,15 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         return new NpgsqlConnection(connectionString);
     }
 
+    protected override async Task<string?> OwnDatabaseAsync(CancellationToken ct)
+    {
+        await EnsureConnectionOpenAsync(ct);
+        return _connection!.Database;
+    }
+
     protected override async Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct)
     {
+        var placed = await PlaceRequestedTableAsync(ct);
         if (_connection is NpgsqlConnection pgConn)
         {
             var resolved = await ResolveTableNativeAsync(pgConn, _options.Table, ct);
@@ -74,7 +81,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
             }
         }
 
-        return ParseTableName(_options.Table);
+        return placed;
     }
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
@@ -345,16 +352,6 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         if (await reader.ReadAsync(ct)) return (reader.GetString(0), reader.GetString(1));
         return null;
     }
-
-    private (string Schema, string Table) ParseTableName(string tableName)
-    {
-        if (string.IsNullOrWhiteSpace(tableName)) return ("", tableName);
-        string[] parts = tableName.Split('.');
-        if (parts.Length == 2) return (NormalizeIdentifier(parts[0]), NormalizeIdentifier(parts[1]));
-        return ("", NormalizeIdentifier(tableName));
-    }
-
-    private string NormalizeIdentifier(string id) => id.Trim('"');
 
     private static bool IsFuzzyMatch(string name1, string name2)
         => ColumnHelper.IsFuzzyMatch(name1, name2);

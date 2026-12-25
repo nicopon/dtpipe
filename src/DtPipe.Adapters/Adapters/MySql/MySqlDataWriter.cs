@@ -68,14 +68,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// leaving the schema empty achieves — <see cref="BaseSqlDataWriter.BuildQuotedTableName"/>
     /// emits the bare table name in that case.
     /// </summary>
-    protected override Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct)
-    {
-        var raw = (_options.Table ?? string.Empty).Trim();
-        var parts = raw.Split('.', 2);
-        return Task.FromResult(parts.Length == 2
-            ? (parts[0].Trim('`'), parts[1].Trim('`'))
-            : (string.Empty, raw.Trim('`')));
-    }
+    protected override Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct) => PlaceRequestedTableAsync(ct);
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
