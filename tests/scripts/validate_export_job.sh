@@ -66,23 +66,27 @@ assert_same_metrics() { # name, cli.json, yaml.json
 
 # Run a pipeline twice (direct CLI vs exported YAML) and compare results.
 # Comparison modes:
-#   metrics — compare --metrics-path JSON ReadCount/WriteCount (single-branch pipelines;
-#             in a DAG every branch writes the same metrics file, last writer wins)
+#   metrics — compare --metrics-path JSON ReadCount/WriteCount (single-branch pipelines alone:
+#             a run whose several branches would write the file is refused)
 #   output  — byte-compare the -o output of both runs (deterministic pipelines)
 run_pair() { # name, mode, args...
     local name="$1"; local mode="$2"; shift 2
     rm -f "$A/${name}_cli.json" "$A/${name}_yaml.json"
+    local cli_metrics=() yaml_metrics=()
+    if [ "$mode" = "metrics" ]; then
+        cli_metrics=(--metrics-path "$A/${name}_cli.json"); yaml_metrics=(--metrics-path "$A/${name}_yaml.json")
+    fi
     # 0. Snapshot previous outputs so both runs are compared independently.
     rm -f "$A/${name}_out_cli.csv" "$A/${name}_out_yaml.csv"
     # 1. Export to YAML
     "$DTPIPE" "$@" --export-job "$A/${name}.yaml" 2>/dev/null
     [ -s "$A/${name}.yaml" ] || fail "[$name] exported YAML is empty"
     # 2. Run CLI directly
-    "$DTPIPE" "$@" --metrics-path "$A/${name}_cli.json" > /dev/null 2>&1 \
+    "$DTPIPE" "$@" ${cli_metrics[@]+"${cli_metrics[@]}"} > /dev/null 2>&1 \
         || fail "[$name] direct CLI run failed"
     if [ -n "${OUTPUT_FILE:-}" ]; then cp "$OUTPUT_FILE" "$A/${name}_out_cli.csv"; fi
     # 3. Run via YAML job
-    "$DTPIPE" --job "$A/${name}.yaml" --metrics-path "$A/${name}_yaml.json" > /dev/null 2>&1 \
+    "$DTPIPE" --job "$A/${name}.yaml" ${yaml_metrics[@]+"${yaml_metrics[@]}"} > /dev/null 2>&1 \
         || fail "[$name] YAML job run failed"
     if [ -n "${OUTPUT_FILE:-}" ]; then cp "$OUTPUT_FILE" "$A/${name}_out_yaml.csv"; fi
     # 4. Compare

@@ -131,7 +131,17 @@ public static class PipelineValidator
             "Contract file",
             "Each branch produces its own schema, so it needs its own --contract-save path.");
 
-        // 8. A branch with no output that nothing reads writes nowhere: every row it processes is
+        // 8. A metrics file tells of one branch: written by several, which run at once, it is no JSON, and nothing in it names
+        //    the branch it counts.
+        var measured = dag.Branches
+            .Where(b => jobs.TryGetValue(b.Alias, out var job) && !string.IsNullOrEmpty(job.MetricsPath))
+            .Select(b => $"'{b.Alias}'").ToList();
+        if (measured.Count > 1)
+            errors.Add($"--metrics-path ('metrics-path' in a job file) writes the metrics of one branch, and {measured.Count} branches of "
+                     + $"this run would write theirs: {string.Join(", ", measured)}. Drop it, the results printed at the end count the "
+                     + "rows of each branch, or give 'metrics-path' to one branch alone in a job file.");
+
+        // 9. A branch with no output that nothing reads writes nowhere: every row it processes is
         //    read and discarded silently. Played 2026-09-23: a two-branch job where one alias was
         //    simply dropped from the command line exited 0 having read and thrown away everything.
         //    Being read via 'from:'/'ref:' is the legitimate output-less shape (check 2 above);
@@ -150,7 +160,7 @@ public static class PipelineValidator
                      + "in a job file) to read without writing.");
         }
 
-        // 9. At most one branch may read 'arrow:-' (stdin) and at most one may write it (stdout):
+        // 10. At most one branch may read 'arrow:-' (stdin) and at most one may write it (stdout):
         //    each is one process-wide stream. This holds whether or not --bind-input/--bind-output
         //    is used — binding replaces 'arrow:-' with a real location, but two branches left
         //    unbound on the same standard stream is unverified behaviour either way.
@@ -166,7 +176,7 @@ public static class PipelineValidator
             errors.Add($"More than one branch writes 'arrow:-' (stdout): {string.Join(", ", stdoutWriters)}. "
                      + "Only one writer of stdout is possible; bind each to its own location with --bind-output.");
 
-        // 10. A step reads a branch once, whatever the branches in between.
+        // 11. A step reads a branch once, whatever the branches in between.
         if (!cyclic) errors.AddRange(BranchesReadMoreThanOnce(dag));
 
         return errors;
