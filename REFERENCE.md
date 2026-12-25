@@ -542,9 +542,9 @@ DuckDB.
 | `--parquet-pages` | `V1Plain` | **(Parquet and Delta writers)** The pages of the file: `V1Plain` (default), which every reader takes, or `V2`, smaller files a dtpipe up to 1.26 cannot read. See [Collection columns](#collection-columns) and [Delta Lake](#delta-lake) |
 | `--iceberg-catalog` | `https://catalog.example.com` | **(Iceberg reader and writer)** The catalog that holds the table: a REST catalog's URI, or a local directory. Its other options: see [Apache Iceberg](#apache-iceberg) |
 
-> `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
-> file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
-> `--pre-exec` which runs on the target DB after connection).
+> `--pre-exec`, `--post-exec` etc. accept inline SQL or `@` and a file path (`@scripts/pre.sql`).
+> `--duck-init` runs on the DuckDB connection before reads or writes (unlike `--pre-exec` which
+> runs on the target DB after connection).
 >
 > From `--pre-exec` on, a run that stops keeps what the hook did and runs `--on-error-exec` and
 > `--finally-exec`, a `--strict-schema` refusal included.
