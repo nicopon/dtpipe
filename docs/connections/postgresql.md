@@ -25,7 +25,7 @@ dtpipe -i users.parquet \
   --table users --strategy Upsert --key id
 ```
 
-Reads and writes use `COPY`. A preview sets the source session read-only. Names fold to lower case:
+Reads and writes use `COPY`. The reader opens its session read-only. Names fold to lower case:
 `--table StockMoves` creates `stockmoves`.
 
 ## Types

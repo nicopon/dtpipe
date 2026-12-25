@@ -31,9 +31,8 @@ past the first N.
 | Cursor and metrics file | Not written |
 | A source query, an init script or a SQL step with `DELETE`, `UPDATE`, `DROP`, `TRUNCATE`, `ALTER`, `INSERT` or `ATTACH` | Refused, before the source opens |
 
-On PostgreSQL, Oracle, MySQL and SQLite the source session is also set read-only, so the server
-itself refuses a write. SQL Server has no read-only session, and the run says it had the weaker
-guarantee only.
+A PostgreSQL or SQLite source is also read in a read-only session, in a run as in a preview, so a
+write is refused there. Every other source has the verb check alone.
 
 ## Read less, and write it
 

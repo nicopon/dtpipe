@@ -5,7 +5,7 @@ namespace DtPipe.Adapters.DuckDB;
 
 public class DuckDbDialect : BaseSqlDialect
 {
-    /// <summary>DuckDB enforces read-only at connection open (access_mode=read_only), not through a statement, so there is nothing to emit here.</summary>
+    /// <summary>No statement makes a DuckDB session read-only: only an open with access_mode=read_only does.</summary>
     public override string? ReadOnlySessionSql => null;
 
     private static readonly HashSet<string> ReservedKeywords = new(StringComparer.OrdinalIgnoreCase)

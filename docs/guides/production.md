@@ -109,7 +109,7 @@ Where neither applies, clean up the target before running again.
 
 ## Against production data
 
-- A preview writes nothing, and on most engines the source session is read-only: see
+- A preview writes nothing, and refuses a source query that deletes or alters: see
   [Preview and checkpoints](preview-and-checkpoints.md).
 - Anonymization happens in transit, with no clear copy on disk: see
   [Anonymization](anonymization.md).

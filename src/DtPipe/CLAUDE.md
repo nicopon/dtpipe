@@ -87,9 +87,9 @@ one of their types reached through another assembly's signature.
   (`DTPIPE_PARAMETERS` is read once per process); the logger and the services are rebuilt and closed by each `Main`;
   `CancelKeyPress` is subscribed once per process. Connection pools outlive a request. SqlClient, Npgsql and MySqlConnector reset
   the session when a connection leaves the pool (documented, default on; no adapter turns it off); ODP.NET does not unless the
-  service sets `RESET_STATE`, so it holds only because a read poses no session state: `ReadOnlySessionSql` is a `SET TRANSACTION`,
-  scoped to its transaction, and nothing under `Adapters/` or `Processors/` issues `ALTER SESSION` or `SET SESSION`. **A read that
-  poses session state, or a pool setting that skips the reset, breaks this.**
+  service sets `RESET_STATE`, so it holds only because a read poses no session state: nothing under `Adapters/` or
+  `Processors/` issues `ALTER SESSION` or `SET SESSION`. **A read that poses session state, or a pool setting that skips the
+  reset, breaks this.**
   `[CI: ReadWorkerTests]` `[unchecked: a driver's reset, read in its documentation]`
 
 ### The fragment standby
@@ -174,7 +174,8 @@ a stream processor runs itself (`ISqlBearing`: its query and its `duck-init`), e
 `IStringContentResolver` before it is judged, since the reader and the processor resolve an `@file`,
 `${{NAME}}` or `keyring://` only at their open. The gate therefore reads a file or a secret a few
 moments before the source would; a value that names a reference it does not resolve is judged as
-written. `ISqlDialect.ReadOnlySessionSql` lets the server refuse instead of a regex guessing.
+written. Nothing executes `ISqlDialect.ReadOnlySessionSql`: a sample reports `VerbScanOnly`, and a reader that opens its
+session read-only does so itself, in every run.
 
 Never classify writer hooks in a sample: they are already suppressed, so refusing them adds no
 safety and trains whoever unlocks the check (`allowDestructive` of `execute-yaml-job`) to do it by
