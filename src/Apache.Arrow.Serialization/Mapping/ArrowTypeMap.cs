@@ -192,6 +192,31 @@ public static class ArrowTypeMap
     };
 
     /// <summary>
+    /// The same with everything two columns of one Arrow name may differ by: a unit, a zone, a fixed width, a decimal's
+    /// width at any storage.
+    /// </summary>
+    public static string SpellInFull(IArrowType type) => type switch
+    {
+        // Before FixedSizeBinaryType, which every decimal type derives from.
+        Decimal32Type d => $"decimal({d.Precision}, {d.Scale})",
+        Decimal64Type d => $"decimal({d.Precision}, {d.Scale})",
+        Decimal128Type or Decimal256Type => Spell(type),
+        TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
+        Time32Type t => $"time32[{Unit(t.Unit)}]",
+        Time64Type t => $"time64[{Unit(t.Unit)}]",
+        FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
+        _ => Spell(type)
+    };
+
+    private static string Unit(TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => "s",
+        TimeUnit.Millisecond => "ms",
+        TimeUnit.Microsecond => "us",
+        _ => "ns"
+    };
+
+    /// <summary>
     /// Constructs a field directly from a logical type mapping result, injecting appropriate metadata.
     /// </summary>
     public static Field GetField(string name, ArrowTypeResult logicalType, bool isNullable = true)
@@ -282,6 +307,9 @@ public static class ArrowTypeMap
     /// </summary>
     public static bool IsUuid(Field? field) =>
         field?.DataType is FixedSizeBinaryType { ByteWidth: 16 } && ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.uuid");
+
+    /// <summary>True for a field tagged <c>arrow.opaque</c>, whose cells its vendor's own form describes.</summary>
+    public static bool IsOpaque(Field field) => ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.opaque");
 
     /// <summary>
     /// Extracts the CLR value from an Arrow array at the specified index, respecting logical type

@@ -1,5 +1,5 @@
 using Apache.Arrow;
-using Apache.Arrow.Types;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Processors.DuckDB;
 
@@ -30,7 +30,7 @@ internal static class ColumnTypeAdvice
         var casts = new List<string>();
         foreach (var r in refusals)
         {
-            var accepted = r.Accepted.Select(Describe).ToList();
+            var accepted = r.Accepted.Select(ArrowTypeMap.SpellInFull).ToList();
             lines.Add(r.Cause is not null
                 ? $"  '{r.Received.Name}': {Describe(r.Received)}; {r.Cause}."
                 : accepted.Count == 0
@@ -66,7 +66,7 @@ internal static class ColumnTypeAdvice
     }
 
     /// <summary>An Arrow type as a person reads it: its name, its unit or zone, its extension.</summary>
-    internal static string Describe(Field field)
+    private static string Describe(Field field)
     {
         if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext))
         {
@@ -74,27 +74,8 @@ internal static class ColumnTypeAdvice
                 return $"{ext} {meta}";
             return ext;
         }
-        return Describe(field.DataType);
+        return ArrowTypeMap.SpellInFull(field.DataType);
     }
-
-    internal static string Describe(IArrowType type) => type switch
-    {
-        Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
-        TimestampType ts => string.IsNullOrEmpty(ts.Timezone) ? $"timestamp[{Unit(ts.Unit)}]" : $"timestamp[{Unit(ts.Unit)}, {ts.Timezone}]",
-        Time32Type t => $"time32[{Unit(t.Unit)}]",
-        Time64Type t => $"time64[{Unit(t.Unit)}]",
-        FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
-        _ => type.Name
-    };
-
-    private static string Unit(TimeUnit u) => u switch
-    {
-        TimeUnit.Second => "s",
-        TimeUnit.Millisecond => "ms",
-        TimeUnit.Microsecond => "us",
-        _ => "ns"
-    };
 
     private static string Quote(string name)
         => name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && !char.IsAsciiDigit(name[0])

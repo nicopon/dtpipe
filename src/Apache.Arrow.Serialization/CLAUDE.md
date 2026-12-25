@@ -32,6 +32,13 @@ declared over.
 `[CI: CompileAppenderTests — the conformance catalogue, through the appender and the serializer;
 SerializationTests]`
 
+`ArrowTypeEquality` says whether two types are one, at every depth, and a caller names what it leaves out as an
+`ArrowTypeFacets`: whether a field describes an array (`DeclaredTypeGuard`), whether a list's values move without a
+rebuild (`--expand`), whether a batch's column goes into a Parquet file as it is. Never compare types in a switch of
+your own, which forgets a unit, a scale or the element of a map. `ArrowTypeMap.Spell` names a type and `SpellInFull`
+adds its unit, zone and width: a refusal that opposes two types of one name takes the second.
+`[CI: ArrowTypeEqualityTests]` `[unchecked: a new switch over two types]`
+
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core
 consumes it by project reference. `ArrowSerializer.Serialize` is synchronous; `SerializeAsync` only
 moves it to the thread pool. Its builders take no allocator: a batch it returns lives on the default one.
