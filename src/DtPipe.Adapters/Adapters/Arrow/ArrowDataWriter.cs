@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Ipc;
 using Apache.Arrow.Types;
 using System.IO.Pipes;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -122,7 +123,7 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
             var clrType = ArrowTypeMapper.GetClrTypeFromField(field);
             columns.Add(new TargetColumnInfo(
                 field.Name,
-                field.DataType.Name,
+                ArrowTypeMap.Spell(field),
                 clrType,
                 field.IsNullable,
                 false, false, null, null, null));

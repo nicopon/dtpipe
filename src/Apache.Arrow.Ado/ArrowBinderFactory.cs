@@ -1,5 +1,6 @@
 using System;
 using Apache.Arrow.Ado.Binder;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Ado;
@@ -40,7 +41,7 @@ public static class ArrowBinderFactory
         Decimal128Type t => new Decimal128Binder(t),
         Decimal256Type t => new Decimal256Binder(t),
         _ => throw new NotSupportedException(
-            $"No default binder for Arrow type: {arrowType.Name}. " +
+            $"No default binder for Arrow type: {ArrowTypeMap.Spell(arrowType)}. " +
             "Provide a custom factory to handle this type.")
     };
 }

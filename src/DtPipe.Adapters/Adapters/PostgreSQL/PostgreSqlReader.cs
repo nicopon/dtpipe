@@ -272,7 +272,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         catch (Exception fault) when (fault is Apache.Arrow.Serialization.ArrowValueException
                                       || Apache.Arrow.Serialization.ArrowValueException.IsValueFault(fault))
         {
-            var type = Apache.Arrow.Serialization.Mapping.ArrowTypeMap.Spell(Schema!.FieldsList[i].DataType);
+            var type = ArrowTypeMap.Spell(Schema!.FieldsList[i]);
             throw RefuseValue(i, record, $"holds a value that does not fit {type}");
         }
     }
@@ -416,7 +416,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
             TimestampType => e => PostgresTemporal.Timestamps(e.Read<long?[]>(reportedType!.Value)),
             Date32Type => e => PostgresTemporal.Dates(e.Read<int?[]>(reportedType!.Value)),
             _ => throw new NotSupportedException(
-                $"Postgres array of {listType.ValueDataType.Name} is not supported. " +
+                $"Postgres array of {ArrowTypeMap.Spell(listType.ValueDataType)} is not supported. " +
                 "Cast the column in your query, for example with array_to_json(col)::text.")
         };
 

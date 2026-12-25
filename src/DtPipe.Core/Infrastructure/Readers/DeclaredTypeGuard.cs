@@ -23,8 +23,8 @@ public static class DeclaredTypeGuard
         var built = column.Data.DataType;
         if (ReferenceEquals(declared.DataType, built) || Describes(declared.DataType, built)) return;
         throw new InvalidOperationException(
-            $"Column '{declared.Name}' is declared {ArrowTypeSignature.Of(declared.DataType)} and {producer} hands it over as "
-            + $"{ArrowTypeSignature.Of(built)}: read under the declared type, its cells would be other values.");
+            $"Column '{declared.Name}' is declared {ArrowTypeMap.Spell(declared.DataType)} and {producer} hands it over as "
+            + $"{ArrowTypeMap.Spell(built)}: read under the declared type, its cells would be other values.");
     }
 
     /// <summary>

@@ -112,7 +112,7 @@ public class MergeTransformerSchemaTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAndReadAsync(merge));
 
-        Assert.Contains("column 'v' is int8 in 'a' and int8 (arrow.bool8) in 'b'", ex.Message);
+        Assert.Contains("column 'v' is int8 in 'a' and arrow.bool8 in 'b'", ex.Message);
     }
 
     [Fact]

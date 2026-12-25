@@ -81,7 +81,7 @@ public sealed class MergeTransformer : IStreamTransformer
 
             if (ValueKey(expected[i]) != ValueKey(actual[i]))
                 throw Mismatch(firstAlias, alias,
-                    $"column '{expected[i].Name}' is {Describe(expected[i])} in '{firstAlias}' and {Describe(actual[i])} in '{alias}'");
+                    $"column '{expected[i].Name}' is {ArrowTypeMap.Spell(expected[i])} in '{firstAlias}' and {ArrowTypeMap.Spell(actual[i])} in '{alias}'");
         }
     }
 
@@ -98,17 +98,6 @@ public sealed class MergeTransformer : IStreamTransformer
             var clr => clr.Name,
         },
     };
-
-    private static string Describe(Field field)
-    {
-        var name = field.DataType switch
-        {
-            TimestampType t => $"timestamp[{t.Unit.ToString().ToLowerInvariant()}]",
-            NestedType n => $"{n.Name}<{string.Join(", ", n.Fields.Select(f => $"{f.Name}: {Describe(f)}"))}>",
-            var t => t.Name,
-        };
-        return ArrowExtensionInfo.TryRead(field, out var ext) ? $"{name} ({ext.Name})" : name;
-    }
 
     private static InvalidOperationException Mismatch(string firstAlias, string alias, string detail)
         => new($"--merge: channels '{firstAlias}' and '{alias}' do not share a schema: {detail}. "

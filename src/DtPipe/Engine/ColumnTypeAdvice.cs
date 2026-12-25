@@ -30,12 +30,12 @@ internal static class ColumnTypeAdvice
         var casts = new List<string>();
         foreach (var r in refusals)
         {
-            var accepted = r.Accepted.Select(ArrowTypeMap.SpellInFull).ToList();
+            var accepted = r.Accepted.Select(ArrowTypeMap.Spell).ToList();
             lines.Add(r.Cause is not null
-                ? $"  '{r.Received.Name}': {Describe(r.Received)}; {r.Cause}."
+                ? $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; {r.Cause}."
                 : accepted.Count == 0
-                    ? $"  '{r.Received.Name}': {Describe(r.Received)}; no type it accepts keeps these values."
-                    : $"  '{r.Received.Name}': {Describe(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
+                    ? $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; no type it accepts keeps these values."
+                    : $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
 
             var column = Quote(r.Received.Name);
             var cast = r.Accepted.Select(a => DuckDbSqlTypeNames.CastTo(column, r.Received.DataType, a)).FirstOrDefault(c => c is not null);
@@ -63,18 +63,6 @@ internal static class ColumnTypeAdvice
         foreach (var r in refusals)
             lines.Add(r.Column is null ? $"  {r.Reason}" : $"  '{r.Column}': {r.Reason}");
         return string.Join(Environment.NewLine, lines);
-    }
-
-    /// <summary>An Arrow type as a person reads it: its name, its unit or zone, its extension.</summary>
-    private static string Describe(Field field)
-    {
-        if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext))
-        {
-            if (ext == "arrow.opaque" && field.Metadata.TryGetValue("ARROW:extension:metadata", out var meta))
-                return $"{ext} {meta}";
-            return ext;
-        }
-        return ArrowTypeMap.SpellInFull(field.DataType);
     }
 
     private static string Quote(string name)

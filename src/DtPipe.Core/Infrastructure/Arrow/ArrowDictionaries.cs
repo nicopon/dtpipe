@@ -1,3 +1,4 @@
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 
@@ -60,7 +61,7 @@ public static class ArrowDictionaries
             UInt32Array a => Positions(a),
             Int64Array a => Positions(a),
             UInt64Array a => Positions(a),
-            var other => throw new NotSupportedException($"A dictionary indexed by {other.Data.DataType.Name} cannot be decoded."),
+            var other => throw new NotSupportedException($"A dictionary indexed by {ArrowTypeMap.Spell(other.Data.DataType)} cannot be decoded."),
         };
         return ArrowTake.Take(dictionary.Dictionary, positions);
     }

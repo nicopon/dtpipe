@@ -2,6 +2,7 @@ using System;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using Apache.Arrow.Ado.Consumer;
+using Apache.Arrow.Serialization.Mapping;
 
 namespace Apache.Arrow.Ado;
 
@@ -43,7 +44,7 @@ public static class AdoConsumerFactory
             Time64Type t => new Time64Consumer(columnIndex, t),
             Decimal128Type t => new Decimal128Consumer(columnIndex, t),
             Decimal256Type t => new Decimal256Consumer(columnIndex, t),
-            _ => throw new NotSupportedException($"No default consumer for Arrow type: {arrowType.Name}")
+            _ => throw new NotSupportedException($"No default consumer for Arrow type: {ArrowTypeMap.Spell(arrowType)}")
         };
     }
 }

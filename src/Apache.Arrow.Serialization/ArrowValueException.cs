@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Serialization;
@@ -13,7 +14,7 @@ namespace Apache.Arrow.Serialization;
 public sealed class ArrowValueException : Exception
 {
     public ArrowValueException(string column, IArrowType arrowType, string causeTypeName, long? record = null)
-        : base($"A value of column '{column}' does not fit {arrowType.Name} ({causeTypeName}).")
+        : base($"A value of column '{column}' does not fit {ArrowTypeMap.Spell(arrowType)} ({causeTypeName}).")
     {
         Column = column;
         ArrowType = arrowType;

@@ -127,7 +127,7 @@ public class ConcatenatedStreamReader : IStreamReader
         => PipeColumnInfo.IsDeclaredText(a.Field) == PipeColumnInfo.IsDeclaredText(b.Field) && ArrowTypeEquality.Same(a.Field, b.Field);
 
     private static string Describe(PipeColumnInfo column)
-        => PipeColumnInfo.IsDeclaredText(column.Field) ? "nested values carried as text" : ArrowTypeMap.SpellInFull(column.Field);
+        => PipeColumnInfo.IsDeclaredText(column.Field) ? "nested values carried as text" : ArrowTypeMap.Spell(column.Field);
 
     private static string Describe(IReadOnlyList<PipeColumnInfo> columns)
         => string.Join(", ", columns.Select(c => c.Name));

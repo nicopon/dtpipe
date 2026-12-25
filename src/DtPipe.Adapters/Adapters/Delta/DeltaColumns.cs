@@ -194,7 +194,7 @@ internal static class DeltaColumns
             case Int32Type: return new DeltaPrimitiveType("integer");
             case Int64Type: return new DeltaPrimitiveType("long");
             case UInt8Type or UInt16Type or UInt32Type or UInt64Type:
-                throw Refused(column, $"an unsigned integer ({field.DataType.Name})",
+                throw Refused(column, $"an unsigned integer ({ArrowTypeMap.Spell(field.DataType)})",
                     "Delta has no unsigned integer: cast it to a signed type that holds it, CAST(… AS BIGINT) or a DECIMAL");
             case FloatType: return new DeltaPrimitiveType("float");
             case DoubleType: return new DeltaPrimitiveType("double");

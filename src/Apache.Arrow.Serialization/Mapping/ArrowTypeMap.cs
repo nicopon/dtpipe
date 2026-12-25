@@ -183,47 +183,40 @@ public static class ArrowTypeMap
             : logical;
     }
 
-    /// <summary>A type as a person reads it: a decimal with its width, any other by its Arrow name.</summary>
-    public static string Spell(IArrowType type) => type switch
-    {
-        Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
-        _ => type.Name
-    };
-
     /// <summary>
-    /// The same with everything two columns of one Arrow name may differ by, at every depth: a unit, a zone, a fixed width,
-    /// a decimal's width at any storage, and what a list, a map or a struct holds.
+    /// A type as every message names it: its Arrow name with everything two columns of that name may differ by, at every
+    /// depth: a unit, a zone, a fixed width, a decimal's width at any storage, and what a list, a map or a struct holds.
     /// </summary>
-    public static string SpellInFull(IArrowType type) => type switch
+    public static string Spell(IArrowType type) => type switch
     {
         // Before FixedSizeBinaryType, which every decimal type derives from.
         Decimal32Type d => $"decimal({d.Precision}, {d.Scale})",
         Decimal64Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal128Type or Decimal256Type => Spell(type),
+        Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
+        Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
         TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
         Time32Type t => $"time32[{Unit(t.Unit)}]",
         Time64Type t => $"time64[{Unit(t.Unit)}]",
         DurationType t => $"duration[{Unit(t.Unit)}]",
         IntervalType t => $"interval[{t.Unit.ToString().ToLowerInvariant()}]",
         FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
-        DictionaryType d => $"dictionary<{SpellInFull(d.IndexType)}, {SpellInFull(d.ValueType)}>",
-        MapType m => $"map<{SpellInFull(m.KeyField)}, {SpellInFull(m.ValueField)}>",
-        FixedSizeListType l => $"fixed_size_list[{l.ListSize}]<{SpellInFull(l.ValueField)}>",
-        StructType or UnionType => $"{type.Name}<{string.Join(", ", ((NestedType)type).Fields.Select(f => $"{f.Name}: {SpellInFull(f)}"))}>",
-        NestedType { Fields.Count: 1 } l => $"{l.Name}<{SpellInFull(l.Fields[0])}>",
-        _ => Spell(type)
+        DictionaryType d => $"dictionary<{Spell(d.IndexType)}, {Spell(d.ValueType)}>",
+        MapType m => $"map<{Spell(m.KeyField)}, {Spell(m.ValueField)}>",
+        FixedSizeListType l => $"fixed_size_list[{l.ListSize}]<{Spell(l.ValueField)}>",
+        StructType or UnionType => $"{type.Name}<{string.Join(", ", ((NestedType)type).Fields.Select(f => $"{f.Name}: {Spell(f)}"))}>",
+        NestedType { Fields.Count: 1 } l => $"{l.Name}<{Spell(l.Fields[0])}>",
+        _ => type.Name
     };
 
     /// <summary>The type of a field's cells, under its extension's name when it has one.</summary>
-    public static string SpellInFull(Field field)
+    public static string Spell(Field field)
     {
-        if (!ArrowExtensionInfo.TryRead(field, out var extension)) return SpellInFull(field.DataType);
+        if (!ArrowExtensionInfo.TryRead(field, out var extension)) return Spell(field.DataType);
         // Either fixes its storage; any other extension leaves it open.
         if (IsUuid(field) || IsBool8(field)) return extension.Name;
         return IsOpaque(field) && extension.TypeName.Length > 0
             ? $"{extension.Name} {extension.VendorName} {extension.TypeName}"
-            : $"{SpellInFull(field.DataType)} ({extension.Name})";
+            : $"{Spell(field.DataType)} ({extension.Name})";
     }
 
     private static string Unit(TimeUnit unit) => unit switch
@@ -407,7 +400,7 @@ public static class ArrowTypeMap
             DictionaryArray a => GetDictionaryValue(a, index, field),
             _ => throw new NotSupportedException(field is null
                 ? $"Unsupported Arrow array type for value extraction: {array.GetType().Name}"
-                : $"Column '{field.Name}' is {field.DataType.Name}, an Arrow type with no reading here: cast it to one that has, at the source or in a SQL step.")
+                : $"Column '{field.Name}' is {Spell(field.DataType)}, an Arrow type with no reading here: cast it to one that has, at the source or in a SQL step.")
         };
 
         // 3. Post-processing Coercion

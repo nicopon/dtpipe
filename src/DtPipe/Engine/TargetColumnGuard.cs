@@ -164,12 +164,12 @@ internal static class TargetColumnGuard
     }
 
     private static Func<long, Exception> ExistingRefusal(Column column, Field field) => record => new ColumnValueRefusedException(
-        $"Record {record}", column.Name, $"{ArrowTypeMap.SpellInFull(field.DataType)} written to {column.ExistingType}",
+        $"Record {record}", column.Name, $"{ArrowTypeMap.Spell(field.DataType)} written to {column.ExistingType}",
         "holds a value with more decimals than the target column keeps",
         "Round it in a SQL step, or widen the target column.");
 
     private static Func<long, Exception> CreatedRefusal(Column column, Field field) => record => new ColumnValueRefusedException(
-        $"Record {record}", column.Name, $"{ArrowTypeMap.SpellInFull(field.DataType)} written to a column of {ArrowTypeMap.SpellInFull(column.Declared.DataType)}",
+        $"Record {record}", column.Name, $"{ArrowTypeMap.Spell(field.DataType)} written to a column of {ArrowTypeMap.Spell(column.Declared.DataType)}",
         "holds a value the column does not keep exactly",
         "Cast the column to one type in each branch, in --sql or at the source.");
 
