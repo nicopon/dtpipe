@@ -130,7 +130,7 @@ id,name,email,salary,band
 | `--filter "expr"` | Keeps the rows where the expression is true. An unknown column is an error |
 | `--expand "expr"` | Turns one row into several: returns an array of row objects |
 | `--expand-types "tag:string"` | Declares a column `--expand` creates; undeclared ones are dropped |
-| `--window-count`, `--window-key`, `--window-script` | Runs a script over a group of rows |
+| `--window-count`, `--window-key`, `--window-script` | Runs a script over a group of rows: returns an array of row objects |
 
 ```bash
 # One row per tag

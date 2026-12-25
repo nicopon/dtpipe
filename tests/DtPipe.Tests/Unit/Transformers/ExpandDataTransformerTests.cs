@@ -112,6 +112,19 @@ public class ExpandDataTransformerTests
         Assert.Contains("returned a number", ex.Message);
     }
 
+    [Theory]
+    [InlineData("({})")]
+    [InlineData("new Set([row])")]
+    [InlineData("new Map()")]
+    public async Task Transform_AnObjectThatIsNoArray_IsRefused(string script)
+    {
+        var transformer = await Ready(script);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => StepRows.Transform(transformer, ReadyColumns, new object?[] { 1, "x" }));
+
+        Assert.Contains("returned a single object", ex.Message);
+    }
+
     /// <summary>
     /// The generated symbol ('__expand_80f14686…') and the Jint wrapper used to reach the user,
     /// who had no way to connect either to anything they had written.

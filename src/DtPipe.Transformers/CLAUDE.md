@@ -32,6 +32,11 @@ sub-namespace.
   itself (a member of a struct, an element of a list). A value handed back as it came is the value received, and none
   becomes a JavaScript number that is not it: a new type goes there, never in a step or a view, where a lossy
   `JsNumber.Create` or `ToObject()` rounds in silence. `[CI: JsReceivedValueTests, JsColumnReaderTests]`
+- **The rows a script returns are read in one place, `ScriptRows`**: `--expand` and `--window-script` stop the run on
+  a result that is no array of row objects, and name once a key no column carries. A wrapped .NET sequence is told by
+  its wrapper (`IObjectWrapper`), never by `ToObject()`, which makes a plain object, a `Set` or a `Map` a sequence too:
+  a step that skips what it cannot read loses its rows with exit code 0.
+  `[CI: WindowDataTransformerTests, ExpandDataTransformerTests]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.

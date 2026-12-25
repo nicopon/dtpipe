@@ -10,8 +10,6 @@ using DtPipe.Core.Options;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
-using Jint.Native.Object;
-using JsTypes = Jint.Runtime.Types;
 
 namespace DtPipe.Transformers.Row.Expand;
 
@@ -20,10 +18,13 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private readonly ExpandOptions _options;
     private readonly IJsEngineProvider _jsEngineProvider;
     private readonly ConditionalWeakTable<Engine, CompiledExpandState> _engineCache = new();
-    private readonly HashSet<string> _reportedUnknownKeys = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ScriptRows _rows = new(
+        "--expand",
+        "Map each element onto a row — 'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
+          + "--expand-types \"tag:string\".",
+        key => $"Declare it with --expand-types \"{key}:string\" to keep it.");
 
     private string[]? _columnNames;
-    private HashSet<string>? _knownColumnSet;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private HashSet<int>? _retypedInputIndices;
     private int _inputColumnCount;
@@ -90,7 +91,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         // Appended, never inserted: the view of a row exposes the first _inputColumnCount names over the
         // input batch's columns, so a declared column has to sit past the last source column.
         _columnNames = updatedColumns.Select(c => c.Name).ToArray();
-        _knownColumnSet = new HashSet<string>(_columnNames, StringComparer.OrdinalIgnoreCase);
+        _rows.SetColumns(_columnNames);
         _outputColumns = updatedColumns;
         _retypedInputIndices = retypedInputIndices;
         _stages = stages;
@@ -246,33 +247,18 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             catch (Exception ex)
             {
                 throw new InvalidOperationException(
-                    $"--expand could not evaluate {Quote(stage0.SourceExpression)}: {ex.Message}. "
+                    $"--expand could not evaluate {ScriptRows.Quote(stage0.SourceExpression)}: {ex.Message}. "
                   + "It takes a JavaScript expression over 'row' — a bare column name is not one, "
                   + "write 'row.<column>'.", ex);
             }
 
-            if (!TryGetElements(engine, result0, out var elements0))
-            {
-                throw new InvalidOperationException(
-                    $"--expand expects {Quote(stage0.SourceExpression)} to return an array of row objects, "
-                  + $"but it returned {Describe(result0)}.");
-            }
+            var elements0 = _rows.Elements(engine, result0, stage0.SourceExpression);
 
             if (_stages.Length == 1)
             {
                 foreach (var item in elements0)
                 {
-                    if (!item.IsObject())
-                    {
-                        throw new InvalidOperationException(
-                            $"--expand expects {Quote(stage0.SourceExpression)} to return an array of row objects, "
-                          + $"but an element of the array is {Describe(item)}. Map each element onto a row — "
-                          + "'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
-                          + "--expand-types \"tag:string\".");
-                    }
-
-                    var obj = item.AsObject();
-                    ReportKeysWithNoColumn(obj, stage0.SourceExpression);
+                    var obj = _rows.Row(item, stage0.SourceExpression);
 
                     for (int c = 0; c < colCount; c++)
                         JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
@@ -301,32 +287,18 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                         catch (Exception ex)
                         {
                             throw new InvalidOperationException(
-                                $"--expand could not evaluate {Quote(stage.SourceExpression)}: {ex.Message}. "
+                                $"--expand could not evaluate {ScriptRows.Quote(stage.SourceExpression)}: {ex.Message}. "
                               + "It takes a JavaScript expression over 'row' — a bare column name is not one, "
                               + "write 'row.<column>'.", ex);
                         }
 
-                        if (!TryGetElements(engine, res, out var elems))
-                        {
-                            throw new InvalidOperationException(
-                                $"--expand expects {Quote(stage.SourceExpression)} to return an array of row objects, "
-                              + $"but it returned {Describe(res)}.");
-                        }
+                        var elems = _rows.Elements(engine, res, stage.SourceExpression);
 
                         if (isLast)
                         {
                             foreach (var item in elems)
                             {
-                                if (!item.IsObject())
-                                {
-                                    throw new InvalidOperationException(
-                                        $"--expand expects {Quote(stage.SourceExpression)} to return an array of row objects, "
-                                      + $"but an element of the array is {Describe(item)}. Map each element onto a row — "
-                                      + "'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
-                                      + "--expand-types \"tag:string\".");
-                                }
-                                var obj = item.AsObject();
-                                ReportKeysWithNoColumn(obj, stage.SourceExpression);
+                                var obj = _rows.Row(item, stage.SourceExpression);
                                 for (int c = 0; c < colCount; c++)
                                     JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
                                 outRowCount++;
@@ -370,16 +342,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         var list = new List<object?[]>();
         foreach (var item in elements)
         {
-            if (!item.IsObject())
-            {
-                throw new InvalidOperationException(
-                    $"--expand expects {Quote(expression)} to return an array of row objects, "
-                  + $"but an element of the array is {Describe(item)}. Map each element onto a row — "
-                  + "'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
-                  + "--expand-types \"tag:string\".");
-            }
-            var obj = item.AsObject();
-            ReportKeysWithNoColumn(obj, expression);
+            var obj = _rows.Row(item, expression);
             var row = new object?[colJsKeys.Length];
             for (int c = 0; c < colJsKeys.Length; c++)
             {
@@ -391,60 +354,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         }
         return list;
     }
-
-    /// <summary>
-    /// A key the output schema does not carry is dropped: the schema is fixed before the first
-    /// row, so there is nowhere to put it. Say it once per key rather than per row — the run
-    /// stays valid, but nothing disappears without a word.
-    /// </summary>
-    private void ReportKeysWithNoColumn(ObjectInstance obj, string expression)
-    {
-        if (obj is IRowObjectView { HasOverrides: false })
-            return;
-
-        foreach (var property in obj.GetOwnProperties())
-        {
-            var key = property.Key.ToString();
-            if (_knownColumnSet!.Contains(key)) continue;
-            if (!_reportedUnknownKeys.Add(key)) continue;
-
-            Console.Error.WriteLine(
-                $"[dtpipe] Warning: --expand {Quote(expression)} sets '{key}', which is not a column of the "
-              + $"output, so it is dropped. Declare it with --expand-types \"{key}:string\" to keep it.");
-        }
-    }
-
-    private static bool TryGetElements(Engine engine, JsValue value, out IEnumerable<JsValue> elements)
-    {
-        if (value.IsArray())
-        {
-            elements = value.AsArray();
-            return true;
-        }
-
-        if (value.IsObject() && value.ToObject() is System.Collections.IEnumerable clr and not string)
-        {
-            elements = clr.Cast<object?>().Select(o => JsValue.FromObject(engine, o)).ToList();
-            return true;
-        }
-
-        elements = System.Array.Empty<JsValue>();
-        return false;
-    }
-
-    private static string Describe(JsValue value) => value.Type switch
-    {
-        JsTypes.String => "a string",
-        JsTypes.Number => "a number",
-        JsTypes.Boolean => "a boolean",
-        JsTypes.Undefined => "undefined",
-        JsTypes.Null => "null",
-        JsTypes.Object => "a single object",
-        _ => "a value of another kind"
-    };
-
-    private static string Quote(string expression)
-        => expression.Length <= 60 ? $"'{expression}'" : $"'{expression[..57]}...'";
 
     private static Type ParseDeclaredType(string column, string? hint)
         => string.IsNullOrWhiteSpace(hint)
