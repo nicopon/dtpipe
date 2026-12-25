@@ -147,6 +147,14 @@ calls: `GetBytes` and `GetChars` are bounded copies of what `GetValue` gives, ne
 MAX column through `GetStream` and `GetTextReader` and cast a value that is not text to a string.
 `[CI: WriteConformanceTests]` `[local: validate_type_conformance.sh]`
 
+## A table that does not exist is created
+
+**No strategy means `Append`, and a database writer creates the missing table under every strategy, with its `--key`.** A
+writer's dispatch names the strategies that empty or drop the table and sends the rest, an absent `--strategy` included, through
+`ApplyAppendStrategyAsync`; `Upsert` and `Ignore` resolve their keys after it. A dispatch that lists `Append` as one more case
+leaves a null strategy with none, and the run fails at its first row on a table nobody created.
+`[local: validate_upsert_dialect.sh — no strategy, Upsert and Ignore into a missing table, on every engine]`
+
 ## A value a type cannot hold
 
 **A value a reader or a writer cannot carry stops the run with `ColumnValueRefusedException`: where it
