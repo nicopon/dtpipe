@@ -52,7 +52,8 @@ internal static class DuckDbColumns
         new("DOUBLE", typeof(double), "DOUBLE", "FLOAT8") { Reads = [DuckDBType.Double], InList = true },
         // A decimal is read at the width and scale the column declares, never at the CLR type's default.
         new(Decimal.Undeclared, typeof(decimal), "DECIMAL", "NUMERIC") { Reads = [DuckDBType.Decimal], InList = true },
-        new("TIMESTAMP", typeof(DateTime), "TIMESTAMP", "DATETIME") { Reads = [DuckDBType.Timestamp], InList = true },
+        new("TIMESTAMP", typeof(DateTime), "TIMESTAMP", "DATETIME", "TIMESTAMP_S", "TIMESTAMP_MS", "TIMESTAMP_NS")
+            { Reads = [DuckDBType.Timestamp, DuckDBType.TimestampS, DuckDBType.TimestampMs, DuckDBType.TimestampNs], InList = true },
         new("TIMESTAMPTZ", typeof(DateTimeOffset), "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE")
             { Reads = [DuckDBType.TimestampTz], InList = true },
         new("DATE", typeof(DateOnly), "DATE") { Reads = [DuckDBType.Date], InList = true },

@@ -497,8 +497,7 @@ run-length booleans, in files 25 to 30 % smaller at the same speed on the set me
 when every reader of the fleet is up to date. DuckDB, pyarrow, pandas, polars, Spark, delta-rs,
 sling and ingestr read both. **A dtpipe up to 1.26 refuses a V2 file loudly** when it holds a
 boolean, a timestamp, a date, a decimal of 18 digits or fewer, an 8-bit integer or a list. Under
-both profiles an older dtpipe reads a nanosecond timestamp or time at the microsecond, and refuses a
-struct, a map or a list of text.
+both profiles it refuses a struct, a map or a list of text.
 
 A **source** column whose type the reader cannot map at all — a PostgreSQL `point` — is refused
 when the schema is built, rather than read as something else. Cast it in your query: `col::json`,
@@ -586,17 +585,15 @@ The cast is yours to choose: a wider type changes what the target holds. `--dry-
 the same words.
 
 Every writer that reads values answers from one list, so a type it does not name is refused before
-the target, never failed at its first value: an interval, a union, and the large, view and run-end
-encodings of Arrow, along with a half-precision float. Only `arrow:` writes them, since it reads no
-value. Each of them refuses a struct two of whose fields share a name, case ignored (`a` and `A`),
-rows or none, naming both: no cast keeps both, so rename one at the source. Beyond that list,
-`duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but a scalar, which its
-driver cannot append. `parquet:` refuses a column of nulls, a duration, a 128-bit integer, two
+the target, never failed at its first value: an interval and a union. Only `arrow:` writes them,
+since it reads no value. Each of them refuses a struct two of whose fields share a name, case
+ignored (`a` and `A`), rows or none, naming both: no cast keeps both, so rename one at the source.
+Beyond that list, `duck:` refuses a `STRUCT`, a `MAP`, a duration and a list of anything but a
+scalar, which its driver cannot append. `parquet:` refuses a column of nulls, a duration, two
 columns of one name and a struct with no field; under a list, a struct or a map it also refuses a
-decimal of another width than 128 bits, a bit string, a time with a zone and a 128-bit integer.
-`delta:` and `iceberg:` refuse what their tables have no type for: see [Delta Lake](#delta-lake) and
-[Apache Iceberg](#apache-iceberg). Each gives the cast that brings the column to a type the writer
-accepts.
+bit string and a time with a zone. `delta:` and `iceberg:` refuse what their tables have no type
+for: see [Delta Lake](#delta-lake) and [Apache Iceberg](#apache-iceberg). Each gives the cast that
+brings the column to a type the writer accepts.
 
 A decimal column created for a source that declared no width holds what such a column carries:
 
@@ -615,10 +612,10 @@ is refused rather than rounded: see [Values a type cannot hold](#values-a-type-c
 Read back, a column created `DECIMAL(38,18)` declares that width: `1.23456` written to it reads as
 `1.234560000000000000`. A `--sql` step is the same, since DuckDB declares what it returns.
 
-A DuckDB 128-bit integer (`HUGEINT`) is written as one only by the `duck:` writer, over its whole
-range, `-2^127` to `2^127-1`. That writer does not write the unsigned one (`UHUGEINT`), and refuses
-it with `CAST(col AS VARCHAR)` as the step. Every other writer refuses both, with the same step,
-because no number type it has keeps 39 digits. `csv:` and `jsonl:` write the digits as a number.
+A DuckDB 128-bit integer (`HUGEINT`, which `sum()` of integers gives, and `UHUGEINT`) is read as a
+`decimal(38,0)`, so every writer that takes a decimal takes it, and a table created from one has a
+`DECIMAL(38,0)`. An integer of 39 digits is refused: select it as `CAST(col AS VARCHAR)`. An
+existing `HUGEINT` or `UHUGEINT` column takes the values back.
 
 ### Types a reader cannot read
 
@@ -635,19 +632,36 @@ The pg reader cannot read these 2 columns, and nothing was read:
 Write each expression in the query where the column is selected.
 ```
 
-A reader that produces Arrow itself (`duck:`, `--sql`, `arrow:`) hands over a dictionary-encoded
-column decoded: a DuckDB `ENUM` is text from there on, and a table recreated from one has a
-`VARCHAR`. It refuses no other type when it opens, since `arrow: → arrow:` carries any type
-untouched. A step that has to read a value of a type with no reading stops there, naming the column.
+**Each type travels in one form, whichever encoding its source uses.** A source that holds Arrow or
+Parquet (`duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`) may write one type several ways; its
+reader brings the column, at any depth, to the form every step and every writer knows:
+
+| The source holds | It reads as |
+|:---|:---|
+| A text or a binary under 64-bit offsets or as views (what Polars writes) | A text, a binary |
+| A list under 64-bit offsets, as a view, or of a fixed size | A list |
+| A dictionary (a DuckDB `ENUM`), run-length encoded values | Its values |
+| A date in milliseconds | A date. One that carries a time of day is refused |
+| A timestamp in seconds, milliseconds or nanoseconds | A timestamp in microseconds. One with digits below them, or outside the years they count, is refused |
+| A decimal on 32, 64 or 256 bits | The same decimal on 128 bits |
+| A decimal declared past 38 digits | A decimal with no declared width: `decimal(38,18)`, where a value that does not fit is refused |
+| A half-precision float | A 32-bit float |
+| A 128-bit integer of DuckDB | A `decimal(38,0)` |
+
+So `arrow: → arrow:` keeps the values and not the encoding. An interval and a union have no such
+form: `arrow: → arrow:` carries them as they are, and a step that has to read a value of one stops
+there, naming the column.
+
+The database readers follow the same rule for a timestamp: a `datetime2(7)`, a `datetimeoffset(7)`
+or an Oracle `TIMESTAMP(9)` whose value has digits below the microsecond is refused, never cut. Cast
+it in the source query: `CAST(seen AS datetime2(6))`, `CAST(seen AS TIMESTAMP(6))`.
 
 `parquet:` decodes and announces each column itself, and reads a struct, a map and a list of any
-element as the composite it is, a UUID as one at every depth, and a timestamp or a time of day in
-its unit. An INT96 timestamp is read at the microsecond, rounded down: one before 1970 that carries
-sub-microseconds reads 1 µs below the value that rounding toward zero would give. It refuses when it
-opens, naming the column: an interval, a union, a variant, a half-precision float and a decimal of
-more than 76 digits. A decimal of more than 38 digits is read at the default width,
-`decimal(38,18)`, and a cell that does not fit is refused naming the column. Parquet is read from
-its end, so `parquet:-` is refused: write the stream to a file first, or pass `arrow:-`.
+element as the composite it is, and a UUID as one at every depth. An INT96 timestamp is read at the
+microsecond, rounded down: one before 1970 that carries sub-microseconds reads 1 µs below the value
+that rounding toward zero would give. It refuses when it opens, naming the column: an interval, a
+union, a variant and a decimal of more than 76 digits. Parquet is read from its end, so `parquet:-`
+is refused: write the stream to a file first, or pass `arrow:-`.
 
 `--dry-run` refuses in the same words.
 
@@ -667,6 +681,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN` or more digits than a `decimal` holds under `numeric`; a `text[]` of two dimensions | `pg:` reader | `col::text` |
 | A decimal past the width it reads under | The database readers | A cast in the source query |
 | A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:` and `pg:`, and `duck:` into a column of another type, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
+| A timestamp with digits below the microsecond: a `TIMESTAMP_NS`, a `datetime2(7)`, an Oracle `TIMESTAMP(9)` | `duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`, `mssql:`, `ora:` | A cast to six digits in the source query |
 | A value past the width of its Arrow type | Any reader | A cast in the source query, or a `string` column |
 | A text that does not read as the declared or inferred type: `1,5` under `decimal`, more digits than a `decimal` holds, or more decimals than its column's width | `csv:`, `jsonl:`, `xml:` | Correct the cell, or a `string` column |
 | A value of another kind than its `list` or `struct` column | `jsonl:` | A `string` column, which keeps its JSON text |
@@ -1274,8 +1289,7 @@ anything is written, and `--dry-run` gives them in the same words.
 | list of a number, a boolean, a text or a binary | `array<…>` |
 
 Refused, each with the cast that brings it to a type the table takes: an unsigned integer, a UUID, a
-time of day, a timestamp in nanoseconds, a decimal of more than 38 digits, a duration, an interval,
-a struct, a map, and a list of anything else.
+time of day, a duration, an interval, a struct, a map, and a list of anything else.
 
 `--delta-wall-clock` (YAML: `wall-clock`) says how a timestamp without a time zone is stored. With
 no option, a column the run creates is refused, naming it:
@@ -1445,8 +1459,7 @@ files again, before its commit, without the rows whose key the table holds.
 | list, struct, map | `list`, `struct`, `map` of the types above |
 
 Refused, each with the cast that brings it to a type the table takes: an unsigned 64-bit integer, a
-timestamp in nanoseconds, a decimal of more than 38 digits, a duration, an interval, a list of a
-fixed size. Two names that differ only by case are refused too.
+duration, an interval. Two names that differ only by case are refused too.
 
 **Files.** A row group closes at about 8 MB of encoded data unless the table's
 `write.parquet.row-group-size-bytes` says otherwise, and a file at its

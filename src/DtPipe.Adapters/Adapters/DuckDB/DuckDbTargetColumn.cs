@@ -17,14 +17,12 @@ namespace DtPipe.Adapters.DuckDB;
 internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotConverted, string NotKept);
 
 /// <summary>
-/// One column of a DuckDB table being written. Its source's cells reach DuckDB by one of three roads, chosen on
+/// One column of a DuckDB table being written. Its source's cells reach DuckDB by one of two roads, chosen on
 /// the Arrow type of the source's array:
 /// <list type="bullet">
 /// <item>as they are, their buffers handed over, when DuckDB reads that type as the column's own or as one
 /// it casts to it with no value changed (<see cref="Carries"/>), each cell within what the type holds
 /// (<see cref="HeldCells.Require"/>);</item>
-/// <item>counted in microseconds, for a timestamp of another unit into a column that counts in them
-/// (<see cref="DuckDbHeldCells.InMicroseconds"/>);</item>
 /// <item>rebuilt one by one in the column's type otherwise (<see cref="DuckDbCellForm"/>).</item>
 /// </list>
 /// No other cast is left to DuckDB, which rounds without saying so. A cell no road carries is refused naming
@@ -32,7 +30,7 @@ internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotCo
 /// </summary>
 internal sealed class DuckDbTargetColumn : IDisposable
 {
-    private enum Road { AsTheyAre, InMicroseconds, Rebuilt }
+    private enum Road { AsTheyAre, Rebuilt }
 
     private static readonly Field Nulls = new("null", NullType.Default, true);
 
@@ -86,9 +84,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
         _handed = null;
         _field = null;
 
-        _road = InMicroseconds(field) is { } counted && Opens(counted) ? Road.InMicroseconds
-            : DuckDbHeldCells.Covers(field.DataType) && Opens(field) ? Road.AsTheyAre
-            : Road.Rebuilt;
+        _road = DuckDbHeldCells.Covers(field.DataType) && Opens(field) ? Road.AsTheyAre : Road.Rebuilt;
         if (_road == Road.Rebuilt)
         {
             _handed = new DuckDbArrowColumn(_connection, _form?.Field ?? Nulls, _logger);
@@ -125,11 +121,6 @@ internal sealed class DuckDbTargetColumn : IDisposable
         return false;
     }
 
-    private static Field? InMicroseconds(Field field)
-        => field.DataType is TimestampType { Unit: not TimeUnit.Microsecond } moments
-            ? new Field(field.Name, new TimestampType(TimeUnit.Microsecond, moments.Timezone), field.IsNullable)
-            : null;
-
     /// <summary>
     /// Makes the vector <paramref name="index"/> of <paramref name="chunk"/> hold the column's cells of
     /// <paramref name="rows"/>, which stay the caller's.
@@ -145,17 +136,11 @@ internal sealed class DuckDbTargetColumn : IDisposable
         if (_source is null) return new NullArray(rows.Length);
 
         var cells = rows.Column(_source.Ordinal);
-        switch (_road)
-        {
-            case Road.Rebuilt:
-                return Rebuild(cells);
-            case Road.InMicroseconds:
-                return DuckDbHeldCells.InMicroseconds((TimestampArray)cells, _source.Name);
-            default:
-                HeldCells.Require(cells, _source.Name, DuckDbHeldCells.Leaf);
-                RequireArrayLength(cells);
-                return ArrowOwnership.RetainArray(cells);
-        }
+        if (_road == Road.Rebuilt) return Rebuild(cells);
+
+        HeldCells.Require(cells, _source.Name, DuckDbHeldCells.Leaf);
+        RequireArrayLength(cells);
+        return ArrowOwnership.RetainArray(cells);
     }
 
     private IArrowArray Rebuild(IArrowArray cells)

@@ -47,18 +47,22 @@ internal sealed class DuckDbCellForm
         if (_type == DuckDBType.Decimal) _scale = DuckTypes.DuckDBDecimalScale(type);
         if (_type == DuckDBType.Enum) _members = MembersOf(type);
 
-        // A DECIMAL keeps its width and scale, a TIMESTAMP, a TIMESTAMPTZ and a TIME count in microseconds.
+        // A DECIMAL keeps its width and scale, a TIMESTAMP, a TIMESTAMPTZ and a TIME count in microseconds. A TIMESTAMP_NS
+        // is given the microseconds a timestamp travels at.
         _keeps = _type switch
         {
             DuckDBType.Decimal => new ColumnKeeps(DuckTypes.DuckDBDecimalWidth(type), _scale),
-            DuckDBType.Timestamp or DuckDBType.TimestampTz or DuckDBType.Time => new ColumnKeeps(FractionDigits: 6),
+            DuckDBType.TimestampS => new ColumnKeeps(FractionDigits: 0),
+            DuckDBType.TimestampMs => new ColumnKeeps(FractionDigits: 3),
+            DuckDBType.Timestamp or DuckDBType.TimestampNs or DuckDBType.TimestampTz or DuckDBType.Time => new ColumnKeeps(FractionDigits: 6),
             _ => default
         };
     }
 
     /// <summary>
     /// The column a rebuilt cell enters. DuckDB reads it as the column's own type, and casts what it has no Arrow
-    /// form for without loss: a text to the member of an ENUM, a list to an ARRAY of its length.
+    /// form for without loss: a text to the member of an ENUM, a list to an ARRAY of its length, a moment to the unit of its
+    /// column.
     /// </summary>
     public Field Field { get; }
 

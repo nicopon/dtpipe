@@ -68,18 +68,7 @@ internal static class ParquetArrays
 
     /// <summary>
     /// <paramref name="array"/>, stored as <paramref name="from"/>, rebuilt into a column of <paramref name="to"/> by reading
-    /// each cell and appending it, which refuses a value the new column does not hold. The old array is disposed.
-    /// </summary>
-    /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
-    public static IArrowArray Rebuilt(IArrowArray array, Field from, Field to)
-    {
-        var rebuilt = Rebuild(array, from, to);
-        array.Dispose();
-        return rebuilt;
-    }
-
-    /// <summary>
-    /// <see cref="Rebuilt"/> without disposing <paramref name="array"/>, for a caller that does not own it.
+    /// each cell and appending it, which refuses a value the new column does not hold. The caller keeps the old array.
     /// </summary>
     /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
     public static IArrowArray Rebuild(IArrowArray array, Field from, Field to)

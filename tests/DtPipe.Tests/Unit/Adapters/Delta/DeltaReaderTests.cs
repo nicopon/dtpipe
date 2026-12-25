@@ -214,13 +214,15 @@ public sealed class DeltaReaderTests
     }
 
     /// <summary>The table's column is the field of the batch, whatever unit or width the file stores it in.</summary>
-    [Fact]
-    public async Task A_Data_File_In_Another_Unit_Or_Width_Reads_As_The_Tables_Column()
+    [Theory]
+    [InlineData(TimeUnit.Millisecond)]
+    [InlineData(TimeUnit.Nanosecond)]
+    public async Task A_Data_File_In_Another_Unit_Or_Width_Reads_As_The_Tables_Column(TimeUnit unit)
     {
         var root = Directory.CreateTempSubdirectory("dtpipe-delta-read-").FullName;
         try
         {
-            using var file = FileOf(TimeUnit.Millisecond);
+            using var file = FileOf(unit);
             var table = await TableOfAFileAsync(root, file);
             await using var reader = new DeltaStreamReader(new LocalDeltaStore(table), null);
             await reader.OpenAsync(TestContext.Current.CancellationToken);
@@ -240,30 +242,6 @@ public sealed class DeltaReaderTests
             }
 
             rows.Should().Equal("2024-01-02T03:04:05.123000Z|[2024-01-02T03:04:05.123000Z,null]|01020304", "null|null|null");
-        }
-        finally
-        {
-            Directory.Delete(root, recursive: true);
-        }
-    }
-
-    [Fact]
-    public async Task A_Data_File_In_Nanoseconds_Is_Refused_Naming_The_File()
-    {
-        var root = Directory.CreateTempSubdirectory("dtpipe-delta-read-").FullName;
-        try
-        {
-            using var file = FileOf(TimeUnit.Nanosecond);
-            var table = await TableOfAFileAsync(root, file);
-            await using var reader = new DeltaStreamReader(new LocalDeltaStore(table), null);
-            await reader.OpenAsync(TestContext.Current.CancellationToken);
-
-            var read = async () =>
-            {
-                await foreach (var batch in reader.ReadRecordBatchesAsync(TestContext.Current.CancellationToken)) batch.Dispose();
-            };
-
-            (await read.Should().ThrowAsync<NotSupportedException>()).Which.Message.Should().Contain("part-0.parquet").And.Contain("'ts'");
         }
         finally
         {

@@ -93,8 +93,8 @@ extension]`
 ## The DuckDB writer hands DuckDB Arrow columns
 
 `DuckDbTargetColumn` chooses how a column's cells go, on the Arrow type of the source's array: as they
-are when DuckDB reads that type as the column's own, counted in microseconds for a timestamp of another
-unit, else rebuilt one by one in the column's type (`DuckDbCellForm`) or refused naming the column.
+are when DuckDB reads that type as the column's own, else rebuilt one by one in the column's type
+(`DuckDbCellForm`) or refused naming the column.
 
 - **Judge the array, never the field that announces it**: DuckDB reads the buffers by the type it is
   given, and the array is what it reads.
@@ -243,13 +243,13 @@ the stream's window. Any other stream is refused as a pipe. **It gives the libra
 the reader fetches a row group's compressed chunks whole and the coalescing reader copies them, so about twice the
 compressed row group is held at once; without, it reads page windows as from a local file, one row group at a time.
 
-- **A column is refused when the file opens, naming it**: an interval, a union, a variant, a half-precision float, a
-  decimal past 76 digits. `HeldCells` judges the cells a type cannot hold, a time outside a day and a decimal past its
+- **A column is refused when the file opens, naming it**: an interval, a union, a variant, a decimal past
+  76 digits. `HeldCells` judges the cells a type cannot hold, a time outside a day and a decimal past its
   precision, once per batch and only on the columns that have some (`HeldCells.Judges`); a refusal is
   `ColumnValueRefusedException`, never EngineeredWood's own fault.
 - **The reader gives away its batch's arrays, not the batch**: it takes the arrays of EngineeredWood's batch into the
-  batch it yields. A retyped array shares its handles with the original, so only one of them is disposed; a rebuilt one
-  disposes the old. A refusal in a batch disposes what was taken and what remains.
+  batch it yields. A retyped array shares its handles with the original, so only one of them is disposed. A refusal
+  in a batch disposes what was taken and what remains.
 - **A file with a nested column is decoded a row group at a time and handed on in slices**: every array has an
   `Offset`. A consumer reads a buffer from its offset, never from its start.
 
@@ -280,7 +280,7 @@ publishes.
   pyarrow, Spark and delta-rs write them; `V2` is the library's own pages and encodings, an option that shrinks the
   file. A dtpipe up to 1.26 refuses a `V2` file for a boolean, a timestamp, a date, a decimal of 18 digits or fewer, an
   8-bit integer and a list (its decoder has no form for them): the profile is the way out, never a conversion.
-  Nanoseconds read at the microsecond under both, a matter of the types and not of the pages. **A checkpoint is
+  **A checkpoint is
   `V1Plain` whatever the option** (`DeltaCheckpointWriter`): every node and engine reads it. A row group closes at
   `RowGroupMaxBytes` of estimated encoded size or at the library's row limit.
 

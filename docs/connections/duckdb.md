@@ -24,9 +24,11 @@ range, or a decimal with more digits than the column. The run writes none of its
 |:---|:---|
 | Another type than the column's, whose value the column gives back (`HUGEINT` into `BIGINT`, `DATE` into `TIMESTAMP`, `TIMESTAMP` into `VARCHAR`) | Written |
 | A value the column would round or cut, or a type with no conversion (`TIMESTAMP` into `TIME`) | Refused: cast it in the query, as in `CAST(seen AS TIME)` |
-| `UHUGEINT`, `STRUCT`, `MAP`, `UNION`, `INTERVAL`, a list of these | Refused before the table is touched: cast to `VARCHAR` in a SQL step |
+| `STRUCT`, `MAP`, `UNION`, `INTERVAL`, a list of these | Refused before the table is touched: cast to `VARCHAR` in a SQL step |
 | A list or an array of scalars | Written as a list |
 | `ENUM` | Written as text |
+| `HUGEINT`, `UHUGEINT` | Read as `DECIMAL(38,0)`, which a created table declares; an existing `HUGEINT` column takes it back |
+| `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS` | Read as `TIMESTAMP`: a value with digits below the microsecond is refused. An existing column of these types takes the values it keeps |
 | A decimal with no declared width | Creates a `DECIMAL(38,18)` |
 
 The full rules: [Types a writer cannot write](../../REFERENCE.md#types-a-writer-cannot-write).

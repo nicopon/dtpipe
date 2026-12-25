@@ -141,9 +141,9 @@ public class ParquetDecimalWidthTests : IAsyncLifetime
         Assert.Equal("Amount", byBatch.Column);
     }
 
-    /// <summary>A decimal of more than 38 digits travels at the default width, marked with the width the file declares.</summary>
+    /// <summary>A decimal of more than 38 digits travels at the default width, marked undeclared.</summary>
     [Fact]
-    public async Task A_Decimal_Past_38_Digits_Reads_Under_The_Default_Width_And_Keeps_The_Files_In_Its_Mark()
+    public async Task A_Decimal_Past_38_Digits_Reads_As_One_That_Declares_No_Width()
     {
         var type = new Decimal256Type(50, 2);
         using var written = new RecordBatch(
@@ -157,8 +157,7 @@ public class ParquetDecimalWidthTests : IAsyncLifetime
             var field = reader.Schema!.GetFieldByIndex(0);
             Assert.Equal(ArrowTypeMap.DefaultDecimalType.Precision, ((Decimal128Type)field.DataType).Precision);
             Assert.Equal(ArrowTypeMap.DefaultDecimalType.Scale, ((Decimal128Type)field.DataType).Scale);
-            Assert.True(ArrowTypeMap.TryReadDeclaredBeyond(field, out var precision, out var scale));
-            Assert.Equal((50, 2), (precision, scale));
+            Assert.True(ArrowTypeMap.IsUndeclaredDecimal(field));
 
             await foreach (var batch in reader.ReadRecordBatchesAsync())
             {

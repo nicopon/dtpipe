@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Apache.Arrow;
 using Apache.Arrow.C;
-using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DuckDB.NET.Data;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
@@ -39,8 +39,9 @@ public sealed class DuckDbArrowResultReader : IDisposable
     /// <summary>The result schema, available after <see cref="Prepare"/> and before any row is read.</summary>
     public Schema? Schema { get; private set; }
 
-    // What DuckDB hands over, an ENUM as a dictionary; the batches go on under Schema.
+    // What DuckDB hands over; the batches go on under Schema.
     private Schema? _nativeSchema;
+    private CanonicalForm? _form;
 
     public DuckDbArrowResultReader(DuckDBConnection connection, string query, ILogger? logger = null)
     {
@@ -70,8 +71,8 @@ public sealed class DuckDbArrowResultReader : IDisposable
         // conversion and every chunk conversion afterwards.
         DuckDbArrowNative.DuckDBConnectionGetArrowOptions(_connection.NativeConnection, out _arrowOptions);
         _nativeSchema = InspectSchema();
-        Schema = ArrowDictionaries.Decode(_nativeSchema);
-        return Schema;
+        _form = new CanonicalForm(_nativeSchema);
+        return Schema = _form.Schema;
     }
 
     /// <summary>
@@ -208,7 +209,7 @@ public sealed class DuckDbArrowResultReader : IDisposable
             throw new InvalidOperationException($"duckdb_data_chunk_to_arrow failed: {msg}");
         }
 
-        return ArrowDictionaries.Decode(CArrowArrayImporter.ImportRecordBatch(&ffiArray, _nativeSchema!), Schema!);
+        return _form!.Read(CArrowArrayImporter.ImportRecordBatch(&ffiArray, _nativeSchema!));
     }
 
     public void Dispose()

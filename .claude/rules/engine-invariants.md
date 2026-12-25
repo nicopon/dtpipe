@@ -43,6 +43,9 @@ transformer (`--compute`), (3) the SQL processor (`CAST(... AS UUID)`). Forbidde
 - changing `ArrowTypeMapper` / `PipeColumnInfo` to compensate for an adapter;
 - branching in `ExportService` / `PipelineExecutor` / `DagOrchestrator` on adapter identity.
 
+The one form a type travels in (`CanonicalForm`) is no such conversion: a reader applies it to its own batches, by the type
+alone, before the engine sees them, and it keeps each value or refuses it.
+
 `[CI: validate_core_boundary.sh — keeps concrete SQL/dialect/cursor classes out of Core]`
 `[unchecked: the three bullets]`
 

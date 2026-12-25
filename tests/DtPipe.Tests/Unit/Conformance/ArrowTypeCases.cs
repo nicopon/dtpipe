@@ -56,6 +56,9 @@ internal static class ArrowTypeCases
     /// <summary>More digits than a double keeps, and more decimals than DuckDB's default DECIMAL.</summary>
     private const decimal WideDecimal = 12345678901234567.891m;
 
+    /// <summary>More digits than a 64-bit integer keeps, and as many as a <see cref="decimal"/> always does.</summary>
+    private static readonly Int128 Digits28 = (Int128)1234567890123456789012345678m;
+
     private static readonly TimeOnly Time = new(10, 11, 12, 123, 456);
     private static readonly StructType StructOfInt = new([new Field("item", new StructType([new Field("a", Int32Type.Default, true)]), true)]);
     private static readonly StructType StructType = new([new Field("a", Int32Type.Default, true), new Field("b", StringType.Default, true)]);
@@ -89,7 +92,7 @@ internal static class ArrowTypeCases
         new("uint16", F(UInt16Type.Default), () => new UInt16Array.Builder().Append(60000).AppendNull().Build()),
         new("uint32", F(UInt32Type.Default), () => new UInt32Array.Builder().Append(4000000000).AppendNull().Build()),
         new("uint64", F(UInt64Type.Default), () => new UInt64Array.Builder().Append(18000000000000000000).AppendNull().Build()),
-        new("int128", Logical(ArrowTypeMap.GetLogicalType(typeof(Int128))), () => Fixed(16, ArrowOpaqueCodec.Encode(Int128.MaxValue))),
+        new("int128", Logical(ArrowTypeMap.GetLogicalType(typeof(Int128))), () => Fixed(16, ArrowOpaqueCodec.Encode(Digits28))),
         new("int128-min", Logical(ArrowTypeMap.GetLogicalType(typeof(Int128))), () => Fixed(16, ArrowOpaqueCodec.Encode(Int128.MinValue))),
         new("uint128", Logical(ArrowTypeMap.GetLogicalType(typeof(UInt128))), () => Fixed(16, ArrowOpaqueCodec.Encode(UInt128.MaxValue))),
         new("halffloat", F(HalfFloatType.Default), () => new HalfFloatArray.Builder().Append((Half)1.5).AppendNull().Build()),

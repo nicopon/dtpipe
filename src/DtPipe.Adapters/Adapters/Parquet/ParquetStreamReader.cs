@@ -5,6 +5,7 @@ using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using EngineeredWood.IO;
 using EngineeredWood.Parquet;
@@ -46,6 +47,10 @@ public class ParquetStreamReader : IStreamReader
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
 
+    // The columns as the file types them; they go on under Schema.
+    private Schema? _announced;
+    private CanonicalForm? _form;
+
     public ParquetStreamReader(string filePath, ILogger? logger = null)
         : this(ReaderInput.ForLocalFile(
             filePath,
@@ -81,7 +86,9 @@ public class ParquetStreamReader : IStreamReader
                 fields[i] = _readings[i].Announced;
             }
 
-            Schema = new Schema(fields, null);
+            _announced = new Schema(fields, null);
+            _form = new CanonicalForm(_announced);
+            Schema = _form.Schema;
             Columns = ArrowSchemaFactory.ToPipeColumns(Schema);
         }
         catch (ParquetFormatException fault)
@@ -150,7 +157,7 @@ public class ParquetStreamReader : IStreamReader
                     throw NotParquet(fault);
                 }
 
-                yield return Announce(read);
+                yield return _form!.Read(Announce(read));
             }
         }
         finally
@@ -169,7 +176,7 @@ public class ParquetStreamReader : IStreamReader
         {
             for (; done < taken.Length; done++)
                 announced[done] = _readings[done].Read(taken[done]);
-            return new RecordBatch(Schema, announced, read.Length);
+            return new RecordBatch(_announced, announced, read.Length);
         }
         catch (Exception fault)
         {
@@ -178,7 +185,7 @@ public class ParquetStreamReader : IStreamReader
             for (var i = done + 1; i < taken.Length; i++) taken[i].Dispose();
 
             if (fault is ArrowValueException refusal)
-                throw ColumnValueRefusedException.Unfit(refusal, Schema!, $"A record of '{_input.DisplayName}'", RemedyFor(refusal));
+                throw ColumnValueRefusedException.Unfit(refusal, _announced!, $"A record of '{_input.DisplayName}'", RemedyFor(refusal));
             throw;
         }
     }

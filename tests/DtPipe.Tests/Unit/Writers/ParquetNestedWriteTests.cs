@@ -96,10 +96,7 @@ public sealed class ParquetNestedWriteTests : IDisposable
     }
 
     [Theory]
-    [InlineData("select [170141183460469231731687303715884105727::HUGEINT] as v", "v")]
-    [InlineData("select {'a': 170141183460469231731687303715884105727::HUGEINT} as v", "v")]
     [InlineData("select ['1010'::BIT] as v", "v")]
-    [InlineData("select ['a'::ENUM('a', 'b')] as v", "v")]
     [InlineData("select [INTERVAL 1 DAY] as v", "v")]
     [InlineData("select 1 as v, 2 as v", "v")]
     public async Task A_Nested_Value_With_No_Parquet_Form_Is_Refused_Before_The_Target(string query, string column)
