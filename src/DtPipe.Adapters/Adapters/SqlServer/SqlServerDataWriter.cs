@@ -96,6 +96,9 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         return null;
     }
 
+    protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
+        => column with { Keep = SqlServerColumns.KeepOf(column.SourceName, column.Target.NativeType) };
+
     private async Task EnsureBulkCopyInitializedAsync(CancellationToken ct)
     {
         if (_bulkCopy != null) return;
