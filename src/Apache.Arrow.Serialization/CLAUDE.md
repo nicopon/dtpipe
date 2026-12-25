@@ -33,10 +33,11 @@ declared over.
 SerializationTests]`
 
 `ArrowTypeEquality` says whether two types are one, at every depth, and a caller names what it leaves out as an
-`ArrowTypeFacets`: whether a field describes an array (`DeclaredTypeGuard`), whether a list's values move without a
-rebuild (`--expand`), whether a batch's column goes into a Parquet file as it is. Never compare types in a switch of
+`ArrowTypeFacets`: whether a field describes an array (`DeclaredTypeGuard`), whether DuckDB reads cells alike under
+another field (`DuckDbArrowColumn.ReadsAlike`), whether the files of a glob carry one type, whether a list's values move
+without a rebuild (`--expand`), whether a batch's column goes into a Parquet file as it is. Never compare types in a switch of
 your own, which forgets a unit, a scale or the element of a map. `ArrowTypeMap.Spell` names a type and `SpellInFull`
-adds its unit, zone and width: a refusal that opposes two types of one name takes the second.
+adds its unit, zone and width, and what a list, a map or a struct holds: a refusal that opposes two types of one name takes the second.
 `[CI: ArrowTypeEqualityTests]` `[unchecked: a new switch over two types]`
 
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core

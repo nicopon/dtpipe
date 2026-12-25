@@ -178,8 +178,8 @@ public class ConcatenatedStreamReaderTests : IDisposable
         };
 
         var message = (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
-        message.Should().Contain("part-2.jsonl").And.Contain("'id'").And.Contain("String")
-            .And.Contain("Int64").And.Contain("part-1.jsonl").And.Contain("--column-types");
+        message.Should().Contain("part-2.jsonl").And.Contain("'id'").And.Contain("utf8")
+            .And.Contain("int64").And.Contain("part-1.jsonl").And.Contain("--column-types");
         message.Should().NotContain("\"x\"");
     }
 
@@ -188,7 +188,7 @@ public class ConcatenatedStreamReaderTests : IDisposable
         public Schema? Schema => schema;
 
         public IReadOnlyList<PipeColumnInfo>? Columns { get; } =
-            schema.FieldsList.Select(f => new PipeColumnInfo(f.Name, typeof(object), f.IsNullable)).ToList();
+            schema.FieldsList.Select(f => new PipeColumnInfo(f)).ToList();
 
         public Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
 
@@ -237,6 +237,26 @@ public class ConcatenatedStreamReaderTests : IDisposable
         });
 
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*timestamp*");
+    }
+
+    public static TheoryData<IArrowType, IArrowType, string, string> TypesThatReadApart => new()
+    {
+        { new ListType(Int32Type.Default), new ListType(Int64Type.Default), "list<int32>", "list<int64>" },
+        {
+            new MapType(StringType.Default, Int32Type.Default), new MapType(StringType.Default, StringType.Default),
+            "map<utf8, int32>", "map<utf8, utf8>"
+        },
+        { new Decimal32Type(9, 2), new Decimal32Type(9, 3), "decimal(9, 2)", "decimal(9, 3)" },
+    };
+
+    [Theory]
+    [MemberData(nameof(TypesThatReadApart))]
+    public async Task Columnar_files_whose_types_differ_inside_are_refused(IArrowType first, IArrowType later, string firstName, string laterName)
+    {
+        var act = () => ReadAllAsync(new Dictionary<string, Schema> { ["part-1"] = SchemaOf(first), ["part-2"] = SchemaOf(later) });
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain($"'part-2' reads column 'v' as {laterName} but 'part-1' reads it as {firstName}");
     }
 
     [Fact]

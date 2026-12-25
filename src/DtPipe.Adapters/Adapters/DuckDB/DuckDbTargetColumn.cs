@@ -5,7 +5,6 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
@@ -109,9 +108,8 @@ internal sealed class DuckDbTargetColumn : IDisposable
         (_announced, _sent) = (announced, sent);
 
         if (ReferenceEquals(sent, announced.DataType)) return announced;
-        var type = ArrowTypeSignature.Of(sent);
-        if (type == ArrowTypeSignature.Of(announced.DataType)) return announced;
-        return _field is not null && type == ArrowTypeSignature.Of(_field.DataType) ? _field : new Field(announced.Name, sent, announced.IsNullable);
+        if (ArrowTypeEquality.Same(sent, announced.DataType)) return announced;
+        return _field is not null && ArrowTypeEquality.Same(sent, _field.DataType) ? _field : new Field(announced.Name, sent, announced.IsNullable);
     }
 
     // Opens the hand-over of cells under this field, when the column takes what DuckDB reads there.

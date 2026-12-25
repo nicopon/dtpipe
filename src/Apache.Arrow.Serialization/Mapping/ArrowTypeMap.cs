@@ -192,8 +192,8 @@ public static class ArrowTypeMap
     };
 
     /// <summary>
-    /// The same with everything two columns of one Arrow name may differ by: a unit, a zone, a fixed width, a decimal's
-    /// width at any storage.
+    /// The same with everything two columns of one Arrow name may differ by, at every depth: a unit, a zone, a fixed width,
+    /// a decimal's width at any storage, and what a list, a map or a struct holds.
     /// </summary>
     public static string SpellInFull(IArrowType type) => type switch
     {
@@ -204,9 +204,27 @@ public static class ArrowTypeMap
         TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
         Time32Type t => $"time32[{Unit(t.Unit)}]",
         Time64Type t => $"time64[{Unit(t.Unit)}]",
+        DurationType t => $"duration[{Unit(t.Unit)}]",
+        IntervalType t => $"interval[{t.Unit.ToString().ToLowerInvariant()}]",
         FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
+        DictionaryType d => $"dictionary<{SpellInFull(d.IndexType)}, {SpellInFull(d.ValueType)}>",
+        MapType m => $"map<{SpellInFull(m.KeyField)}, {SpellInFull(m.ValueField)}>",
+        FixedSizeListType l => $"fixed_size_list[{l.ListSize}]<{SpellInFull(l.ValueField)}>",
+        StructType or UnionType => $"{type.Name}<{string.Join(", ", ((NestedType)type).Fields.Select(f => $"{f.Name}: {SpellInFull(f)}"))}>",
+        NestedType { Fields.Count: 1 } l => $"{l.Name}<{SpellInFull(l.Fields[0])}>",
         _ => Spell(type)
     };
+
+    /// <summary>The type of a field's cells, under its extension's name when it has one.</summary>
+    public static string SpellInFull(Field field)
+    {
+        if (!ArrowExtensionInfo.TryRead(field, out var extension)) return SpellInFull(field.DataType);
+        // Either fixes its storage; any other extension leaves it open.
+        if (IsUuid(field) || IsBool8(field)) return extension.Name;
+        return IsOpaque(field) && extension.TypeName.Length > 0
+            ? $"{extension.Name} {extension.VendorName} {extension.TypeName}"
+            : $"{SpellInFull(field.DataType)} ({extension.Name})";
+    }
 
     private static string Unit(TimeUnit unit) => unit switch
     {

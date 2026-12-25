@@ -148,6 +148,9 @@ public sealed class SqlStepAnnouncedTypeTests : IDisposable
 
         Assert.False(DuckDbArrowColumn.ReadsAlike(micro, new TimestampType(TimeUnit.Millisecond, (string?)null)));
         Assert.False(DuckDbArrowColumn.ReadsAlike(new Decimal128Type(38, 18), new Decimal128Type(38, 2)));
+        Assert.False(DuckDbArrowColumn.ReadsAlike(new Decimal32Type(9, 3), new Decimal32Type(9, 2)));
+        Assert.False(DuckDbArrowColumn.ReadsAlike(new Decimal64Type(18, 3), new Decimal64Type(18, 2)));
+        Assert.False(DuckDbArrowColumn.ReadsAlike(new ListType(new Decimal32Type(9, 3)), new ListType(new Decimal32Type(9, 2))));
         Assert.False(DuckDbArrowColumn.ReadsAlike(StringType.Default, LargeStringType.Default));
         Assert.False(DuckDbArrowColumn.ReadsAlike(BinaryType.Default, StringType.Default));
         Assert.False(DuckDbArrowColumn.ReadsAlike(Date32Type.Default, Int32Type.Default));

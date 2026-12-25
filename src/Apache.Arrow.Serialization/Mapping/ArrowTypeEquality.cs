@@ -16,8 +16,17 @@ public enum ArrowTypeFacets
     /// <summary>Which zone a timestamp names. That it has one, or none, still counts.</summary>
     ZoneName = 2,
 
+    /// <summary>The zone of a timestamp, its name and its presence.</summary>
+    Zone = 4 | ZoneName,
+
+    /// <summary>The names of a struct's fields, which are then matched by position.</summary>
+    FieldNames = 8,
+
     /// <summary>The extension that makes a nested field read as another type than its storage.</summary>
-    Extension = 4,
+    Extension = 16,
+
+    /// <summary>That a text of the first type is a binary of the same offsets in the second: the bytes are the same.</summary>
+    TextAsBinary = 32,
 }
 
 /// <summary>
@@ -25,8 +34,8 @@ public enum ArrowTypeFacets
 /// names, at every depth. Apache.Arrow gives its types no equality of their own.
 /// </summary>
 /// <remarks>
-/// A caller that takes a difference names it as an <see cref="ArrowTypeFacets"/>, never in a switch of its own, which
-/// forgets a unit, a scale or the element of a map.
+/// Every comparison of types asks here, and what it accepts besides is an <see cref="ArrowTypeFacets"/> it names: a switch
+/// of its own forgot a unit, a scale or the element of a map, and two of them answered one question differently.
 /// Nullability is no part of a type, nor is the name of a list's, a map's or a union's child, which no reader looks up.
 /// </remarks>
 public static class ArrowTypeEquality
@@ -56,10 +65,13 @@ public static class ArrowTypeEquality
             (IntervalType x, IntervalType y) => x.Unit == y.Unit,
             (DictionaryType x, DictionaryType y) => Same(x.IndexType, y.IndexType, ignored) && Same(x.ValueType, y.ValueType, ignored),
             (MapType x, MapType y) => Same(x.KeyField, y.KeyField, ignored) && Same(x.ValueField, y.ValueField, ignored),
-            (StructType x, StructType y) => SameChildren(x, y, ignored) && x.Fields.Zip(y.Fields).All(p => p.First.Name == p.Second.Name),
+            (StructType x, StructType y) => SameChildren(x, y, ignored)
+                && (Ignores(ignored, ArrowTypeFacets.FieldNames) || x.Fields.Zip(y.Fields).All(p => p.First.Name == p.Second.Name)),
             (UnionType x, UnionType y) => x.Mode == y.Mode && x.TypeIds.SequenceEqual(y.TypeIds) && SameChildren(x, y, ignored),
             (FixedSizeListType x, FixedSizeListType y) => x.ListSize == y.ListSize && SameChildren(x, y, ignored),
             (NestedType x, NestedType y) => x.TypeId == y.TypeId && SameChildren(x, y, ignored),
+            (StringType, BinaryType) or (LargeStringType, LargeBinaryType) or (StringViewType, BinaryViewType)
+                => Ignores(ignored, ArrowTypeFacets.TextAsBinary),
             _ => a.TypeId == b.TypeId,
         };
 
@@ -82,6 +94,7 @@ public static class ArrowTypeEquality
 
     private static bool SameZone(string? zone, string? other, ArrowTypeFacets ignored)
     {
+        if (Ignores(ignored, ArrowTypeFacets.Zone)) return true;
         if (Ignores(ignored, ArrowTypeFacets.ZoneName)) return string.IsNullOrEmpty(zone) == string.IsNullOrEmpty(other);
         return string.Equals(zone ?? "", other ?? "", StringComparison.Ordinal);
     }
