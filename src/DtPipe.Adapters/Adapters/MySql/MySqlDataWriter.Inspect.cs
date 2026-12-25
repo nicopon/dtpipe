@@ -49,7 +49,8 @@ public sealed partial class MySqlDataWriter
                 var nullable = reader.GetString(2) == "YES";
                 var maxLength = ReadLengthOrNull(reader, 3);
                 // A temporal column reports the digits of a second it keeps as its precision, as SQL Server's does.
-                var precision = ReadLengthOrNull(reader, 4) ?? ReadLengthOrNull(reader, 6);
+                var fractionDigits = ReadLengthOrNull(reader, 6);
+                var precision = ReadLengthOrNull(reader, 4) ?? fractionDigits;
                 var scale = ReadLengthOrNull(reader, 5);
 
                 columns.Add(new TargetColumnInfo(
@@ -64,7 +65,11 @@ public sealed partial class MySqlDataWriter
                     scale,
                     // MySQL matches column identifiers case-insensitively; nothing needs quoting
                     // to preserve case.
-                    IsCaseSensitive: false));
+                    IsCaseSensitive: false)
+                {
+                    Field = _typeMapper.FieldOf(name, columnType, precision, scale, nullable),
+                    FractionDigits = fractionDigits
+                });
             }
         }
 

@@ -1,3 +1,5 @@
+using Apache.Arrow;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.MySql;
@@ -22,6 +24,9 @@ public class MySqlTypeConverter : ITypeMapper
     public string MapToProviderType(Type clrType) => MySqlColumns.KeywordOf(clrType);
 
     public Type MapFromProviderType(string providerType) => MySqlColumns.ClrOf(providerType);
+
+    public Field? FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
+        => TargetField.Of(name, MySqlColumns.ClrOf(nativeType), precision, scale, nullable);
 
     public string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength)
     {

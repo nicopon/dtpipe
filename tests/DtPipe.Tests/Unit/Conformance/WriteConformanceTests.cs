@@ -400,18 +400,18 @@ public sealed class WriteConformanceTests : IDisposable
 
         var array = @case.Build();
         using var batch = new RecordBatch(new Schema([@case.Field], null), [array], array.Length);
-        using DbDataReader reader = road == "row" ? SqlServerRowRoad(batch, column, source) : new RecordBatchDataReader(batch);
+        using DbDataReader reader = road == "row" ? SqlServerRowRoad(batch, column) : new RecordBatchDataReader(batch);
 
         Assert.Equal(road == "row" ? row : columnar, BulkCopyReads(reader));
     }
 
-    // The road of a column the SQL Server writer judges, its buffer type and converter built from the target it
-    // inspects, whose DATA_TYPE is the bare name of the column's type.
-    private static ObjectListDataReader SqlServerRowRoad(RecordBatch batch, string column, Type source)
+    // What the SQL Server writer hands its bulk copy for a column it inspects, whose DATA_TYPE is the bare name of the type.
+    private static ObjectListDataReader SqlServerRowRoad(RecordBatch batch, string column)
     {
         var dataType = column.Split('(')[0].ToLowerInvariant();
-        var (bufferType, convert) = SqlServerDataWriter.BufferColumn(dataType, SqlServerTypeConverter.Instance.MapFromProviderType(dataType), source, "v");
-        return new ObjectListDataReader(batch, ["v"], [bufferType], [0], [convert]);
+        var field = SqlServerTypeConverter.Instance.FieldOf("v", dataType, null, null, true)!;
+        var target = new TargetColumnInfo("v", dataType, ArrowTypeMap.GetClrTypeFromField(field), true, false, false) { Field = field };
+        return new ObjectListDataReader(new TargetConversion([new TargetConversion.Column(0, "v", target)]), batch);
     }
 
     // The first row's value, and the bounded copy of bytes or text: asked for its length, then read in

@@ -1,8 +1,6 @@
 using System.Data;
 using System.Text;
 using Apache.Arrow;
-using Apache.Arrow.Ado;
-using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -28,15 +26,6 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     public override ISqlDialect Dialect => _dialect;
 
     private readonly List<string> _keyColumns = new();
-
-    /// <summary>Target column names actually written, in buffer order.</summary>
-    private string[]? _targetNames;
-    private Type[]? _targetTypes;
-    private int[]? _sourceIndices;
-    private Func<object?, object?>[]? _converters;
-    // The columns whose cells a batch hands to the converters too.
-    private bool[]? _judged;
-    private DataTable? _bufferTable;
 
     /// <summary>Null until probed; see <see cref="ResolveBulkPathAsync"/>.</summary>
     private bool? _bulkAvailable;
@@ -125,63 +114,17 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
             if (batch.Length == 0) return;
 
             await EnsureConnectionOpenAsync(ct);
-            await EnsureBufferInitializedAsync(ct);
+            var conversion = await ConversionAsync(ct);
 
-            // The Arrow path can only skip the DataTable when bulk copy is available: the
-            // parameterized fallback needs random access to build its VALUES tuples, which a
-            // forward-only RecordBatchDataReader does not offer. Materializing then costs one
-            // buffer pass — the price of not having LOAD DATA at all.
-            // LOAD DATA serialises each cell through RecordBatchDataReader, which hands a struct
-            // column over as a Dictionary MySqlConnector refuses. Render those to JSON first.
-            using var payload = CompositeCellJson.RenderComposites(batch);
+            Func<string, CancellationToken, Task> load = await ResolveBulkPathAsync(ct)
+                ? (destination, token) => BulkCopyAsync(destination, conversion, batch, token)
+                : (destination, token) => InsertAsync(destination, conversion, batch, token);
 
-            if (await ResolveBulkPathAsync(ct))
-            {
-                if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
-                {
-                    await WriteViaStagingAsync(async (destination, token) =>
-                    {
-                        using var reader = BatchReader(payload.Batch);
-                        await BulkCopyAsync(destination, reader, token);
-                    }, ct);
-                }
-                else
-                {
-                    using var reader = BatchReader(payload.Batch);
-                    await BulkCopyAsync(_quotedTargetTableName, reader, ct);
-                }
-                return;
-            }
-
-            var rows = MaterializeRows(payload.Batch);
             if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
-            {
-                await WriteViaStagingAsync(async (destination, token) =>
-                {
-                    FillBufferRows(rows);
-                    await InsertBufferAsync(destination, token);
-                }, ct);
-                return;
-            }
-
-            FillBufferRows(rows);
-            await InsertBufferAsync(_quotedTargetTableName, ct);
+                await WriteViaStagingAsync(conversion, load, ct);
+            else
+                await load(_quotedTargetTableName, ct);
         }
-    }
-
-    // The cells of a batch under the written columns, in their order: a judged column's through its converter, which
-    // the parameterized INSERT's buffer calls too, any other's as read.
-    private ObjectListDataReader BatchReader(RecordBatch batch)
-    {
-        var types = new Type[_targetNames!.Length];
-        var converters = new Func<object?, object?>[types.Length];
-        for (var i = 0; i < types.Length; i++)
-        {
-            types[i] = _judged![i] ? _bufferTable!.Columns[i].DataType
-                : ArrowTypeMap.GetClrTypeFromField(batch.Schema.GetFieldByIndex(_sourceIndices![i]));
-            converters[i] = _judged[i] ? _converters![i] : static v => v ?? DBNull.Value;
-        }
-        return new ObjectListDataReader(batch, _targetNames, types, _sourceIndices!, converters);
     }
 
     /// <summary>
@@ -190,7 +133,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// Replace conflict option overwrites unlisted columns with defaults, which is not an upsert —
     /// so the merge has to happen in SQL, on a table the load can target freely.
     /// </summary>
-    private async Task WriteViaStagingAsync(Func<string, CancellationToken, Task> load, CancellationToken ct)
+    private async Task WriteViaStagingAsync(TargetConversion conversion, Func<string, CancellationToken, Task> load, CancellationToken ct)
     {
         var stagingTable = _dialect.Quote($"dtp_stage_{Guid.NewGuid():N}");
 
@@ -206,7 +149,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 QuotedTargetTable: _quotedTargetTableName,
                 SourceTable: stagingTable,
                 KeyColumns: _keyColumns,
-                Columns: _targetNames!.Select(n => new PipeColumnInfo(n, typeof(object), false)).ToList(),
+                Columns: conversion.Columns.Select(c => new PipeColumnInfo(c.Target.Name, typeof(object), false)).ToList(),
                 Mode: _options.Strategy == MySqlWriteStrategy.Ignore ? MergeMode.Ignore : MergeMode.Upsert,
                 ConstraintVerified: _constraintVerified);
 
@@ -232,7 +175,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// DDL runs before it, and earlier batches stay committed. A non-transactional engine
     /// (MyISAM) keeps the rows whatever the rollback.
     /// </summary>
-    private async Task BulkCopyAsync(string destination, IDataReader reader, CancellationToken ct)
+    private async Task BulkCopyAsync(string destination, TargetConversion conversion, RecordBatch batch, CancellationToken ct)
     {
         var connection = (MySqlConnection)_connection!;
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -245,9 +188,10 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
             BulkCopyTimeout = 0,
         };
 
-        for (var i = 0; i < _targetNames!.Length; i++)
-            bulk.ColumnMappings.Add(new MySqlBulkCopyColumnMapping(i, _targetNames[i]));
+        for (var i = 0; i < conversion.Columns.Count; i++)
+            bulk.ColumnMappings.Add(new MySqlBulkCopyColumnMapping(i, conversion.Columns[i].Target.Name));
 
+        using var reader = new ObjectListDataReader(conversion, batch);
         var result = await bulk.WriteToServerAsync(reader, ct);
 
         if (result.Warnings.Count > 0)
@@ -265,20 +209,20 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// capped by placeholder count rather than row count: MySQL's protocol limit is on the number
     /// of parameters, so the safe row count depends on how wide the table is.
     /// </summary>
-    private async Task InsertBufferAsync(string destination, CancellationToken ct)
+    private async Task InsertAsync(string destination, TargetConversion conversion, RecordBatch batch, CancellationToken ct)
     {
         const int MaxPlaceholdersPerStatement = 2000;
 
-        var colCount = _targetNames!.Length;
-        var rowsPerStatement = Math.Max(1, MaxPlaceholdersPerStatement / Math.Max(1, colCount));
-        var columnList = string.Join(", ", _targetNames.Select(_dialect.Quote));
+        var cells = conversion.Read(batch).Select(c => c.Reader()).ToArray();
+        var rowsPerStatement = Math.Max(1, MaxPlaceholdersPerStatement / cells.Length);
+        var columnList = string.Join(", ", conversion.Columns.Select(c => _dialect.Quote(c.Target.Name)));
 
         await using var transaction = await ((MySqlConnection)_connection!).BeginTransactionAsync(ct);
         try
         {
-            for (var offset = 0; offset < _bufferTable!.Rows.Count; offset += rowsPerStatement)
+            for (var offset = 0; offset < batch.Length; offset += rowsPerStatement)
             {
-                var count = Math.Min(rowsPerStatement, _bufferTable.Rows.Count - offset);
+                var count = Math.Min(rowsPerStatement, batch.Length - offset);
 
                 var sql = new StringBuilder($"INSERT INTO {destination} ({columnList}) VALUES ");
                 using var cmd = (MySqlCommand)_connection.CreateCommand();
@@ -288,12 +232,12 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 {
                     if (r > 0) sql.Append(", ");
                     sql.Append('(');
-                    for (var c = 0; c < colCount; c++)
+                    for (var c = 0; c < cells.Length; c++)
                     {
                         if (c > 0) sql.Append(", ");
                         var name = $"@p{r}_{c}";
                         sql.Append(name);
-                        cmd.Parameters.AddWithValue(name, _bufferTable.Rows[offset + r][c] ?? DBNull.Value);
+                        cmd.Parameters.AddWithValue(name, cells[c](offset + r) ?? DBNull.Value);
                     }
                     sql.Append(')');
                 }
@@ -351,161 +295,19 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         return enabled;
     }
 
-    // ── Buffer plumbing ──────────────────────────────────────────────────────
-
     /// <summary>
-    /// Builds the write buffer over the columns the source and target actually share.
-    /// <para>
-    /// Deliberately an intersection, not the full target column list: a target column the source
-    /// does not carry is left out of the INSERT so its DEFAULT applies. Padding it with NULL
-    /// instead would fail outright on a NOT NULL column that has a perfectly good default.
-    /// </para>
+    /// A TINYINT(1) and a BIT(n) read as booleans and hold integers: a number goes to the integer they hold, never to the
+    /// boolean that would write 1 for a 5. A TIME reads as a duration, which has no text form: a text goes to it as a time
+    /// of day.
     /// </summary>
-    private async Task EnsureBufferInitializedAsync(CancellationToken ct)
+    protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
     {
-        if (_bufferTable != null) return;
-
-        var targetInfo = await InspectTargetAsync(ct);
-        var targetColumns = targetInfo?.Columns;
-
-        var names = new List<string>();
-        var types = new List<Type>();
-        var nativeTypes = new List<string?>();
-        var keeps = new List<ColumnKeeps>();
-        var sourceIndices = new List<int>();
-
-        if (targetColumns is { Count: > 0 })
-        {
-            foreach (var targetCol in targetColumns)
-            {
-                var srcIdx = IndexOfSourceColumn(targetCol.Name);
-                if (srcIdx < 0) continue;
-                names.Add(targetCol.Name);
-                types.Add(HeldType(targetCol, _columns![srcIdx].ClrType));
-                nativeTypes.Add(targetCol.NativeType);
-                keeps.Add(ColumnKeeps.Of(types[^1], targetCol.Precision, targetCol.Scale));
-                sourceIndices.Add(srcIdx);
-            }
-        }
-
-        // No introspection (freshly recreated table, or a target we could not read): the source
-        // schema is the only description available, and it is the one the CREATE TABLE used.
-        if (names.Count == 0)
-        {
-            for (var i = 0; i < _columns!.Count; i++)
-            {
-                names.Add(_columns[i].Name);
-                types.Add(_columns[i].ClrType);
-                nativeTypes.Add(null);
-                keeps.Add(default);
-                sourceIndices.Add(i);
-            }
-        }
-
-        _targetNames = names.ToArray();
-        _targetTypes = types.ToArray();
-        _sourceIndices = sourceIndices.ToArray();
-
-        _bufferTable = new DataTable();
-        _converters = new Func<object?, object?>[names.Count];
-        _judged = new bool[names.Count];
-        for (var i = 0; i < names.Count; i++)
-        {
-            var source = _columns![_sourceIndices[i]];
-            var (bufferType, convert) = BufferColumn(nativeTypes[i], _targetTypes[i], source.ClrType, SourceName(source), keeps[i],
-                ColumnSpelling.Of(nativeTypes[i], source.Field));
-            _bufferTable.Columns.Add(names[i], bufferType);
-            _converters[i] = convert;
-            _judged[i] = ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[i], keeps[i]);
-        }
-    }
-
-    /// <summary>
-    /// The buffer column type and the cell converter of one written column: the column's inferred
-    /// type, which is <see cref="DateOnly"/> for a DATE column, and the writers' conversion into it
-    /// (<see cref="ColumnConverterFactory"/>), judged against what the column keeps. A DATE column
-    /// whose source sends any other type (a timestamp, text) holds <see cref="DateTime"/>, which
-    /// MySqlConnector binds as a date: the converter reads the value as a date, refusing a time of day
-    /// that is not midnight, which an INSERT would drop without an error, and the buffer holds that
-    /// date at midnight. A batch's judged column goes through the same converter.
-    /// </summary>
-    internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string sourceColumn, ColumnKeeps keeps = default, ColumnSpelling spelling = default)
-    {
-        var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
-        if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, sourceColumn, keeps, spelling), bufferType));
-
-        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), sourceColumn, default, spelling);
-        return (typeof(DateTime), v =>
-        {
-            try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
-            catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(sourceColumn, moment); }
-        }
-        );
-    }
-
-    // The type a value of the source is written as, where the one the column reads as would not do. A TINYINT(1) and a
-    // BIT(n) read as booleans and hold integers: a number goes to the integer they hold, never to the boolean that would
-    // write 1 for a 5. A TIME reads as a duration, which has no text form: a text goes to it as a time of day.
-    private static Type HeldType(TargetColumnInfo column, Type sourceType)
-    {
-        var read = column.InferredClrType ?? sourceType;
-        if (read == typeof(TimeSpan) && sourceType == typeof(string)) return typeof(TimeOnly);
-        if (read != typeof(bool) || sourceType == typeof(bool) || sourceType == typeof(string)) return read;
-        return column.NativeType.StartsWith("bit", StringComparison.OrdinalIgnoreCase) ? typeof(ulong) : typeof(sbyte);
-    }
-
-    // COLUMN_TYPE of a DATE column is the bare name; DATETIME shares its prefix, so the match is exact.
-    private static bool IsDateColumn(string? nativeType)
-        => string.Equals(nativeType?.Trim(), "date", StringComparison.OrdinalIgnoreCase);
-
-    // The value is quoted: it is a timestamp, not free text, and its time of day is what the person
-    // has to correct. The cast is written for the source's query, whose dialect the writer does not know.
-    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-    private static object TimeOfDayIntoDate(string sourceColumn, DateTime value)
-        => throw new InvalidOperationException(
-            $"Column '{sourceColumn}' is date and the source sends " +
-            $"{value.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", System.Globalization.CultureInfo.InvariantCulture)}, " +
-            $"whose time of day the column does not hold and the writer does not drop: " +
-            $"cast it in the query, CAST({sourceColumn} AS DATE).");
-
-    private int IndexOfSourceColumn(string name)
-    {
-        for (var i = 0; i < _columns!.Count; i++)
-        {
-            if (string.Equals(_columns[i].Name, name, StringComparison.OrdinalIgnoreCase)) return i;
-        }
-        return -1;
-    }
-
-    private void FillBufferRows(IReadOnlyList<object?[]> rows)
-    {
-        _bufferTable!.Clear();
-        foreach (var row in rows)
-        {
-            var dataRow = _bufferTable.NewRow();
-            for (var i = 0; i < _converters!.Length; i++)
-            {
-                var srcIdx = _sourceIndices![i];
-                dataRow[i] = srcIdx >= 0 && srcIdx < row.Length ? _converters[i](row[srcIdx]) : DBNull.Value;
-            }
-            _bufferTable.Rows.Add(dataRow);
-        }
-    }
-
-    private static List<object?[]> MaterializeRows(RecordBatch batch)
-    {
-        using var reader = new RecordBatchDataReader(batch);
-        var rows = new List<object?[]>(batch.Length);
-        while (reader.Read())
-        {
-            var row = new object?[reader.FieldCount];
-            for (var i = 0; i < row.Length; i++)
-                row[i] = reader.IsDBNull(i) ? null : reader.GetValue(i);
-            rows.Add(row);
-        }
-        return rows;
+        var read = _typeMapper.MapFromProviderType(column.Target.NativeType);
+        Type? held = read == typeof(TimeSpan) && source.ClrType == typeof(string) ? typeof(TimeOnly)
+            : read != typeof(bool) || source.ClrType == typeof(bool) || source.ClrType == typeof(string) ? null
+            : column.Target.NativeType.StartsWith("bit", StringComparison.OrdinalIgnoreCase) ? typeof(ulong) : typeof(sbyte);
+        return held is null ? column
+            : column with { Target = column.Target with { Field = TargetField.Of(column.Target.Name, held, null, null, column.Target.IsNullable) } };
     }
 
     // ── DDL ──────────────────────────────────────────────────────────────────
@@ -558,12 +360,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     protected override string GetTruncateTableSql(string tableName) => $"TRUNCATE TABLE {tableName}";
     protected override string GetDropTableSql(string tableName) => $"DROP TABLE {tableName}";
 
-    protected override ValueTask DisposeResourcesAsync()
-    {
-        _bufferTable?.Dispose();
-        _bufferTable = null;
-        return ValueTask.CompletedTask;
-    }
+    protected override ValueTask DisposeResourcesAsync() => ValueTask.CompletedTask;
 
     // IKeyValidator
     public override string? GetWriteStrategy() => _options.Strategy.ToString();

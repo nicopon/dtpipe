@@ -6,7 +6,6 @@ using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
-using Apache.Arrow.Ado;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 
@@ -31,12 +30,8 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     public override ISqlDialect Dialect => _dialect;
 
     public override bool RequiresTargetInspection => _options.Strategy != SqlServerWriteStrategy.Recreate;
-    private Type[]? _targetTypes;        // the type each written column holds: the target's, or the source's with no target
-    private Type[]? _bufferTypes;        // the type a judged column hands the bulk copy (BufferColumn)
-    private string[]? _targetColumnNames;
-    private int[]? _sourceIndices;       // pre-computed target-col → source-col index mapping
-    private Func<object?, object?>[]? _converters; // per-column delegates
-    private bool[]? _judged;             // the columns whose cells a batch hands to the converters too
+    // The batches read as the target's columns.
+    private TargetConversion? _conversion;
 
     protected override ITypeMapper GetTypeMapper() => _typeMapper;
 
@@ -105,66 +100,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     {
         if (_bulkCopy != null) return;
 
-        var targetInfo = await InspectTargetAsync(ct);
-
-        bool useTargetCols = targetInfo != null && targetInfo.Columns.Count > 0;
-        int colCount = useTargetCols ? targetInfo!.Columns.Count : _columns!.Count;
-
-        _targetTypes = new Type[colCount];
-        _targetColumnNames = new string[colCount];
-        var nativeTypes = new string?[colCount];
-        var keeps = new ColumnKeeps[colCount];
-
-        if (useTargetCols)
-        {
-            var targetCols = targetInfo!.Columns;
-            for (int i = 0; i < targetCols.Count; i++)
-            {
-                var targetCol = targetCols[i];
-                _targetColumnNames[i] = targetCol.Name;
-                _targetTypes[i] = targetCol.InferredClrType ?? typeof(string);
-                nativeTypes[i] = targetCol.NativeType;
-                keeps[i] = ColumnKeeps.Of(_targetTypes[i], targetCol.Precision, targetCol.Scale);
-            }
-        }
-        else
-        {
-            // Fallback to source columns
-            for (int i = 0; i < _columns!.Count; i++)
-            {
-                var col = _columns[i];
-                _targetColumnNames[i] = col.Name;
-                _targetTypes[i] = col.ClrType;
-            }
-        }
-
-        // Pre-compute source index mapping and per-column converters
-        _sourceIndices = new int[colCount];
-        _bufferTypes = new Type[colCount];
-        _converters = new Func<object?, object?>[colCount];
-        _judged = new bool[colCount];
-        for (int i = 0; i < colCount; i++)
-        {
-            var colName = _targetColumnNames[i];
-            int srcIdx = -1;
-            Type srcClrType = typeof(object);
-            var srcName = colName;
-            var spelling = new ColumnSpelling(nativeTypes[i]);
-            for (int s = 0; s < _columns!.Count; s++)
-            {
-                if (string.Equals(_columns[s].Name, colName, StringComparison.OrdinalIgnoreCase))
-                {
-                    srcIdx = s;
-                    srcClrType = _columns[s].ClrType;
-                    srcName = SourceName(_columns[s]);
-                    spelling = ColumnSpelling.Of(nativeTypes[i], _columns[s].Field);
-                    break;
-                }
-            }
-            _sourceIndices[i] = srcIdx;
-            (_bufferTypes[i], _converters[i]) = BufferColumn(nativeTypes[i], _targetTypes[i], srcClrType, srcName, keeps[i], spelling);
-            _judged[i] = srcIdx >= 0 && ColumnConverterFactory.JudgesValues(srcClrType, _targetTypes[i], keeps[i]);
-        }
+        _conversion = await ConversionAsync(ct);
 
         // Without CheckConstraints a bulk load skips the target's CHECK and FOREIGN KEY constraints,
         // writes the rows they refuse with exit 0 and leaves each constraint untrusted. The staging
@@ -183,51 +119,11 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         };
 
         // Map columns by name
-        foreach (var col in _targetColumnNames)
+        foreach (var col in _conversion.Columns.Select(c => c.Target.Name))
         {
             _bulkCopy.ColumnMappings.Add(col, col);
         }
     }
-
-    /// <summary>
-    /// The buffer column type and the cell converter of one written column: the column's inferred
-    /// type, which is <see cref="DateOnly"/> for a date column, and the writers' conversion into it
-    /// (<see cref="ColumnConverterFactory"/>), judged against what the column keeps. A date column whose
-    /// source sends any other type (a timestamp, text) holds <see cref="DateTime"/>, which SqlBulkCopy
-    /// sends as a date: the converter reads the value as a date, refusing a time of day that is not
-    /// midnight, which SqlBulkCopy would drop without an error, and the buffer holds that date at
-    /// midnight.
-    /// </summary>
-    internal static (Type BufferType, Func<object?, object?> Convert) BufferColumn(
-        string? targetNativeType, Type targetType, Type sourceType, string column, ColumnKeeps keeps = default, ColumnSpelling spelling = default)
-    {
-        var bufferType = Nullable.GetUnderlyingType(targetType) ?? targetType;
-        if (!IsDateColumn(targetNativeType) || (Nullable.GetUnderlyingType(sourceType) ?? sourceType) == typeof(DateOnly))
-            return (bufferType, CompositeCellJson.Wrap(ColumnConverterFactory.Build(sourceType, bufferType, column, keeps, spelling), bufferType));
-
-        var intoDate = ColumnConverterFactory.Build(sourceType, typeof(DateOnly), column, default, spelling);
-        return (typeof(DateTime), v =>
-        {
-            try { return intoDate(v) is not DBNull and var day ? ((DateOnly)day!).ToDateTime(TimeOnly.MinValue) : DBNull.Value; }
-            catch (ValueNotKeptException refused) when (refused.Read is DateTime moment) { return TimeOfDayIntoDate(column, moment); }
-        }
-        );
-    }
-
-    // DATA_TYPE of a date column is the bare name; datetime and datetime2 share its prefix, so the
-    // match is exact.
-    private static bool IsDateColumn(string? nativeType)
-        => string.Equals(nativeType?.Trim(), "date", StringComparison.OrdinalIgnoreCase);
-
-    // The value is quoted: it is a timestamp, not free text, and its time of day is what the person
-    // has to correct. The cast is written for the source's query, whose dialect the writer does not know.
-    [System.Diagnostics.CodeAnalysis.DoesNotReturn]
-    private static object TimeOfDayIntoDate(string column, DateTime value)
-        => throw new InvalidOperationException(
-            $"Column '{column}' is date and the source sends " +
-            $"{value.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", System.Globalization.CultureInfo.InvariantCulture)}, " +
-            $"whose time of day the column does not hold and the writer does not drop: " +
-            $"cast it in the query, CAST({column} AS DATE), or write it to a datetime2 column.");
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
@@ -316,32 +212,12 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
 
             await EnsureBulkCopyInitializedAsync(ct);
 
-            // SqlBulkCopy reads cells through RecordBatchDataReader, which hands a struct column
-            // over as a Dictionary the driver has no mapping for. Render those to JSON first.
-            using var payload = CompositeCellJson.RenderComposites(batch);
-
-            using var reader = BatchReader(payload.Batch);
+            using var reader = new ObjectListDataReader(_conversion!, batch);
             if (_options.Strategy is SqlServerWriteStrategy.Upsert or SqlServerWriteStrategy.Ignore)
                 await ExecuteMergeFromReaderAsync(reader, ct);
             else
                 await _bulkCopy!.WriteToServerAsync(reader, ct);
         }
-    }
-
-    // The cells of a batch under the written columns: a judged column's through its converter, any other's as read.
-    private ObjectListDataReader BatchReader(RecordBatch batch)
-    {
-        var types = new Type[_targetColumnNames!.Length];
-        var converters = new Func<object?, object?>[types.Length];
-        for (var i = 0; i < types.Length; i++)
-        {
-            var source = _sourceIndices![i];
-            types[i] = _judged![i] ? _bufferTypes![i]
-                : source >= 0 ? Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetClrTypeFromField(batch.Schema.GetFieldByIndex(source))
-                : _bufferTypes![i];
-            converters[i] = _judged[i] ? _converters![i] : static v => v ?? DBNull.Value;
-        }
-        return new ObjectListDataReader(batch, _targetColumnNames, types, _sourceIndices!, converters);
     }
 
     private async Task ExecuteMergeFromReaderAsync(IDataReader reader, CancellationToken ct)
@@ -361,7 +237,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
                 BulkCopyTimeout = 0
             };
 
-            foreach (var col in _targetColumnNames!)
+            foreach (var col in _conversion!.Columns.Select(c => c.Target.Name))
                 stageBulk.ColumnMappings.Add(col, col);
 
             await stageBulk.WriteToServerAsync(reader, ct);
@@ -386,7 +262,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             QuotedTargetTable: _quotedTargetTableName,
             SourceTable: stagingTable,
             KeyColumns: _keyColumns,
-            Columns: _columns!,
+            Columns: _conversion!.Columns.Select(c => _columns![c.Ordinal]).ToList(),
             Mode: mode);
 
         await ExecuteNonQueryAsync(_dialect.BuildStagingMerge(spec), ct);
@@ -470,7 +346,11 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
 
                 cols.Add(new TargetColumnInfo(
                     name, type, _typeMapper.MapFromProviderType(type), nullable, false, false, maxLength, finalPrecision, scale, IsCaseSensitive: isColCaseSensitive
-                ));
+                )
+                {
+                    Field = _typeMapper.FieldOf(name, type, precision, scale, nullable),
+                    FractionDigits = datetimePrecision
+                });
             }
         }
 
