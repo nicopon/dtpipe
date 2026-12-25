@@ -9,7 +9,7 @@ namespace DtPipe.Adapters.Common;
 /// </summary>
 public abstract class TextSourceOptions : ISchemaPersistenceAware
 {
-    [ComponentOption("--encoding", Description = "Character encoding (UTF-8, ISO-8859-1…)")]
+    [ComponentOption("--encoding", Description = "Character encoding (UTF-8, windows-1252…)")]
     public string Encoding { get; set; } = "UTF-8";
 
     [ComponentOption("--column-types", Description = "Explicit column types (e.g. Id:uuid,Count:int32)")]

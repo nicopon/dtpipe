@@ -2,6 +2,7 @@ using DtPipe.Cli.Expressions;
 using DtPipe.Adapters.Shared.Cursor;
 using DtPipe.Core.Cursor;
 using DtPipe.Core.Expressions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Jobs;
 
@@ -143,7 +144,7 @@ public sealed class CursorInterpolator : IStringInterpolator
         if (text.StartsWith('@'))
         {
             if (!File.Exists(text[1..])) yield break;
-            text = File.ReadAllText(text[1..]);
+            text = AuthoredText.Read(text[1..]);
         }
         else if (text.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase))
         {

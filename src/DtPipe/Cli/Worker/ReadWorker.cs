@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json;
+using DtPipe.Core.Helpers;
 using DtPipe.Jobs;
 using static DtPipe.Jobs.ReadWorkerProtocol;
 
@@ -88,7 +89,7 @@ internal static class ReadWorker
     {
         try
         {
-            foreach (var (alias, branch) in JobYaml.Branches(JobYaml.Parse(File.ReadAllText(jobFile))))
+            foreach (var (alias, branch) in JobYaml.Branches(JobYaml.Parse(AuthoredText.Read(jobFile))))
             {
                 if (JobYaml.Scalar(branch, JobKeys.Input) is { } input && IsStandardStream(input)) return alias;
                 if (JobYaml.Scalar(branch, JobKeys.Output) is { } output && IsStandardStream(output)) return alias;

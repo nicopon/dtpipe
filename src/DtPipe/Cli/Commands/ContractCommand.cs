@@ -1,6 +1,7 @@
 using System.CommandLine;
 using DtPipe.Cli.Pipeline;
 using DtPipe.Contracts;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
 using Microsoft.Extensions.DependencyInjection;
@@ -189,7 +190,7 @@ public class ContractCommand : Command
         DagBuild build;
         try
         {
-            build = DagTopologyService.FromServices(_serviceProvider).Build(File.ReadAllText(jobPath));
+            build = DagTopologyService.FromServices(_serviceProvider).Build(AuthoredText.Read(jobPath));
         }
         catch (Exception ex)
         {

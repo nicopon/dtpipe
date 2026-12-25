@@ -204,6 +204,12 @@ token back. Only a job read as written (`interpolate: false`) and the cursor pro
 goes to the chain, where the environment answers any name.
 `[CI: CompositeStringContentResolverTests, InterpolationUnificationTests]` `[local: validate_interpolation.sh]`
 
+**A file a person writes is read through `AuthoredText` (Core) alone**: a job, an `@file`, the values of `--params`, the
+job the studio opens. It refuses bytes that are not UTF-8 by the file and the line; `File.ReadAllText` hands on U+FFFD,
+with which a filter finds no row in code 0 and the studio saves the job over its own text. Its exception is an
+`IOException`: a file that is not text is a file the caller cannot read. `[CI: AuthoredTextTests]` `[unchecked: a new
+reading of such a file that calls the framework's]`
+
 ## A parameter value is confined by its type
 **A value is confined by its type, never by where its token stands.** A type other than `enum`
 admits no quote, no statement separator and no end that forms a comment (`--`, `/*`); an `instant`

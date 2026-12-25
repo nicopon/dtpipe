@@ -67,6 +67,26 @@ public class UndecodableTextTests
         Assert.Equal("café", (await NamesAsync(format, Latin1.GetBytes(text), "ISO-8859-1"))[^1]);
     }
 
+    /// <summary>
+    /// A code page is an encoding like another, named by the option or by the document. ISO-8859-1 is no substitute for
+    /// windows-1252: it reads the euro sign as a control character, with no fault to refuse.
+    /// </summary>
+    [Theory]
+    [InlineData("csv", "windows-1252", "id,name\n1,3 \u0080\n")]
+    [InlineData("xml", "windows-1252", "<r><row><id>1</id><name>3 \u0080</name></row></r>")]
+    [InlineData("xml", "UTF-8", "<?xml version=\"1.0\" encoding=\"windows-1252\"?><r><row><id>1</id><name>3 \u0080</name></row></r>")]
+    public async Task A_Code_Page_Is_Read(string format, string encoding, string text) =>
+        Assert.Equal(["3 €"], await NamesAsync(format, Latin1.GetBytes(text), encoding));
+
+    [Fact]
+    public async Task A_Byte_The_Encoding_A_Document_Declares_Does_Not_Decode_Is_Refused()
+    {
+        var text = "<?xml version='1.0' encoding='us-ascii'?>\n<r><row><name>café</name></row></r>";
+        var refusal = await Assert.ThrowsAsync<UndecodableTextException>(() => NamesAsync("xml", Latin1.GetBytes(text), "UTF-8"));
+
+        Assert.Contains("line 2 of ", refusal.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [MemberData(nameof(Formats))]
     public async Task A_Replacement_Character_The_Text_Holds_Is_A_Value(string format, string text) =>
@@ -81,6 +101,7 @@ public class UndecodableTextTests
     [InlineData("UTF-8", "EFBBBF61C3A90AC3A90A62E90A63", 3)]
     [InlineData("UTF-8", "61C3A90AC3A90A62C3", 3)]
     [InlineData("US-ASCII", "610A620AE9", 3)]
+    [InlineData("gb18030", "610ABF353E0A39", 2)]
     [InlineData("UTF-8", "FFFE6100E9000A00E9000A00620000D80A006300", 3)]
     [InlineData("UTF-16", "6100E9000A00E9000A0062", 3)]
     public void The_Refusal_Names_The_Line_Whatever_The_Blocks(string encoding, string hex, int line)

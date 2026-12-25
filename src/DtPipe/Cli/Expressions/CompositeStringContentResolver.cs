@@ -1,4 +1,5 @@
 using System.Text;
+using DtPipe.Core.Helpers;
 using DtPipe.Jobs;
 using DtPipe.Cli.Incremental;
 using DtPipe.Cli.Security;
@@ -51,7 +52,7 @@ public sealed class CompositeStringContentResolver : IStringContentResolver
         if (s.StartsWith('@'))
         {
             if (edgesOnly) throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
-            s = await File.ReadAllTextAsync(s[1..], ct);
+            s = await AuthoredText.ReadAsync(s[1..], ct);
         }
         else if (VariableTokens.IsReference(s))
         {
