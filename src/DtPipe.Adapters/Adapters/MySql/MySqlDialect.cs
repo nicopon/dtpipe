@@ -86,7 +86,6 @@ public class MySqlDialect : BaseSqlDialect
             // would also skip the row, but it downgrades unrelated errors (truncation, bad values) to
             // warnings as well — too broad a silence for a strategy that only asked to skip conflicts.
             MergeMode.Ignore => $"{insert} ON DUPLICATE KEY UPDATE {NoOpAssignment(spec)}",
-            MergeMode.Upsert when nonKeys.Count == 0 => $"{insert} ON DUPLICATE KEY UPDATE {NoOpAssignment(spec)}",
             MergeMode.Upsert => $"{insert} ON DUPLICATE KEY UPDATE " + string.Join(", ", nonKeys
                 .Select(c => $"{Quote(c.Name)} = {SourceAlias}.{Quote(c.Name)}")),
             _ => insert,
@@ -94,8 +93,7 @@ public class MySqlDialect : BaseSqlDialect
     }
 
     /// <summary>
-    /// Assigns a key column to itself: syntactically an update, semantically a skip. Used for Ignore,
-    /// and for an Upsert whose target is all-key (nothing left to update).
+    /// Assigns a key column to itself: syntactically an update, semantically a skip.
     /// </summary>
     private string NoOpAssignment(MergeSpec spec)
     {

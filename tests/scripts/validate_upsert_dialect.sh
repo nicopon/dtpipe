@@ -4,7 +4,8 @@ set -e
 # validate_upsert_dialect.sh
 # F9 — dialect-aware upsert convergence: the same CSV source is upserted twice into
 # every available driver; final row counts must equal the source row count (conflicts
-# resolved, no duplicates).
+# resolved, no duplicates). A table that is all key, which an Upsert has nothing to update in,
+# keeps its rows.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/require.sh
@@ -74,8 +75,19 @@ check_target() { # label, connstring, table
     pass "[$label] $ROWS rows after double upsert (no duplicates)"
 }
 
+check_keys_only() { # label, connstring
+    local label="$1" cs="$2" cnt
+    local run=("$DTPIPE" -i "generate:$ROWS" --rename GenerateIndex:Id -o "$cs" --table up_keys --key Id --no-stats)
+    "${run[@]}" --strategy Recreate > /dev/null 2>&1 || fail "[$label] key-only recreate failed"
+    "${run[@]}" --strategy Upsert > /dev/null 2>&1 || fail "[$label] upsert into a key-only table failed"
+    cnt=$("$DTPIPE" -i "$cs" --query "SELECT COUNT(*) AS cnt FROM up_keys" -o csv:- --no-stats 2>/dev/null | tail -1 | tr -d '\r')
+    [ "$cnt" = "$ROWS" ] || fail "[$label] expected $ROWS rows in the key-only table, got $cnt"
+    pass "[$label] key-only table upserted"
+}
+
 # Always-available file drivers exercise the dialect builders in-process.
 check_target "duckdb"  "duck:$A/up.duckdb"   "up_tbl"
+check_keys_only "duckdb" "duck:$A/up.duckdb"
 
 # SQLite requires a pre-existing PRIMARY KEY (same contract as server drivers).
 rm -f "$A/up.db"
@@ -91,6 +103,7 @@ out="$A/sqlite_count.csv"
 cnt=$(tail -n +2 "$out" | head -1 | tr -d ' \r')
 [ "$cnt" = "$ROWS" ] || fail "[sqlite] expected $ROWS rows after double upsert, got $cnt"
 pass "[sqlite] $ROWS rows after double upsert (no duplicates)"
+check_keys_only "sqlite" "sqlite:$A/up.db"
 
 # Server drivers when the persistent infra is reachable.
 if nc -z localhost 5440 2>/dev/null; then
@@ -107,6 +120,7 @@ if nc -z localhost 5440 2>/dev/null; then
     cnt=$(tail -n +2 "$out" | head -1 | tr -d ' \r')
     [ "$cnt" = "$ROWS" ] || fail "[postgres] expected $ROWS rows after double upsert, got $cnt"
     pass "[postgres] $ROWS rows after double upsert (no duplicates)"
+    check_keys_only "postgres" "$PG"
 else
     echo "SKIP: postgres infra not reachable (start tests/infra)"
 fi
@@ -125,8 +139,21 @@ if nc -z 127.0.0.1 3306 2>/dev/null; then
         "SELECT COUNT(*) FROM up_tbl" 2>/dev/null | tr -d ' \r')
     [ "$cnt" = "$ROWS" ] || fail "[mysql] expected $ROWS rows after double upsert, got $cnt"
     pass "[mysql] $ROWS rows after double upsert (no duplicates)"
+    check_keys_only "mysql" "$MYSQL"
 else
     echo "SKIP: mysql infra not reachable (start tests/infra)"
+fi
+
+if nc -z localhost 1434 2>/dev/null; then
+    check_keys_only "mssql" "$MSSQL"
+else
+    echo "SKIP: sql server infra not reachable (start tests/infra)"
+fi
+
+if nc -z localhost 1522 2>/dev/null; then
+    check_keys_only "oracle" "$ORA"
+else
+    echo "SKIP: oracle infra not reachable (start tests/infra)"
 fi
 
 echo ""

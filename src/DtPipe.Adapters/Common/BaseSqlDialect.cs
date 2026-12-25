@@ -75,12 +75,15 @@ public abstract partial class BaseSqlDialect : ISqlDialect
     public virtual string BuildParameterizedConflictClause(IReadOnlyList<string> rawKeys, IReadOnlyList<PipeColumnInfo> columns) => "";
 
     /// <summary>
-    /// SQLite-flavored parameterized conflict clause: ON CONFLICT (keys) DO UPDATE SET
-    /// col = excluded.col. Exposed here so the writer keeps only parameter plumbing.
+    /// SQLite-flavored parameterized conflict clause of an Upsert: ON CONFLICT (keys) DO UPDATE SET
+    /// col = excluded.col, or DO NOTHING when there is nothing to update (<see cref="MergeSpec.ModeFor"/>).
+    /// Exposed here so the writer keeps only parameter plumbing.
     /// </summary>
     protected static string SqliteConflictClause(IReadOnlyList<string> rawKeys, IReadOnlyList<PipeColumnInfo> columns, Func<string, string> quote)
     {
         var conflictTarget = string.Join(", ", rawKeys.Select(quote));
+        if (MergeSpec.ModeFor(MergeMode.Upsert, rawKeys, columns) == MergeMode.Ignore)
+            return $"ON CONFLICT ({conflictTarget}) DO NOTHING";
         var updateSet = string.Join(", ", columns
             .Where(c => !rawKeys.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
             .Select(c =>
