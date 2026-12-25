@@ -1,5 +1,5 @@
 using Apache.Arrow;
-using Apache.Arrow.Types;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Processors.DuckDB;
 
@@ -30,12 +30,12 @@ internal static class ColumnTypeAdvice
         var casts = new List<string>();
         foreach (var r in refusals)
         {
-            var accepted = r.Accepted.Select(Describe).ToList();
+            var accepted = r.Accepted.Select(ArrowTypeMap.Spell).ToList();
             lines.Add(r.Cause is not null
-                ? $"  '{r.Received.Name}': {Describe(r.Received)}; {r.Cause}."
+                ? $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; {r.Cause}."
                 : accepted.Count == 0
-                    ? $"  '{r.Received.Name}': {Describe(r.Received)}; no type it accepts keeps these values."
-                    : $"  '{r.Received.Name}': {Describe(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
+                    ? $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; no type it accepts keeps these values."
+                    : $"  '{r.Received.Name}': {ArrowTypeMap.Spell(r.Received)}; accepted instead: {string.Join(", ", accepted)}.");
 
             var column = Quote(r.Received.Name);
             var cast = r.Accepted.Select(a => DuckDbSqlTypeNames.CastTo(column, r.Received.DataType, a)).FirstOrDefault(c => c is not null);
@@ -64,37 +64,6 @@ internal static class ColumnTypeAdvice
             lines.Add(r.Column is null ? $"  {r.Reason}" : $"  '{r.Column}': {r.Reason}");
         return string.Join(Environment.NewLine, lines);
     }
-
-    /// <summary>An Arrow type as a person reads it: its name, its unit or zone, its extension.</summary>
-    internal static string Describe(Field field)
-    {
-        if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext))
-        {
-            if (ext == "arrow.opaque" && field.Metadata.TryGetValue("ARROW:extension:metadata", out var meta))
-                return $"{ext} {meta}";
-            return ext;
-        }
-        return Describe(field.DataType);
-    }
-
-    internal static string Describe(IArrowType type) => type switch
-    {
-        Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
-        TimestampType ts => string.IsNullOrEmpty(ts.Timezone) ? $"timestamp[{Unit(ts.Unit)}]" : $"timestamp[{Unit(ts.Unit)}, {ts.Timezone}]",
-        Time32Type t => $"time32[{Unit(t.Unit)}]",
-        Time64Type t => $"time64[{Unit(t.Unit)}]",
-        FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
-        _ => type.Name
-    };
-
-    private static string Unit(TimeUnit u) => u switch
-    {
-        TimeUnit.Second => "s",
-        TimeUnit.Millisecond => "ms",
-        TimeUnit.Microsecond => "us",
-        _ => "ns"
-    };
 
     private static string Quote(string name)
         => name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_') && !char.IsAsciiDigit(name[0])

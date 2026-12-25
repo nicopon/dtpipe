@@ -117,8 +117,7 @@ public static class ArrowTypeMap
     /// Field metadata key marking a decimal whose width is <see cref="DefaultDecimalType"/> because
     /// the source declared none, or one past what a Decimal128 holds, not because it declared (38,18).
     /// An Arrow decimal always carries a precision and scale, so without the mark the two are
-    /// indistinguishable downstream. Its value is <see cref="UndeclaredDecimalWidth"/>, or the width the
-    /// source declared, spelt <c>precision,scale</c> (<see cref="TryReadDeclaredBeyond"/>).
+    /// indistinguishable downstream. Its value is <see cref="UndeclaredDecimalWidth"/>.
     /// </summary>
     public const string DecimalWidthKey = "Apache.Arrow.Serialization:decimal-width";
 
@@ -144,27 +143,11 @@ public static class ArrowTypeMap
            && field.Metadata.ContainsKey(DecimalWidthKey);
 
     /// <summary>
-    /// The width a decimal's source declared past what a Decimal128 holds (a <c>NUMERIC(60,2)</c>), which the
-    /// field's mark carries while the field travels at <see cref="DefaultDecimalType"/>; false for any other field.
-    /// </summary>
-    public static bool TryReadDeclaredBeyond(Field field, out int precision, out int scale)
-    {
-        precision = scale = 0;
-        if (field.DataType is not (Decimal128Type or Decimal256Type) || field.Metadata is null
-            || !field.Metadata.TryGetValue(DecimalWidthKey, out var mark) || mark.Split(',') is not [var p, var s])
-            return false;
-        return int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out precision)
-               && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out scale);
-    }
-
-    /// <summary>
     /// Same mapping, given what the source declared about a numeric column. Decimal is the one
     /// scalar whose Arrow form a CLR type does not fix on its own: the storage is Decimal128
     /// either way, but precision and scale belong to the column, not to <c>System.Decimal</c>.
     /// Anything a Decimal128 cannot express — no precision, one past 38, a scale outside it — falls
     /// back to <see cref="DefaultDecimalType"/>, marked undeclared, which bounds what the column carries.
-    /// A width past 38 digits with a scale within it is kept in the mark, so a target created from the
-    /// column can still declare it.
     /// </summary>
     public static ArrowTypeResult GetLogicalType(Type type, int? precision, int? scale)
     {
@@ -174,21 +157,51 @@ public static class ArrowTypeMap
 
         // A declared width carries no undeclared mark.
         var width = DecimalWidth.Of(precision, scale);
-        if (width.Declared) return new ArrowTypeResult(new Decimal128Type(width.Precision, width.Scale));
-        return precision is int p && p > DefaultDecimalType.Precision && scale is int s && s >= 0 && s <= p
-            ? new ArrowTypeResult(DefaultDecimalType, new Dictionary<string, string>
-            {
-                [DecimalWidthKey] = string.Create(CultureInfo.InvariantCulture, $"{p},{s}")
-            })
-            : logical;
+        return width.Declared ? new ArrowTypeResult(new Decimal128Type(width.Precision, width.Scale)) : logical;
     }
 
-    /// <summary>A type as a person reads it: a decimal with its width, any other by its Arrow name.</summary>
+    /// <summary>
+    /// A type as every message names it: its Arrow name with everything two columns of that name may differ by, at every
+    /// depth: a unit, a zone, a fixed width, a decimal's width at any storage, and what a list, a map or a struct holds.
+    /// </summary>
     public static string Spell(IArrowType type) => type switch
     {
+        // Before FixedSizeBinaryType, which every decimal type derives from.
+        Decimal32Type d => $"decimal({d.Precision}, {d.Scale})",
+        Decimal64Type d => $"decimal({d.Precision}, {d.Scale})",
         Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
         Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
+        TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
+        Time32Type t => $"time32[{Unit(t.Unit)}]",
+        Time64Type t => $"time64[{Unit(t.Unit)}]",
+        DurationType t => $"duration[{Unit(t.Unit)}]",
+        IntervalType t => $"interval[{t.Unit.ToString().ToLowerInvariant()}]",
+        FixedSizeBinaryType f => $"fixed_size_binary[{f.ByteWidth}]",
+        DictionaryType d => $"dictionary<{Spell(d.IndexType)}, {Spell(d.ValueType)}>",
+        MapType m => $"map<{Spell(m.KeyField)}, {Spell(m.ValueField)}>",
+        FixedSizeListType l => $"fixed_size_list[{l.ListSize}]<{Spell(l.ValueField)}>",
+        StructType or UnionType => $"{type.Name}<{string.Join(", ", ((NestedType)type).Fields.Select(f => $"{f.Name}: {Spell(f)}"))}>",
+        NestedType { Fields.Count: 1 } l => $"{l.Name}<{Spell(l.Fields[0])}>",
         _ => type.Name
+    };
+
+    /// <summary>The type of a field's cells, under its extension's name when it has one.</summary>
+    public static string Spell(Field field)
+    {
+        if (!ArrowExtensionInfo.TryRead(field, out var extension)) return Spell(field.DataType);
+        // Either fixes its storage; any other extension leaves it open.
+        if (IsUuid(field) || IsBool8(field)) return extension.Name;
+        return IsOpaque(field) && extension.TypeName.Length > 0
+            ? $"{extension.Name} {extension.VendorName} {extension.TypeName}"
+            : $"{Spell(field.DataType)} ({extension.Name})";
+    }
+
+    private static string Unit(TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => "s",
+        TimeUnit.Millisecond => "ms",
+        TimeUnit.Microsecond => "us",
+        _ => "ns"
     };
 
     /// <summary>
@@ -283,6 +296,9 @@ public static class ArrowTypeMap
     public static bool IsUuid(Field? field) =>
         field?.DataType is FixedSizeBinaryType { ByteWidth: 16 } && ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.uuid");
 
+    /// <summary>True for a field tagged <c>arrow.opaque</c>, whose cells its vendor's own form describes.</summary>
+    public static bool IsOpaque(Field field) => ArrowExtensionInfo.TryRead(field, out var ext) && ext.Is("arrow.opaque");
+
     /// <summary>
     /// Extracts the CLR value from an Arrow array at the specified index, respecting logical type
     /// metadata (e.g. UUID) if a <see cref="Field"/> is provided.
@@ -361,7 +377,7 @@ public static class ArrowTypeMap
             DictionaryArray a => GetDictionaryValue(a, index, field),
             _ => throw new NotSupportedException(field is null
                 ? $"Unsupported Arrow array type for value extraction: {array.GetType().Name}"
-                : $"Column '{field.Name}' is {field.DataType.Name}, an Arrow type with no reading here: cast it to one that has, at the source or in a SQL step.")
+                : $"Column '{field.Name}' is {Spell(field.DataType)}, an Arrow type with no reading here: cast it to one that has, at the source or in a SQL step.")
         };
 
         // 3. Post-processing Coercion

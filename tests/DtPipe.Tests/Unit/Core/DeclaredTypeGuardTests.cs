@@ -65,7 +65,7 @@ public sealed class DeclaredTypeGuardTests
         var ex = Assert.Throws<InvalidOperationException>(() => DeclaredTypeGuard.Check(batch, "the step X"));
 
         Assert.Equal(
-            "Column 'v' is declared timestamp[Millisecond, no zone] and the step X hands it over as timestamp[Microsecond, no zone]: "
+            "Column 'v' is declared timestamp[ms] and the step X hands it over as timestamp[us]: "
             + "read under the declared type, its cells would be other values.", ex.Message);
     }
 
@@ -81,7 +81,7 @@ public sealed class DeclaredTypeGuardTests
                 batch.Dispose();
         });
 
-        Assert.Contains("Column 'v' is declared timestamp[Millisecond, no zone] and the step Mislabelling hands it over", ex.Message);
+        Assert.Contains("Column 'v' is declared timestamp[ms] and the step Mislabelling hands it over", ex.Message);
     }
 
     [Fact]
@@ -94,7 +94,7 @@ public sealed class DeclaredTypeGuardTests
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteSegmentedPipelineAsync(
             reader, Mock.Of<IDataWriter>(), [], reader.Columns!, new PipelineOptions(), Mock.Of<IExportProgress>(), cts, cts.Token));
 
-        Assert.Contains("Column 'v' is declared timestamp[Millisecond, no zone] and the source hands it over", ex.Message);
+        Assert.Contains("Column 'v' is declared timestamp[ms] and the source hands it over", ex.Message);
     }
 
     [Fact]
@@ -116,7 +116,7 @@ public sealed class DeclaredTypeGuardTests
             await foreach (var batch in processor.ReadRecordBatchesAsync()) batch.Dispose();
         });
 
-        Assert.Contains("Column 'v' is declared timestamp[Millisecond, no zone] and the branch 'a' hands it over", ex.Message);
+        Assert.Contains("Column 'v' is declared timestamp[ms] and the branch 'a' hands it over", ex.Message);
     }
 
     private static RecordBatch Described()

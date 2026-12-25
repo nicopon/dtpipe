@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using BenchmarkDotNet.Attributes;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 
 namespace DtPipe.Benchmarks;
 
@@ -18,7 +19,7 @@ public class ArrowTakeBenchmarks
 
     private RecordBatch _batch = null!;
     private RecordBatch _encoded = null!;
-    private Schema _decodedSchema = null!;
+    private CanonicalForm _form = null!;
     private int[] _sampled = null!;
     private int[] _filtered = null!;
 
@@ -56,7 +57,7 @@ public class ArrowTakeBenchmarks
             .Field(new Field("id", Int64Type.Default, false))
             .Field(new Field("state", dictionaryType, true))
             .Build();
-        _decodedSchema = ArrowDictionaries.Decode(encodedSchema);
+        _form = new CanonicalForm(encodedSchema);
         _encoded = new RecordBatch(
             encodedSchema,
             [ArrowOwnership.RetainArray(idArray), new DictionaryArray(dictionaryType, codes.Build(), dictionaryValues.Build())],
@@ -92,7 +93,7 @@ public class ArrowTakeBenchmarks
     public int DecodeEnum()
     {
         // Decode owns the batch it is given: a retained view stands in, so every call starts from the same buffers.
-        using var decoded = ArrowDictionaries.Decode(ArrowOwnership.RetainAll(_encoded), _decodedSchema);
+        using var decoded = _form.Read(ArrowOwnership.RetainAll(_encoded));
         return decoded.Length;
     }
 }

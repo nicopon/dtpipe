@@ -130,7 +130,7 @@ public sealed partial class PostgreSqlDataWriter
             // A Decimal128 column is read by WriteColumnarToCopy; any other array has no value the writer would pick.
             NpgsqlTypes.NpgsqlDbType.Numeric =>
                 (arr, _, _) => throw new InvalidOperationException(
-                    $"Column '{sourceColumn}' is numeric and the source sends {arr.Data.DataType.Name}, " +
+                    $"Column '{sourceColumn}' is numeric and the source sends {ArrowTypeMap.Spell(arr.Data.DataType)}, " +
                     "which the writer does not convert: convert it in the query to a decimal type."),
 
             NpgsqlTypes.NpgsqlDbType.Text or NpgsqlTypes.NpgsqlDbType.Varchar

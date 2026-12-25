@@ -53,7 +53,7 @@ public class ColumnTypeRefusalsTests
 
         Assert.Equal(
             "The pg writer cannot write this column as it arrives, and nothing was written:" + Environment.NewLine +
-            "  'payload': struct; fields 'a' and 'A' have the same name, case ignored: rename one of them at the source.",
+            "  'payload': struct<a: int32, A: utf8>; fields 'a' and 'A' have the same name, case ignored: rename one of them at the source.",
             ColumnTypeAdvice.Compose("pg", refusals));
     }
 }

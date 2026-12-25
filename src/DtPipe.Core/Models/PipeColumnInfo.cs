@@ -1,6 +1,6 @@
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Infrastructure.Readers;
 
 namespace DtPipe.Core.Models;
 
@@ -109,13 +109,6 @@ public sealed record PipeColumnInfo
         => ReferenceEquals(a, b)
            || (a.Name == b.Name
                && a.IsNullable == b.IsNullable
-               && ArrowTypeSignature.Of(a.DataType) == ArrowTypeSignature.Of(b.DataType)
-               && SameMetadata(a, b));
-
-    private static bool SameMetadata(Field a, Field b)
-    {
-        if (!a.HasMetadata || !b.HasMetadata) return a.HasMetadata == b.HasMetadata;
-        return a.Metadata.Count == b.Metadata.Count
-               && a.Metadata.All(kv => b.Metadata.TryGetValue(kv.Key, out var value) && value == kv.Value);
-    }
+               && ArrowTypeEquality.Same(a.DataType, b.DataType)
+               && ArrowTypeEquality.SameMetadata(a, b));
 }

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 
@@ -78,7 +79,7 @@ public sealed class ContractStreamReader : IStreamReader
 
     public Task OpenAsync(CancellationToken ct = default)
     {
-        Schema = _contract.ToArrowSchema();
+        Schema = CanonicalForm.Of(_contract.ToArrowSchema());
         Columns = ArrowSchemaFactory.ToPipeColumns(Schema);
         return Task.CompletedTask;
     }

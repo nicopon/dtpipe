@@ -138,7 +138,7 @@ internal abstract class CsvColumn
 
         public override bool Append(string text)
         {
-            if (!TemporalNormalization.TryParseWallClock(text, out var value)) return false;
+            if (!TemporalNormalization.TryParseWallClock(text, out var value) || !TypedTextCell.KeepsMoment(value.Ticks)) return false;
             _builder.Append(TemporalNormalization.ToOffset(value));
             return true;
         }

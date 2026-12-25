@@ -50,36 +50,26 @@ internal static class ParquetArrays
     /// of the two types are the same. The result and <paramref name="array"/> share their handles, so only one of them is disposed.
     /// </summary>
     public static IArrowArray Retyped(IArrowArray array, IArrowType type)
-        => ArrowArrayFactory.BuildArray(Retyped(array.Data, type));
+        => ArrowArrayFactory.BuildArray(Retyped(array.Data, type, (cells, _) => cells.Buffers));
 
-    private static ArrayData Retyped(ArrayData data, IArrowType type)
+    /// <summary><paramref name="data"/> read as <paramref name="type"/>, each level over the buffers <paramref name="buffers"/> gives for it.</summary>
+    public static ArrayData Retyped(ArrayData data, IArrowType type, Func<ArrayData, IArrowType, ArrowBuffer[]> buffers)
     {
         ArrayData[] children = type switch
         {
             // A map's one child is its entries, a struct of its key and its value.
-            MapType map => [Retyped(data.Children[0], map.KeyValueType)],
-            ListType list => [Retyped(data.Children[0], list.ValueDataType)],
-            FixedSizeListType list => [Retyped(data.Children[0], list.ValueDataType)],
-            StructType structure => structure.Fields.Select((field, i) => Retyped(data.Children[i], field.DataType)).ToArray(),
+            MapType map => [Retyped(data.Children[0], map.KeyValueType, buffers)],
+            ListType list => [Retyped(data.Children[0], list.ValueDataType, buffers)],
+            FixedSizeListType list => [Retyped(data.Children[0], list.ValueDataType, buffers)],
+            StructType structure => structure.Fields.Select((field, i) => Retyped(data.Children[i], field.DataType, buffers)).ToArray(),
             _ => []
         };
-        return new ArrayData(type, data.Length, data.NullCount, data.Offset, data.Buffers, children.Length == 0 ? null : children);
+        return new ArrayData(type, data.Length, data.NullCount, data.Offset, buffers(data, type), children.Length == 0 ? null : children);
     }
 
     /// <summary>
     /// <paramref name="array"/>, stored as <paramref name="from"/>, rebuilt into a column of <paramref name="to"/> by reading
-    /// each cell and appending it, which refuses a value the new column does not hold. The old array is disposed.
-    /// </summary>
-    /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
-    public static IArrowArray Rebuilt(IArrowArray array, Field from, Field to)
-    {
-        var rebuilt = Rebuild(array, from, to);
-        array.Dispose();
-        return rebuilt;
-    }
-
-    /// <summary>
-    /// <see cref="Rebuilt"/> without disposing <paramref name="array"/>, for a caller that does not own it.
+    /// each cell and appending it, which refuses a value the new column does not hold. The caller keeps the old array.
     /// </summary>
     /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the new column.</exception>
     public static IArrowArray Rebuild(IArrowArray array, Field from, Field to)

@@ -258,9 +258,12 @@ internal static class ProducedValue
     {
         DateTime dt => TemporalNormalization.ToWallClock(TemporalNormalization.ToOffset(dt)),
         DateTimeOffset o => TemporalNormalization.ToWallClock(o),
-        string s when TemporalNormalization.TryParseWallClock(s, out var dt) => dt,
+        string s when TemporalNormalization.TryParseWallClock(s, out var dt) => IsKept(dt.Ticks) ? dt : throw Overflow(field),
         _ => throw Refused(field, value),
     };
+
+    // What a text says below the microsecond the column would drop.
+    private static bool IsKept(long ticks) => TemporalUnits.IsWhole(ticks, TimeUnit.Microsecond);
 
     private static DateTime Date(Field field, object value) => value switch
     {
@@ -274,7 +277,7 @@ internal static class ProducedValue
     {
         DateTimeOffset o => o.ToUniversalTime(),
         DateTime dt => TemporalNormalization.ToOffset(dt).ToUniversalTime(),
-        string s when TemporalNormalization.TryParseInstant(s, out var o) => o.ToUniversalTime(),
+        string s when TemporalNormalization.TryParseInstant(s, out var o) => IsKept(o.Ticks) ? o.ToUniversalTime() : throw Overflow(field),
         _ => throw Refused(field, value),
     };
 

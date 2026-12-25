@@ -189,12 +189,12 @@ public static class SchemaCompatibilityAnalyzer
             if (srcType == typeof(string) && tgtType == typeof(string) && target.MaxLength.HasValue)
             {
                 return (CompatibilityStatus.PossibleTruncation,
-                    $"Source String may exceed {target.NativeType} limit");
+                    $"Source {ArrowTypeMap.Spell(source.Field)} may exceed {target.NativeType} limit");
             }
 
             // Type mismatch
             return (CompatibilityStatus.TypeMismatch,
-                $"Type mismatch: {srcType.Name} → {target.NativeType}");
+                $"Type mismatch: {ArrowTypeMap.Spell(source.Field)} → {target.NativeType}");
         }
 
         // Cannot determine - assume compatible with warning

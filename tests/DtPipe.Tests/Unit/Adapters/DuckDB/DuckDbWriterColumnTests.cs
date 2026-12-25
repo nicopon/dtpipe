@@ -7,6 +7,7 @@ using DtPipe.Adapters.DuckDB;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Tests.Unit.Conformance;
 using DuckDB.NET.Data;
 using DuckDB.NET.Native;
@@ -38,15 +39,11 @@ public sealed class DuckDbWriterColumnTests : IDisposable
 
     #region Roads
 
-    // The table the writer creates has another type than DuckDB reads the source's column as: it has no
-    // decimal of 256 bits, and the mapper takes a date64 for a timestamp and a dictionary for its text.
-    private static readonly string[] RebuiltCases = ["decimal256", "date64", "dictionary"];
-
-    /// <summary>Every Arrow type the writer takes, read off the conformance catalogue.</summary>
+    /// <summary>Every Arrow type the writer takes among those a reader hands over, read off the conformance catalogue.</summary>
     public static TheoryData<string> TypesTaken()
     {
         var gate = new DuckDbDataWriter("Data Source=:memory:", new DuckDbWriterOptions(), new RoadLog(), DuckDbTypeConverter.Instance);
-        return [.. ArrowTypeCases.All.Where(c => gate.RefuseColumns(new Schema([c.Field], null)).Count == 0).Select(c => c.Name)];
+        return [.. ArrowTypeCases.All.Where(c => ReferenceEquals(CanonicalForm.Of(c.Field), c.Field) && gate.RefuseColumns(new Schema([c.Field], null)).Count == 0).Select(c => c.Name)];
     }
 
     /// <summary>A type that leaves this road is still written right, one value at a time: only its speed says so.</summary>
@@ -58,7 +55,7 @@ public sealed class DuckDbWriterColumnTests : IDisposable
 
         await WriteAsync(DuckDbWriteStrategy.Recreate, column.Field, column.Build());
 
-        _log.Roads.Should().ContainSingle().Which.EndsWith("Rebuilt").Should().Be(RebuiltCases.Contains(type));
+        _log.Roads.Should().ContainSingle().Which.Should().NotEndWith("Rebuilt");
     }
 
     /// <summary>DuckDB casts a rebuilt column of any other type to the table's, and rounds without saying so.</summary>
@@ -87,6 +84,7 @@ public sealed class DuckDbWriterColumnTests : IDisposable
     [InlineData("TIME")]
     [InlineData("TIMESTAMP")]
     [InlineData("TIMESTAMPTZ")]
+    [InlineData("TIMESTAMP_NS", "TIMESTAMP")]
     [InlineData("INTEGER[]")]
     [InlineData("HUGEINT[]")]
     [InlineData("DECIMAL(10,2)[]")]
@@ -108,7 +106,6 @@ public sealed class DuckDbWriterColumnTests : IDisposable
 
     [Theory]
     [InlineData("INTERVAL")]
-    [InlineData("TIMESTAMP_S")]
     [InlineData("TIMETZ")]
     [InlineData("STRUCT(a INTEGER)")]
     [InlineData("INTEGER[][]")]
@@ -225,17 +222,12 @@ public sealed class DuckDbWriterColumnTests : IDisposable
     private static readonly TimestampType Seconds = new(TimeUnit.Second, (string?)null);
     private static readonly TimestampType Milliseconds = new(TimeUnit.Millisecond, (string?)null);
     private static readonly TimestampType Microseconds = new(TimeUnit.Microsecond, (string?)null);
-    private static readonly TimestampType Nanoseconds = new(TimeUnit.Nanosecond, (string?)null);
 
     // What DuckDB would store as it is given, to read as another value or to fail a later query.
     private static readonly Dictionary<string, (string Column, IArrowType Type, Func<bool, IArrowArray> Cells)> Unheld = new()
     {
         ["the day below DuckDB's least"] = ("DATE", Date32Type.Default, nulls => Stored(Date32Type.Default, [int.MinValue], nulls)),
         ["a microsecond before DuckDB's first day"] = ("TIMESTAMP", Microseconds, nulls => Stored(Microseconds, [-9_223_372_022_400_000_001], nulls)),
-        ["a second before DuckDB's first day"] = ("TIMESTAMP_S", Seconds, nulls => Stored(Seconds, [-9_223_372_022_401], nulls)),
-        ["a second past DuckDB's last one"] = ("TIMESTAMP", Seconds, nulls => Stored(Seconds, [9_223_372_036_855], nulls)),
-        ["a millisecond past DuckDB's last one"] = ("TIMESTAMP_MS", Milliseconds, nulls => Stored(Milliseconds, [9_223_372_036_854_776], nulls)),
-        ["a nanosecond before the first day of a TIMESTAMP_NS"] = ("TIMESTAMP_NS", Nanoseconds, nulls => Stored(Nanoseconds, [-9_223_286_400_000_000_001], nulls)),
         ["a time of day of 24 hours"] = ("TIME", new Time64Type(TimeUnit.Microsecond), nulls => Stored(new Time64Type(TimeUnit.Microsecond), [86_400_000_000], nulls)),
         ["a time of day under zero"] = ("TIME", new Time32Type(TimeUnit.Millisecond), nulls => Stored(new Time32Type(TimeUnit.Millisecond), [-1], nulls)),
         ["a decimal of more digits than its type"] = ("DECIMAL(5,2)", new Decimal128Type(5, 2), nulls => Stored(new Decimal128Type(5, 2), [(Int128)100_000], nulls)),
@@ -279,18 +271,12 @@ public sealed class DuckDbWriterColumnTests : IDisposable
     [InlineData("DATE", "DATE")]
     [InlineData("TIMESTAMP", "TIMESTAMP")]
     [InlineData("TIMESTAMP", "TIMESTAMPTZ")]
-    [InlineData("TIMESTAMP_S", "TIMESTAMP_S")]
-    [InlineData("TIMESTAMP_MS", "TIMESTAMP_MS")]
-    [InlineData("TIMESTAMP_NS", "TIMESTAMP_NS")]
     public async Task The_Infinities_Are_Kept_From_A_Column_To_One_Of_Its_Type(string stored, string type)
     {
         Execute($"CREATE TABLE t (v {type})");
         (IArrowType Type, IArrowArray Cells) source = stored switch
         {
             "DATE" => (Date32Type.Default, Stored(Date32Type.Default, [int.MaxValue, -int.MaxValue])),
-            "TIMESTAMP_S" => (Seconds, Infinities(Seconds)),
-            "TIMESTAMP_MS" => (Milliseconds, Infinities(Milliseconds)),
-            "TIMESTAMP_NS" => (Nanoseconds, Infinities(Nanoseconds)),
             _ when type == "TIMESTAMPTZ" => (new TimestampType(TimeUnit.Microsecond, "UTC"), Infinities(new TimestampType(TimeUnit.Microsecond, "UTC"))),
             _ => (Microseconds, Infinities(Microseconds))
         };
@@ -303,58 +289,25 @@ public sealed class DuckDbWriterColumnTests : IDisposable
     }
 
     /// <summary>
-    /// A TIMESTAMP and a TIMESTAMPTZ count microseconds: a count of another unit that is a whole number of them is
-    /// written as it is, and the greatest such count of nanoseconds is the date it stands for, not an infinity.
+    /// A column that counts seconds, milliseconds or nanoseconds takes the microseconds a timestamp travels at when it
+    /// keeps them all, and refuses the others naming the column.
     /// </summary>
     [Theory]
-    [InlineData(TimeUnit.Second, 1_700_000_000, "2023-11-14 22:13:20")]
-    [InlineData(TimeUnit.Millisecond, 1_700_000_000_123, "2023-11-14 22:13:20.123")]
-    [InlineData(TimeUnit.Nanosecond, 1_700_000_000_123_456_000, "2023-11-14 22:13:20.123456")]
-    [InlineData(TimeUnit.Nanosecond, -1_000, "1969-12-31 23:59:59.999999")]
-    [InlineData(TimeUnit.Nanosecond, 9_223_372_036_854_775_000, "2262-04-11 23:47:16.854775")]
-    [InlineData(TimeUnit.Nanosecond, -9_223_372_036_854_775_000, "1677-09-21 00:12:43.145225")]
-    [InlineData(TimeUnit.Second, 253_402_300_800, "10000-01-01 00:00:00")]
-    public async Task A_Timestamp_Of_Another_Unit_Is_Counted_In_Microseconds(TimeUnit unit, long count, string expected)
+    [InlineData("TIMESTAMP_S", 1_700_000_000_000_000, "2023-11-14 22:13:20")]
+    [InlineData("TIMESTAMP_S", 1_700_000_000_120_000, null)]
+    [InlineData("TIMESTAMP_MS", 1_700_000_000_120_000, "2023-11-14 22:13:20.12")]
+    [InlineData("TIMESTAMP_MS", 1_700_000_000_123_456, null)]
+    [InlineData("TIMESTAMP_NS", 1_700_000_000_123_456, "2023-11-14 22:13:20.123456")]
+    [InlineData("TIMESTAMP_NS", 253_402_300_799_000_000, null)]
+    public async Task A_Column_Of_Another_Unit_Takes_The_Moments_It_Keeps(string type, long count, string? expected)
     {
-        Execute("CREATE TABLE t (naive TIMESTAMP, instant TIMESTAMPTZ)");
-        var (naive, instant) = (new TimestampType(unit, (string?)null), new TimestampType(unit, "UTC"));
-        var schema = new Schema([new("naive", naive, true), new("instant", instant, true)], null);
+        Execute($"CREATE TABLE t (v {type})");
 
-        await using (var writer = Writer(DuckDbWriteStrategy.Append))
-        {
-            await writer.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(schema));
-            await writer.WriteRecordBatchAsync(new RecordBatch(schema, [Stored(naive, [count]), Stored(instant, [count])], 1));
-            await writer.CompleteAsync();
-        }
+        var write = () => WriteAsync(DuckDbWriteStrategy.Append, new Field("v", Microseconds, true), Stored(Microseconds, [count]));
 
-        Query("SELECT naive::VARCHAR, (instant AT TIME ZONE 'UTC')::VARCHAR FROM t").Should().Equal($"{expected}|{expected}");
-    }
-
-    /// <summary>
-    /// A nanosecond count with digits below the microsecond is refused naming the column, never cut: the column of
-    /// DuckDB's TIMESTAMP and TIMESTAMPTZ keeps no more, and none of the batch is written.
-    /// </summary>
-    [Theory]
-    [InlineData(1_700_000_000_123_456_789)]
-    [InlineData(-1_001)]
-    [InlineData(-999)]
-    [InlineData(long.MaxValue)]
-    [InlineData(long.MinValue)]
-    public async Task A_Nanosecond_Timestamp_With_Digits_Below_The_Microsecond_Is_Refused_Naming_The_Column(long count)
-    {
-        Execute("CREATE TABLE t (naive TIMESTAMP, instant TIMESTAMPTZ)");
-        var (naive, instant) = (new TimestampType(TimeUnit.Nanosecond, (string?)null), new TimestampType(TimeUnit.Nanosecond, "UTC"));
-        var schema = new Schema([new("naive", naive, true), new("instant", instant, true)], null);
-
-        await using (var writer = Writer(DuckDbWriteStrategy.Append))
-        {
-            await writer.InitializeAsync(ArrowSchemaFactory.ToPipeColumns(schema));
-            var write = () => writer.WriteRecordBatchAsync(new RecordBatch(schema, [Stored(naive, [count]), Stored(instant, [count])], 1)).AsTask();
-
-            await write.Should().ThrowAsync<ColumnValueRefusedException>().WithMessage("*column 'naive'*");
-        }
-
-        Query("SELECT count(*) FROM t").Should().Equal("0");
+        if (expected is null) await write.Should().ThrowAsync<InvalidOperationException>();
+        else await write();
+        Query("SELECT v::VARCHAR FROM t").Should().Equal(expected is null ? [] : [expected]);
     }
 
     /// <summary>A step may announce a column as another type than the array it passes on, whose buffers DuckDB would read by it.</summary>
@@ -398,16 +351,6 @@ public sealed class DuckDbWriterColumnTests : IDisposable
         }
 
         Query("SELECT epoch(v)::INTEGER FROM t ORDER BY v").Should().Equal("1", "2", "3", "4", "5");
-    }
-
-    [Fact]
-    public async Task A_Column_Of_Nanoseconds_Keeps_Them()
-    {
-        Execute("CREATE TABLE t (v TIMESTAMP_NS)");
-
-        await WriteAsync(DuckDbWriteStrategy.Append, new Field("v", Nanoseconds, true), Stored(Nanoseconds, [1_700_000_000_123_456_789]));
-
-        Query("SELECT v::VARCHAR FROM t").Should().Equal("2023-11-14 22:13:20.123456789");
     }
 
     /// <summary>A decimal of any width its type declares goes through no .NET decimal, which holds 28 digits.</summary>

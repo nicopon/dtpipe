@@ -13,5 +13,5 @@ public readonly record struct ColumnSpelling(string? NativeType = null, string? 
 {
     /// <summary>The spelling of a column of <paramref name="nativeType"/> filled by the cells of <paramref name="source"/>.</summary>
     public static ColumnSpelling Of(string? nativeType, Field source)
-        => new(nativeType, ArrowTypeMap.IsUuid(source) ? "uuid" : ArrowTypeMap.Spell(source.DataType));
+        => new(nativeType, ArrowTypeMap.Spell(source));
 }

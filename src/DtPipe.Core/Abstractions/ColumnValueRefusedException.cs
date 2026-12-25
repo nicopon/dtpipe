@@ -55,6 +55,6 @@ public sealed class ColumnValueRefusedException(
         Decimal128Type or Decimal256Type when ArrowTypeMap.IsUndeclaredDecimal(field)
             => $"no declared precision, read as {ArrowTypeMap.Spell(field.DataType)}",
         Decimal128Type or Decimal256Type => $"declared {ArrowTypeMap.Spell(field.DataType)}",
-        _ => ArrowTypeMap.Spell(field.DataType)
+        _ => ArrowTypeMap.Spell(field)
     };
 }

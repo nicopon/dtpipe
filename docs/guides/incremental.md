@@ -66,8 +66,9 @@ main:
 - **`>` or `>=`.** With `>`, a row with the same timestamp as the last one read is never picked up.
   With `>=`, the boundary rows are read again on every run, which is safe only with `Upsert`. Use
   `>` with `Append`, or `>=` with `Upsert`.
-- **Below the microsecond.** The value is kept to the microsecond. On a finer column
-  (`datetime2(7)`, Oracle `TIMESTAMP(9)`, DuckDB `TIMESTAMP_NS`), use `>=` with `Upsert`.
+- **Below the microsecond.** A timestamp is read to the microsecond, and one with finer digits is
+  refused. Cast a finer column (`datetime2(7)`, Oracle `TIMESTAMP(9)`, DuckDB `TIMESTAMP_NS`) in the
+  query, and use `>=` with `Upsert`, since the cast makes two moments one.
 - **Oracle needs a format mask** around the cursor literal, and the column name in upper case:
   see [Oracle](../connections/oracle.md#incremental-loading-needs-a-format-mask).
 - **One state file per writing branch.** Two branches sharing one are refused.

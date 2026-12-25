@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 
@@ -113,40 +114,20 @@ public class ConcatenatedStreamReader : IStreamReader
 
         for (var i = 0; i < expected.Count; i++)
         {
-            var (expectedType, actualType) = ColumnTypes(expected, actual, i);
-            if (expectedType != actualType)
-                throw new InvalidOperationException(
-                    $"'{location}' reads column '{actual[i].Name}' as {actualType} but '{first}' reads it as {expectedType}. " +
-                    "Every location a glob matches must carry the same columns, of the same types, in the same order; " +
-                    "for a text format, --column-types fixes the types of every location.");
+            if (SameType(expected[i], actual[i])) continue;
+            throw new InvalidOperationException(
+                $"'{location}' reads column '{actual[i].Name}' as {Describe(actual[i])} but '{first}' reads it as {Describe(expected[i])}. " +
+                "Every location a glob matches must carry the same columns, of the same types, in the same order; " +
+                "for a text format, --column-types fixes the types of every location.");
         }
     }
 
-    /// <summary>
-    /// How the first location and the current one type column <paramref name="index"/>, as text that
-    /// differs exactly when the types do. Nullability is not part of a type here.
-    /// </summary>
-    private (string Expected, string Actual) ColumnTypes(
-        IReadOnlyList<PipeColumnInfo> expected, IReadOnlyList<PipeColumnInfo> actual, int index)
-    {
-        var expectedClr = expected[index].ClrType;
-        var actualClr = actual[index].ClrType;
-        if (expectedClr != actualClr) return (expectedClr.Name, actualClr.Name);
+    // Nullability is no part of a type here. A nested value read as text and a plain text are two types of one field.
+    private static bool SameType(PipeColumnInfo a, PipeColumnInfo b)
+        => PipeColumnInfo.IsDeclaredText(a.Field) == PipeColumnInfo.IsDeclaredText(b.Field) && ArrowTypeEquality.Same(a.Field, b.Field);
 
-        return ArrowColumnTypes(index) ?? (expectedClr.Name, actualClr.Name);
-    }
-
-    /// <summary>The Arrow types of a column on both sides, when their fields differ; null otherwise.</summary>
-    private (string Expected, string Actual)? ArrowColumnTypes(int index)
-    {
-        var actualSchema = Current.Schema;
-        if (Schema is null || actualSchema is null) return null;
-        if (index >= Schema.FieldsList.Count || index >= actualSchema.FieldsList.Count) return null;
-
-        var expected = ArrowTypeSignature.Of(Schema.FieldsList[index]);
-        var actual = ArrowTypeSignature.Of(actualSchema.FieldsList[index]);
-        return expected == actual ? null : (expected, actual);
-    }
+    private static string Describe(PipeColumnInfo column)
+        => PipeColumnInfo.IsDeclaredText(column.Field) ? "nested values carried as text" : ArrowTypeMap.Spell(column.Field);
 
     private static string Describe(IReadOnlyList<PipeColumnInfo> columns)
         => string.Join(", ", columns.Select(c => c.Name));

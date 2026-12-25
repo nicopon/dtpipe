@@ -1,4 +1,5 @@
 using System.IO;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
@@ -236,7 +237,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
     private static ColumnTypeRefusedException Refused(IReadOnlyList<ColumnTypeRefusal> refusals)
         => new("parquet", refusals,
-            "Parquet cannot write: " + string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
+            "Parquet cannot write: " + string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({ArrowTypeMap.Spell(r.Received)})")));
 
     private async ValueTask DiscardFileAsync()
     {

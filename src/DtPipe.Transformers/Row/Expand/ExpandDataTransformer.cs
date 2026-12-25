@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
@@ -163,38 +164,17 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (!target.IsNullable && values.IsNullable)
             return false;
 
-        var (a, b) = (values.DataType, target.DataType);
-        if (a.TypeId != b.TypeId || !SameMetadata(values, target))
-            return false;
-
-        return (a, b) switch
-        {
-            (Decimal32Type x, Decimal32Type y) => (x.Precision, x.Scale) == (y.Precision, y.Scale),
-            (Decimal64Type x, Decimal64Type y) => (x.Precision, x.Scale) == (y.Precision, y.Scale),
-            (Decimal128Type x, Decimal128Type y) => (x.Precision, x.Scale) == (y.Precision, y.Scale),
-            (Decimal256Type x, Decimal256Type y) => (x.Precision, x.Scale) == (y.Precision, y.Scale),
-            (FixedSizeBinaryType x, FixedSizeBinaryType y) => x.ByteWidth == y.ByteWidth,
-            (TimestampType x, TimestampType y) => x.Unit == y.Unit
-                && string.Equals(x.Timezone ?? "", y.Timezone ?? "", StringComparison.Ordinal),
-            (Time32Type x, Time32Type y) => x.Unit == y.Unit,
-            (Time64Type x, Time64Type y) => x.Unit == y.Unit,
-            (DurationType x, DurationType y) => x.Unit == y.Unit,
-            _ => a.TypeId is ArrowTypeId.Boolean
+        // An extension name or a decimal's undeclared mark changes how a cell reads, so the fields carry the same metadata.
+        return values.DataType.TypeId is ArrowTypeId.Boolean
                 or ArrowTypeId.Int8 or ArrowTypeId.Int16 or ArrowTypeId.Int32 or ArrowTypeId.Int64
                 or ArrowTypeId.UInt8 or ArrowTypeId.UInt16 or ArrowTypeId.UInt32 or ArrowTypeId.UInt64
                 or ArrowTypeId.HalfFloat or ArrowTypeId.Float or ArrowTypeId.Double
+                or ArrowTypeId.Decimal32 or ArrowTypeId.Decimal64 or ArrowTypeId.Decimal128 or ArrowTypeId.Decimal256
                 or ArrowTypeId.String or ArrowTypeId.LargeString or ArrowTypeId.Binary or ArrowTypeId.LargeBinary
-                or ArrowTypeId.Date32 or ArrowTypeId.Date64,
-        };
-    }
-
-    // An extension name or a decimal's undeclared mark changes how a cell reads, so the fields carry the same metadata.
-    private static bool SameMetadata(Field a, Field b)
-    {
-        if (!a.HasMetadata || !b.HasMetadata)
-            return a.HasMetadata == b.HasMetadata;
-        return a.Metadata.Count == b.Metadata.Count
-            && a.Metadata.All(kv => b.Metadata.TryGetValue(kv.Key, out var value) && value == kv.Value);
+                or ArrowTypeId.FixedSizedBinary or ArrowTypeId.Date32 or ArrowTypeId.Date64
+                or ArrowTypeId.Timestamp or ArrowTypeId.Time32 or ArrowTypeId.Time64 or ArrowTypeId.Duration
+            && ArrowTypeEquality.SameMetadata(values, target)
+            && ArrowTypeEquality.Same(values.DataType, target.DataType);
     }
 
     private RecordBatch? ExecuteColumnarUnnest(RecordBatch batch, ListArray listArr, JsAstAnalyzer.ExpandUnnestPlan plan, Field[] outFields)

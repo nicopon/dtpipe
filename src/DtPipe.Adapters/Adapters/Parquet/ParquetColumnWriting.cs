@@ -70,7 +70,7 @@ internal sealed class ParquetColumnWriting
             case Decimal32Type or Decimal64Type or Decimal256Type:
                 return !nested;
             default:
-                return !nested || !IsOpaque(field);
+                return !nested || !ArrowTypeMap.IsOpaque(field);
         }
     }
 
@@ -82,7 +82,7 @@ internal sealed class ParquetColumnWriting
     public static ParquetColumnWriting Of(Field received, PipeColumnInfo column)
     {
         var announced = Announced(column);
-        if (SameReading(received, announced))
+        if (ArrowTypeEquality.Same(received, announced, ArrowTypeFacets.ZoneName))
             return new ParquetColumnWriting(How.Retyped, received, announced, null);
 
         RefuseRebuild(received, announced);
@@ -215,9 +215,6 @@ internal sealed class ParquetColumnWriting
 
     // ---- A batch whose field is not the one announced ------------------------------------------------------------
 
-    private static bool IsOpaque(Field field)
-        => ArrowExtensionInfo.TryRead(field, out var extension) && extension.Is("arrow.opaque");
-
     private static bool Any(Field field, Func<Field, bool> predicate)
     {
         if (predicate(field)) return true;
@@ -228,32 +225,6 @@ internal sealed class ParquetColumnWriting
             FixedSizeListType list => Any(list.ValueField, predicate),
             MapType map => Any(map.KeyField, predicate) || Any(map.ValueField, predicate),
             _ => false
-        };
-    }
-
-    // Whether the cells of one field read as those of the other with no change of buffer, decimal width, unit, zone or reading.
-    private static bool SameReading(Field a, Field b)
-    {
-        if (ArrowTypeMap.IsUuid(a) != ArrowTypeMap.IsUuid(b) || ArrowTypeMap.IsBool8(a) != ArrowTypeMap.IsBool8(b)
-            || IsOpaque(a) != IsOpaque(b))
-            return false;
-
-        return (a.DataType, b.DataType) switch
-        {
-            (Decimal32Type x, Decimal32Type y) => x.Precision == y.Precision && x.Scale == y.Scale,
-            (Decimal64Type x, Decimal64Type y) => x.Precision == y.Precision && x.Scale == y.Scale,
-            (Decimal128Type x, Decimal128Type y) => x.Precision == y.Precision && x.Scale == y.Scale,
-            (Decimal256Type x, Decimal256Type y) => x.Precision == y.Precision && x.Scale == y.Scale,
-            (TimestampType x, TimestampType y) => x.Unit == y.Unit && string.IsNullOrEmpty(x.Timezone) == string.IsNullOrEmpty(y.Timezone),
-            (Time32Type x, Time32Type y) => x.Unit == y.Unit,
-            (Time64Type x, Time64Type y) => x.Unit == y.Unit,
-            (FixedSizeBinaryType x, FixedSizeBinaryType y) => x.TypeId == y.TypeId && x.ByteWidth == y.ByteWidth,
-            (ListType x, ListType y) => SameReading(x.ValueField, y.ValueField),
-            (FixedSizeListType x, FixedSizeListType y) => x.ListSize == y.ListSize && SameReading(x.ValueField, y.ValueField),
-            (MapType x, MapType y) => SameReading(x.KeyField, y.KeyField) && SameReading(x.ValueField, y.ValueField),
-            (StructType x, StructType y) => x.Fields.Count == y.Fields.Count
-                && x.Fields.Zip(y.Fields).All(p => p.First.Name == p.Second.Name && SameReading(p.First, p.Second)),
-            _ => a.DataType.TypeId == b.DataType.TypeId
         };
     }
 

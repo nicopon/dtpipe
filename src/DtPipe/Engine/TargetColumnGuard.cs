@@ -100,22 +100,6 @@ internal static class TargetColumnGuard
         _ => DecimalWidth.OfColumn(field)
     };
 
-    private static string Spell(IArrowType type) => type switch
-    {
-        TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
-        Decimal32Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal64Type d => $"decimal({d.Precision}, {d.Scale})",
-        _ => ArrowTypeMap.Spell(type)
-    };
-
-    private static string Unit(TimeUnit unit) => unit switch
-    {
-        TimeUnit.Second => "s",
-        TimeUnit.Millisecond => "ms",
-        TimeUnit.Microsecond => "us",
-        _ => "ns"
-    };
-
     /// <summary>
     /// What the cells of one column are read by, chosen for the field a batch brings and kept while the batches bring
     /// the same one: nothing when the field widens to the column's, else each value against the column.
@@ -180,12 +164,12 @@ internal static class TargetColumnGuard
     }
 
     private static Func<long, Exception> ExistingRefusal(Column column, Field field) => record => new ColumnValueRefusedException(
-        $"Record {record}", column.Name, $"{Spell(field.DataType)} written to {column.ExistingType}",
+        $"Record {record}", column.Name, $"{ArrowTypeMap.Spell(field.DataType)} written to {column.ExistingType}",
         "holds a value with more decimals than the target column keeps",
         "Round it in a SQL step, or widen the target column.");
 
     private static Func<long, Exception> CreatedRefusal(Column column, Field field) => record => new ColumnValueRefusedException(
-        $"Record {record}", column.Name, $"{Spell(field.DataType)} written to a column of {Spell(column.Declared.DataType)}",
+        $"Record {record}", column.Name, $"{ArrowTypeMap.Spell(field.DataType)} written to a column of {ArrowTypeMap.Spell(column.Declared.DataType)}",
         "holds a value the column does not keep exactly",
         "Cast the column to one type in each branch, in --sql or at the source.");
 

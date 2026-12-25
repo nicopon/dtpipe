@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 
 namespace DtPipe.Adapters.Common;
@@ -12,10 +13,11 @@ namespace DtPipe.Adapters.Common;
 internal static class NestedTextColumns
 {
     public static Field Declared(Field field)
-        => field.DataType is StructType or ListType or LargeListType or MapType && !PipeColumnInfo.IsDeclaredText(field)
+        => field.DataType is StructType or ListType or MapType && !PipeColumnInfo.IsDeclaredText(field)
             ? PipeColumnInfo.DeclaredText(field)
             : field;
 
+    /// <summary>The columns a schema given beside the text declares, each in the form its type is read in (<see cref="CanonicalForm"/>).</summary>
     public static Schema Declared(Schema schema)
-        => new(schema.FieldsList.Select(Declared).ToList(), schema.HasMetadata ? schema.Metadata : null);
+        => new(CanonicalForm.Of(schema).FieldsList.Select(Declared).ToList(), schema.HasMetadata ? schema.Metadata : null);
 }

@@ -1,7 +1,9 @@
 using System.Data;
+using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
+using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
@@ -9,6 +11,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Oracle.ManagedDataAccess.Client;
+using Oracle.ManagedDataAccess.Types;
 
 namespace DtPipe.Adapters.Oracle;
 
@@ -54,6 +57,12 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
             .SetMaxBatchBytes(MaxBatchBytes)
             .Build();
     }
+
+    // The DateTime the driver gives stops at a tenth of a microsecond, where a TIMESTAMP(9) goes on for two digits.
+    protected override Func<IArrowType, int, IAdoConsumer> GetConsumerFactory() => (type, ordinal)
+        => type is TimestampType moment && Reader!.GetDataTypeName(ordinal).StartsWith("TimeStamp", StringComparison.OrdinalIgnoreCase)
+            ? new NanosecondGuard(AdoConsumerFactory.Create(moment, ordinal), ordinal)
+            : AdoConsumerFactory.Create(type, ordinal);
 
     private static List<PipeColumnInfo> ExtractColumns(OracleDataReader reader)
     {
@@ -103,6 +112,30 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
         var precision = Convert.ToInt32(row["NumericPrecision"]);
         var scale = Convert.ToInt32(row["NumericScale"]);
         return scale == UndeclaredScale || precision < 1 ? (null, null) : (precision, scale);
+    }
+
+    /// <summary>Refuses a moment whose last digits the driver's DateTime does not show, then lets the ordinary consumer read it.</summary>
+    private sealed class NanosecondGuard(IAdoConsumer inner, int ordinal) : IAdoConsumer
+    {
+        public IArrowType ArrowType => inner.ArrowType;
+        public long EstimatedByteSize => inner.EstimatedByteSize;
+
+        public void Consume(DbDataReader reader)
+        {
+            if (!reader.IsDBNull(ordinal) && reader.GetProviderSpecificValue(ordinal) switch
+            {
+                OracleTimeStamp t => t.Nanosecond % 1000 != 0,
+                OracleTimeStampTZ t => t.Nanosecond % 1000 != 0,
+                OracleTimeStampLTZ t => t.Nanosecond % 1000 != 0,
+                _ => false
+            })
+                throw new FinerThanUnitException();
+            inner.Consume(reader);
+        }
+
+        public IArrowArray BuildArray() => inner.BuildArray();
+        public void Reset() => inner.Reset();
+        public void Dispose() => inner.Dispose();
     }
 
     public override async ValueTask DisposeAsync()

@@ -207,8 +207,8 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
   and names it. Create it in the catalog, then run again.
 - A table in Google Cloud Storage, or at an address other than `s3://` and `abfss://`, is refused.
 - An 8 or 16-bit integer is stored as `int`, an unsigned 32-bit one as `long`.
-- An unsigned 64-bit integer, a timestamp in nanoseconds and a duration are refused, each with the
-  cast that brings it to a type the table takes.
+- An unsigned 64-bit integer and a duration are refused, each with the cast that brings it to a type
+  the table takes.
 - A column of type `variant`, `geometry`, `geography` or `unknown` is refused, to read and to write.
 - An S3-compatible store must support conditional writes (`If-None-Match: *`): data files are
   created with that header.

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Apache.Arrow;
 using Apache.Arrow.Memory;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 
 namespace DtPipe.Core.Infrastructure.Arrow;
@@ -93,7 +94,7 @@ public static class ArrowTake
                 return;
         }
         if (!CanTake(type))
-            throw new NotSupportedException($"Rows of an Arrow {type.Name} array cannot be gathered by position.");
+            throw new NotSupportedException($"Rows of an Arrow {ArrowTypeMap.Spell(type)} array cannot be gathered by position.");
     }
 
     private static ArrayData Take(ArrayData source, ReadOnlySpan<int> positions, MemoryAllocator allocator)
@@ -301,7 +302,7 @@ public static class ArrowTake
             total += long.CreateTruncating(offsets[i + 1] - offsets[i]);
         }
         if (total > int.MaxValue)
-            throw new OverflowException($"The gathered rows of a {source.DataType.Name} array hold {total} {unit}, past what one array holds.");
+            throw new OverflowException($"The gathered rows of a {ArrowTypeMap.Spell(source.DataType)} array hold {total} {unit}, past what one array holds.");
         return (int)total;
     }
 

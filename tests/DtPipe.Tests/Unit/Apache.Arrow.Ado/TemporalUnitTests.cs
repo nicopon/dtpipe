@@ -21,8 +21,7 @@ public class TemporalUnitTests
     /// <summary>1.2345678 seconds: one digit past each unit down to the tick.</summary>
     private static readonly TimeSpan Elapsed = TimeSpan.FromTicks(12_345_678);
 
-    /// <summary>23:59:59.1234567.</summary>
-    private static readonly TimeSpan ClockReading = new TimeSpan(23, 59, 59) + TimeSpan.FromTicks(1_234_567);
+    private static TimeSpan LastSecondAnd(long ticks) => new TimeSpan(23, 59, 59) + TimeSpan.FromTicks(ticks);
 
     public static TheoryData<IArrowType, TimeSpan, long> Units => new()
     {
@@ -30,10 +29,10 @@ public class TemporalUnitTests
         { DurationType.Millisecond, Elapsed, 1_234 },
         { DurationType.Microsecond, Elapsed, 1_234_567 },
         { DurationType.Nanosecond, Elapsed, 1_234_567_800 },
-        { new Time32Type(TimeUnit.Second), ClockReading, 86_399 },
-        { new Time32Type(TimeUnit.Millisecond), ClockReading, 86_399_123 },
-        { new Time64Type(TimeUnit.Microsecond), ClockReading, 86_399_123_456 },
-        { new Time64Type(TimeUnit.Nanosecond), ClockReading, 86_399_123_456_700 },
+        { new Time32Type(TimeUnit.Second), LastSecondAnd(0), 86_399 },
+        { new Time32Type(TimeUnit.Millisecond), LastSecondAnd(1_230_000), 86_399_123 },
+        { new Time64Type(TimeUnit.Microsecond), LastSecondAnd(1_234_560), 86_399_123_456 },
+        { new Time64Type(TimeUnit.Nanosecond), LastSecondAnd(1_234_567), 86_399_123_456_700 },
     };
 
     [Theory]

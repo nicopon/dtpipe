@@ -21,6 +21,8 @@ public sealed class TimestampNanosecondsWriteTests : IDisposable
     [Theory]
     [InlineData("duck", "123456789", false)]
     [InlineData("duck", "123456000", true)]
+    [InlineData("parquet", "123456789", false)]
+    [InlineData("parquet", "123456000", true)]
     public async Task A_Nanosecond_Timestamp_Is_Written_Only_When_Nothing_Lies_Below_The_Microsecond(string writer, string fraction, bool written)
     {
         var target = Path.Combine(_dir, writer == "duck" ? "out.duckdb" : "out.parquet");
@@ -44,21 +46,5 @@ public sealed class TimestampNanosecondsWriteTests : IDisposable
             ? $"ATTACH '{target}' AS o (READ_ONLY); SELECT d::VARCHAR FROM o.t"
             : $"SELECT d::VARCHAR FROM read_parquet('{target}')";
         Assert.Equal("2024-01-02 03:04:05.123456", command.ExecuteScalar());
-    }
-
-    [Fact]
-    public async Task A_Nanosecond_Timestamp_Is_Written_To_Parquet_To_The_Nanosecond()
-    {
-        var target = Path.Combine(_dir, "out.parquet");
-
-        var (code, _) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(
-            ["-i", "duck::memory:", "-q", "select TIMESTAMP_NS '2024-01-02 03:04:05.123456789' as d", "-o", $"parquet:{target}", "--no-stats"]));
-
-        Assert.Equal(0, code);
-        using var connection = new DuckDBConnection("Data Source=:memory:");
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT typeof(d) || ' | ' || d::VARCHAR FROM read_parquet('{target}')";
-        Assert.Equal("TIMESTAMP_NS | 2024-01-02 03:04:05.123456789", command.ExecuteScalar());
     }
 }

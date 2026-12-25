@@ -72,16 +72,14 @@ public class DeclaredDecimalMappingTests
     }
 
     [Fact]
-    public void A_Width_Beyond_The_Engine_Takes_The_Default_Where_Another_Engine_Accepts_It()
+    public void A_Width_Past_38_Digits_Takes_The_Default_Of_Every_Engine()
     {
-        // 60 digits: PostgreSQL's NUMERIC and MySQL's DECIMAL hold it, the 38-digit engines do not.
-        Assert.Contains("(60,2)", Map(PostgreSqlTypeConverter.Instance, 60, 2));
-        Assert.Contains("(60,2)", Map(MySqlTypeConverter.Instance, 60, 2));
-        foreach (var narrow in new ITypeMapper[] { SqlServerTypeConverter.Instance, OracleTypeConverter.Instance, DuckDbTypeConverter.Instance })
+        // A column travels at 38 digits at most: one that declares more declares no width.
+        foreach (var narrow in new ITypeMapper[] { PostgreSqlTypeConverter.Instance, MySqlTypeConverter.Instance, SqlServerTypeConverter.Instance, OracleTypeConverter.Instance, DuckDbTypeConverter.Instance })
             Assert.Equal(narrow.MapToProviderType(typeof(decimal)), Map(narrow, 60, 2));
 
         // MySQL stops at 30 decimals whatever the precision.
-        Assert.Equal(MySqlTypeConverter.Instance.MapToProviderType(typeof(decimal)), Map(MySqlTypeConverter.Instance, 40, 31));
+        Assert.Equal(MySqlTypeConverter.Instance.MapToProviderType(typeof(decimal)), Map(MySqlTypeConverter.Instance, 38, 31));
     }
 
     private static string Map(ITypeMapper mapper, int precision, int scale)

@@ -1346,9 +1346,7 @@ public class DuckDBSqlProcessorTests
 
         await processor.OpenAsync();
         var bField = processor.Schema!.FieldsList[0];
-        Assert.IsType<Int8Type>(bField.DataType);
-        Assert.Equal("arrow.bool8", bField.Metadata["ARROW:extension:name"]);
-        Assert.Equal(typeof(bool), ArrowTypeMapper.GetClrTypeFromField(bField));
+        Assert.IsType<BooleanType>(bField.DataType);
 
         var jField = processor.Schema.FieldsList[1];
         Assert.IsType<StringType>(jField.DataType);

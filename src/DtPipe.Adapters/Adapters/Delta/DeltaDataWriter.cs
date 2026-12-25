@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DeltaLake;
@@ -330,7 +331,7 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
         if (refusals.Count > 0)
             throw new ColumnTypeRefusedException(DeltaWriterDescriptor.Name, refusals,
                 "The delta writer received columns of other types than announced: " +
-                string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
+                string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({ArrowTypeMap.Spell(r.Received)})")));
     }
 
     private static int OrdinalOf(Schema schema, Apache.Arrow.Field field)

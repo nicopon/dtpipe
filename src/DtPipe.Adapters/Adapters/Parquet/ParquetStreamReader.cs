@@ -5,6 +5,7 @@ using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using EngineeredWood.IO;
 using EngineeredWood.Parquet;
@@ -31,8 +32,9 @@ public class ParquetStreamReader : IStreamReader
         // One row group at a time: what is held is a window of pages and a batch, not several row groups.
         MaxConcurrentRowGroups = 1,
         DecimalOutput = DecimalOutputKind.Decimal128,
-        // An INT96 is read as EngineeredWood counts it, in microseconds at the floor, so an instant before 1970 that carries
-        // sub-microseconds reads 1 us below the toward-zero rule of TemporalUnits. Never decode the bytes here to restore that rounding.
+        // The bytes of an INT96, which ParquetInt96 counts: EngineeredWood drops what lies below the microsecond, and its
+        // nanoseconds stop at 2262.
+        Int96Output = Int96OutputKind.FixedSizeBinary,
         ExtensionRegistry = Registry(),
     };
 
@@ -45,6 +47,10 @@ public class ParquetStreamReader : IStreamReader
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
     public Schema? Schema { get; private set; }
+
+    // The columns as the file types them; they go on under Schema.
+    private Schema? _announced;
+    private CanonicalForm? _form;
 
     public ParquetStreamReader(string filePath, ILogger? logger = null)
         : this(ReaderInput.ForLocalFile(
@@ -81,7 +87,9 @@ public class ParquetStreamReader : IStreamReader
                 fields[i] = _readings[i].Announced;
             }
 
-            Schema = new Schema(fields, null);
+            _announced = new Schema(fields, null);
+            _form = new CanonicalForm(_announced);
+            Schema = _form.Schema;
             Columns = ArrowSchemaFactory.ToPipeColumns(Schema);
         }
         catch (ParquetFormatException fault)
@@ -150,7 +158,7 @@ public class ParquetStreamReader : IStreamReader
                     throw NotParquet(fault);
                 }
 
-                yield return Announce(read);
+                yield return _form!.Read(Announce(read));
             }
         }
         finally
@@ -169,7 +177,7 @@ public class ParquetStreamReader : IStreamReader
         {
             for (; done < taken.Length; done++)
                 announced[done] = _readings[done].Read(taken[done]);
-            return new RecordBatch(Schema, announced, read.Length);
+            return new RecordBatch(_announced, announced, read.Length);
         }
         catch (Exception fault)
         {
@@ -177,8 +185,12 @@ public class ParquetStreamReader : IStreamReader
             for (var i = 0; i < done; i++) announced[i].Dispose();
             for (var i = done + 1; i < taken.Length; i++) taken[i].Dispose();
 
+            if (fault is ArrowValueException { CauseTypeName: ParquetInt96.Finer } finer)
+                throw new ColumnValueRefusedException(
+                    $"A record of '{_input.DisplayName}'", finer.Column, "int96", "holds nanoseconds below the microsecond, which a timestamp is read at",
+                    "Read it through DuckDB, which truncates it, for example with --sql over read_parquet.", finer);
             if (fault is ArrowValueException refusal)
-                throw ColumnValueRefusedException.Unfit(refusal, Schema!, $"A record of '{_input.DisplayName}'", RemedyFor(refusal));
+                throw ColumnValueRefusedException.Unfit(refusal, _announced!, $"A record of '{_input.DisplayName}'", RemedyFor(refusal));
             throw;
         }
     }

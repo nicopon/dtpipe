@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Infrastructure.Arrow;
 using EngineeredWood.Parquet;
 using EngineeredWood.Parquet.Metadata;
@@ -16,7 +17,7 @@ namespace DtPipe.Adapters.Parquet;
 /// </summary>
 internal sealed class ParquetColumnReading
 {
-    private enum How { AsRead, Retyped, Rebuilt, Nulls }
+    private enum How { AsRead, Retyped, Nulls, Int96 }
 
     private readonly How _how;
     private readonly Field _stored;
@@ -43,16 +44,14 @@ internal sealed class ParquetColumnReading
         if (stored.DataType is Apache.Arrow.Types.NullType && column.IsLeaf && NullsOf(column.Element) is { } physical)
             return new ParquetColumnReading(How.Nulls, stored, new Field(stored.Name, physical, true));
 
-        var announced = Announce(stored);
-        if (!ArrowTypeMap.HasValueReading(announced.DataType))
-            throw Refused(column.Name, ArrowTypeMap.Spell(announced.DataType));
-
-        var rebuilt = HoldsDecimal256(stored.DataType);
-        if (rebuilt && !ArrowTypeMap.HasAppender(announced.DataType))
+        var moments = ParquetInt96.Of(column, stored);
+        var announced = Announce(moments);
+        if (!ArrowTypeMap.HasValueReading(CanonicalForm.Of(announced).DataType))
             throw Refused(column.Name, ArrowTypeMap.Spell(announced.DataType));
 
         return new ParquetColumnReading(
-            rebuilt ? How.Rebuilt : ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
+            !ReferenceEquals(moments, stored) ? How.Int96
+            : ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
             stored, announced);
     }
 
@@ -73,16 +72,16 @@ internal sealed class ParquetColumnReading
                 nulls.Reserve(length);
                 for (var row = 0; row < length; row++) nulls.AppendNull();
                 return nulls.Build();
-            case How.Retyped:
-                try { read = ParquetArrays.Retyped(array, Announced.DataType); }
+            case How.Int96:
+                try { read = ParquetInt96.Read(array, Announced); }
                 catch
                 {
                     array.Dispose();
                     throw;
                 }
                 break;
-            case How.Rebuilt:
-                try { read = ParquetArrays.Rebuilt(array, _stored, Announced); }
+            case How.Retyped:
+                try { read = ParquetArrays.Retyped(array, Announced.DataType); }
                 catch
                 {
                     array.Dispose();
@@ -147,11 +146,8 @@ internal sealed class ParquetColumnReading
 
     private static Field Announce(Field field)
     {
-        // A UUID is a fixed-size binary tagged on its field, and a decimal past 38 digits travels at the default width,
-        // marked with the width the file declares.
+        // A UUID is a fixed-size binary tagged on its field.
         if (field.DataType is GuidType) return ArrowTypeMapper.GetField(field.Name, typeof(Guid), field.IsNullable);
-        if (field.DataType is Decimal256Type decimals)
-            return ArrowTypeMapper.GetField(field.Name, typeof(decimal), field.IsNullable, decimals.Precision, decimals.Scale);
 
         var type = AnnounceType(field.DataType);
         var metadata = WithoutFieldId(field);
@@ -191,14 +187,4 @@ internal sealed class ParquetColumnReading
         var kept = field.Metadata.Where(pair => pair.Key != "PARQUET:field_id").ToList();
         return kept.Count == 0 ? null : kept;
     }
-
-    private static bool HoldsDecimal256(IArrowType type) => type switch
-    {
-        Decimal256Type => true,
-        MapType map => HoldsDecimal256(map.KeyField.DataType) || HoldsDecimal256(map.ValueField.DataType),
-        ListType list => HoldsDecimal256(list.ValueDataType),
-        FixedSizeListType list => HoldsDecimal256(list.ValueDataType),
-        StructType structure => structure.Fields.Any(f => HoldsDecimal256(f.DataType)),
-        _ => false
-    };
 }

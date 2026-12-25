@@ -20,9 +20,8 @@ internal static class DuckDbHeldCells
     private const int InfiniteDays = int.MaxValue;
     private const long Infinite = long.MaxValue;
 
-    // The first instants DuckDB has a date for: its first day, and the first whole day nanoseconds count.
+    // The first instant DuckDB has a date for.
     private const long FirstMicrosecond = -9_223_372_022_400_000_000;
-    private const long FirstNanosecond = -9_223_286_400_000_000_000;
 
     /// <summary>
     /// Whether a column of <paramref name="type"/> can go as it is: <see cref="HeldCells.Require"/> tells the cells DuckDB
@@ -40,7 +39,8 @@ internal static class DuckDbHeldCells
             or ArrowTypeId.Float or ArrowTypeId.Double
             or ArrowTypeId.Decimal32 or ArrowTypeId.Decimal64 or ArrowTypeId.Decimal128
             or ArrowTypeId.String or ArrowTypeId.Binary or ArrowTypeId.FixedSizedBinary
-            or ArrowTypeId.Date32 or ArrowTypeId.Time32 or ArrowTypeId.Time64 or ArrowTypeId.Timestamp
+            or ArrowTypeId.Date32 or ArrowTypeId.Time32 or ArrowTypeId.Time64
+            || type is TimestampType { Unit: TimeUnit.Microsecond }
     };
 
     /// <summary>
@@ -64,43 +64,10 @@ internal static class DuckDbHeldCells
         }
     }
 
-    /// <summary>
-    /// <paramref name="moments"/> counted in microseconds, as a TIMESTAMP and a TIMESTAMPTZ are. A nanosecond count with
-    /// digits below the microsecond is refused, so the division drops nothing. No cast of DuckDB's does it: it reads the greatest count of a unit as an infinity,
-    /// where nanoseconds end on a date of 2262.
-    /// </summary>
-    /// <exception cref="ArrowValueException">DuckDB has no such date. It names <paramref name="column"/>, never the value.</exception>
-    /// <exception cref="ColumnValueRefusedException">A nanosecond count has digits below the microsecond. It names <paramref name="column"/>, never the value.</exception>
-    public static IArrowArray InMicroseconds(TimestampArray moments, string column)
-    {
-        var type = (TimestampType)moments.Data.DataType;
-        TimestampMicroseconds.Require(moments, column,
-            "Truncate it to the microsecond in the source query or a SQL step (CAST(… AS TIMESTAMP)), write it as text (--format), or write to an existing table whose column holds nanoseconds.");
-        var (first, last) = type.Unit == TimeUnit.Nanosecond ? (long.MinValue, long.MaxValue) : MomentsOf(type.Unit);
-        if (HeldCells.FirstOutside(moments, 0, moments.Length, first, last) is not null) throw PastTheRange(moments, column);
-
-        var counts = new Int64Array.Builder().Reserve(moments.Length);
-        for (var row = 0; row < moments.Length; row++)
-        {
-            if (moments.GetValue(row) is not { } count) counts.AppendNull();
-            else counts.Append(type.Unit switch
-            {
-                TimeUnit.Second => count * 1_000_000,
-                TimeUnit.Millisecond => count * 1_000,
-                TimeUnit.Microsecond => count,
-                _ => count / 1_000
-            });
-        }
-
-        var counted = counts.Build().Data;
-        return new TimestampArray(new ArrayData(new TimestampType(TimeUnit.Microsecond, type.Timezone), counted.Length, counted.NullCount, counted.Offset, counted.Buffers));
-    }
-
     private static void RequireMoments(TimestampArray moments, int start, int count, string column)
     {
-        var (first, last) = MomentsOf(((TimestampType)moments.Data.DataType).Unit);
         var end = start + count;
-        while (HeldCells.FirstOutside(moments, start, end - start, first, last) is { } outside)
+        while (HeldCells.FirstOutside(moments, start, end - start, FirstMicrosecond, Infinite - 1) is { } outside)
         {
             if (moments.Values[outside] is not Infinite and not -Infinite) throw PastTheRange(moments, column);
             start = outside + 1;
@@ -109,13 +76,4 @@ internal static class DuckDbHeldCells
 
     private static ArrowValueException PastTheRange(IArrowArray cells, string column)
         => new(column, cells.Data.DataType, nameof(OverflowException));
-
-    // The first and last counts of a timestamp that are dates to DuckDB, in its own unit.
-    private static (long First, long Last) MomentsOf(TimeUnit unit) => unit switch
-    {
-        TimeUnit.Second => (FirstMicrosecond / 1_000_000, (Infinite - 1) / 1_000_000),
-        TimeUnit.Millisecond => (FirstMicrosecond / 1_000, (Infinite - 1) / 1_000),
-        TimeUnit.Microsecond => (FirstMicrosecond, Infinite - 1),
-        _ => (FirstNanosecond, Infinite - 1)
-    };
 }

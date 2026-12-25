@@ -108,8 +108,15 @@ declares text (`PipeColumnInfo.DeclaredTextKey`) as text, which every writer wri
 the schema, rows or none, with that cause and no type instead (`ArrowTypeMap.SameNameFields`).
 `[CI: WriteConformanceTests, ColumnTypeRefusalsTests]`
 
-**A reader that produces Arrow itself decodes a dictionary** through `ArrowDictionaries`: a columnar
-writer has no form for one. `[CI: WriteConformanceTests]`
+**A type has one Arrow form past its reader.** A reader that hands over Arrow it did not build passes its batches
+through `CanonicalForm` (Core, `Infrastructure/Readers/`), which announces the form and brings each value into it whole or
+refuses it by its column: the values of a dictionary, a timestamp or a time of day in microseconds, a decimal on 128 bits.
+A reader that takes its schema from a file or a contract announces `CanonicalForm.Of` it. A reader that builds its columns
+from a driver's values or a text builds that form, and refuses a moment or a time of day finer than the microsecond too
+(`TemporalConsumers`, `TypedTextCell`), including
+one the driver has already cut (`OracleReader`). Never add a case for an encoding to a step or a writer, nor a rule of one
+reader: what one forgot failed or was cut there. `[CI: CanonicalFormTests, ReadConformanceTests, WriteConformanceTests]`
+`[local: validate_type_conformance.sh]` `[unchecked: a new reader of Arrow that bypasses it]`
 
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back

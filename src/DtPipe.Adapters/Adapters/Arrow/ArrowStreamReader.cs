@@ -6,6 +6,7 @@ using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 
 namespace DtPipe.Adapters.Arrow;
 
@@ -26,6 +27,7 @@ public class ArrowAdapterStreamReader : IStreamReader
     private ArrowStreamTerminationProbe? _probe;
     private Apache.Arrow.Ipc.ArrowStreamReader? _arrowReader;
     private ArrowFileReader? _arrowFileReader;
+    private CanonicalForm? _form;
     private bool _isIpcFile;
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
@@ -82,7 +84,8 @@ public class ArrowAdapterStreamReader : IStreamReader
         if (_isIpcFile)
         {
             _arrowFileReader = new ArrowFileReader(_inputStream, CodecFactory);
-            Schema = ArrowDictionaries.Decode(_arrowFileReader.Schema);
+            _form = new CanonicalForm(_arrowFileReader.Schema);
+            Schema = _form.Schema;
             Columns = MapSchema(Schema);
         }
         else
@@ -108,7 +111,8 @@ public class ArrowAdapterStreamReader : IStreamReader
                 throw new EndOfStreamException(
                     $"Arrow stream '{Source}' is truncated: it ends before its schema, so the producer " +
                     "closed it or died before it wrote anything.");
-            Schema = ArrowDictionaries.Decode(schema);
+            _form = new CanonicalForm(schema);
+            Schema = _form.Schema;
             Columns = MapSchema(Schema);
         }
     }
@@ -139,7 +143,7 @@ public class ArrowAdapterStreamReader : IStreamReader
                     ?? throw new EndOfStreamException(
                         $"Arrow file '{Source}' is truncated: its footer declares {count} record " +
                         $"batches and the body runs out at {i}.");
-                yield return ArrowDictionaries.Decode(ArrowOwnership.TakeOwnership(batch), Schema!);
+                yield return _form!.Read(ArrowOwnership.TakeOwnership(batch));
             }
         }
         else if (_arrowReader != null)
@@ -162,7 +166,7 @@ public class ArrowAdapterStreamReader : IStreamReader
                     EnsureStreamEnded();
                     yield break;
                 }
-                yield return ArrowDictionaries.Decode(ArrowOwnership.TakeOwnership(batch), Schema!);
+                yield return _form!.Read(ArrowOwnership.TakeOwnership(batch));
             }
         }
     }

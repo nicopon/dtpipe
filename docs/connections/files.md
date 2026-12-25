@@ -44,11 +44,11 @@ at a time, since its levels cannot be cut anywhere else, so what it holds in mem
 of its row groups.
 
 A Parquet file is written a row group at a time, closed at one million rows or about 8 MB of
-encoded data. A timestamp is stored as a 64-bit integer, never INT96, in the unit of its column, and
+encoded data. A timestamp is stored as a 64-bit integer, never INT96, in microseconds, and
 a NULL binary stays NULL. The pages are version 1 with plain integers and booleans, which DuckDB,
 pyarrow, pandas, polars, Spark, delta-rs, sling and ingestr read, as they read the version 2 pages
-of `--parquet-pages V2`. Two columns of one name, a duration, a column of nulls and a 128-bit
-integer are refused before the file exists.
+of `--parquet-pages V2`. Two columns of one name, a duration and a column of nulls
+are refused before the file exists.
 
 ### Pages for a smaller file
 

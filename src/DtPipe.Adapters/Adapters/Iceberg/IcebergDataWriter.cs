@@ -1,4 +1,5 @@
 using System.Globalization;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
@@ -487,7 +488,7 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
         if (refusals.Count > 0)
             throw new ColumnTypeRefusedException(IcebergWriterDescriptor.Name, refusals,
                 "The iceberg writer received columns of other types than announced: " +
-                string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({r.Received.DataType.Name})")));
+                string.Join(", ", refusals.Select(r => $"'{r.Received.Name}' ({ArrowTypeMap.Spell(r.Received)})")));
     }
 
     /// <summary>A null in a column the table requires. One below a parent is refused by the file's writer, which names its path.</summary>

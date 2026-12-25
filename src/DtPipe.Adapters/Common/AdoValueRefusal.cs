@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
@@ -20,6 +21,12 @@ internal static class AdoValueRefusal
             Decimal128Type or Decimal256Type => new ColumnValueRefusedException(
                 where, field.Name, ColumnValueRefusedException.TypeOf(field), "holds a value that does not fit",
                 "Cast it in the source query, to a float (approximate) or to text (exact).", inner),
+            TimestampType when inner?.CauseTypeName == nameof(FinerThanUnitException) => new ColumnValueRefusedException(
+                where, field.Name, sourceType, "holds digits below the microsecond, which a timestamp is read at",
+                "Cast the column to a precision of 6 in the source query.", inner),
+            Time64Type when inner?.CauseTypeName == nameof(FinerThanUnitException) => new ColumnValueRefusedException(
+                where, field.Name, sourceType, "holds digits below the microsecond, which a time of day is read at",
+                "Cast the column to a precision of 6 in the source query.", inner),
             Time64Type => new ColumnValueRefusedException(
                 where, field.Name, sourceType, "holds a value that is not a time of day (0 to 24 hours)",
                 "Cast the column to text in the source query.", inner),

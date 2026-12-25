@@ -32,6 +32,15 @@ declared over.
 `[CI: CompileAppenderTests — the conformance catalogue, through the appender and the serializer;
 SerializationTests]`
 
+`ArrowTypeEquality` says whether two types are one, at every depth, and a caller names what it leaves out as an
+`ArrowTypeFacets`: whether a field describes an array (`DeclaredTypeGuard`), whether DuckDB reads cells alike under
+another field (`DuckDbArrowColumn.ReadsAlike`), whether the files of a glob carry one type, whether a list's values move
+without a rebuild (`--expand`), whether a batch's column goes into a Parquet file as it is. Never compare types in a switch of
+your own, which forgets a unit, a scale or the element of a map. Every message names a type through
+`ArrowTypeMap.Spell`, with its unit, zone and width, and what a list, a map or a struct holds: a text of its own names two
+types alike in the refusal that opposes them. A contract's spelling is `ArrowSchemaSerializer`'s, and `contract diff` quotes it.
+`[CI: ArrowTypeEqualityTests]` `[unchecked: a new switch over two types; a message with a type's bare name]`
+
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core
 consumes it by project reference. `ArrowSerializer.Serialize` is synchronous; `SerializeAsync` only
 moves it to the thread pool. Its builders take no allocator: a batch it returns lives on the default one.
