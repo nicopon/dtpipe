@@ -23,10 +23,13 @@ internal static class TextDecoding
 
     public static UndecodableTextException Refusal(string format, string name, long line, string encoding) =>
         new($"{format} line {line} of {(name is "" or "-" ? "the standard input" : name)} holds bytes that are not text in {encoding}. "
-            + "Give the encoding the text is written in with '--encoding' (ISO-8859-1, UTF-16…).");
+            + "Give the encoding the text is written in with '--encoding' (windows-1252, UTF-16…).");
 
-    /// <summary>An encoding by its name, whose decoder skips what it does not decode and keeps where the first fault stands.</summary>
-    private static Encoding Of(string name) => Encoding.GetEncoding(name, EncoderFallback.ExceptionFallback, new FaultMark());
+    /// <summary>
+    /// An encoding by its name. The framework knows a code page (windows-1252, shift_jis) through its provider alone, asked
+    /// here rather than registered: a registration counts for the whole process, and is the host's to make.
+    /// </summary>
+    private static Encoding Of(string name) => CodePagesEncodingProvider.Instance.GetEncoding(name) ?? Encoding.GetEncoding(name);
 
     // UTF-32 before UTF-16, whose mark opens the other's.
     private static readonly Encoding[] _marked = [Of("utf-8"), Of("utf-32"), Of("utf-32BE"), Of("utf-16"), Of("utf-16BE")];
@@ -55,6 +58,7 @@ internal static class TextDecoding
 
         private readonly byte[] _head = new byte[HeadLength];
         private int _held;
+        private readonly FaultMark _fault = new();
         private Encoding _encoding = named;
         private Decoder? _decoder;
         private long _line = 1;
@@ -90,6 +94,8 @@ internal static class TextDecoding
                 mark = marked.Preamble.Length;
                 break;
             }
+            _encoding = (Encoding)_encoding.Clone();
+            _encoding.DecoderFallback = _fault;
             _decoder = _encoding.GetDecoder();
             return head[mark..];
         }
@@ -97,11 +103,10 @@ internal static class TextDecoding
         private int Decode(ReadOnlySpan<byte> bytes, Span<char> chars, bool flush)
         {
             var written = _decoder!.GetChars(bytes, chars, flush);
-            if (((FaultMarkBuffer)_decoder.FallbackBuffer).At is { } at)
+            if (_fault.Met)
             {
-                // The decoder went on past the fault: what follows it is counted, and left out. All of the block follows a
-                // fault that began in the block before.
-                written = at < 0 ? 0 : written - _encoding.GetDecoder().GetCharCount(bytes[at..], flush);
+                // The decoder went on past the fault: what follows it is left out.
+                written = chars[..written].IndexOf(FaultMark.Sign);
                 _stopped = true;
             }
             _line += chars[..written].Count('\n');
@@ -117,26 +122,43 @@ internal static class TextDecoding
         public override int GetCharCount(byte[] bytes, int index, int count) => throw new NotSupportedException();
     }
 
+    /// <summary>
+    /// What one decoder writes for the bytes it does not decode: a sign, which shows where the first fault stands. The place a
+    /// decoder gives its fallback is no help: it is wrong for a character of gb18030 that two blocks share.
+    /// </summary>
     private sealed class FaultMark : DecoderFallback
     {
-        public override int MaxCharCount => 0;
+        /// <summary>Unicode's own non-character. One the text holds all the same is no fault: <see cref="Met"/> says if there is one.</summary>
+        public const char Sign = '\uFFFF';
 
-        public override DecoderFallbackBuffer CreateFallbackBuffer() => new FaultMarkBuffer();
-    }
+        public bool Met { get; private set; }
 
-    private sealed class FaultMarkBuffer : DecoderFallbackBuffer
-    {
-        /// <summary>Where the first fault stands in the block being decoded, negative when it began in the block before.</summary>
-        public int? At { get; private set; }
+        public override int MaxCharCount => 1;
 
-        public override bool Fallback(byte[] bytesUnknown, int index)
+        public override DecoderFallbackBuffer CreateFallbackBuffer() => new Buffer(this);
+
+        private sealed class Buffer(FaultMark mark) : DecoderFallbackBuffer
         {
-            At ??= index;
-            return false;
-        }
+            private int _signs;
 
-        public override int Remaining => 0;
-        public override char GetNextChar() => '\0';
-        public override bool MovePrevious() => false;
+            public override bool Fallback(byte[] bytesUnknown, int index)
+            {
+                mark.Met = true;
+                _signs = 1;
+                return true;
+            }
+
+            public override int Remaining => _signs;
+
+            public override char GetNextChar()
+            {
+                if (_signs == 0) return '\0';
+                _signs = 0;
+                return Sign;
+            }
+
+            public override bool MovePrevious() => false;
+            public override void Reset() => _signs = 0;
+        }
     }
 }

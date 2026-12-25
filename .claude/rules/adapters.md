@@ -160,8 +160,10 @@ already rounded a number past its own digits.
 
 **A text reader decodes its input through `TextDecoding`** (`DtPipe.Adapters`, `Common/`), which refuses the bytes the
 encoding does not decode, naming the line and `--encoding`. Never open a `StreamReader` over a source with an encoding of
-the framework's: its decoder, and the one a byte order mark switches it to, hand on U+FFFD in code 0. XML keeps the
-framework's detection of the document's own encoding, whose decoder refuses, and gives that refusal the same words.
+the framework's: its decoder, and the one a byte order mark switches it to, hand on U+FFFD in code 0. A code page is named
+there too, without registering its provider for the process. XML keeps the framework's reading of a UTF, whose decoder
+refuses, and gives that refusal the same words; any other encoding a document declares goes through `TextDecoding`, since the
+framework's reader replaces in silence what it does not decode.
 `[CI: UndecodableTextTests]` `[unchecked: a new text reader that bypasses it]`
 
 **A value reaches a column of another type by one conversion, on every path of a writer.**

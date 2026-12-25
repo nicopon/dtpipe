@@ -90,12 +90,15 @@ The type names and the rules: [REFERENCE.md](../../REFERENCE.md#type-hints).
 ## Encoding
 
 ```bash
-dtpipe -i clients.csv --encoding ISO-8859-1 -o clients.parquet
+dtpipe -i clients.csv --encoding windows-1252 -o clients.parquet
 ```
 
 A text file is read as UTF-8, or as its byte order mark says. Bytes the encoding does not decode
 stop the run, naming the line. An XML document's own declaration counts, unless `--encoding` names
 another encoding than UTF-8.
+
+A file Excel saved as CSV on a Western Windows is in `windows-1252`. `ISO-8859-1` reads it without
+an error, but turns `€`, `œ` and `’` into control characters.
 
 ## Nested values
 

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
 using Apache.Arrow;
@@ -195,9 +196,12 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private XmlReader Opened(Stream stream)
     {
         var fragments = new FragmentXmlStream(stream);
-        return string.Equals(_options.Encoding, new XmlReaderOptions().Encoding, StringComparison.OrdinalIgnoreCase)
+        var encoding = string.Equals(_options.Encoding, new XmlReaderOptions().Encoding, StringComparison.OrdinalIgnoreCase)
+            ? fragments.DeclaredEncoding()
+            : _options.Encoding;
+        return encoding is null
             ? XmlReader.Create(fragments, _xmlReaderSettings)
-            : XmlReader.Create(TextDecoding.Read(fragments, _options.Encoding, "XML", _filePath), _xmlReaderSettings);
+            : XmlReader.Create(TextDecoding.Read(fragments, encoding, "XML", _filePath), _xmlReaderSettings);
     }
 
     // The framework gives no other sign of it. Worded otherwise, the fault stays its own, which names the line too.
@@ -719,6 +723,9 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         private bool _firstDeclarationFound = false;
         private int _state = 0; // 0: Searching for <, 1: <, 2: <?, 3: <?x, 4: <?xm, 5: <?xml, 6: Neutralizing
 
+        /// <summary>The first bytes, read ahead of the document's reader and handed to it by its first reads.</summary>
+        private ArraySegment<byte> _ahead = ArraySegment<byte>.Empty;
+
         public FragmentXmlStream(Stream inner) => _inner = inner;
 
         public override bool CanRead => _inner.CanRead;
@@ -732,9 +739,40 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         public override void SetLength(long value) => throw new NotSupportedException();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
+        /// <summary>
+        /// The encoding the document's declaration names, asked before the first read, null when it names none or a UTF. The
+        /// framework's reader refuses by itself the bytes a UTF does not decode, but it replaces those of any other encoding in
+        /// silence, and does not know the code pages.
+        /// </summary>
+        public string? DeclaredEncoding()
+        {
+            var head = new byte[512];
+            var read = 0;
+            for (int more; read < head.Length && !head.AsSpan(0, read).Contains((byte)'>'); read += more)
+                if ((more = _inner.Read(head, read, head.Length - read)) == 0) break;
+            _ahead = new ArraySegment<byte>(head, 0, read);
+
+            var declared = Declaration.Match(Encoding.Latin1.GetString(_ahead));
+            return declared.Success && !declared.Groups["name"].Value.StartsWith("UTF-", StringComparison.OrdinalIgnoreCase)
+                ? declared.Groups["name"].Value
+                : null;
+        }
+
+        private static readonly Regex Declaration = new(
+            """^(\u00EF\u00BB\u00BF)?<\?xml\s[^>]*?\bencoding\s*=\s*["'](?<name>[A-Za-z0-9._:-]+)["']""", RegexOptions.CultureInvariant);
+
+        private int ReadInner(byte[] buffer, int offset, int count)
+        {
+            if (_ahead.Count == 0) return _inner.Read(buffer, offset, count);
+            var taken = Math.Min(count, _ahead.Count);
+            _ahead[..taken].CopyTo(buffer, offset);
+            _ahead = _ahead[taken..];
+            return taken;
+        }
+
         public override int Read(byte[] buffer, int offset, int count)
         {
-            int bytesRead = _inner.Read(buffer, offset, count);
+            int bytesRead = ReadInner(buffer, offset, count);
             if (bytesRead <= 0) return bytesRead;
 
             for (int i = offset; i < offset + bytesRead; i++)
