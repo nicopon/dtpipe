@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DtPipe.Core.Helpers;
 
 namespace DtPipe.Core.Expressions;
 
@@ -27,7 +28,7 @@ public sealed class DefaultStringContentResolver : IStringContentResolver
         var s = value.TrimStart();
 
         if (s.StartsWith('@'))
-            s = await File.ReadAllTextAsync(s[1..], ct);
+            s = await AuthoredText.ReadAsync(s[1..], ct);
 
         return InterpolationPattern.Replace(s, m =>
         {

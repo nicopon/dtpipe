@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Pipelines;
 using DtPipe.Core.Pipelines.Dag;
 using YamlDotNet.Serialization;
@@ -44,7 +45,7 @@ public static partial class JobFileParser
                 {
                     throw new FileNotFoundException($"Memory job file not found at: {tempPath}");
                 }
-                content = File.ReadAllText(tempPath);
+                content = AuthoredText.Read(tempPath);
             }
             catch (Exception ex)
             {
@@ -57,7 +58,7 @@ public static partial class JobFileParser
             {
                 throw new FileNotFoundException($"Job file not found: {filePath}");
             }
-            content = File.ReadAllText(filePath);
+            content = AuthoredText.Read(filePath);
         }
 
         return ParseContent(content, secretsManager, interpolate, state);

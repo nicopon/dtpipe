@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using DtPipe.Cli.Coordinator;
+using DtPipe.Core.Helpers;
 using DtPipe.Sessions;
 
 namespace DtPipe.Cli.Studio;
@@ -84,7 +85,9 @@ public sealed class StudioFolder
         if (new FileInfo(path).Length > MaxJobBytes)
             throw new StudioRefusal(413, $"'{relative}' is larger than {MaxJobBytes:N0} bytes.");
         var bytes = File.ReadAllBytes(path);
-        return new StudioJob(new StreamReader(new MemoryStream(bytes), Utf8).ReadToEnd(), Hash(bytes));
+        // A text read with a replacement character would be saved with it, over the job's own.
+        try { return new StudioJob(AuthoredText.Decode(bytes, relative), Hash(bytes)); }
+        catch (UndecodableFileException ex) { throw new StudioRefusal(422, ex.Message); }
     }
 
     /// <summary>

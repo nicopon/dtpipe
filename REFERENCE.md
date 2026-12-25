@@ -119,6 +119,10 @@ A `${{…}}` that nothing resolves (a variable that is not set, an alias the key
 stops the run with exit code `1`, naming it, before anything is written. A variable set to an empty
 text resolves to it.
 
+A file you write (a job file, an `@file`, the values of `--params`) is read as UTF-8, or as its byte
+order mark says. Bytes that are not UTF-8 stop the run with exit code `1`, naming the file and the
+line: save the file in UTF-8.
+
 ### Compatibility matrix
 
 Not all mechanisms are available in every context:

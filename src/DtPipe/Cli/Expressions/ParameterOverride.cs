@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DtPipe.Core.Helpers;
 using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Expressions;
@@ -33,7 +34,7 @@ public static class ParameterOverride
     {
         if (flag is null) return null;
         var text = flag.StartsWith('@')
-            ? File.Exists(flag[1..]) ? File.ReadAllText(flag[1..]) : throw new InvalidOperationException($"--params names the file '{flag[1..]}', which does not exist.")
+            ? File.Exists(flag[1..]) ? AuthoredText.Read(flag[1..]) : throw new InvalidOperationException($"--params names the file '{flag[1..]}', which does not exist.")
             : flag;
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var pair in text.Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
