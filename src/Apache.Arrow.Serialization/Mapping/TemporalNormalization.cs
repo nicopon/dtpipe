@@ -55,7 +55,8 @@ public static class TemporalNormalization
     /// </summary>
     public static bool TryParseWallClock(string text, out DateTime value)
     {
-        if (!DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AllowWhiteSpaces, out value))
+        value = default;
+        if (!KeepsEveryDigit(text) || !DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AllowWhiteSpaces, out value))
             return false;
         value = DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
         return true;
@@ -66,7 +67,10 @@ public static class TemporalNormalization
     /// value; <c>DateTimeOffset.TryParse</c> alone would give it the host's offset.
     /// </summary>
     public static bool TryParseInstant(string text, out DateTimeOffset value)
-        => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out value);
+    {
+        value = default;
+        return KeepsEveryDigit(text) && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces, out value);
+    }
 
     /// <summary>
     /// Text → a time column's value: a time of day as the writers spell it, hours, minutes and seconds with up to
@@ -74,6 +78,17 @@ public static class TemporalNormalization
     /// </summary>
     public static bool TryParseTimeOfDay(string text, out TimeOnly value)
         => TimeOnly.TryParseExact(text, TimeOfDayFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out value);
+
+    // The framework counts in 100 ns and rounds a longer fraction to it without a word: a text that says more is not read.
+    private static bool KeepsEveryDigit(ReadOnlySpan<char> text)
+    {
+        var point = text.LastIndexOfAny('.', ',');
+        if (point < 0) return true;
+        var fraction = text[(point + 1)..];
+        var end = fraction.IndexOfAnyExceptInRange('0', '9');
+        if (end >= 0) fraction = fraction[..end];
+        return fraction.Length <= 7 || !fraction[7..].ContainsAnyExcept('0');
+    }
 
     private static readonly string[] TimeOfDayFormats = ["HH:mm:ss", "HH:mm:ss.FFFFFFF"];
 }

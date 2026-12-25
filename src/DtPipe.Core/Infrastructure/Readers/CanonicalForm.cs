@@ -16,7 +16,7 @@ namespace DtPipe.Core.Infrastructure.Readers;
 /// </summary>
 /// <remarks>
 /// At every depth: a text or a binary under 32-bit offsets, a list under them whatever its layout, a date in days, a
-/// timestamp in microseconds, a decimal on 128 bits, a boolean as bits, a half float as a float, a 128-bit integer of
+/// timestamp and a time of day in microseconds, a decimal on 128 bits, a boolean as bits, a half float as a float, a 128-bit integer of
 /// DuckDB as a <c>decimal(38, 0)</c>, and the values of a dictionary or of runs rather than their encoding. A decimal
 /// wider than 38 digits takes the width of one that declares none (<see cref="DecimalWidth.Of(int?, int?)"/>). A type no
 /// step reads (an interval, a union) is left as it is, for the gate of a writer to refuse by its name.
@@ -125,6 +125,7 @@ public sealed class CanonicalForm
             case Date64Type: return With(field, Date32Type.Default);
             case HalfFloatType: return With(field, FloatType.Default);
             case TimestampType { Unit: not TimeUnit.Microsecond } t: return With(field, new TimestampType(TimeUnit.Microsecond, t.Timezone));
+            case Time32Type or Time64Type { Unit: TimeUnit.Nanosecond }: return With(field, new Time64Type(TimeUnit.Microsecond));
             case MapType map:
                 {
                     var (key, value) = (FormOf(map.KeyField), FormOf(map.ValueField));
@@ -192,6 +193,15 @@ public sealed class CanonicalForm
         {
             case TimestampArray moments:
                 return Microseconds(moments, (TimestampType)from.DataType, rows, to.DataType);
+            case Time32Array times:
+                {
+                    var micros = ((Time32Type)from.DataType).Unit == TimeUnit.Second ? 1_000_000L : 1_000L;
+                    return Fixed<long>(rows, to.DataType, (_, row) => times.Values[row] * micros);
+                }
+            case Time64Array times:
+                return Fixed<long>(rows, to.DataType, (k, row) => Math.DivRem(times.Values[row], 1_000, out var rest) is var micros && rest == 0
+                    ? micros
+                    : throw FinerThanMicrosecond(k, "a time of day"));
             case Date64Array days:
                 return Fixed<int>(rows, to.DataType, (k, row) => Days(days.Values[row], k));
             case HalfFloatArray halves:
@@ -290,8 +300,7 @@ public sealed class CanonicalForm
             {
                 micros[k] = count / 1_000;
                 if (micros[k] * 1_000 != count)
-                    throw new Unfit(k, "holds nanoseconds below the microsecond, which a timestamp is read at",
-                        "Truncate it to the microsecond in the source's query, or where the data is written.");
+                    throw FinerThanMicrosecond(k, "a timestamp");
             }
             else
             {
@@ -302,6 +311,10 @@ public sealed class CanonicalForm
         }
         return Built(to, micros.Length, rows is null ? row => moments.IsValid(row) : row => rows[row] >= 0, rows is null && moments.NullCount == 0, counts.Build());
     }
+
+    private static Unfit FinerThanMicrosecond(int row, string what)
+        => new(row, $"holds nanoseconds below the microsecond, which {what} is read at",
+            "Truncate it to the microsecond in the source's query, or where the data is written.");
 
     private static int Days(long milliseconds, int row)
     {

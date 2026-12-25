@@ -26,6 +26,15 @@ public static class TemporalUnits
         _ => throw new NotSupportedException($"No conversion to the time unit {unit}."),
     };
 
+    /// <summary>Whether <paramref name="ticks"/> is a whole number of <paramref name="unit"/>, which <see cref="FromTicks"/> then cuts nothing of.</summary>
+    public static bool IsWhole(long ticks, TimeUnit unit) => unit switch
+    {
+        TimeUnit.Second => ticks % TimeSpan.TicksPerSecond == 0,
+        TimeUnit.Millisecond => ticks % TimeSpan.TicksPerMillisecond == 0,
+        TimeUnit.Microsecond => ticks % TimeSpan.TicksPerMicrosecond == 0,
+        _ => true,
+    };
+
     /// <summary>
     /// Whether a column counting in <paramref name="column"/> keeps exactly the moment counted <paramref name="stored"/>
     /// in <paramref name="unit"/>: a whole number of the column's unit, within the range it counts. A zone changes no

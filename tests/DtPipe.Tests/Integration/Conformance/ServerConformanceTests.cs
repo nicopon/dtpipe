@@ -82,6 +82,7 @@ public sealed class ServerConformanceTests : IDisposable
         ("mssql", "'x'", "x", null),
         ("mssql", "CAST('2024-01-02' AS DATE)", "2024-01-02", null),
         ("mssql", "CAST('10:11:12.123456' AS TIME(6))", "10:11:12.123456", null),
+        ("mssql", "CAST('10:11:12.1234567' AS TIME(7))", "named", null),
         ("mssql", "CAST('2024-01-02T03:04:05' AS DATETIME2)", "2024-01-02T03:04:05.0000000", null),
         ("mssql", "CAST('2024-01-02T03:04:05+00:00' AS DATETIMEOFFSET)", "2024-01-02T03:04:05.0000000+00:00", null),
         ("mssql", "CAST('2024-01-02T03:04:05+02:00' AS DATETIMEOFFSET)", "2024-01-02T01:04:05.0000000+00:00", null),

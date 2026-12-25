@@ -134,6 +134,8 @@ public class ComputePathParityTests : IDisposable
         { "string", "new Date(Date.UTC(2024, 0, 2, 3, 4, 5))", "string 2024-01-02T03:04:05.0000000Z" },
         { "string", "({ a: 1 })", RefusedObject },
         { "datetime", "'2024-01-02T03:04:05'", "DateTime 01/02/2024 03:04:05" },
+        { "datetime", "'2024-01-02T03:04:05.1234567'", Refused },
+        { "datetimeoffset", "'2024-01-02T03:04:05.1234567Z'", Refused },
         { "datetimeoffset", "'2024-01-02T03:04:05+02:00'", "DateTimeOffset 01/02/2024 01:04:05 +00:00" },
     };
 

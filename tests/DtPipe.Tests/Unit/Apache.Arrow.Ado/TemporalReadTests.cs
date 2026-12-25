@@ -62,9 +62,16 @@ public class TemporalReadTests
     }
 
     [Fact]
+    public void A_Time_Of_Day_Finer_Than_The_Unit_Of_Its_Column_Is_Refused()
+    {
+        foreach (var type in new IArrowType[] { new Time32Type(TimeUnit.Millisecond), new Time64Type(TimeUnit.Microsecond) })
+            Assert.Throws<FinerThanUnitException>(() => Cell(AdoConsumerFactory.Create(type, 0), Boxed(TimeSpan.FromTicks(7))));
+    }
+
+    [Fact]
     public void A_TimeSpan_Reads_Alike_Through_GetFieldValue_And_GetValue()
     {
-        var value = new TimeSpan(0, 23, 59, 59, 999).Add(TimeSpan.FromTicks(7));
+        var value = new TimeSpan(0, 23, 59, 59, 999);
 
         foreach (var type in new IArrowType[]
                  { DurationType.Microsecond, new Time32Type(TimeUnit.Millisecond), new Time64Type(TimeUnit.Microsecond) })

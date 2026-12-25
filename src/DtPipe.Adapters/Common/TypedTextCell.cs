@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 
@@ -31,14 +32,14 @@ internal static class TypedTextCell
 
     /// <summary>The value of a <c>datetime</c> cell, under <see cref="TemporalNormalization.TryParseWallClock"/>.</summary>
     internal static object ReadDateTime(string text)
-        => TemporalNormalization.TryParseWallClock(text, out var value) ? value : Unreadable;
+        => TemporalNormalization.TryParseWallClock(text, out var value) && KeepsMoment(value.Ticks) ? value : Unreadable;
 
     /// <summary>
     /// The value of a <c>datetimeoffset</c> cell, under <see cref="TemporalNormalization.TryParseInstant"/>, in
     /// UTC: Arrow keeps no offset per value, so one kept here would be gone behind the next columnar step.
     /// </summary>
     internal static object ReadDateTimeOffset(string text)
-        => TemporalNormalization.TryParseInstant(text, out var value) ? value.ToUniversalTime() : Unreadable;
+        => TemporalNormalization.TryParseInstant(text, out var value) && KeepsMoment(value.Ticks) ? value.ToUniversalTime() : Unreadable;
 
     /// <summary>The value of a <c>date32</c> or <c>date64</c> cell: an ISO date, nothing a culture spells.</summary>
     internal static object ReadDate(string text)
@@ -48,16 +49,19 @@ internal static class TypedTextCell
 
     /// <summary>The value of a <c>time32</c> or <c>time64</c> cell, under <see cref="TemporalNormalization.TryParseTimeOfDay"/>.</summary>
     internal static object ReadTime(string text)
-        => TemporalNormalization.TryParseTimeOfDay(text, out var value) ? value : Unreadable;
+        => TemporalNormalization.TryParseTimeOfDay(text, out var value) && KeepsMoment(value.Ticks) ? value : Unreadable;
+
+    /// <summary>Whether a moment or a time of day has no digit below the microsecond its column counts in, which would drop it.</summary>
+    internal static bool KeepsMoment(long ticks) => TemporalUnits.IsWhole(ticks, TimeUnit.Microsecond);
 
     /// <summary>
     /// Whether inference may call a text a date. <see cref="DateTime.TryParse(string, IFormatProvider, DateTimeStyles, out DateTime)"/>
     /// alone also reads <c>1,5</c> as the fifth of January of the current year: a date needs a
-    /// separator or a month's name.
+    /// separator or a month's name. A text finer than the microsecond stays a text, which keeps its digits.
     /// </summary>
     internal static bool ReadsAsDate(string text)
         => text.Any(c => char.IsLetter(c) || c is '-' or '/' or ':')
-           && DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+           && TemporalNormalization.TryParseWallClock(text, out var value) && KeepsMoment(value.Ticks);
 
     /// <summary>
     /// Stops the run on a cell the column's type does not read. <paramref name="sampledRows"/> is the
@@ -69,9 +73,11 @@ internal static class TypedTextCell
     internal static void Refuse(string where, string column, Type type, int? sampledRows)
     {
         var hint = TypeHelper.HintFor(type) ?? type.Name;
-        var problem = type == typeof(decimal)
-            ? $"holds a text that does not read as {hint}: not a number, or more digits than its width holds"
-            : $"holds a text that does not read as {hint}";
+        var problem = $"holds a text that does not read as {hint}" + (
+            type == typeof(decimal) ? ": not a number, or more digits than its width holds"
+            : type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(TimeOnly)
+                ? ": another spelling, or digits below the microsecond"
+            : "");
         throw sampledRows is { } sample
             ? new ColumnValueRefusedException(
                 where, column, $"inferred as {hint} from the first {sample} row(s) by '--auto-column-types'", problem,
