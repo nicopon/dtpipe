@@ -2,7 +2,7 @@
 set -e
 
 # validate_hooks.sh
-# Tests --pre-exec, --post-exec, --finally-exec hooks using SQLite.
+# Tests --pre-exec, --post-exec, --finally-exec hooks using SQLite, and on DuckDB that the run judges what --pre-exec leaves.
 # No Docker required.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -71,8 +71,18 @@ echo "  Hook logs: $LOGS"
 DATA_COUNT=$(sqlite3 "$TGT_DB" "SELECT COUNT(*) FROM target_table;")
 [ "$DATA_COUNT" -eq 2 ] && pass "Target table has 2 rows" || fail "Expected 2 rows, got $DATA_COUNT"
 
+echo "--- The run judges the table --pre-exec leaves ---"
+DUCK="$ARTIFACTS_DIR/hooks_altered.duckdb"
+rm -f "$DUCK"
+"$DTPIPE" -i "duck::memory:" --query "SELECT 1 AS v" -o "duck:$DUCK" --table altered --no-stats
+# --strict-schema refuses 2.50 in the INTEGER column the run found before the hook.
+"$DTPIPE" -i "duck::memory:" --query "SELECT 2.5::DECIMAL(10,2) AS v" -o "duck:$DUCK" --table altered --strict-schema \
+  --pre-exec "ALTER TABLE altered ALTER COLUMN v TYPE DECIMAL(10,2)" --no-stats
+VALUES=$("$DTPIPE" -i "duck:$DUCK" --query "SELECT v FROM altered ORDER BY v" -o "csv:-" --no-stats 2>/dev/null | tr -d '\r' | tr '\n' ' ')
+[[ "$VALUES" == "v 1.00 2.50 " ]] && pass "the altered column holds 2.50" || fail "expected 1.00 and 2.50, got $VALUES"
+
 # Cleanup
-rm -f "$SRC_DB" "$TGT_DB" "$PRE_SQL"
+rm -f "$SRC_DB" "$TGT_DB" "$PRE_SQL" "$DUCK"
 
 echo ""
 echo -e "${GREEN}Hook validation complete!${NC}"

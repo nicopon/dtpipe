@@ -327,8 +327,7 @@ public class PipelinePhaseOrderTests
 {
     /// <summary>
     /// Phase composition: a successful run persists metrics (MetricsPhase) only
-    /// after the writer completed its output (ExecutionPhase), and hook files run in the
-    /// documented order. Uses real temp files as observable phase markers.
+    /// after the writer completed its output (ExecutionPhase).
     /// </summary>
     [Fact]
     public async Task Phases_Execute_In_Documented_Order()
@@ -337,21 +336,12 @@ public class PipelinePhaseOrderTests
         Directory.CreateDirectory(dir);
         var outputCsv = Path.Combine(dir, "out.csv");
         var metrics = Path.Combine(dir, "metrics.json");
-        var preMarker = Path.Combine(dir, "pre.marker");
-        var postMarker = Path.Combine(dir, "post.marker");
-        var finallyMarker = Path.Combine(dir, "finally.marker");
 
         try
         {
             var registry = new DtPipe.Core.Options.OptionsRegistry();
             var readerFactory = new PhaseStubReaderFactory();
             var writerFactory = new PhaseStubWriterFactory(outputCsv);
-
-            registry.Register(new DtPipe.Adapters.Csv.CsvWriterOptions());
-            var writerOpts = registry.Get<DtPipe.Adapters.Csv.CsvWriterOptions>();
-            typeof(DtPipe.Adapters.Csv.CsvWriterOptions).GetProperty("PreExec")?.SetValue(writerOpts, $"touch {preMarker}");
-            typeof(DtPipe.Adapters.Csv.CsvWriterOptions).GetProperty("PostExec")?.SetValue(writerOpts, $"touch {postMarker}");
-            typeof(DtPipe.Adapters.Csv.CsvWriterOptions).GetProperty("FinallyExec")?.SetValue(writerOpts, $"touch {finallyMarker}");
 
             var svc = BuildExportService(registry, readerFactory, writerFactory);
             await svc.RunExportAsync(
@@ -366,17 +356,52 @@ public class PipelinePhaseOrderTests
 
             File.Exists(outputCsv).Should().BeTrue("ExecutionPhase wrote the output");
             File.Exists(metrics).Should().BeTrue("MetricsPhase persisted metrics after execution");
-
-            var preT = File.GetLastWriteTimeUtc(preMarker);
-            var postT = File.GetLastWriteTimeUtc(postMarker);
-            var finT = File.GetLastWriteTimeUtc(finallyMarker);
-            preT.Should().BeOnOrBefore(postT, "Pre-Hook runs before Post-Hook");
-            postT.Should().BeOnOrBefore(finT, "Post-Hook runs before Finally-Hook");
         }
         finally
         {
-            TryDelete(preMarker); TryDelete(postMarker); TryDelete(finallyMarker); TryDeleteDirectory(dir);
+            TryDeleteDirectory(dir);
         }
+    }
+
+    /// <summary>The pre-hook runs before the target is read, so what it creates or alters is what the run judges and writes.</summary>
+    [Fact]
+    public async Task The_PreHook_Runs_Before_The_Target_Is_Inspected()
+    {
+        var calls = new List<string>();
+
+        await RunWithHooksAsync(new RecordingWriterFactory(calls));
+
+        calls.Should().ContainInOrder("pre", "inspect", "initialize", "post", "finally");
+        calls.Should().NotContain("on-error");
+    }
+
+    /// <summary>A run that stops after the pre-hook still runs what undoes it.</summary>
+    [Fact]
+    public async Task A_Writer_That_Cannot_Start_After_The_PreHook_Runs_The_OnError_And_Finally_Hooks()
+    {
+        var calls = new List<string>();
+
+        var run = () => RunWithHooksAsync(new RecordingWriterFactory(calls, failsToStart: true));
+
+        await run.Should().ThrowAsync<InvalidOperationException>().WithMessage("cannot start");
+        calls.Should().ContainInOrder("pre", "initialize", "on-error", "finally");
+        calls.Should().NotContain("post");
+    }
+
+    private static Task RunWithHooksAsync(IDataWriterFactory writerFactory)
+    {
+        var registry = new DtPipe.Core.Options.OptionsRegistry();
+        registry.Register(new DtPipe.Adapters.Sqlite.SqliteWriterOptions
+        {
+            PreExec = "pre",
+            PostExec = "post",
+            OnErrorExec = "on-error",
+            FinallyExec = "finally",
+        });
+        var readerFactory = new PhaseStubReaderFactory();
+        return BuildExportService(registry, readerFactory, writerFactory).RunExportAsync(
+            new PipelineOptions { NoStats = true }, providerName: "generate", outputPath: "unused", CancellationToken.None,
+            pipeline: new List<IDataTransformer>(), readerFactory, writerFactory, registry);
     }
 
     internal static ExportService BuildExportService(
@@ -401,7 +426,6 @@ public class PipelinePhaseOrderTests
             new PipelineExecutor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
     }
 
-    private static void TryDelete(string f) { try { if (File.Exists(f)) File.Delete(f); } catch { } }
     private static void TryDeleteDirectory(string d)
     {
         try { if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
@@ -447,6 +471,40 @@ internal sealed class MarkerWriter(string outputPath) : IDataWriter
     public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
     public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+
+internal sealed class RecordingWriterFactory(List<string> calls, bool failsToStart = false) : IDataWriterFactory
+{
+    public string ComponentName => "csv";
+    public string Category => "Test";
+    public Type OptionsType => typeof(DtPipe.Adapters.Sqlite.SqliteWriterOptions);
+    public bool CanHandle(string cs) => false;
+    public IEnumerable<Type> GetSupportedOptionTypes() => new[] { OptionsType };
+    public IDataWriter Create(OptionsRegistry registry) => new RecordingWriter(calls, failsToStart);
+}
+
+/// <summary>Records what the engine asks of it, a hook by its command, and can fail to start.</summary>
+internal sealed class RecordingWriter(List<string> calls, bool failsToStart) : IDataWriter, ISchemaInspector
+{
+    public bool RequiresTargetInspection => true;
+
+    public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
+    {
+        calls.Add("inspect");
+        return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
+    }
+
+    public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    {
+        calls.Add("initialize");
+        return failsToStart ? throw new InvalidOperationException("cannot start") : ValueTask.CompletedTask;
+    }
+
+    public ValueTask WriteRecordBatchAsync(Apache.Arrow.RecordBatch batch, CancellationToken ct = default) { batch.Dispose(); return ValueTask.CompletedTask; }
+    public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
+    public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) { calls.Add(command); return ValueTask.CompletedTask; }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 

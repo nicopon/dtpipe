@@ -26,17 +26,40 @@ internal sealed partial class ExportRunState
         // invariant for the catalogue — so a sample run can build the real writer and inspect it.
         Writer = WriterFactory.Create(Registry);
 
-        // Read before the sample branch: two schema flags that cancel each other is a fact about
-        // the line, not about the writer, and a sample run never reaches ValidateAndMigrateAsync.
         var writerSchemaSettings = Registry.Get(WriterFactory.OptionsType) as ISchemaValidationAware;
+        WriterHooks = Registry.Get(WriterFactory.OptionsType) as IHookAware;
 
-        // Before the paths part: a sample refuses where the run refuses, and neither has touched the target yet.
+        // Judged off the line and the schema alone: a refusal here comes before anything touches the target.
+        SchemaValidationService.RejectContradictorySettings(writerSchemaSettings);
         RefuseColumnsTheWriterCannotWrite(exportableSchema);
+
+        try
+        {
+            await OpenWriterAsync(exportableSchema, writerSchemaSettings, ct);
+        }
+        catch (Exception ex) when (!IsSampleMode)
+        {
+            // The pre-hook has run: what stops the run here runs the hooks that answer it, as a failed pipeline does.
+            if (ex is not OperationCanceledException) await RunOnErrorHookAsync();
+            await RunFinallyHookAsync();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Runs the pre-hook, then judges, migrates and initialises the target. The hook comes first, so what it creates or
+    /// alters is the target the run judges and writes. A sample runs no hook and judges the target as it stands.
+    /// </summary>
+    private async Task OpenWriterAsync(IReadOnlyList<PipeColumnInfo> exportableSchema, ISchemaValidationAware? writerSchemaSettings, CancellationToken ct)
+    {
+        if (!IsSampleMode)
+            await _svc.Hooks.ExecuteAsync(Writer, "Pre-Hook", WriterHooks?.PreExec, ct);
+
+        // Before the paths part: a sample refuses where the run refuses.
         await RefuseWhatTheTargetCannotTakeAsync(exportableSchema, ct);
 
         if (IsSampleMode)
         {
-            SchemaValidationService.RejectContradictorySettings(writerSchemaSettings);
             ReportSampleEnforcement();
             if (NeutralisesWriter)
             {
@@ -56,16 +79,10 @@ internal sealed partial class ExportRunState
             EffectiveWriter = decorator;
         }
 
-        // Read hook settings from writer options
-        WriterHooks = Registry.Get(WriterFactory.OptionsType) as IHookAware;
-
         // Schema Validation
         var targetReport = await _svc.SchemaValidator.ValidateAndMigrateAsync(Writer, exportableSchema, writerSchemaSettings, ct);
         EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, targetReport, exportableSchema);
         AnnounceOnChannel();
-
-        // Execute Pre-Hook (from writer options)
-        await _svc.Hooks.ExecuteAsync(Writer, "Pre-Hook", WriterHooks?.PreExec, ct);
 
         await EffectiveWriter.InitializeAsync(exportableSchema, ct);
 
@@ -405,16 +422,7 @@ internal sealed partial class ExportRunState
             // they swallow: nothing downstream would ever show them.
             Logger.LogError(ex, "Export failed");
 
-            try
-            {
-                if (!IsSampleMode)
-                    await _svc.Hooks.ExecuteAsync(Writer, "On-Error Hook", WriterHooks?.OnErrorExec, CancellationToken.None, TimeSpan.FromSeconds(ExportService.HookTimeoutSeconds));
-            }
-            catch (Exception hookEx)
-            {
-                Logger.LogError(hookEx, "On-Error Hook failed");
-                Observer.LogError(hookEx);
-            }
+            if (!IsSampleMode) await RunOnErrorHookAsync();
 
             // A writer that refused at a batch, whichever one, says what it refused; the advice is the engine's. The target is
             // open by then, so the text does not claim that nothing was written.
@@ -433,16 +441,26 @@ internal sealed partial class ExportRunState
         }
         finally
         {
-            try
-            {
-                if (!IsSampleMode)
-                    await _svc.Hooks.ExecuteAsync(Writer, "Finally Hook", WriterHooks?.FinallyExec, CancellationToken.None, TimeSpan.FromSeconds(ExportService.HookTimeoutSeconds));
-            }
-            catch (Exception hookEx)
-            {
-                Logger.LogError(hookEx, "Finally Hook failed");
-                Observer.LogError(hookEx);
-            }
+            if (!IsSampleMode) await RunFinallyHookAsync();
+        }
+    }
+
+    private Task RunOnErrorHookAsync() => RunClosingHookAsync("On-Error Hook", WriterHooks?.OnErrorExec);
+
+    private Task RunFinallyHookAsync() => RunClosingHookAsync("Finally Hook", WriterHooks?.FinallyExec);
+
+    // A hook that answers the end of a run never replaces its outcome: its own failure is reported and goes no further. No
+    // token of the run reaches it, so it runs after a cancellation too.
+    private async Task RunClosingHookAsync(string name, string? command)
+    {
+        try
+        {
+            await _svc.Hooks.ExecuteAsync(Writer, name, command, CancellationToken.None, TimeSpan.FromSeconds(ExportService.HookTimeoutSeconds));
+        }
+        catch (Exception hookEx)
+        {
+            Logger.LogError(hookEx, "{Hook} failed", name);
+            Observer.LogError(hookEx);
         }
     }
 

@@ -531,7 +531,7 @@ DuckDB.
 | `--auto-migrate` | | `ALTER TABLE` to add missing columns automatically. See [Schema modes](#schema-modes) |
 | `--strict-schema` | | Abort the run on any schema incompatibility. See [Schema modes](#schema-modes) |
 | `--no-schema-validation` | | Skip target inspection entirely. See [Schema modes](#schema-modes) |
-| `--pre-exec` | `"TRUNCATE ..."` | SQL script to run **before** the pipeline starts |
+| `--pre-exec` | `"TRUNCATE ..."` | SQL script to run **before** the target is read: the run judges and writes what it leaves |
 | `--post-exec` | `"ANALYZE ..."` | SQL script to run **after** a successful transfer |
 | `--on-error-exec` | `"..."` | SQL script to run on pipeline error |
 | `--finally-exec` | `"..."` | SQL script to run regardless of outcome |
@@ -545,6 +545,9 @@ DuckDB.
 > `--pre-exec`, `--post-exec` etc. accept inline SQL or a file path (`@scripts/pre.sql` or a `.sql`
 > file path). `--duck-init` runs on the DuckDB connection before reads or writes (unlike
 > `--pre-exec` which runs on the target DB after connection).
+>
+> From `--pre-exec` on, a run that stops keeps what the hook did and runs `--on-error-exec` and
+> `--finally-exec`, a `--strict-schema` refusal included.
 
 ### Identifier casing
 
@@ -1633,7 +1636,7 @@ dtpipe -i pg:"Host=db;Database=app" --query "SELECT * FROM orders" \
 | | During a sample run |
 |:---|:---|
 | The writer | Never initialised, written to or completed: no file is created, no table created or migrated. The target is inspected for the compatibility report |
-| Hooks | None of `--pre-exec`, `--post-exec`, `--on-error-exec`, `--finally-exec` runs |
+| Hooks | None of `--pre-exec`, `--post-exec`, `--on-error-exec`, `--finally-exec` runs, so a target `--pre-exec` would create or alter is judged as it stands |
 | Column types | Asked of the writer as the run asks; a refusal names every column and the cast that fixes it |
 | Cursor, metrics | Not advanced, not written |
 | The source | A query or an init script carrying `DELETE`, `UPDATE`, `DROP`, `TRUNCATE`, `ALTER`, `INSERT` or `ATTACH` is refused, a SQL step's own included. An `@file`, `${{NAME}}` or `keyring://` value is read to be judged by what it holds, just before the source would read it. PostgreSQL, Oracle, MySQL (`SET TRANSACTION READ ONLY`) and SQLite (`PRAGMA query_only`) also get a read-only session. SQL Server has none, so there the verb scan is the only guarantee |
