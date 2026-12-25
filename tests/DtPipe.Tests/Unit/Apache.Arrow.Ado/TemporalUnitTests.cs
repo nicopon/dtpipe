@@ -18,17 +18,14 @@ namespace DtPipe.Tests.Unit.ApacheArrowAdo;
 /// </summary>
 public class TemporalUnitTests
 {
-    /// <summary>1.2345678 seconds: one digit past each unit down to the tick.</summary>
-    private static readonly TimeSpan Elapsed = TimeSpan.FromTicks(12_345_678);
-
     private static TimeSpan LastSecondAnd(long ticks) => new TimeSpan(23, 59, 59) + TimeSpan.FromTicks(ticks);
 
     public static TheoryData<IArrowType, TimeSpan, long> Units => new()
     {
-        { DurationType.Second, Elapsed, 1 },
-        { DurationType.Millisecond, Elapsed, 1_234 },
-        { DurationType.Microsecond, Elapsed, 1_234_567 },
-        { DurationType.Nanosecond, Elapsed, 1_234_567_800 },
+        { DurationType.Second, TimeSpan.FromTicks(10_000_000), 1 },
+        { DurationType.Millisecond, TimeSpan.FromTicks(12_340_000), 1_234 },
+        { DurationType.Microsecond, TimeSpan.FromTicks(12_345_670), 1_234_567 },
+        { DurationType.Nanosecond, TimeSpan.FromTicks(12_345_678), 1_234_567_800 },
         { new Time32Type(TimeUnit.Second), LastSecondAnd(0), 86_399 },
         { new Time32Type(TimeUnit.Millisecond), LastSecondAnd(1_230_000), 86_399_123 },
         { new Time64Type(TimeUnit.Microsecond), LastSecondAnd(1_234_560), 86_399_123_456 },

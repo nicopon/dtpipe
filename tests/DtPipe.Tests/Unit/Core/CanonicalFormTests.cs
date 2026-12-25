@@ -38,6 +38,14 @@ public class CanonicalFormTests
         return new Time64Array(new ArrayData(new Time64Type(TimeUnit.Nanosecond), data.Length, data.NullCount, 0, data.Buffers));
     }
 
+    private static IArrowArray Spans(DurationType type, params long?[] counts)
+    {
+        var raw = new Int64Array.Builder();
+        foreach (var count in counts) raw.Append(count);
+        var data = raw.Build().Data;
+        return new DurationArray(new ArrayData(type, data.Length, data.NullCount, 0, data.Buffers));
+    }
+
     private static IArrowArray Days(params long?[] milliseconds)
     {
         var raw = new Int64Array.Builder();
@@ -86,6 +94,9 @@ public class CanonicalFormTests
             { "time in seconds", new Time32Array.Builder(new Time32Type(TimeUnit.Second)).Append(7).AppendNull().Build(), new Time64Type(TimeUnit.Microsecond), [new TimeOnly(0, 0, 7), null] },
             { "time in milliseconds", new Time32Array.Builder(new Time32Type(TimeUnit.Millisecond)).Append(7).AppendNull().Build(), new Time64Type(TimeUnit.Microsecond), [new TimeOnly(0, 0, 0, 7), null] },
             { "time in nanoseconds", Times(7_000, null, 0), new Time64Type(TimeUnit.Microsecond), [new TimeOnly(70), null, TimeOnly.MinValue] },
+            { "duration in seconds", Spans(DurationType.Second, -90, null), DurationType.Microsecond, [TimeSpan.FromSeconds(-90), null] },
+            { "duration in milliseconds", Spans(DurationType.Millisecond, 7, null), DurationType.Microsecond, [TimeSpan.FromMilliseconds(7), null] },
+            { "duration in nanoseconds", Spans(DurationType.Nanosecond, -7_000, null), DurationType.Microsecond, [TimeSpan.FromMicroseconds(-7), null] },
             { "narrow decimal", narrow, new Decimal128Type(9, 2), [1.25m, null, -3m] },
             { "wide storage", Wide(20, 2, "1.25", null, "-3.00"), new Decimal128Type(20, 2), [1.25m, null, -3m] },
             { "wide decimal", Wide(50, 2, "1.25", null), new Decimal128Type(38, 18), [1.25m, null] },
@@ -135,6 +146,8 @@ public class CanonicalFormTests
         { "digits below the microsecond", Moments(TimeUnit.Nanosecond, 1_000, 1_001) },
         { "digits below the microsecond, before 1970", Moments(TimeUnit.Nanosecond, 1_000, -1) },
         { "a time with digits below the microsecond", Times(1_000, 1_001) },
+        { "a duration with digits below the microsecond", Spans(DurationType.Nanosecond, 1_000, -1_001) },
+        { "a duration past the range", Spans(DurationType.Second, 0, long.MaxValue / 1_000) },
         { "seconds past the range", Moments(TimeUnit.Second, 0, long.MaxValue / 1_000) },
         { "a time of day", Days(0, 1) },
         { "a decimal past the default width", Wide(50, 2, "1.00", "123456789012345678901234567890.00") },

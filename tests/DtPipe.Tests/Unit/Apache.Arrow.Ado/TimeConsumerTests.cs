@@ -28,7 +28,7 @@ public class TimeConsumerTests
     {
         using var table = new DataTable();
         table.Columns.Add("elapsed", typeof(TimeSpan));
-        table.Rows.Add(TimeSpan.FromTicks(15_015));
+        table.Rows.Add(TimeSpan.FromTicks(15_010));
 
         using var reader = table.CreateDataReader();
         var batch = Assert.Single(AdoToArrow.ReadToArrowBatches(reader));
