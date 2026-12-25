@@ -52,6 +52,10 @@ internal static class TemporalReads
         return value is TimeSpan span ? span : throw CannotRead(value, readAs);
     }
 
+    /// <summary><paramref name="value"/> counted in <paramref name="unit"/>, refused when that would cut it.</summary>
+    public static long Whole(TimeSpan value, TimeUnit unit)
+        => TemporalUnits.IsWhole(value.Ticks, unit) ? TemporalUnits.FromTicks(value, unit) : throw new FinerThanUnitException();
+
     /// <summary>The fault of a value of another type: it names the type, never the value.</summary>
     public static InvalidCastException CannotRead(object value, string readAs)
         => new($"A {value.GetType().Name} cannot be read as {readAs}.");
@@ -75,7 +79,7 @@ public sealed class Date64Consumer : BaseAdoConsumer<Date64Array.Builder, Date64
     }
 }
 
-/// <summary>A moment or a time of day that carries digits below the unit its column counts in, which reading it would drop.</summary>
+/// <summary>A moment, a time of day or a duration that carries digits below the unit its column counts in, which reading it would drop.</summary>
 public sealed class FinerThanUnitException() : OverflowException("The value carries digits below the unit of its column.");
 
 public sealed class TimestampConsumer : BaseAdoConsumer<TimestampArray.Builder, TimestampArray, TimestampType>
@@ -117,8 +121,8 @@ public sealed class TimestampConsumer : BaseAdoConsumer<TimestampArray.Builder, 
 }
 
 /// <summary>
-/// An elapsed time in the unit its column declares. A value finer than the unit is truncated toward zero;
-/// a value the unit cannot hold is refused by its column.
+/// An elapsed time in the unit its column declares. A value finer than the unit, or one the unit
+/// cannot hold, is refused by its column.
 /// </summary>
 public sealed class DurationConsumer : BaseAdoConsumer<DurationArray.Builder, DurationArray, DurationType>
 {
@@ -129,7 +133,7 @@ public sealed class DurationConsumer : BaseAdoConsumer<DurationArray.Builder, Du
     protected override void ConsumeValue(DbDataReader reader)
     {
         var value = TemporalReads.ReadTimeSpan(ref _read, reader, ColumnIndex, "a duration");
-        Builder.Append(TemporalUnits.FromTicks(value, ArrowTypeInstance.Unit));
+        Builder.Append(TemporalReads.Whole(value, ArrowTypeInstance.Unit));
     }
 }
 
@@ -175,14 +179,11 @@ public sealed class Time64Consumer : BaseAdoConsumer<Time64Array.Builder, Time64
 
     /// <summary>Microseconds since midnight; a value outside one day is refused naming <paramref name="columnName"/>.</summary>
     public static long ToMicroseconds(TimeSpan value, string columnName)
-        => TemporalUnits.IsTimeOfDay(value) ? Whole(value, TimeUnit.Microsecond) : throw NotATimeOfDay(value, columnName);
+        => TemporalUnits.IsTimeOfDay(value) ? TemporalReads.Whole(value, TimeUnit.Microsecond) : throw NotATimeOfDay(value, columnName);
 
     /// <summary>A count of <paramref name="unit"/> since midnight; the column is named only to refuse a value outside one day.</summary>
     internal static long SinceMidnight(TimeSpan value, TimeUnit unit, DbDataReader reader, int ordinal)
-        => TemporalUnits.IsTimeOfDay(value) ? Whole(value, unit) : throw NotATimeOfDay(value, reader.GetName(ordinal));
-
-    private static long Whole(TimeSpan value, TimeUnit unit)
-        => TemporalUnits.IsWhole(value.Ticks, unit) ? TemporalUnits.FromTicks(value, unit) : throw new FinerThanUnitException();
+        => TemporalUnits.IsTimeOfDay(value) ? TemporalReads.Whole(value, unit) : throw NotATimeOfDay(value, reader.GetName(ordinal));
 
     private static InvalidDataException NotATimeOfDay(TimeSpan value, string columnName)
         => new($"Column '{columnName}' holds {value}, which is not a time of day (0 to 24 hours). " +

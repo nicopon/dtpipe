@@ -644,6 +644,7 @@ reader brings the column, at any depth, to the form every step and every writer 
 | A date in milliseconds | A date. One that carries a time of day is refused |
 | A timestamp in seconds, milliseconds or nanoseconds | A timestamp in microseconds. One with digits below them, or outside the years they count, is refused |
 | A time of day in seconds, milliseconds or nanoseconds | A time of day in microseconds. One with digits below them is refused |
+| A duration in seconds, milliseconds or nanoseconds | A duration in microseconds. One with digits below them, or past what they count, is refused |
 | A decimal on 32, 64 or 256 bits | The same decimal on 128 bits |
 | A decimal declared past 38 digits | A decimal with no declared width: `decimal(38,18)`, where a value that does not fit is refused |
 | A half-precision float | A 32-bit float |
@@ -681,7 +682,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN` or more digits than a `decimal` holds under `numeric`; a `text[]` of two dimensions | `pg:` reader | `col::text` |
 | A decimal past the width it reads under | The database readers | A cast in the source query |
 | A decimal with more than 28 decimals, or more significant digits than a `decimal` keeps (28, or 29 under 7.9 · 10²⁸) | `csv:`, `jsonl:` and `pg:`, and `duck:` into a column of another type, from `duck:`, `arrow:`, `parquet:` or a `--sql` step | A cast in the source query or the SQL step, to a float or to text |
-| A timestamp or a time of day with digits below the microsecond: a `TIMESTAMP_NS`, a `TIME_NS`, a `datetime2(7)`, a `time(7)`, an Oracle `TIMESTAMP(9)`, a Parquet INT96 | `duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`, `mssql:`, `ora:` | A cast to six digits in the source query |
+| A timestamp, a time of day or a duration with digits below the microsecond: a `TIMESTAMP_NS`, a `TIME_NS`, a `datetime2(7)`, a `time(7)`, an Oracle `TIMESTAMP(9)`, a Parquet INT96 | `duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`, `mssql:`, `ora:` | A cast to six digits in the source query |
 | A value past the width of its Arrow type | Any reader | A cast in the source query, or a `string` column |
 | A text that does not read as the declared or inferred type: `1,5` under `decimal`, more digits than a `decimal` holds, or more decimals than its column's width; a moment with digits below the microsecond | `csv:`, `jsonl:`, `xml:` | Correct the cell, or a `string` column |
 | A value of another kind than its `list` or `struct` column | `jsonl:` | A `string` column, which keeps its JSON text |
