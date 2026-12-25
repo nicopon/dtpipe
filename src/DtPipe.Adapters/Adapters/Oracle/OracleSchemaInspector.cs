@@ -192,8 +192,13 @@ public sealed class OracleSchemaInspector : ISchemaInspector
                 maxLength,
                 precision,
                 scale,
-                IsCaseSensitive: colName != colName.ToUpperInvariant()
-            ));
+                IsCaseSensitive: colName != colName.ToUpperInvariant())
+            {
+                Field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable),
+                // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
+                FractionDigits = nativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase) ? 0
+                    : nativeType.StartsWith("TIMESTAMP", StringComparison.OrdinalIgnoreCase) ? scale : null
+            });
         }
 
         return new TargetSchemaInfo(

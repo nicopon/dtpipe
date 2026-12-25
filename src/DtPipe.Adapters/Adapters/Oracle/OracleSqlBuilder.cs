@@ -8,7 +8,7 @@ namespace DtPipe.Adapters.Oracle;
 
 internal static class OracleSqlBuilder
 {
-    public static (string Sql, OracleDbType[] Types) BuildMergeSql(
+    public static string BuildMergeSql(
         string targetTable,
         IReadOnlyList<PipeColumnInfo> columns,
         List<string> keyColumns,
@@ -66,11 +66,10 @@ internal static class OracleSqlBuilder
         }
         sb.Append(')');
 
-        var types = columns.Select(c => OracleColumns.BindTypeOf(c.ClrType)).ToArray();
-        return (sb.ToString(), types);
+        return sb.ToString();
     }
 
-    public static (string Sql, OracleDbType[] Types) BuildInsertSql(
+    public static string BuildInsertSql(
         string targetTable,
         IReadOnlyList<PipeColumnInfo> columns,
         ISqlDialect dialect,
@@ -99,7 +98,6 @@ internal static class OracleSqlBuilder
         }
         sb.Append(')');
 
-        var types = columns.Select(c => OracleColumns.BindTypeOf(c.ClrType)).ToArray();
-        return (sb.ToString(), types);
+        return sb.ToString();
     }
 }

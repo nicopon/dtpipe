@@ -1,5 +1,4 @@
 using Apache.Arrow;
-using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using Oracle.ManagedDataAccess.Client;
@@ -25,27 +24,13 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     private OracleParameter[]? _insertParameters;
     private OracleCommand? _mergeCommand;
     private OracleParameter[]? _mergeParameters;
-    private Func<object?, object?>[]? _converters;
+    // The batches read as the target's columns.
+    private TargetConversion? _conversion;
 
     // Helper property to avoid casting _connection everywhere
     private OracleConnection OracleConnection => (OracleConnection)_connection!;
 
-    // Maps column names to target DB types (e.g. "ID" -> OracleDbType.Raw)
-    private Dictionary<string, OracleDbType>? _targetColumnTypes;
-
-    // What each target column keeps of a value and its type as Oracle spells it, by name, and the source's columns, read
-    // before the columns take the target's types: the converters judge a value of the one against the other.
-    private Dictionary<string, ColumnKeeps>? _targetKeeps;
-    private Dictionary<string, string>? _nativeTypes;
-    private PipeColumnInfo[]? _sourceColumns;
-
-    // The target columns that hold an instant (WITH TIME ZONE, WITH LOCAL TIME ZONE), by name, which the type map reads
-    // as DateTime. The converter writes an instant there, with its offset, whatever the source sends: a DateTime bound
-    // to such a column takes the session's zone, the host's.
-    private HashSet<string>? _instantColumns;
-
     private List<string> _keyColumns = new();
-    private List<int> _keyIndices = new();
 
     public override ISqlDialect Dialect => new DtPipe.Adapters.Oracle.OracleDialect();
 
@@ -89,7 +74,6 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
     {
-        _sourceColumns = _columns!.ToArray();
         var result = _options.Strategy switch
         {
             OracleWriteStrategy.Recreate => await ApplyRecreateStrategyAsync(ct),
@@ -100,17 +84,16 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
         if (_options.Strategy is OracleWriteStrategy.Upsert or OracleWriteStrategy.Ignore)
         {
-            await ResolveMergeKeysAsync(ct);
+            await ResolveKeysAsync(_keyColumns, ct);
         }
 
-        await SyncFromTargetAsync(ct);
         return result;
     }
 
     protected override async ValueTask OnInitializedAsync(CancellationToken ct)
     {
-        InitializeCommands();
-        await ValueTask.CompletedTask;
+        _conversion = await ConversionAsync(ct);
+        InitializeCommands(_conversion.Columns);
     }
 
     protected override async Task ExecuteDropTableSafeAsync(CancellationToken ct)
@@ -122,77 +105,14 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         catch (OracleException ex) when (ex.Number == 942) { /* ORA-00942: table or view does not exist */ }
     }
 
-    private async Task ResolveMergeKeysAsync(CancellationToken ct)
-    {
-        // 1. Sync columns from target
-        var targetInfo = await InspectTargetAsync(ct);
-        if (targetInfo != null)
-        {
-            SyncColumnsFromIntrospection(targetInfo);
-        }
-
-        // 2. Resolve Keys using base class logic
-        await base.ResolveKeysAsync(_keyColumns, ct);
-
-        // 3. Resolve key indices (Oracle-specific)
-        foreach (var key in _keyColumns)
-        {
-            var idx = -1;
-            for (int i = 0; i < _columns!.Count; i++)
-            {
-                if (string.Equals(_columns[i].Name, key, StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            }
-            if (idx == -1) throw new InvalidOperationException($"Key column '{key}' not found in source columns.");
-            _keyIndices.Add(idx);
-        }
-    }
-
-    private async Task SyncFromTargetAsync(CancellationToken ct)
-    {
-        // Introspect target types (Fix for ORA-00932 BLOB/RAW mismatch)
-        try
-        {
-            var schemaInfo = await InspectTargetAsync(ct);
-            if (schemaInfo != null)
-            {
-                SyncColumnsFromIntrospection(schemaInfo);
-                _targetColumnTypes = new Dictionary<string, OracleDbType>(StringComparer.OrdinalIgnoreCase);
-                _targetKeeps = new Dictionary<string, ColumnKeeps>(StringComparer.OrdinalIgnoreCase);
-                _nativeTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                _instantColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var col in schemaInfo.Columns)
-                {
-                    if (col.NativeType.Contains("TIME ZONE", StringComparison.OrdinalIgnoreCase)) _instantColumns.Add(col.Name);
-                    var dbType = OracleColumns.BindTypeOfNative(col.NativeType);
-                    if (dbType.HasValue)
-                    {
-                        _targetColumnTypes[col.Name] = dbType.Value;
-                    }
-                    _targetKeeps[col.Name] = KeepsOf(col);
-                    _nativeTypes[col.Name] = col.NativeType;
-                }
-            }
-        }
-        catch (Exception ex)
-        {
-            if (_logger.IsEnabled(LogLevel.Warning))
-                _logger.LogWarning(ex, "Failed to inspect target schema types. Parameter binding will rely on Source types.");
-        }
-    }
-
-    // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
-    private static ColumnKeeps KeepsOf(TargetColumnInfo column)
-    {
-        var type = column.InferredClrType ?? typeof(string);
-        if (type != typeof(DateTime) && type != typeof(DateTimeOffset)) return ColumnKeeps.Of(type, column.Precision, column.Scale);
-        return column.NativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase)
-            ? new ColumnKeeps(FractionDigits: 0)
-            : ColumnKeeps.Of(type, column.Scale, null);
-    }
+    /// <summary>
+    /// A TIMESTAMP WITH TIME ZONE or WITH LOCAL TIME ZONE reads as a moment and holds an instant: the instant is written there,
+    /// with its offset, whatever the source sends, since a moment bound to it takes the session's zone, the host's.
+    /// </summary>
+    protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
+        => column.Target.NativeType.Contains("TIME ZONE", StringComparison.OrdinalIgnoreCase)
+            ? column with { Target = column.Target with { Field = TargetField.Of(column.Target.Name, typeof(DateTimeOffset), null, null, column.Target.IsNullable) } }
+            : column;
 
     protected override string GetTruncateTableSql(string tableName)
         => $"TRUNCATE TABLE {tableName}";
@@ -203,25 +123,21 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     protected override string AddColumnKeyword => "ADD";
 
     /// <summary>
-    /// Binds a batch a column at a time, which is what the driver's array binding takes: a cell reads as its column's
-    /// reading (<see cref="ArrowTypeMap.CompileValueReader"/>), compiled once per column of the batch, and goes through
-    /// the column's converter. The writer owns the batch and disposes it.
+    /// Binds a batch a column at a time, which is what the driver's array binding takes, each cell read as its target's
+    /// column. The writer owns the batch and disposes it.
     /// </summary>
     public override async ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
         using (batch)
         {
-            if (batch.Length == 0) return;
-            var cells = new Func<int, object?>[batch.ColumnCount];
-            for (var i = 0; i < cells.Length; i++)
-                cells[i] = ArrowTypeMap.CompileValueReader(batch.Column(i), batch.Schema.GetFieldByIndex(i));
-            await WriteAsync(batch.Length, (row, column) => cells[column](row), ct);
+            if (batch.Length > 0) await WriteAsync(batch, ct);
         }
     }
 
-    private async ValueTask WriteAsync(int rowCount, Func<int, int, object?> cell, CancellationToken ct)
+    private async ValueTask WriteAsync(RecordBatch batch, CancellationToken ct)
     {
-        if (_columns is null) throw new InvalidOperationException("Not initialized");
+        if (_conversion is null) throw new InvalidOperationException("Not initialized");
+        var rowCount = batch.Length;
 
         if (_options.Strategy == OracleWriteStrategy.Upsert || _options.Strategy == OracleWriteStrategy.Ignore)
         {
@@ -230,7 +146,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Executing Merge for batch of {Count} rows", rowCount);
             _mergeCommand.ArrayBindCount = rowCount;
-            BindColumns(_mergeParameters, rowCount, cell);
+            BindColumns(_mergeParameters, _conversion.Read(batch), rowCount);
             await _mergeCommand.ExecuteNonQueryAsync(ct);
             return;
         }
@@ -244,7 +160,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                 throw new InvalidOperationException("Insert command not initialized");
 
             _insertCommand.ArrayBindCount = rowCount;
-            BindColumns(_insertParameters, rowCount, cell);
+            BindColumns(_insertParameters, _conversion.Read(batch), rowCount);
 
             try
             {
@@ -266,8 +182,8 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
                 _logger.LogDebug("Starting BulkCopy for batch of {Count} rows into {Table}", rowCount, _quotedTargetTableName);
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
-            // The bulk copy reads the cells the converters give, as the array binding binds them.
-            using var dataReader = new ObjectArrayDataReader(_columns, Converted(rowCount, cell));
+            // The bulk copy reads a record at a time the values the array binding binds.
+            using var dataReader = new ObjectListDataReader(_conversion, batch, OracleTypeConverter.ToBindValue);
             await Task.Run(() => _bulkCopy.WriteToServer(dataReader), ct);
             watch.Stop();
             if (_logger.IsEnabled(LogLevel.Debug))
@@ -275,52 +191,18 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
         }
     }
 
-    // The driver's bulk copy reads a record at a time: the cells of each, through the column's converter.
-    private List<object?[]> Converted(int rowCount, Func<int, int, object?> cell)
-    {
-        var converted = new List<object?[]>(rowCount);
-        for (var row = 0; row < rowCount; row++)
-        {
-            var cells = new object?[_columns!.Count];
-            for (var i = 0; i < cells.Length; i++)
-            {
-                var value = cell(row, i);
-                cells[i] = value is null || value == DBNull.Value ? null : _converters![i](value) is { } c && c != DBNull.Value ? c : null;
-            }
-            converted.Add(cells);
-        }
-        return converted;
-    }
-
     /// <summary>
-    /// Binds each column's cells as one array of its parameter, through the column's converter.
-    /// Used by both Insert (Array Binding) and Merge (MERGE SQL) paths.
+    /// Binds each column's cells as one array of its parameter. Used by both Insert (Array Binding) and Merge (MERGE SQL) paths.
     /// </summary>
-    private void BindColumns(OracleParameter[] paramsArray, int rowCount, Func<int, int, object?> cell)
+    private static void BindColumns(OracleParameter[] parameters, IReadOnlyList<TargetCells> cells, int rowCount)
     {
-        for (int colIndex = 0; colIndex < _columns!.Count; colIndex++)
+        for (var column = 0; column < parameters.Length; column++)
         {
-            var colValues = new object?[rowCount];
-            var colType = _columns[colIndex].ClrType;
-            bool isBool = colType == typeof(bool);
-
-            for (int rowIndex = 0; rowIndex < rowCount; rowIndex++)
-            {
-                var val = cell(rowIndex, colIndex);
-                if (val is null || val == DBNull.Value)
-                {
-                    colValues[rowIndex] = DBNull.Value;
-                }
-                else if (isBool)
-                {
-                    colValues[rowIndex] = ((bool)val) ? 1 : 0;
-                }
-                else
-                {
-                    colValues[rowIndex] = _converters![colIndex](val);
-                }
-            }
-            paramsArray[colIndex].Value = colValues;
+            var cell = cells[column].Reader();
+            var values = new object[rowCount];
+            for (var row = 0; row < rowCount; row++)
+                values[row] = cell(row) is { } value ? OracleTypeConverter.ToBindValue(value) : DBNull.Value;
+            parameters[column].Value = values;
         }
     }
 
@@ -367,26 +249,23 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     }
 
 
-
-    private void InitializeCommands()
+    private void InitializeCommands(IReadOnlyList<TargetConversion.Column> placed)
     {
-        _converters = new Func<object?, object?>[_columns!.Count];
-        for (int i = 0; i < _columns.Count; i++)
-        {
-            var keeps = _targetKeeps is not null && _targetKeeps.TryGetValue(_columns[i].Name, out var kept) ? kept : default;
-            var source = _sourceColumns?[i] ?? _columns[i];
-            var target = _instantColumns?.Contains(_columns[i].Name) == true ? typeof(DateTimeOffset) : _columns[i].ClrType;
-            var spelling = ColumnSpelling.Of(_nativeTypes?.GetValueOrDefault(_columns[i].Name), source.Field);
-            var convert = CompositeCellJson.Wrap(ColumnConverterFactory.Build(source.ClrType, target, SourceName(source), keeps, spelling), target);
-            _converters[i] = v => convert(v) is { } c ? OracleTypeConverter.ToBindValue(c) : null;
-        }
+        // The columns written, under the names and the case of the table's.
+        var columns = placed.Select(c => new PipeColumnInfo(c.Target.Field!, c.Target.IsCaseSensitive)).ToList();
 
         if (_options.Strategy == OracleWriteStrategy.Upsert || _options.Strategy == OracleWriteStrategy.Ignore)
         {
             bool isUpsert = _options.Strategy == OracleWriteStrategy.Upsert;
-            var (mergeSql, types) = OracleSqlBuilder.BuildMergeSql(
+            foreach (var key in _keyColumns)
+            {
+                if (!columns.Any(c => string.Equals(c.Name, key, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException($"Key column '{key}' is not a column of both the source and {_quotedTargetTableName}.");
+            }
+
+            var mergeSql = OracleSqlBuilder.BuildMergeSql(
                 _quotedTargetTableName,
-                _columns!,
+                columns,
                 _keyColumns,
                 Dialect,
                 isUpsert,
@@ -399,25 +278,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             _mergeCommand.BindByName = true;
             _mergeCommand.CommandText = mergeSql;
 
-            _mergeParameters = new OracleParameter[_columns!.Count];
-            for (int i = 0; i < _columns.Count; i++)
-            {
-                var p = _mergeCommand.CreateParameter();
-                p.ParameterName = $"v{i}";
-
-                // Override type if target is known (e.g. RAW vs BLOB)
-                if (_targetColumnTypes != null && _targetColumnTypes.TryGetValue(_columns[i].Name, out var targetType))
-                {
-                    p.OracleDbType = targetType;
-                }
-                else
-                {
-                    p.OracleDbType = types[i];
-                }
-
-                _mergeCommand.Parameters.Add(p);
-                _mergeParameters[i] = p;
-            }
+            _mergeParameters = AddParameters(_mergeCommand, placed);
         }
         else if (_options.InsertMode == OracleInsertMode.Bulk)
         {
@@ -443,18 +304,17 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             }
 
             _bulkCopy.BulkCopyTimeout = 0;
-            foreach (var col in _columns!)
+            foreach (var col in columns)
             {
-                // Columns are already globally normalized in InitializeAsync
                 _bulkCopy.ColumnMappings.Add(col.Name, SqlIdentifierHelper.GetSafeIdentifier(Dialect, col));
             }
         }
         else
         {
             bool useAppendHint = _options.InsertMode == OracleInsertMode.Append;
-            var (insertSql, types) = OracleSqlBuilder.BuildInsertSql(
+            var insertSql = OracleSqlBuilder.BuildInsertSql(
                 _quotedTargetTableName,
-                _columns!,
+                columns,
                 Dialect,
                 useAppendHint,
                 _options.DateTimeMapping);
@@ -466,25 +326,22 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
             _insertCommand.BindByName = true;
             _insertCommand.CommandText = insertSql;
 
-            _insertParameters = new OracleParameter[_columns!.Count];
-            for (int i = 0; i < _columns.Count; i++)
-            {
-                _insertParameters[i] = _insertCommand.CreateParameter();
-                _insertParameters[i].ParameterName = $"v{i}";
-
-                // Override type if target is known
-                if (_targetColumnTypes != null && _targetColumnTypes.TryGetValue(_columns[i].Name, out var targetType))
-                {
-                    _insertParameters[i].OracleDbType = targetType;
-                }
-                else
-                {
-                    _insertParameters[i].OracleDbType = types[i];
-                }
-
-                _insertCommand.Parameters.Add(_insertParameters[i]);
-            }
+            _insertParameters = AddParameters(_insertCommand, placed);
         }
+    }
+
+    // A parameter per column written, of the type its column takes: a BLOB is not bound as a RAW is.
+    private static OracleParameter[] AddParameters(OracleCommand command, IReadOnlyList<TargetConversion.Column> placed)
+    {
+        var parameters = new OracleParameter[placed.Count];
+        for (var i = 0; i < parameters.Length; i++)
+        {
+            parameters[i] = command.CreateParameter();
+            parameters[i].ParameterName = $"v{i}";
+            parameters[i].OracleDbType = OracleColumns.BindTypeOf(placed[i].Target.NativeType);
+            command.Parameters.Add(parameters[i]);
+        }
+        return parameters;
     }
 
     #endregion

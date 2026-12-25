@@ -1,3 +1,4 @@
+using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 
@@ -15,6 +16,9 @@ public class OracleTypeConverter : ITypeMapper
     public string MapToProviderType(Type clrType) => OracleColumns.KeywordOf(clrType);
 
     public Type MapFromProviderType(string providerType) => OracleColumns.ClrOf(providerType);
+
+    public Field? FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
+        => OracleColumns.FieldOf(name, nativeType, precision, scale, nullable);
 
     public string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength)
         => OracleColumns.NativeTypeOf(dataType, dataLength, precision, scale, charLength);

@@ -17,6 +17,7 @@ public sealed class ObjectListDataReader : DbDataReader
 {
     private readonly Func<int, object?>[] _cells;
     private readonly int _rowCount;
+    private readonly Func<object, object>? _bind;
     private readonly string[] _columnNames;
     private readonly Type[] _columnTypes;
     private readonly object[] _currentRow;
@@ -26,9 +27,10 @@ public sealed class ObjectListDataReader : DbDataReader
 
     /// <summary>
     /// A reader over the cells <paramref name="conversion"/> reads off <paramref name="batch"/>, which stays the caller's: one
-    /// field per column of the target, under its name and in the type it holds.
+    /// field per column of the target, under its name and in the type it holds. <paramref name="bind"/> gives what the driver
+    /// takes for a value, where it takes another than the value itself.
     /// </summary>
-    public ObjectListDataReader(TargetConversion conversion, RecordBatch batch)
+    public ObjectListDataReader(TargetConversion conversion, RecordBatch batch, Func<object, object>? bind = null)
     {
         _columnNames = conversion.Columns.Select(c => c.Target.Name).ToArray();
         _columnTypes = conversion.Columns.Select(c => ArrowTypeMap.GetClrTypeFromField(c.Target.Field!)).ToArray();
@@ -36,6 +38,7 @@ public sealed class ObjectListDataReader : DbDataReader
         _fieldCount = _cells.Length;
         _currentRow = new object[_fieldCount];
         _rowCount = batch.Length;
+        _bind = bind;
     }
 
     public override bool Read()
@@ -44,7 +47,8 @@ public sealed class ObjectListDataReader : DbDataReader
         if (_row >= _rowCount)
             return false;
 
-        for (int i = 0; i < _fieldCount; i++) _currentRow[i] = _cells[i](_row) ?? DBNull.Value;
+        for (int i = 0; i < _fieldCount; i++)
+            _currentRow[i] = _cells[i](_row) is { } value ? _bind is null ? value : _bind(value) : DBNull.Value;
         return true;
     }
 
