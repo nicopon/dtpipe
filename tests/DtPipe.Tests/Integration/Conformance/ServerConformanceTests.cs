@@ -168,7 +168,8 @@ public sealed class ServerConformanceTests : IDisposable
     /// column. A text reads as the column's type and is refused where the column would round or cut it; a double is read
     /// at its 15 digits; a pair with no conversion is refused. The source is a CSV of a <c>text</c> or a <c>double</c>,
     /// or <c>duck</c>, whose value is the expression DuckDB reads. <c>mysqlstd</c> is MySQL under
-    /// <c>--insert-mode Standard</c>, what a server with <c>local_infile=OFF</c> gets.
+    /// <c>--insert-mode Standard</c>, what a server with <c>local_infile=OFF</c> gets, and <c>orabulk</c> Oracle under
+    /// <c>--insert-mode Bulk</c>, whose load cuts what its column is too short for.
     /// </summary>
     private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TypedColumns =
     [
@@ -251,6 +252,13 @@ public sealed class ServerConformanceTests : IDisposable
         ("ora", "VARCHAR2(60)", "duck", Bytes, "named"),
         ("ora", "TIMESTAMP(6) WITH TIME ZONE", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000+00:00"),
         ("ora", "BINARY_FLOAT", "duck", "1e300::DOUBLE", "named"),
+        ("ora", "INTEGER", "double", "2.5", "named"),
+        ("ora", "NUMBER(5,-2)", "duck", "1200::INTEGER", "1200"),
+        ("ora", "NUMBER(5,-2)", "duck", "1250::INTEGER", "named"),
+        ("orabulk", "VARCHAR2(3)", "duck", "'ééé'", "named"),
+        ("orabulk", "NVARCHAR2(3)", "duck", "'ééé'", "ééé"),
+        ("orabulk", "NVARCHAR2(3)", "duck", "'abcd'", "named"),
+        ("orabulk", "RAW(2)", "duck", "'abc'::BLOB", "named"),
         ("ora", "DATE", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
     ];
 
@@ -398,7 +406,7 @@ public sealed class ServerConformanceTests : IDisposable
         await TableLock.WaitAsync();
         try
         {
-            var engine = server == "mysqlstd" ? "mysql" : server;
+            var engine = server switch { "mysqlstd" => "mysql", "orabulk" => "ora", _ => server };
             var endpoint = Endpoint(engine);
             var cell = System.Array.FindIndex(TypedColumns, c => c.Server == server && c.Column == column && c.Source == source && c.Value == value);
             var expected = TypedColumns[cell].Expected;
@@ -417,12 +425,12 @@ public sealed class ServerConformanceTests : IDisposable
                 _ => "v",
             };
 
-            string[] mode = server == "mysqlstd" ? ["--insert-mode", "Standard"] : [];
+            string[] mode = server switch { "mysqlstd" => ["--insert-mode", "Standard"], "orabulk" => ["--insert-mode", "Bulk"], _ => [] };
             string[] step = road == "columnar" ? ["--filter", "true"] : [];
             var written = await RunAsync([.. await SourceAsync(source, value), .. step, "-o", endpoint, "-t", table, .. mode, "--no-stats"]);
 
             var actual = written.Exit == 0
-                ? await ReadAsync(endpoint, server == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT {read} FROM {table}", row: false)
+                ? await ReadAsync(endpoint, engine == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT {read} FROM {table}", row: false)
                 : written.Named ? "named" : $"raw: exit {written.Exit}";
             Assert.Equal(expected, actual);
         }

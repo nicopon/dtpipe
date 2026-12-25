@@ -22,6 +22,9 @@ public sealed class OracleSchemaInspector : ISchemaInspector
 
     public bool RequiresTargetInspection => true;
 
+    // The database's character set, which says whether a text column's length in bytes is its length in characters.
+    private const string CharacterSet = "(SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_CHARACTERSET')";
+
     public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
         if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Starting target schema inspection for table {Table}", _tableName);
@@ -145,12 +148,12 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         var colView = GetView("TAB_COLUMNS");
         var columnsSql = hasOwner
             ? $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
             FROM {colView}
             WHERE owner = :p_owner AND table_name = :p_table
             ORDER BY column_id"
             : $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
             FROM {colView}
             WHERE table_name = :p_table
             ORDER BY column_id";
@@ -179,6 +182,8 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             var scale = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5);
             var charLength = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
 
+            var characterSet = reader.IsDBNull(7) ? "" : reader.GetString(7);
+
             var nativeType = OracleTypeConverter.Instance.BuildNativeType(dataType, dataLength, precision, scale, charLength);
             var maxLength = charLength ?? dataLength;
 
@@ -195,6 +200,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
                 IsCaseSensitive: colName != colName.ToUpperInvariant())
             {
                 Field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable),
+                MaxBytes = OracleColumns.CountsBytes(dataType, characterSet) ? dataLength : null,
                 // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
                 FractionDigits = nativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase) ? 0
                     : nativeType.StartsWith("TIMESTAMP", StringComparison.OrdinalIgnoreCase) ? scale : null

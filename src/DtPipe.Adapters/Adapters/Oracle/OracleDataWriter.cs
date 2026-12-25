@@ -112,7 +112,7 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
     protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
         => column.Target.NativeType.Contains("TIME ZONE", StringComparison.OrdinalIgnoreCase)
             ? column with { Target = column.Target with { Field = TargetField.Of(column.Target.Name, typeof(DateTimeOffset), null, null, column.Target.IsNullable) } }
-            : column;
+            : column with { Keep = OracleColumns.KeepOf(column.SourceName, column.Target, _options.InsertMode == OracleInsertMode.Bulk) };
 
     protected override string GetTruncateTableSql(string tableName)
         => $"TRUNCATE TABLE {tableName}";

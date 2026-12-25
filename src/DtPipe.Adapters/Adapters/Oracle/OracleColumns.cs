@@ -1,9 +1,12 @@
+using System.Text;
 using System.Text.RegularExpressions;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Models;
 using Oracle.ManagedDataAccess.Client;
 
 namespace DtPipe.Adapters.Oracle;
@@ -120,14 +123,47 @@ internal static partial class OracleColumns
             : TargetField.Of(name, ClrOf(providerType), precision, scale, nullable);
 
     /// <summary>
+    /// What a column does to a value of its type, where Oracle changes one without a word, or null: a <c>NUMBER</c> of a negative
+    /// scale rounds left of the point, and the bulk load (<paramref name="bulk"/>) cuts a text or bytes longer than the column.
+    /// </summary>
+    public static Func<object, object>? KeepOf(string column, TargetColumnInfo target, bool bulk)
+    {
+        if (target.Scale is < 0 and var scale && ClrOf(target.NativeType) == typeof(decimal))
+        {
+            var step = 1m;
+            for (var i = scale; i < 0 && step < 1e27m; i++) step *= 10m;
+            return v => v is not decimal number || number % step == 0
+                ? v
+                : throw new ValueNotKeptException(
+                    $"Column '{column}' is {target.NativeType}, which keeps multiples of {step}, and the source sends a number between two, " +
+                    "which the writer does not round: round it in the query.");
+        }
+
+        if (!bulk || !ByName.TryGetValue(BareName(target.NativeType), out var found) || found.Name.Spelling is not (Shape.CharLength or Shape.ByteLength)) return null;
+        var characters = found.Name.Spelling == Shape.CharLength ? target.MaxLength : null;
+        return v => (v is string text && (text.Length > characters || Encoding.UTF8.GetByteCount(text) > target.MaxBytes))
+                || (v is byte[] bytes && bytes.Length > target.MaxBytes)
+            ? throw new ValueNotKeptException(
+                $"Column '{column}' is {target.NativeType} and the source sends a longer value, which the bulk load would cut: " +
+                "write it to a wider column.")
+            : v;
+    }
+
+    /// <summary>
+    /// Whether the length in bytes the dictionary reports of a column of this <c>DATA_TYPE</c> binds it: a RAW, and a text of the
+    /// database's character set when that set takes more than a byte for some characters. A set of one byte a character is
+    /// named by its bits, then its own name (<c>WE8ISO8859P1</c>); a text of another is counted in UTF-8, which takes as many
+    /// bytes or more.
+    /// </summary>
+    public static bool CountsBytes(string dataType, string characterSet)
+        => dataType is "RAW" || (dataType is "VARCHAR2" or "CHAR" && !SingleByteSet().IsMatch(characterSet));
+
+    /// <summary>
     /// The type a value is bound under for a target column of this native type (every parenthesised precision dropped, so a
     /// <c>TIMESTAMP(6) WITH TIME ZONE</c> keeps its zone), text when the table names none.
     /// </summary>
     public static OracleDbType BindTypeOf(string nativeType)
-    {
-        var baseType = Parenthesised().Replace(nativeType, "").Trim();
-        return ByName.TryGetValue(baseType.ToUpperInvariant(), out var found) ? found.Name.Bind : OracleDbType.Varchar2;
-    }
+        => ByName.TryGetValue(BareName(nativeType), out var found) ? found.Name.Bind : OracleDbType.Varchar2;
 
     /// <summary>
     /// The native type of a target column rebuilt from the parts its dictionary view reports: the name, with its length or
@@ -158,4 +194,9 @@ internal static partial class OracleColumns
 
     [GeneratedRegex(@"\s*\([^)]*\)")]
     private static partial Regex Parenthesised();
+
+    [GeneratedRegex("^[A-Z]+[78][A-Z]")]
+    private static partial Regex SingleByteSet();
+
+    private static string BareName(string nativeType) => Parenthesised().Replace(nativeType, "").Trim().ToUpperInvariant();
 }

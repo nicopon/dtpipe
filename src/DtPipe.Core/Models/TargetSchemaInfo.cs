@@ -54,6 +54,12 @@ public sealed record TargetColumnInfo(
     /// <summary>The digits of a second a time or a timestamp keeps, which its field's unit does not say.</summary>
     public int? FractionDigits { get; init; }
 
+    /// <summary>
+    /// The bytes the column holds, where it counts them: a binary column, or a text column that is full before its
+    /// <see cref="MaxLength"/> characters when some take more than a byte. Null when the catalog reports none.
+    /// </summary>
+    public int? MaxBytes { get; init; }
+
     /// <summary>False for a type no value of the pipeline has a form for: the column takes nulls alone.</summary>
     public bool TakesValues { get; init; } = true;
 }
