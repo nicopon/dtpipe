@@ -25,11 +25,31 @@ namespace DtPipe.Adapters.DuckDB;
 /// the hooks run outside it.
 /// </para>
 /// </summary>
-public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, IHoldsDeclaredColumns
+public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, ITargetGate, IHoldsDeclaredColumns
 {
     /// <summary>What the type table has no column type for is refused before the target is touched (<see cref="DuckDbColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
         => ColumnTypeRefusals.Collect(schema, DuckDbColumns.Refusal);
+
+    /// <summary>
+    /// A name DuckDB cannot place (a catalog that is not attached, a name that is both a catalog and a schema) is refused in
+    /// a sample as in the run. A <c>Recreate</c> reads no target beforehand, so its DROP meets the name first.
+    /// </summary>
+    public async Task<IReadOnlyList<TargetRefusal>> RefuseAgainstTargetAsync(Schema schema, CancellationToken ct = default)
+    {
+        if (!RequiresTargetInspection || _target.Qualifiers.Count == 0) return [];
+
+        await EnsureConnectionOpenAsync(ct);
+        try
+        {
+            await DescribeTargetAsync(ct);
+            return [];
+        }
+        catch (InvalidOperationException ex)
+        {
+            return [new TargetRefusal(null, ex.Message)];
+        }
+    }
 
     private readonly string _connectionString;
     private readonly DuckDbWriterOptions _options;
@@ -42,13 +62,13 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     private IDbConnection? _connection;
     private System.Data.Common.DbTransaction? _transaction;
     private bool _initSqlApplied;
-    // The target --table names, known from the start: the engine inspects and migrates it before InitializeAsync.
+    // The target --table names, known from the start: the engine inspects and migrates it before InitializeAsync. Every
+    // statement names it by the one quoted text, so DuckDB resolves them all to one table.
+    private readonly DuckDbTableName _target;
     private readonly string _quotedTargetTableName;
     // The staging table of Upsert and Ignore: quoted for SQL, bare for the appender.
     private string? _stagingTable;
     private string? _stagingTableName;
-    private readonly string? _unquotedSchema;
-    private readonly string _unquotedTable;
     private IReadOnlyList<PipeColumnInfo>? _columns;
     private TargetSchemaInfo? _cachedSchema;
     private List<string> _keyColumns = new();
@@ -71,9 +91,8 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         _typeMapper = typeMapper;
         _resolver = resolver;
 
-        var parts = _options.Table.Split('.');
-        (_unquotedSchema, _unquotedTable) = parts.Length == 2 ? (parts[0], parts[1]) : (null, _options.Table);
-        _quotedTargetTableName = BuildQuotedTableName(_unquotedSchema, _unquotedTable);
+        _target = DuckDbTableName.Parse(_options.Table);
+        _quotedTargetTableName = _target.Quoted;
     }
 
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
@@ -132,8 +151,6 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                 _ => MergeMode.Insert,
             };
             var spec = new MergeSpec(
-                // Initialized in InitializeAsync (BuildQuotedTableName); CompleteAsync
-                // cannot run before it on this writer's lifecycle.
                 QuotedTargetTable: _quotedTargetTableName,
                 SourceTable: _stagingTable,
                 KeyColumns: _keyColumns,
@@ -251,7 +268,6 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     private async Task ApplyWriteStrategyAsync(CancellationToken ct)
     {
         InvalidateSchemaCache();
-        bool exists = await TableExistsAsync(_unquotedSchema, _unquotedTable, ct);
 
         if (_options.Strategy == DuckDbWriteStrategy.Recreate)
         {
@@ -273,21 +289,19 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
             await ExecuteNonQueryAsync($"DROP TABLE IF EXISTS {_quotedTargetTableName}", ct);
             await CreateTargetAsync(keyCols, ct);
-            // The inspection above cached the table that was just replaced.
-            InvalidateSchemaCache();
         }
-        else if (_options.Strategy == DuckDbWriteStrategy.Truncate && exists)
-        {
-            await ExecuteNonQueryAsync($"TRUNCATE TABLE {_quotedTargetTableName}", ct);
-        }
-        else if (_options.Strategy == DuckDbWriteStrategy.DeleteThenInsert && exists)
-        {
-            await ExecuteNonQueryAsync($"DELETE FROM {_quotedTargetTableName}", ct);
-        }
-        else if (!exists)
+        else if (await InspectTargetAsync(ct) is not { Exists: true })
         {
             var keyCols = string.IsNullOrEmpty(_options.Key) ? null : ColumnHelper.ResolveKeyColumns(_options.Key, _columns!);
             await CreateTargetAsync(keyCols, ct);
+        }
+        else if (_options.Strategy == DuckDbWriteStrategy.Truncate)
+        {
+            await ExecuteNonQueryAsync($"TRUNCATE TABLE {_quotedTargetTableName}", ct);
+        }
+        else if (_options.Strategy == DuckDbWriteStrategy.DeleteThenInsert)
+        {
+            await ExecuteNonQueryAsync($"DELETE FROM {_quotedTargetTableName}", ct);
         }
 
         if (_options.Strategy is DuckDbWriteStrategy.Upsert or DuckDbWriteStrategy.Ignore)
@@ -311,33 +325,8 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                 "The run is rolled back, so the target is left as it was. A catalog that holds no constraints " +
                 "creates its tables without --key.", ex);
         }
-    }
-
-    private async Task<bool> TableExistsAsync(string? schema, string table, CancellationToken ct)
-    {
-        using var cmd = _connection!.CreateCommand();
-        // DuckDB lowercases unquoted names in information_schema. 
-        // Using LOWER() ensures we find the table regardless of whether the test created it 
-        // unquoted (lowercase) or quoted (case-preserved).
-        if (string.IsNullOrEmpty(schema))
-        {
-            cmd.CommandText = $"SELECT COUNT(*) FROM information_schema.tables WHERE LOWER(table_name) = LOWER('{table}')";
-        }
-        else
-        {
-            cmd.CommandText = $"SELECT COUNT(*) FROM information_schema.tables WHERE LOWER(table_schema) = LOWER('{schema}') AND LOWER(table_name) = LOWER('{table}')";
-        }
-
-        if (cmd is System.Data.Common.DbCommand dbCmd)
-        {
-            var res = await dbCmd.ExecuteScalarAsync(ct);
-            return Convert.ToInt32(res) > 0;
-        }
-        else
-        {
-            var res = cmd.ExecuteScalar();
-            return Convert.ToInt32(res) > 0;
-        }
+        // The inspection before it cached the target's absence, or the table just replaced.
+        InvalidateSchemaCache();
     }
 
     private async Task SetupUpsertStagingAsync(CancellationToken ct)
@@ -353,7 +342,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
         // TEMP: the staging table lives in the connection's own temporary catalog, never in the target's,
         // so a lake attached as the target never stores it.
-        _stagingTableName = $"{_unquotedTable}_stage_{Guid.NewGuid():N}";
+        _stagingTableName = $"{_target.Table}_stage_{Guid.NewGuid():N}";
         _stagingTable = _dialect.Quote(_stagingTableName);
         await ExecuteNonQueryAsync($"CREATE TEMP TABLE {_stagingTable} AS SELECT * FROM {_quotedTargetTableName} WHERE 1=0", ct);
     }
@@ -366,11 +355,34 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
         var columns = target.Columns.Select(column => (column, SourceOf(column))).ToArray();
         // The staging table goes unqualified: the temporary catalog comes first in DuckDB's search path.
-        var (schema, table) = _stagingTableName is { } staging
-            ? (null, staging)
-            : (_unquotedSchema is "main" ? null : _unquotedSchema, _unquotedTable);
-        _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, schema, table, columns, _logger);
+        var (catalog, schema, table) = _stagingTableName is { } staging
+            ? (null, null, staging)
+            : await AppenderTargetAsync(ct);
+        _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, catalog, schema, table, columns, _logger);
     }
+
+    /// <summary>
+    /// The target for the appender, which takes a catalog and a schema apart where a statement takes one name. The first of
+    /// two parts is the catalog that bears its name, else a schema: DuckDB refused the name before this if it is both.
+    /// </summary>
+    private async Task<(string? Catalog, string? Schema, string Table)> AppenderTargetAsync(CancellationToken ct)
+    {
+        switch (_target.Qualifiers)
+        {
+            case [var catalog, var schema]: return (catalog, schema, _target.Table);
+            case [var qualifier]:
+                using (var cmd = ((DuckDBConnection)_connection!).CreateCommand())
+                {
+                    cmd.CommandText = $"SELECT count(*) FROM duckdb_databases() WHERE LOWER(database_name) = LOWER({Literal(qualifier)})";
+                    return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct)) > 0
+                        ? (qualifier, null, _target.Table)
+                        : (null, qualifier, _target.Table);
+                }
+            default: return (null, null, _target.Table);
+        }
+    }
+
+    private static string Literal(string text) => $"'{text.Replace("'", "''")}'";
 
     // The source column of the same name, case ignored; none leaves the column to nulls.
     private DuckDbColumnSource? SourceOf(TargetColumnInfo target)
@@ -388,14 +400,6 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                          $"round or cast it in the query, {cast}.");
         }
         return null;
-    }
-
-    private string BuildQuotedTableName(string? schema, string table)
-    {
-        var t = _dialect.Quote(table);
-        if (string.IsNullOrEmpty(schema)) return t;
-        var s = _dialect.Quote(schema);
-        return $"{s}.{t}";
     }
 
     private string GenerateCreateTableSql(string tableName, IEnumerable<PipeColumnInfo> columns, IReadOnlyList<string>? keyColumns = null)
@@ -430,64 +434,28 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         if (_cachedSchema != null) return _cachedSchema;
         await EnsureConnectionOpenAsync(ct);
 
-        var schemaName = _unquotedSchema;
-        var tableName = _unquotedTable;
+        if (await DescribeTargetAsync(ct) is not { } described)
+            return _cachedSchema = new TargetSchemaInfo([], false, null, null, null);
 
-        if (!await TableExistsAsync(schemaName, tableName, ct))
-            return new TargetSchemaInfo([], false, null, null, null);
+        var (pkCols, uniqueCols) = await DeclaredKeysAsync(
+            [.. described.Where(c => c.Key == "PRI").Select(c => c.Name)], [.. described.Where(c => c.Key == "UNI").Select(c => c.Name)], ct);
 
-        var columns = new List<TargetColumnInfo>();
-        var pkCols = new List<string>();
-        var uniqueCols = new List<string>();
+        var columns = described.Select(c =>
+        {
+            var width = DeclaredDecimal.Match(c.Type);
+            return new TargetColumnInfo(
+                c.Name, c.Type.ToUpperInvariant(), _typeMapper.MapFromProviderType(c.Type), c.Nullable,
+                pkCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase),
+                uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase), null,
+                Precision: width.Success ? int.Parse(width.Groups[1].ValueSpan) : null,
+                Scale: width.Success ? int.Parse(width.Groups[2].ValueSpan) : null);
+        }).ToList();
 
         using var cmd = _connection!.CreateCommand();
-
-        // Constraints, read the way the other engines read them: the primary key in declaration order,
-        // and every column under a UNIQUE constraint. A table in another schema that shares the name
-        // must not lend its key, so the lookup is pinned to the schema (the connection's own by default).
-        var constraintSchema = string.IsNullOrEmpty(schemaName) ? "current_schema()" : $"'{schemaName.Replace("'", "''")}'";
-        cmd.CommandText =
-            "SELECT constraint_type, unnest(constraint_column_names) FROM duckdb_constraints() "
-          + $"WHERE LOWER(table_name) = LOWER('{tableName.Replace("'", "''")}') AND LOWER(schema_name) = LOWER({constraintSchema}) "
-          + "AND constraint_type IN ('PRIMARY KEY', 'UNIQUE')";
-        if (cmd is System.Data.Common.DbCommand constraintCmd)
-        {
-            using var constraintReader = await constraintCmd.ExecuteReaderAsync(ct);
-            while (await constraintReader.ReadAsync(ct))
-            {
-                var target = constraintReader.GetString(0) == "PRIMARY KEY" ? pkCols : uniqueCols;
-                target.Add(constraintReader.GetString(1));
-            }
-        }
-
-        var schemaFilter = string.IsNullOrEmpty(schemaName) ? "" : $"AND LOWER(table_schema) = LOWER('{schemaName}')";
-        cmd.CommandText = $"SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE LOWER(table_name) = LOWER('{tableName}') {schemaFilter} ORDER BY ordinal_position";
-
-        if (cmd is System.Data.Common.DbCommand dbCmd)
-        {
-            using var reader = await dbCmd.ExecuteReaderAsync(ct);
-            while (await reader.ReadAsync(ct))
-            {
-                var name = reader.GetString(0);
-                var type = reader.GetString(1);
-                var isNullableStr = reader.GetString(2);
-                bool notNull = string.Equals(isNullableStr, "NO", StringComparison.OrdinalIgnoreCase);
-
-                var width = DeclaredDecimal.Match(type);
-                columns.Add(new TargetColumnInfo(
-                    name, type.ToUpperInvariant(), _typeMapper.MapFromProviderType(type), !notNull,
-                    pkCols.Contains(name, StringComparer.OrdinalIgnoreCase),
-                    uniqueCols.Contains(name, StringComparer.OrdinalIgnoreCase), null,
-                    Precision: width.Success ? int.Parse(width.Groups[1].ValueSpan) : null,
-                    Scale: width.Success ? int.Parse(width.Groups[2].ValueSpan) : null));
-            }
-        }
-
-        var quotedTarget = BuildQuotedTableName(schemaName, tableName);
         long? rowCount = null;
         try
         {
-            cmd.CommandText = $"SELECT COUNT(*) FROM {quotedTarget}";
+            cmd.CommandText = $"SELECT COUNT(*) FROM {_quotedTargetTableName}";
             if (cmd is System.Data.Common.DbCommand dbCmdRow)
             {
                 var res = await dbCmdRow.ExecuteScalarAsync(ct);
@@ -502,8 +470,67 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         catch { /* Fallback if count fails */ }
 
         _cachedSchema = new TargetSchemaInfo(columns, true, rowCount, null,
-            pkCols.Count > 0 ? pkCols : null, uniqueCols.Count > 0 ? uniqueCols.Distinct(StringComparer.OrdinalIgnoreCase).ToList() : null);
+            pkCols.Count > 0 ? pkCols : null, uniqueCols.Count > 0 ? uniqueCols : null);
         return _cachedSchema;
+    }
+
+    /// <summary>
+    /// The columns of the table <c>--table</c> reaches, or null when there is none. DuckDB resolves the name, as it does in
+    /// every statement of the run: a filter on the catalog views would be a second reading of it, which finds a homonym of
+    /// another schema or catalog. Not <c>DESCRIBE</c>, which opens the file <c>people.csv</c> for a table of that name.
+    /// </summary>
+    private async Task<List<(string Name, string Type, bool Nullable, string? Key)>?> DescribeTargetAsync(CancellationToken ct)
+    {
+        using var cmd = ((DuckDBConnection)_connection!).CreateCommand();
+        cmd.CommandText = $"SELECT column_name, column_type, \"null\", \"key\" FROM pragma_show({Literal(_quotedTargetTableName)})";
+        try
+        {
+            using var reader = await cmd.ExecuteReaderAsync(ct);
+            var columns = new List<(string, string, bool, string?)>();
+            while (await reader.ReadAsync(ct))
+                columns.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2) != "NO", reader.IsDBNull(3) ? null : reader.GetString(3)));
+            return columns;
+        }
+        // DuckDB's class of error for a table or a schema that is not there; the driver gives it in the text alone.
+        catch (DuckDBException ex) when (ex.Message.StartsWith("Catalog Error:", StringComparison.Ordinal))
+        {
+            return null;
+        }
+        catch (DuckDBException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(
+                $"DuckDB cannot tell which table --table '{_options.Table}' names: {ex.Message.Split('\n')[0].TrimEnd()} It reads a name as " +
+                "catalog.schema.table, and a part that holds a dot goes in double quotes.", ex);
+        }
+    }
+
+    /// <summary>
+    /// The key and the unique columns as the other engines give them: the key in declaration order, and every column under a
+    /// UNIQUE constraint, those of the key included. The constraints view does not tell which table a name reaches, so among
+    /// the tables that bear it the one taken declares what DuckDB described.
+    /// </summary>
+    private async Task<(List<string> Key, List<string> Unique)> DeclaredKeysAsync(List<string> key, List<string> unique, CancellationToken ct)
+    {
+        if (key.Count == 0) return (key, unique);
+
+        using var cmd = ((DuckDBConnection)_connection!).CreateCommand();
+        cmd.CommandText =
+            "SELECT database_name, schema_name, constraint_type = 'PRIMARY KEY', unnest(constraint_column_names) FROM duckdb_constraints() "
+          + $"WHERE LOWER(table_name) = LOWER({Literal(_target.Table)}) AND constraint_type IN ('PRIMARY KEY', 'UNIQUE')";
+        var rows = new List<(string Database, string Schema, bool IsKey, string Column)>();
+        using (var reader = await cmd.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                rows.Add((reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetString(3)));
+
+        foreach (var table in rows.GroupBy(r => (r.Database, r.Schema)))
+        {
+            var declaredKey = table.Where(r => r.IsKey).Select(r => r.Column).ToList();
+            var declaredUnique = table.Where(r => !r.IsKey).Select(r => r.Column).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (key.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(declaredKey)
+                && unique.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(declaredUnique.Except(declaredKey, StringComparer.OrdinalIgnoreCase)))
+                return (declaredKey, declaredUnique);
+        }
+        return (key, unique);
     }
 
 

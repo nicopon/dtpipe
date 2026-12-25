@@ -90,6 +90,20 @@ open, which only a failure leaves. The staging table of Upsert and Ignore is TEM
 target's catalog. `[CI: DuckDbWriterTransactionTests]` `[unchecked: a lake catalog, which needs its
 extension]`
 
+## DuckDB says which table a name reaches
+
+`--table` holds up to `catalog.schema.table` (`DuckDbTableName`), and every statement of a run names the target by that one
+quoted text. The inspection asks DuckDB for its columns under the same text (`pragma_show`), and the appender takes the parts.
+
+- **Never look the target up in a catalog view by its name** (`information_schema`, `duckdb_tables()`): that is a second reading
+  of the name, which finds a homonym of another schema or of an attached database, or misses a table that is there. What a first
+  part is, a catalog or a schema, depends on what `--duck-init` attached and on the search path.
+- **Never `DESCRIBE` a name either**: it opens a file for a table that does not exist (`people.csv`).
+- A name DuckDB cannot place is refused by the writer's `ITargetGate`, so a sample refuses it too, and never taken for the literal
+  name of a table: that wrote the rows into another database in code 0.
+
+`[CI: DuckDbWriterTableNameTests]` `[unchecked: a lake catalog, which needs its extension]`
+
 ## The DuckDB writer hands DuckDB Arrow columns
 
 `DuckDbTargetColumn` chooses how a column's cells go, on the Arrow type of the source's array: as they
