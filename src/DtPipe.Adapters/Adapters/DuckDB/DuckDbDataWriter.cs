@@ -42,12 +42,13 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     private IDbConnection? _connection;
     private System.Data.Common.DbTransaction? _transaction;
     private bool _initSqlApplied;
-    private string? _quotedTargetTableName;
+    // The target --table names, known from the start: the engine inspects and migrates it before InitializeAsync.
+    private readonly string _quotedTargetTableName;
     // The staging table of Upsert and Ignore: quoted for SQL, bare for the appender.
     private string? _stagingTable;
     private string? _stagingTableName;
-    private string? _unquotedSchema;
-    private string? _unquotedTable;
+    private readonly string? _unquotedSchema;
+    private readonly string _unquotedTable;
     private IReadOnlyList<PipeColumnInfo>? _columns;
     private TargetSchemaInfo? _cachedSchema;
     private List<string> _keyColumns = new();
@@ -69,26 +70,16 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         _logger = logger;
         _typeMapper = typeMapper;
         _resolver = resolver;
+
+        var parts = _options.Table.Split('.');
+        (_unquotedSchema, _unquotedTable) = parts.Length == 2 ? (parts[0], parts[1]) : (null, _options.Table);
+        _quotedTargetTableName = BuildQuotedTableName(_unquotedSchema, _unquotedTable);
     }
 
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
         _columns = columns;
         await EnsureConnectionOpenAsync(ct);
-
-        // Resolve Table/Schema
-        var parts = _options.Table.Split('.');
-        if (parts.Length == 2)
-        {
-            _unquotedSchema = parts[0];
-            _unquotedTable = parts[1];
-        }
-        else
-        {
-            _unquotedSchema = null;
-            _unquotedTable = _options.Table;
-        }
-        _quotedTargetTableName = BuildQuotedTableName(_unquotedSchema, _unquotedTable);
 
         // Opened after the init SQL, which may ATTACH the catalog the target lives in.
         _transaction = await ((System.Data.Common.DbConnection)_connection!).BeginTransactionAsync(ct);
@@ -143,7 +134,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             var spec = new MergeSpec(
                 // Initialized in InitializeAsync (BuildQuotedTableName); CompleteAsync
                 // cannot run before it on this writer's lifecycle.
-                QuotedTargetTable: _quotedTargetTableName!,
+                QuotedTargetTable: _quotedTargetTableName,
                 SourceTable: _stagingTable,
                 KeyColumns: _keyColumns,
                 Columns: _columns!,
@@ -260,7 +251,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     private async Task ApplyWriteStrategyAsync(CancellationToken ct)
     {
         InvalidateSchemaCache();
-        bool exists = await TableExistsAsync(_unquotedSchema!, _unquotedTable!, ct);
+        bool exists = await TableExistsAsync(_unquotedSchema, _unquotedTable, ct);
 
         if (_options.Strategy == DuckDbWriteStrategy.Recreate)
         {
@@ -272,7 +263,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             if (existingSchema?.Exists == true && existingSchema.Columns.Count > 0)
             {
                 var divergence = RecreateDivergence.Describe(
-                    _quotedTargetTableName!,
+                    _quotedTargetTableName,
                     existingSchema.Columns.Select(c => c.Name),
                     _columns!.Select(c => c.Name),
                     existingSchema.PrimaryKeyColumns,
@@ -311,7 +302,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     {
         try
         {
-            await ExecuteNonQueryAsync(GenerateCreateTableSql(_quotedTargetTableName!, _columns!, keyCols), ct);
+            await ExecuteNonQueryAsync(GenerateCreateTableSql(_quotedTargetTableName, _columns!, keyCols), ct);
         }
         catch (Exception ex) when (keyCols is { Count: > 0 } && ex is not OperationCanceledException)
         {
@@ -377,7 +368,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         // The staging table goes unqualified: the temporary catalog comes first in DuckDB's search path.
         var (schema, table) = _stagingTableName is { } staging
             ? (null, staging)
-            : (_unquotedSchema is "main" ? null : _unquotedSchema, _unquotedTable!);
+            : (_unquotedSchema is "main" ? null : _unquotedSchema, _unquotedTable);
         _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, schema, table, columns, _logger);
     }
 
@@ -440,7 +431,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         await EnsureConnectionOpenAsync(ct);
 
         var schemaName = _unquotedSchema;
-        var tableName = _unquotedTable ?? _options.Table;
+        var tableName = _unquotedTable;
 
         if (!await TableExistsAsync(schemaName, tableName, ct))
             return new TargetSchemaInfo([], false, null, null, null);
