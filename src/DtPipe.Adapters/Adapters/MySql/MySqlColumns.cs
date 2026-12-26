@@ -111,29 +111,16 @@ internal static class MySqlColumns
 
     /// <summary>
     /// What a column a target reports by its <c>COLUMN_TYPE</c> does to a value it holds, where the server changes one without
-    /// a word, or null: a <c>YEAR</c> reads a number under 100 as a year of two digits, and a <c>FLOAT</c> or <c>DOUBLE</c>
-    /// declared with a <paramref name="scale"/> rounds to it.
+    /// a word, or null: a <c>YEAR</c> reads a number under 100 as a year of two digits.
     /// </summary>
-    public static Func<object, object>? KeepOf(string column, string providerType, int? scale)
-    {
-        var clr = ClrOf(providerType);
-        if (providerType.StartsWith("year", StringComparison.OrdinalIgnoreCase))
-        {
-            return v => v is not (short and >= 0 and < 100)
+    public static Func<object, object>? KeepOf(string column, string providerType)
+        => !providerType.StartsWith("year", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : v => v is not (short and >= 0 and < 100)
                 ? v
                 : throw new ValueNotKeptException(
                     $"Column '{column}' is {providerType}, which takes a number under 100 for a year of two digits, and the source " +
                     "sends one: write the year in full, or write it to a smallint column.");
-        }
-
-        // The digits a double can be rounded at: a wider scale keeps all of its own.
-        if ((clr != typeof(float) && clr != typeof(double)) || scale is not (>= 0 and <= 15 and int digits)) return null;
-        return v => (v is float single ? (float)Math.Round(single, digits) == single : v is not double number || Math.Round(number, digits) == number)
-            ? v
-            : throw new ValueNotKeptException(
-                $"Column '{column}' is {providerType}, which keeps {digits} decimals, and the source sends a number with more, " +
-                "which the writer does not round: round it in the query.");
-    }
 
     /// <summary>
     /// The CLR type the reader announces for a column the driver reports as <paramref name="driverType"/> under

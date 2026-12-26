@@ -114,31 +114,11 @@ internal static partial class OracleColumns
     }
 
     /// <summary>
-    /// What a cell of a column a target reports by this name is. An <c>INTEGER</c> and a <c>NUMBER(*,s)</c> report a scale and no
-    /// precision, which is then the widest; a scale past the precision keeps as many decimals.
-    /// </summary>
-    public static Field FieldOf(string name, string providerType, int? precision, int? scale, bool nullable)
-        => scale is int decimals and >= 0
-            ? TargetField.Of(name, ClrOf(providerType), Math.Max(precision ?? Number.MaxPrecision, decimals), decimals, nullable)
-            : TargetField.Of(name, ClrOf(providerType), precision, scale, nullable);
-
-    /// <summary>
-    /// What a column does to a value of its type, where Oracle changes one without a word, or null: a <c>NUMBER</c> of a negative
-    /// scale rounds left of the point, and the bulk load (<paramref name="bulk"/>) cuts a text or bytes longer than the column.
+    /// What a column does to a value of its type, where Oracle changes one without a word, or null: the bulk load
+    /// (<paramref name="bulk"/>) cuts a text or bytes longer than the column.
     /// </summary>
     public static Func<object, object>? KeepOf(string column, TargetColumnInfo target, bool bulk)
     {
-        if (target.Scale is < 0 and var scale && ClrOf(target.NativeType) == typeof(decimal))
-        {
-            var step = 1m;
-            for (var i = scale; i < 0 && step < 1e27m; i++) step *= 10m;
-            return v => v is not decimal number || number % step == 0
-                ? v
-                : throw new ValueNotKeptException(
-                    $"Column '{column}' is {target.NativeType}, which keeps multiples of {step}, and the source sends a number between two, " +
-                    "which the writer does not round: round it in the query.");
-        }
-
         if (!bulk || !ByName.TryGetValue(BareName(target.NativeType), out var found) || found.Name.Spelling is not (Shape.CharLength or Shape.ByteLength)) return null;
         var characters = found.Name.Spelling == Shape.CharLength ? target.MaxLength : null;
         return v => (v is string text && (text.Length > characters || Encoding.UTF8.GetByteCount(text) > target.MaxBytes))
@@ -178,7 +158,7 @@ internal static partial class OracleColumns
         {
             Shape.CharLength when charLength.HasValue => $"{upper}({charLength})",
             Shape.ByteLength when dataLength.HasValue => $"{upper}({dataLength})",
-            Shape.PrecisionScale when precision.HasValue && scale.HasValue && scale > 0 => $"{upper}({precision},{scale})",
+            Shape.PrecisionScale when precision.HasValue && scale is not (null or 0) => $"{upper}({precision},{scale})",
             Shape.PrecisionScale when precision.HasValue => $"{upper}({precision})",
             _ => upper
         };

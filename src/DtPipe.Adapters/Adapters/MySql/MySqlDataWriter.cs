@@ -306,7 +306,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         Type? held = read == typeof(TimeSpan) && source.ClrType == typeof(string) ? typeof(TimeOnly)
             : read != typeof(bool) || source.ClrType == typeof(bool) || source.ClrType == typeof(string) ? null
             : column.Target.NativeType.StartsWith("bit", StringComparison.OrdinalIgnoreCase) ? typeof(ulong) : typeof(sbyte);
-        column = column with { Keep = MySqlColumns.KeepOf(column.SourceName, column.Target.NativeType, column.Target.Scale) };
+        column = column with { Keep = MySqlColumns.KeepOf(column.SourceName, column.Target.NativeType) };
         return held is null ? column
             : column with { Target = column.Target with { Field = TargetField.Of(column.Target.Name, held, null, null, column.Target.IsNullable) } };
     }

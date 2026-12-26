@@ -55,6 +55,12 @@ public sealed record TargetColumnInfo(
     public int? FractionDigits { get; init; }
 
     /// <summary>
+    /// The decimals a number keeps, where its field does not say them: a negative count keeps the multiples of that power of
+    /// ten (<c>NUMERIC(5,-2)</c>, the hundreds), and a binary float declared with one is rounded to it (<c>DOUBLE(10,2)</c>).
+    /// </summary>
+    public int? Decimals { get; init; }
+
+    /// <summary>
     /// The bytes the column holds, where it counts them: a binary column, or a text column that is full before its
     /// <see cref="MaxLength"/> characters when some take more than a byte. Null when the catalog reports none.
     /// </summary>

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
@@ -105,15 +106,36 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
 
         if (!column.Target.TakesValues) return Cells(Refusing(column.SourceName, spelling), column.SourceName, spelling);
 
+        var kept = Kept(column);
         if (Passes(sent, column.Target))
-            return column.Keep is { } keep ? Cells(v => v is null || v == DBNull.Value ? null : keep(v), column.SourceName, spelling) : null;
+            return kept is { } keep ? Cells(v => v is null || v == DBNull.Value ? null : keep(v), column.SourceName, spelling) : null;
 
         var held = column.Target.Field!;
         var type = ArrowTypeMapper.GetClrTypeFromField(held);
         Func<object?, object?> convert = type == typeof(string) && CompositeCellJson.IsCompositeField(sent)
             ? static v => v is null ? null : CompositeCellJson.Render(v)
             : ColumnConverterFactory.Build(ArrowTypeMapper.GetClrTypeFromField(sent), type, column.SourceName, KeepsOf(column.Target, held), spelling);
-        return Cells(column.Keep is { } kept ? v => convert(v) is { } value && value != DBNull.Value ? kept(value) : null : convert, column.SourceName, spelling);
+        return Cells(kept is null ? convert : v => convert(v) is { } value && value != DBNull.Value ? kept(value) : null, column.SourceName, spelling);
+    }
+
+    // What the column does to a value of its type: the decimals it keeps, which every engine rounds to without a word, then
+    // what its own engine does.
+    private static Func<object, object>? Kept(Column column)
+    {
+        if (column.Target.Decimals is not { } decimals) return column.Keep;
+        var step = decimals >= 0 ? 0m : decimals < -28 ? decimal.MaxValue : (decimal)BigInteger.Pow(10, -decimals);
+        var (kept, sent) = decimals < 0 ? ($"multiples of {step}", "between two") : ($"{decimals} decimals", "with more");
+        return v => (v switch
+        {
+            decimal number when decimals < 0 => number % step == 0,
+            float number when decimals >= 0 => (float)Math.Round(number, decimals) == number,
+            double number when decimals >= 0 => Math.Round(number, decimals) == number,
+            _ => true
+        })
+            ? column.Keep?.Invoke(v) ?? v
+            : throw new ValueNotKeptException(
+                $"Column '{column.SourceName}' is {column.Target.NativeType}, which keeps {kept}, and the source sends a number {sent}, " +
+                "which the writer does not round: round it in the query.");
     }
 
     // The reading of an array's cells through a conversion. A fault of the array's own reading is not the conversion's: it

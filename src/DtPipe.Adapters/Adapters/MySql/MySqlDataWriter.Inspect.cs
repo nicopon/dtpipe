@@ -1,3 +1,4 @@
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Models;
 using MySqlConnector;
 
@@ -52,6 +53,7 @@ public sealed partial class MySqlDataWriter
                 var fractionDigits = ReadLengthOrNull(reader, 6);
                 var precision = ReadLengthOrNull(reader, 4) ?? fractionDigits;
                 var scale = ReadLengthOrNull(reader, 5);
+                var field = _typeMapper.FieldOf(name, columnType, precision, scale, nullable);
 
                 columns.Add(new TargetColumnInfo(
                     name,
@@ -67,7 +69,8 @@ public sealed partial class MySqlDataWriter
                     // to preserve case.
                     IsCaseSensitive: false)
                 {
-                    Field = _typeMapper.FieldOf(name, columnType, precision, scale, nullable),
+                    Field = field,
+                    Decimals = TargetField.DecimalsOf(field, scale),
                     FractionDigits = fractionDigits
                 });
             }

@@ -1,5 +1,6 @@
 using System.Data;
 using DtPipe.Core.Abstractions;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
@@ -187,6 +188,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             var nativeType = OracleTypeConverter.Instance.BuildNativeType(dataType, dataLength, precision, scale, charLength);
             var maxLength = charLength ?? dataLength;
 
+            var field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable);
             columns.Add(new TargetColumnInfo(
                 colName,
                 nativeType,
@@ -199,7 +201,8 @@ public sealed class OracleSchemaInspector : ISchemaInspector
                 scale,
                 IsCaseSensitive: colName != colName.ToUpperInvariant())
             {
-                Field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable),
+                Field = field,
+                Decimals = TargetField.DecimalsOf(field, scale),
                 MaxBytes = OracleColumns.CountsBytes(dataType, characterSet) ? dataLength : null,
                 // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
                 FractionDigits = nativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase) ? 0
