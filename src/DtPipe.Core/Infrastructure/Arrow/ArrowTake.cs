@@ -29,16 +29,16 @@ public static class ArrowTake
     /// 32- or 64-bit offsets, a list under either, a map, a fixed-size list or a struct of such values, a
     /// <c>null</c> column, or a dictionary. A view, a union or a run-end encoded column is refused.
     /// </summary>
-    public static bool CanTake(IArrowType type) => type.TypeId switch
+    public static bool CanTake(IArrowType type) => Ungathered(type) is null;
+
+    // The innermost type with no gathering, null when there is none.
+    private static IArrowType? Ungathered(IArrowType type) => type.TypeId switch
     {
         ArrowTypeId.Null or ArrowTypeId.Boolean or ArrowTypeId.String or ArrowTypeId.LargeString
-            or ArrowTypeId.Binary or ArrowTypeId.LargeBinary or ArrowTypeId.Dictionary => true,
-        ArrowTypeId.List => CanTake(((ListType)type).ValueDataType),
-        ArrowTypeId.LargeList => CanTake(((LargeListType)type).ValueDataType),
-        ArrowTypeId.FixedSizeList => CanTake(((FixedSizeListType)type).ValueDataType),
-        ArrowTypeId.Map => CanTake(((MapType)type).KeyField.DataType) && CanTake(((MapType)type).ValueField.DataType),
-        ArrowTypeId.Struct => ((StructType)type).Fields.All(f => CanTake(f.DataType)),
-        _ => ByteWidth(type) > 0,
+            or ArrowTypeId.Binary or ArrowTypeId.LargeBinary or ArrowTypeId.Dictionary => null,
+        ArrowTypeId.List or ArrowTypeId.LargeList or ArrowTypeId.FixedSizeList or ArrowTypeId.Map or ArrowTypeId.Struct
+            => ((NestedType)type).Fields.Select(f => Ungathered(f.DataType)).FirstOrDefault(t => t is not null),
+        _ => ByteWidth(type) > 0 ? null : type,
     };
 
     /// <summary>
@@ -49,7 +49,10 @@ public static class ArrowTake
     /// <exception cref="ArgumentOutOfRangeException">A position is past the end of the source.</exception>
     public static IArrowArray Take(IArrowArray source, ReadOnlySpan<int> positions, MemoryAllocator? allocator = null)
     {
-        Refuse(source.Data.DataType);
+        // Before anything is allocated.
+        if (Ungathered(source.Data.DataType) is { } type)
+            throw new NotSupportedException($"Rows of an Arrow {ArrowTypeMap.Spell(type)} array cannot be gathered by position.");
+
         return global::Apache.Arrow.ArrowArrayFactory.BuildArray(
             Take(source.Data, positions, allocator ?? MemoryAllocator.Default.Value));
     }
@@ -75,26 +78,6 @@ public static class ArrowTake
             throw;
         }
         return new RecordBatch(batch.Schema, columns, positions.Length);
-    }
-
-    // Refuses before anything is allocated, naming the innermost type with no gathering.
-    private static void Refuse(IArrowType type)
-    {
-        switch (type.TypeId)
-        {
-            case ArrowTypeId.List: Refuse(((ListType)type).ValueDataType); return;
-            case ArrowTypeId.LargeList: Refuse(((LargeListType)type).ValueDataType); return;
-            case ArrowTypeId.Map:
-                Refuse(((MapType)type).KeyField.DataType);
-                Refuse(((MapType)type).ValueField.DataType);
-                return;
-            case ArrowTypeId.FixedSizeList: Refuse(((FixedSizeListType)type).ValueDataType); return;
-            case ArrowTypeId.Struct:
-                foreach (var field in ((StructType)type).Fields) Refuse(field.DataType);
-                return;
-        }
-        if (!CanTake(type))
-            throw new NotSupportedException($"Rows of an Arrow {ArrowTypeMap.Spell(type)} array cannot be gathered by position.");
     }
 
     private static ArrayData Take(ArrayData source, ReadOnlySpan<int> positions, MemoryAllocator allocator)
