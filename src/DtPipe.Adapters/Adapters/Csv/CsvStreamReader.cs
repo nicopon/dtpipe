@@ -347,8 +347,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     }
 
     /// <summary>
-    /// The parser of a typed column, or null for a text column. It returns
-    /// <see cref="TypedTextCell.Unreadable"/> for a text it does not read.
+    /// <see cref="TypedTextCell.ParserOf"/>, but for the two types CSV spells its own way: a uuid also reads in base64, and
+    /// <c>yes</c> and <c>no</c> read in lower case only.
     /// </summary>
     private static Func<string, object?>? BuildParser(Type clrType)
     {
@@ -372,21 +372,6 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
                 return TypedTextCell.Unreadable;
             };
 
-        if (clrType == typeof(int))
-            return static s => TextNumber.TryReadInteger(s, out int v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(long))
-            return static s => TextNumber.TryReadInteger(s, out long v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(double))
-            return static s => TextNumber.TryReadDouble(s, out var v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(float))
-            return static s => TextNumber.TryReadFloat(s, out var v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(decimal))
-            return static s => TextNumber.TryReadDecimal(s, out var v) && DecimalWidth.Undeclared.TryRead(v, out var read) ? read : TypedTextCell.Unreadable;
-
         if (clrType == typeof(bool))
             return static s =>
             {
@@ -394,14 +379,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
                 return s switch { "1" or "yes" or "true" => true, "0" or "no" or "false" => false, _ => TypedTextCell.Unreadable };
             };
 
-        if (clrType == typeof(DateTime))
-            return TypedTextCell.ReadDateTime;
-
-        if (clrType == typeof(DateTimeOffset))
-            return TypedTextCell.ReadDateTimeOffset;
-
-        // A string column, or a type no parser reads: the cell stays text.
-        return null;
+        return TypedTextCell.ParserOf(clrType);
     }
 
     /// <summary>

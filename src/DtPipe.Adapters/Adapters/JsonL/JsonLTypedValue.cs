@@ -1,7 +1,6 @@
 using System.Text.Json;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
-using DtPipe.Adapters.Xml;
 using DtPipe.Core.Helpers;
 
 namespace DtPipe.Adapters.JsonL;
@@ -23,20 +22,20 @@ internal static class JsonLTypedValue
     {
         if (clrType == typeof(int))
             return Of(static e => Integral(e, int.MinValue, int.MaxValue) is long v ? (int)v : TypedTextCell.Unreadable,
-                XmlTypeInferrer.BuildParser(typeof(int))!);
+                TypedTextCell.ParserOf(typeof(int))!);
 
         if (clrType == typeof(long))
             return Of(static e => Integral(e, long.MinValue, long.MaxValue) ?? TypedTextCell.Unreadable,
-                XmlTypeInferrer.BuildParser(typeof(long))!);
+                TypedTextCell.ParserOf(typeof(long))!);
 
         // A JSON number too large for the type is refused, never read as ±∞; its text follows TextNumber.
         if (clrType == typeof(double))
             return Of(static e => e.TryGetDouble(out var v) && double.IsFinite(v) ? v : TypedTextCell.Unreadable,
-                XmlTypeInferrer.BuildParser(typeof(double))!);
+                TypedTextCell.ParserOf(typeof(double))!);
 
         if (clrType == typeof(float))
             return Of(static e => e.TryGetSingle(out var v) && float.IsFinite(v) ? v : TypedTextCell.Unreadable,
-                XmlTypeInferrer.BuildParser(typeof(float))!);
+                TypedTextCell.ParserOf(typeof(float))!);
 
         // Off the JSON text, never through a double, which keeps 15 digits of a decimal's 28. TryGetDecimal
         // rounds past a decimal's own digits, which is a value lost like any other.
@@ -44,15 +43,15 @@ internal static class JsonLTypedValue
         {
             var column = width ?? DecimalWidth.Undeclared;
             return Of(e => e.TryGetDecimal(out var v) && TextNumber.KeepsDigits(e.GetRawText(), v) && column.TryRead(v, out var read) ? read : TypedTextCell.Unreadable,
-                XmlTypeInferrer.BuildParser(typeof(decimal), column)!);
+                TypedTextCell.ParserOf(typeof(decimal), column)!);
         }
 
         if (clrType == typeof(bool))
-            return Of(null, XmlTypeInferrer.BuildParser(typeof(bool))!, readsBoolean: true);
+            return Of(null, TypedTextCell.ParserOf(typeof(bool))!, readsBoolean: true);
 
         if (clrType == typeof(DateTime) || clrType == typeof(DateTimeOffset) || clrType == typeof(DateOnly)
             || clrType == typeof(TimeOnly) || clrType == typeof(Guid))
-            return Of(null, XmlTypeInferrer.BuildParser(clrType)!);
+            return Of(null, TypedTextCell.ParserOf(clrType)!);
 
         return null;
     }

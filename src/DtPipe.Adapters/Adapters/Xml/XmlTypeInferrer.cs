@@ -52,7 +52,7 @@ internal static class XmlTypeInferrer
     {
         foreach (var kvp in types)
         {
-            if (!parsers.ContainsKey(kvp.Key) && BuildParser(kvp.Value) is { } parser)
+            if (!parsers.ContainsKey(kvp.Key) && TypedTextCell.ParserOf(kvp.Value) is { } parser)
                 parsers[kvp.Key] = new XmlTypedColumn(parser, kvp.Value, sampledRows);
         }
     }
@@ -62,59 +62,9 @@ internal static class XmlTypeInferrer
     {
         foreach (var column in columns)
         {
-            if (!parsers.ContainsKey(column.Name) && BuildParser(column.ClrType, DecimalWidth.Of(column.Precision, column.Scale)) is { } parser)
+            if (!parsers.ContainsKey(column.Name) && TypedTextCell.ParserOf(column.ClrType, DecimalWidth.Of(column.Precision, column.Scale)) is { } parser)
                 parsers[column.Name] = new XmlTypedColumn(parser, column.ClrType, null);
         }
-    }
-
-    /// <summary>
-    /// The parser of a typed column, or null for a text column. It returns
-    /// <see cref="TypedTextCell.Unreadable"/> for a text it does not read.
-    /// </summary>
-    internal static Func<string, object?>? BuildParser(Type clrType, DecimalWidth? width = null)
-    {
-        if (clrType == typeof(Guid))
-            return static s => Guid.TryParse(s, out var g) ? g : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(int))
-            return static s => TextNumber.TryReadInteger(s, out int v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(long))
-            return static s => TextNumber.TryReadInteger(s, out long v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(double))
-            return static s => TextNumber.TryReadDouble(s, out var v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(float))
-            return static s => TextNumber.TryReadFloat(s, out var v) ? v : TypedTextCell.Unreadable;
-
-        if (clrType == typeof(decimal))
-        {
-            var column = width ?? DecimalWidth.Undeclared;
-            return s => TextNumber.TryReadDecimal(s, out var v) && column.TryRead(v, out var read) ? read : TypedTextCell.Unreadable;
-        }
-
-        if (clrType == typeof(bool))
-            return static s =>
-            {
-                if (bool.TryParse(s, out var b)) return b;
-                return s.ToLowerInvariant() switch { "1" or "yes" or "true" => true, "0" or "no" or "false" => false, _ => TypedTextCell.Unreadable };
-            };
-
-        if (clrType == typeof(DateTime))
-            return TypedTextCell.ReadDateTime;
-
-        if (clrType == typeof(DateTimeOffset))
-            return TypedTextCell.ReadDateTimeOffset;
-
-        if (clrType == typeof(DateOnly))
-            return TypedTextCell.ReadDate;
-
-        if (clrType == typeof(TimeOnly))
-            return TypedTextCell.ReadTime;
-
-        // A string column, or a type no parser reads: the cell stays text.
-        return null;
     }
     internal static string? InferTypeHint(List<string> samples)
     {
