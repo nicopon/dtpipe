@@ -355,6 +355,7 @@ sits in, wherever it falls among the step's flags.
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
 | `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text: a date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
 | `--null` | `"ColName"` | Force a column to NULL |
+| `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
@@ -1118,6 +1119,7 @@ branch-name:
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
 | `null` | `mappings: {col: ~}` | Value is ignored |
+| `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
 | `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
@@ -1697,7 +1699,7 @@ dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders
 | Field | Meaning |
 |:---|:---|
 | `hash` | SHA-256 of the canonical schema. An unchanged pipeline keeps it |
-| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none: the schema the branch announced, which is the one its rows would give. A column a step may write a null into (`--null`, `--compute`, `--expand`, `--window-script`, `--format-skip-null`) is nullable in both |
+| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none: the schema the branch announced, which is the one its rows would give. A column a step may write a null into (`--null`, `--compute`, `--expand`, `--window-script`, `--format-skip-null`) is nullable in both, until [`--not-null`](#data-transformations) says otherwise |
 | `enforcement` | What a sample run could guarantee about not writing to its source; empty for a real run |
 | `producer`, `branchAlias` | The build that captured it, and the branch it describes |
 

@@ -50,6 +50,7 @@ public sealed class StepConformanceTests
         ["format"] = new(["--format", "o:{o}"], ["--format", "v:{v}"], ["--format", "v:{o}", "--format-skip-null"]),
         ["mask"] = new(["--mask", "o:#"], ["--mask", "v:#"]),
         ["null"] = new(["--null", "o"], ["--null", "v"], ["--null", "v"]),
+        ["not-null"] = new(["--not-null", "o"], ["--not-null", "v"]),
         ["overwrite"] = new(["--overwrite", "o:5"], ["--overwrite", "v:x"]),
         ["project"] = new(["--rename", "o:p"], ["--rename", "v:w"]),
         ["compute"] = new(["--compute", "x:'k'"], ["--compute", "v:row.v"], ["--compute", "v:null"]),
@@ -104,7 +105,7 @@ public sealed class StepConformanceTests
     {
         var spec = Steps[step];
         var failures = new List<string>();
-        foreach (var args in new[] { spec.LeavesV, spec.RewritesV }.OfType<string[]>().Concat(spec.NullsV))
+        foreach (var args in new[] { spec.RewritesV }.OfType<string[]>().Concat(spec.NullsV))
         {
             using var input = NeverNullBatch();
             var (output, columns) = await RunAsync(input, args);

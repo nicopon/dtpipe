@@ -105,10 +105,10 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (_unnestPlan != null && Enumerable.Range(_inputColumnCount, updatedColumns.Count - _inputColumnCount).Any(idx => idx != _unnestPlan.TargetColumnIndex))
             _unnestPlan = null;
 
-        // The unnest copies every column of the row but the one it fills; any other script may write a null into each.
+        // A script may write a null into any column. The unnest announces the same: what a branch announces never depends on
+        // whether its script has the form the fast path reads.
         for (int i = 0; i < _inputColumnCount; i++)
-            if (_unnestPlan is null || i == _unnestPlan.TargetColumnIndex)
-                updatedColumns[i] = updatedColumns[i].Nullable();
+            updatedColumns[i] = updatedColumns[i].Nullable();
         _outputColumns = updatedColumns;
 
         UsesNativeFastPath = _unnestPlan != null;
@@ -126,10 +126,10 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             return new ValueTask<RecordBatch?>(result: null);
 
         var outFields = _outputColumns.Select(c => c.Field).ToArray();
-        // The unnest hands on the arrays of the columns it does not fill, so they keep the fields they came in.
+        // The unnest hands on the arrays of the columns it does not fill, so they keep the types they came in.
         for (int c = 0; _unnestPlan is not null && c < _inputColumnCount; c++)
             if (c != _unnestPlan.TargetColumnIndex)
-                outFields[c] = batch.Schema.GetFieldByIndex(c);
+                outFields[c] = PipeColumnInfo.WithNullability(batch.Schema.GetFieldByIndex(c), true);
 
         // Structural columnar unnest when the column is a non-null ListArray whose element field is
         // exactly the target output field.

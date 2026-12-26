@@ -31,12 +31,12 @@ public class ComponentCatalogTests
     }
 
     [Fact]
-    public void Discovery_Finds_Both_Stream_Processors_And_Ten_Transformers()
+    public void Discovery_Finds_Both_Stream_Processors_And_Eleven_Transformers()
     {
         var catalog = Discover();
 
         Assert.Equal(2, catalog.StreamTransformers.Count);
-        Assert.Equal(10, catalog.Transformers.Count);
+        Assert.Equal(11, catalog.Transformers.Count);
     }
 
     [Fact]

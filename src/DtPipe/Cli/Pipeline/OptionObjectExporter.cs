@@ -23,6 +23,7 @@ public static class OptionObjectExporter
         [typeof(DtPipe.Transformers.Arrow.Filter.FilterOptions)] = "Filters",
         [typeof(DtPipe.Transformers.Row.Compute.ComputeOptions)] = "Compute",
         [typeof(DtPipe.Transformers.Arrow.Null.NullOptions)] = "Columns",
+        [typeof(DtPipe.Transformers.Arrow.NotNull.NotNullOptions)] = "Columns",
         [typeof(DtPipe.Transformers.Arrow.Overwrite.OverwriteOptions)] = "Overwrite",
         [typeof(DtPipe.Transformers.Arrow.Format.FormatOptions)] = "Format",
         [typeof(DtPipe.Transformers.Arrow.Mask.MaskOptions)] = "Mask",

@@ -55,5 +55,7 @@ sub-namespace.
 - **A step that may write a null into a column announces it nullable**, from `InitializeAsync` and in its batches alike
   (`PipeColumnInfo.Nullable`), so a contract says the same over no row as over many, and never promises a value a step
   removed. A script may return null, whatever it reads: each column it can write is nullable, which for `--expand` and
-  `--window-script` is every column of the row, the unnest aside.
+  `--window-script` is every column of the row. Never read a script to spare a column: a rewrite that changes nothing of
+  its result would change the contract. `--not-null` is how an author says a column holds none, and it is held to it on
+  every batch.
   `[CI: StepConformanceTests]`

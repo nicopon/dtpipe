@@ -231,7 +231,7 @@ verify_baseline "$A/trans_order.csv" "Ordering"
 # ----------------------------------------
 echo "--- [14] CLI help flags ---"
 HELP=$("$DTPIPE" --help 2>&1)
-for flag in --overwrite --null --mask --fake --format --compute --drop --project --rename --filter --expand --window-count; do
+for flag in --overwrite --null --not-null --mask --fake --format --compute --drop --project --rename --filter --expand --window-count; do
     echo "$HELP" | grep -q -- "$flag" || fail "Missing flag $flag in --help"
 done
 pass "All transformer flags present in --help"

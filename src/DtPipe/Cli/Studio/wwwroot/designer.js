@@ -15,6 +15,7 @@ import { sequence, state } from "./state.js";
 const TRANSFORMERS = {
   fake: { hint: "mappings: column → faker path (name.lastName); options: locale, seed, seed-column, seed-row, skip-null", mapping: "column", value: "dataset.method" },
   null: { hint: "mappings: column → (empty): the column becomes null", mapping: "column", value: "" },
+  "not-null": { hint: "mappings: column → (empty): the run stops on the first null, and the contract says there is none", mapping: "column", value: "" },
   overwrite: { hint: "mappings: column → constant value", mapping: "column", value: "value" },
   mask: { hint: "mappings: column → pattern ('#' keeps a character, anything else replaces it)", mapping: "column", value: "###****" },
   format: { hint: "mappings: column → .NET composite format over other columns, \"{A} {B}\"", mapping: "column", value: "{A} {B}" },

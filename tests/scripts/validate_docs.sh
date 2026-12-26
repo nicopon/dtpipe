@@ -149,6 +149,7 @@ run_test "Export with YAML job file" \
     --fake "FIRSTNAME:name.firstName" -o "$TMP_DIR/out.csv" --export-job "$TMP_DIR/job.yaml" --no-stats
 
 run_transformer_test "Null transformer"       --null "INTERNAL_ID"
+run_transformer_test "Not null transformer"   --not-null "INTERNAL_ID"
 run_transformer_test "Overwrite transformer"  --overwrite "STATUS:anonymized"
 run_transformer_test "Format transformer"     --format "DISPLAY_NAME:{FIRSTNAME} {LASTNAME}"
 run_transformer_test "Mask transformer"       --mask "EMAIL:###****"

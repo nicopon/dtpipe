@@ -78,8 +78,11 @@ public sealed record PipeColumnInfo
         => new(new Field(name, Field.DataType, Field.IsNullable, Field.HasMetadata ? Field.Metadata : null), IsCaseSensitive, OriginalName);
 
     /// <summary>The same column, whose cells a step may leave null.</summary>
-    public PipeColumnInfo Nullable()
-        => IsNullable ? this : Rewritten(new Field(Name, Field.DataType, nullable: true, Field.HasMetadata ? Field.Metadata : null));
+    public PipeColumnInfo Nullable() => IsNullable ? this : Rewritten(WithNullability(Field, true));
+
+    /// <summary><paramref name="field"/>, its cells declared nullable or never null.</summary>
+    public static Field WithNullability(Field field, bool nullable)
+        => field.IsNullable == nullable ? field : new Field(field.Name, field.DataType, nullable, field.HasMetadata ? field.Metadata : null);
 
     /// <summary>The column with the cells <paramref name="field"/> describes, under the same name and spelling.</summary>
     public PipeColumnInfo Rewritten(Field field) => new(field, IsCaseSensitive, OriginalName);
