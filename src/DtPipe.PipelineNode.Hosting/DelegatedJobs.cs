@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.RegularExpressions;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
 using YamlDotNet.RepresentationModel;
@@ -13,20 +12,17 @@ namespace DtPipe.PipelineNode.Hosting;
 /// runner's fragment's rule first (<see cref="RunnerEndpoints"/>: each sample is an inbound edge, each sink an
 /// outbound one whose only place on disk is its contract), and the child runs under <c>--edges-only</c>.
 /// </summary>
-internal sealed partial class DelegatedJobs(string node, bool enabled, DtPipeCommand dtpipe)
+internal sealed class DelegatedJobs(string node, bool enabled, DtPipeCommand dtpipe)
 {
     private static readonly TimeSpan DryRunTimeout = TimeSpan.FromSeconds(60);
 
     private string Refused => $"{node} runs no job for the coordinator: only a runner does.";
 
-    [GeneratedRegex("^[A-Za-z][A-Za-z0-9_-]*$")]
-    private static partial Regex Alias();
-
     public async Task<JobCheckResult> ValidateAsync(JobCheck check)
     {
         if (!enabled) return new JobCheckResult(false, Refused, new Dictionary<string, string>());
         // An alias names a file in the request's directory, so it is a plain word.
-        var odd = check.Samples.Keys.Concat(check.Sinks).FirstOrDefault(a => !Alias().IsMatch(a));
+        var odd = check.Samples.Keys.Concat(check.Sinks).FirstOrDefault(a => !JobCheck.NamesAFile(a));
         if (odd is not null) return new JobCheckResult(false, $"'{odd}' is not an alias: a letter first, then letters, digits, '_' or '-'.", new Dictionary<string, string>());
 
         if (EndpointRefusal(check) is { } endpoint) return new JobCheckResult(false, endpoint, new Dictionary<string, string>());

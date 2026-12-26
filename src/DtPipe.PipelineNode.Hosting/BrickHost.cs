@@ -270,7 +270,7 @@ internal sealed class BrickHost(
             var sample = await SampleCoreAsync(id, 1, null, deadline);
             if (sample.Arrow is null) return new SourceCheck(SourceVerdicts.Unread, sample.Error ?? $"{node} sent no sample of '{id}'.");
             if (sample.Contract is null) return new SourceCheck(SourceVerdicts.Unread, $"{node} captured no contract of '{id}'.");
-            var (pinned, now) = (HashOf(pinnedContract), HashOf(sample.Contract));
+            var (pinned, now) = (BindingPin.HashOf(pinnedContract), BindingPin.HashOf(sample.Contract));
             if (pinned is null || now is null) return new SourceCheck(SourceVerdicts.Unread, "A contract has no hash.");
             if (pinned == now) return new SourceCheck(SourceVerdicts.Same, "");
 
@@ -287,20 +287,6 @@ internal sealed class BrickHost(
         catch (Exception ex)
         {
             return new SourceCheck(SourceVerdicts.Unread, ex.Message);
-        }
-    }
-
-    private static string? HashOf(string contract)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(contract);
-            var hash = document.RootElement.TryGetProperty("hash", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-            return hash is { Length: >= 12 } ? hash : null;
-        }
-        catch (JsonException)
-        {
-            return null;
         }
     }
 

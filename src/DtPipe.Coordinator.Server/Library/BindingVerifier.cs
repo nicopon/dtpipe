@@ -23,7 +23,8 @@ public enum VerdictState { Absent, InFlight, Known }
 /// <summary>
 /// The verdict of a binding whose brick may have changed since a check pinned it. A strict binding's is <see cref="BindingVerdicts.Exact"/>
 /// (its text is the brick: <see cref="AutoPlacer.Check"/> judged it). For another mode, a brick whose version is the pin's is
-/// <see cref="BindingVerdicts.Unchanged"/>; a changed one is <see cref="BindingVerdicts.Tolerated"/> in <c>tolerant</c> with no node asked,
+/// <see cref="BindingVerdicts.Unchanged"/>; a changed one is <see cref="BindingVerdicts.Tolerated"/> in <c>tolerant</c> and
+/// <see cref="BindingVerdicts.Unpinned"/> when its pin holds no contract, with no node asked,
 /// and in <c>contract</c> or <c>compatible</c> is the answer of the node that hosts it: a source judges its own sample against the pinned contract
 /// (<c>CheckSource</c>), a sink its target against it (<c>CheckSink</c>). The server runs no dtpipe.
 /// <para>
@@ -52,6 +53,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
             return new BindingVerdict(BindingVerdicts.Unread, "No check has pinned this binding.");
         if (pin.Version == brick.Version) return new BindingVerdict(BindingVerdicts.Unchanged);
         if (mode == BindingModes.Tolerant) return new BindingVerdict(BindingVerdicts.Tolerated);
+        if (pin.Contract is null) return new BindingVerdict(BindingVerdicts.Unpinned);
 
         var key = KeyOf(pipelineId, commit, alias, brick.Version, binding);
         var computing = _kept.GetOrAdd(key, _ => new Lazy<Task<BindingVerdict>>(() => ComputeAsync(brick, pin, mode)));
@@ -63,14 +65,14 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
 
     /// <summary>
     /// Whether the verdict of a binding at its brick's version is kept, being computed, or neither: what a health read needs without
-    /// asking a node. A mode that needs no node (strict, an unchanged brick, tolerant) is <see cref="VerdictState.Known"/>.
+    /// asking a node. What needs no node (strict, an unchanged brick, tolerant, a pin without a contract) is <see cref="VerdictState.Known"/>.
     /// </summary>
     public VerdictState StateOf(string pipelineId, string commit, string alias, Binding binding)
     {
         var mode = Bindings.ModeOf(binding);
         if (mode == BindingModes.Strict) return VerdictState.Known;
         if (bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick || binding.Pin is not { } pin) return VerdictState.Absent;
-        if (pin.Version == brick.Version || mode == BindingModes.Tolerant) return VerdictState.Known;
+        if (pin.Version == brick.Version || mode == BindingModes.Tolerant || pin.Contract is null) return VerdictState.Known;
         return _kept.TryGetValue(KeyOf(pipelineId, commit, alias, brick.Version, binding), out var computing)
             ? computing.IsValueCreated && computing.Value.IsCompletedSuccessfully ? VerdictState.Known : VerdictState.InFlight
             : VerdictState.Absent;
@@ -93,7 +95,6 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
     /// <summary>The node's answer about <paramref name="brick"/> against <paramref name="pin"/>; a test replaces it.</summary>
     protected virtual async Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, string mode)
     {
-        if (pin.Contract is null) return new BindingVerdict(BindingVerdicts.Unread, "The pin holds no contract.");
         if (brick.Kind == BrickKind.Sink)
         {
             var sink = await nodes.AskAsync<SinkCheck>(

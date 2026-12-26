@@ -2011,8 +2011,10 @@ A **brick** is a read or a write the node's owner declared on the node's own dat
 it by reference: `input: brick:<node>/<brick>` reads a source, `output: brick:<node>/<brick>` with
 `from` writes a sink. `<id>.bindings.json`, beside its YAML in the library, keeps for each reference
 a mode (`strict`, `contract`, `compatible` or `tolerant`) that says how far the brick may change
-after it was checked, and the pin a check wrote. Arming a pipeline whose reference no check has
-pinned runs the check and writes the pin.
+after it was checked, and the pin a check wrote: the brick's version and the hash of its schema
+contract, whose file is `contracts/<alias>.json`. A save, or a seed that begins a library, writes
+`compatible` for a new reference that names no mode. Arming a pipeline whose reference no check has
+pinned, or whose pin has no contract, runs the check and writes the pin.
 
 #### A node from the CLI (`dtpipe node`)
 

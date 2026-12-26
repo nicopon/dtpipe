@@ -42,6 +42,9 @@ public static class BindingVerdicts
     /// <summary>A sink changed and its target still accepts the pinned contract.</summary>
     public const string Accepted = "accepted";
 
+    /// <summary>The brick changed and its pin holds no contract to judge it by: no node was asked, and the run goes ahead.</summary>
+    public const string Unpinned = "unpinned";
+
     /// <summary>The brick changed beyond what its mode accepts: the run is refused.</summary>
     public const string Breaking = "breaking";
 

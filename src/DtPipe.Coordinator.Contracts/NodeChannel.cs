@@ -285,6 +285,13 @@ public sealed record JobCheck(string Job, IReadOnlyDictionary<string, byte[]> Sa
     public static string SampleFile(string alias) => alias + ".arrows";
 
     public static string ContractFile(string alias) => alias + ".contract.json";
+
+    /// <summary>
+    /// Whether <paramref name="alias"/> may name a file: a letter first, then letters, digits, <c>_</c> or <c>-</c>. A check
+    /// refuses any other, so an alias it pinned is always one.
+    /// </summary>
+    public static bool NamesAFile(string alias) =>
+        alias.Length > 0 && char.IsAsciiLetter(alias[0]) && alias.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 }
 
 /// <summary>What <c>ValidateJob</c> answers: whether dtpipe accepts the job, its report when it does not, and each sink's contract by alias.</summary>

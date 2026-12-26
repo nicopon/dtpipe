@@ -102,7 +102,8 @@ public sealed class AutoPlacer(BrickCatalog bricks, NodeInventory inventory, Pla
     /// Why a referenced brick does not hold, or null. A reference names its node and its brick, so there is no text to match:
     /// the node must be known, enabled and online, offer a brick of that id and of the kind the reference's place says (a source read by
     /// <c>input</c>, a sink written by <c>output</c>), and the version a check pinned must still be the
-    /// brick's (strict), or the mode's own pin must hold what it compares (another mode).
+    /// brick's (strict), or a check must have pinned it (another mode). A pin without a contract holds: <see cref="PipelineHealth"/> tells
+    /// that nothing watches the brick's schema, and it never blocks.
     /// </summary>
     private BindingProblem? CheckReference(BrickReference reference, Binding? binding, IReadOnlyDictionary<string, NodeView> nodes)
     {
@@ -135,7 +136,7 @@ public sealed class AutoPlacer(BrickCatalog bricks, NodeInventory inventory, Pla
 
     /// <summary>
     /// Why a binding in a mode other than strict does not hold on a node that has an identity and has announced itself, or null when it
-    /// does. It needs a brick that node offers and a pin a check wrote that holds what the mode compares.
+    /// does. It needs a brick that node offers and a pin a check wrote.
     /// </summary>
     private BindingProblem? CheckHeld(string alias, Binding binding, string bound, string mode, NodeView node)
     {
@@ -143,7 +144,7 @@ public sealed class AutoPlacer(BrickCatalog bricks, NodeInventory inventory, Pla
             return node.Online
                 ? new(alias, BindingCauses.NotOffered, $"'{alias}' is bound to {bound}, which that node does not offer.", true)
                 : new(alias, BindingCauses.Offline, $"'{alias}' is bound to {bound}, which has no connected replica.", false);
-        if (binding.Pin is not { } pin || (mode != BindingModes.Tolerant && pin.Contract is null))
+        if (binding.Pin is null)
             return new(alias, BindingCauses.Unchecked,
                 $"'{alias}' is bound to {bound} in mode '{mode}' and no check has pinned it: save the pipeline or its bindings again.", true);
         return node.Online ? null : new(alias, BindingCauses.Offline, $"'{alias}' is bound to {bound}, which has no connected replica.", false);

@@ -41,6 +41,9 @@ public static class HealthCauses
     public const string VerdictUnread = "verdict-unread";
     public const string VerdictPending = "verdict-pending";
     public const string BrickChanged = "brick-changed";
+
+    /// <summary>A brick is pinned without a contract, so a change of its schema is not watched. Told, never a reason to refuse a launch.</summary>
+    public const string ContractUnpinned = "contract-unpinned";
     public const string ReplicaDegraded = "replica-degraded";
     public const string ReplicasDisagree = "replicas-disagree";
     public const string LibraryNewer = "library-newer";
@@ -254,6 +257,12 @@ public sealed class PipelineHealth
         foreach (var (alias, binding) in armed.Bindings.Where(b => !Bindings.IsStrict(b.Value) && !unwell.Contains(b.Key)).OrderBy(b => b.Key, StringComparer.Ordinal))
             causes.AddRange(await VerdictCausesAsync(armed, alias, binding, ct));
 
+        foreach (var (alias, binding) in armed.Bindings.Where(b => b.Value.Pin is { Contract: null }).OrderBy(b => b.Key, StringComparer.Ordinal))
+            causes.Add(new(HealthCauses.ContractUnpinned,
+                $"'{alias}' is bound to brick '{binding.Brick}' on {binding.Node} with no contract: a change of its schema is not watched. "
+                + (binding.Pin!.Hash is null ? "Publish the pipeline or deploy it again." : "Publish the pipeline again, then deploy it."),
+                HealthSeverity.Info, alias, binding.Node));
+
         var launch = await _deployments.PlanLaunchAsync(id, job, armed.Bindings, ct);
         foreach (var cause in launch.Causes ?? [])
         {
@@ -326,6 +335,7 @@ public sealed class PipelineHealth
             BindingVerdicts.Unread => [new HealthCause(HealthCauses.VerdictUnread, $"{where}, and its brick could not be checked: {verdict.Report}".TrimEnd(), HealthSeverity.Critical, alias, binding.Node)],
             BindingVerdicts.Unchanged => [],
             BindingVerdicts.Tolerated => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check; nothing verifies a tolerant binding.", HealthSeverity.Info, alias, binding.Node)],
+            BindingVerdicts.Unpinned => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check; its pin holds no contract to verify it by.", HealthSeverity.Info, alias, binding.Node)],
             _ => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check, within the mode: {verdict.Verdict}.", HealthSeverity.Info, alias, binding.Node)],
         };
     }

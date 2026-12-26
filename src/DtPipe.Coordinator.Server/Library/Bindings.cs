@@ -30,7 +30,7 @@ public static class BindingCauses
     /// <summary>A binding asks for a mode that is none of <see cref="BindingModes.All"/>.</summary>
     public const string UnsupportedMode = "unsupported-mode";
 
-    /// <summary>A binding in a mode other than <see cref="BindingModes.Strict"/> has no pin yet, or none that holds what its mode compares: a check writes it.</summary>
+    /// <summary>No check has pinned a binding yet. A pin without a contract is not that: it is a brick whose schema nothing watches (<see cref="HealthCauses.ContractUnpinned"/>).</summary>
     public const string Unchecked = "unchecked";
 }
 
@@ -46,7 +46,8 @@ public sealed record BindingProblem(string Alias, string Cause, string Message, 
 /// <summary>
 /// Where a pipeline's bricks run: the node and the brick each source or sink branch of its job is bound to, by the branch's
 /// alias. The runner is never bound: it is stateless, and every branch that is no brick goes to it. The library keeps the
-/// bindings beside the job, in <c>bindings.json</c>: a reference holds only its mode and its pin there, the job says the node and the brick.
+/// bindings beside the job, in <c>bindings.json</c>: a reference holds only its mode and its pin there, the job says the node and the brick,
+/// and the contract a pin names by its hash is a file of its own (<see cref="PipelineLibrary"/>).
 /// </summary>
 public static class Bindings
 {
@@ -56,7 +57,14 @@ public static class Bindings
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>The mode of a binding: <see cref="BindingModes.Strict"/> when it names none.</summary>
+    /// <summary>
+    /// The mode a binding is born in. It is written when the library first holds the binding and never deduced from a binding that names
+    /// no mode, which is <see cref="BindingModes.Strict"/> (<see cref="ModeOf"/>): deducing it would change the mode and the hash of a
+    /// pipeline that is armed.
+    /// </summary>
+    public const string NewMode = BindingModes.Compatible;
+
+    /// <summary>The mode of a binding the library holds: <see cref="BindingModes.Strict"/> when it names none.</summary>
     public static string ModeOf(Binding binding) => string.IsNullOrWhiteSpace(binding.Mode) ? BindingModes.Strict : binding.Mode;
 
     public static bool IsStrict(Binding binding) => ModeOf(binding) == BindingModes.Strict;
@@ -88,35 +96,34 @@ public static class Bindings
     }
 
     /// <summary>
-    /// <paramref name="bindings"/> as a check leaves them: a referenced one has the version of the brick the check sampled in every mode, and
-    /// one in another mode also names that brick and holds the contract it saw; a strict binding of a branch that references no brick has no pin. A pin that does not hold what its mode compares (a contract
-    /// the node did not send) is left out, so the binding stays <see cref="BindingCauses.Unchecked"/> rather than pass for ever.
+    /// <paramref name="bindings"/> as a check leaves them: each of a branch that references a brick is pinned, whatever its mode, at the
+    /// version the check sampled and with the contract it saw. A contract the node did not send leaves the version alone. Any other
+    /// binding has no pin.
     /// </summary>
     public static Dictionary<string, Binding> Pinned(
-        IReadOnlyDictionary<string, Binding> bindings, IReadOnlyDictionary<string, CheckedPin>? pins, IReadOnlySet<string>? referenced = null)
+        IReadOnlyDictionary<string, Binding> bindings, IReadOnlyDictionary<string, CheckedPin>? pins, IReadOnlySet<string> referenced)
     {
         var pinned = new Dictionary<string, Binding>(StringComparer.Ordinal);
         foreach (var (alias, binding) in bindings)
-        {
-            var mode = ModeOf(binding);
-            // A referenced brick has no text to be its own pin: every mode, strict included, pins the version it was checked at.
-            if (mode == BindingModes.Strict && referenced?.Contains(alias) == true && pins?.GetValueOrDefault(alias) is { } version)
-                pinned[alias] = binding with { Pin = new BindingPin(version.Pin.Version) };
-            else if (mode == BindingModes.Strict) pinned[alias] = binding with { Pin = null };
-            else if (pins?.GetValueOrDefault(alias) is { } seen && (mode == BindingModes.Tolerant || seen.Pin.Contract is not null))
-                pinned[alias] = binding with { Brick = seen.Brick, Pin = mode == BindingModes.Tolerant ? seen.Pin with { Contract = null } : seen.Pin };
-            else pinned[alias] = binding with { Pin = null };
-        }
+            pinned[alias] = referenced.Contains(alias) && pins?.GetValueOrDefault(alias) is { } seen
+                ? binding with { Brick = seen.Brick, Pin = seen.Pin }
+                : binding with { Pin = null };
         return pinned;
     }
 
+    /// <summary>
+    /// A binding as <c>bindings.json</c> holds it: its mode written out, and of a pin that states its contract's hash, the hash alone.
+    /// A pin with a contract and no hash is the form a library may hold inline, kept as it is until a check pins the brick again.
+    /// </summary>
+    private static Binding Kept(Binding binding) =>
+        binding with { Mode = ModeOf(binding), Pin = binding.Pin is { Hash: not null } pin ? pin with { Contract = null } : binding.Pin };
+
     /// <summary>The hash of one binding as it is kept, which a verdict cached for it is keyed by.</summary>
-    public static string ShaOf(Binding binding) => PipelineLibrary.Sha(JsonSerializer.Serialize(binding with { Mode = ModeOf(binding) }, Json));
+    public static string ShaOf(Binding binding) => PipelineLibrary.Sha(JsonSerializer.Serialize(Kept(binding), Json));
 
     public static string Serialize(IReadOnlyDictionary<string, Binding> bindings) =>
         JsonSerializer.Serialize(
-            new SortedDictionary<string, Binding>(
-                bindings.ToDictionary(b => b.Key, b => b.Value with { Mode = ModeOf(b.Value) }), StringComparer.Ordinal), Json);
+            new SortedDictionary<string, Binding>(bindings.ToDictionary(b => b.Key, b => Kept(b.Value)), StringComparer.Ordinal), Json);
 
     /// <summary>The hash an armed deployment keeps of the bindings it was armed with; null for none, so no bindings and no file are the same.</summary>
     public static string? Sha(IReadOnlyDictionary<string, Binding> bindings) =>

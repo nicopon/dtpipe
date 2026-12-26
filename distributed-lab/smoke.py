@@ -1053,12 +1053,17 @@ def bricks_pass():
     def binding_modes():
         # The check pins what it saw of each brick, by the nodes' own reads: a source's contract is the one its sample produced
         # (dtpipe's `contract-save`), a sink's the one the runner's dry-run hands it. A binding is pinned by a save and by a bindings
-        # save alike; `tolerant` and `strict` keep the version alone.
+        # save alike, in every mode; the bindings sent without a mode keep the library's.
         token = studio_tokens(URL, "labdesigner")["access_token"]
         yaml = open(os.path.join(LIBRARY_SEED, "customers-mirror.yaml")).read()
         # A reference names its node and its brick; a request still names a node for each entry, and the job's reference wins.
         seeded = {a: {"node": key.split("/")[0]} for a, key in references(yaml).items()}
         pid = "smoke-modes-probe"
+
+        def pinned(binding):
+            pin = binding.get("pin") or {}
+            return pin.get("version") and pin.get("hash") and f'"hash": "{pin["hash"]}"' in (pin.get("contract") or "")
+
         wanted = {a: {**b, "mode": "compatible"} for a, b in seeded.items()}
         try:
             status, body, _ = bearer(token, f"/api/library/{pid}", {"yaml": yaml, "message": "smoke: modes", "bindings": wanted}, "PUT")
@@ -1066,8 +1071,7 @@ def bricks_pass():
                 raise RuntimeError(f"a save in mode compatible: HTTP {status} {body[:300]!r}")
             held = json.loads(bearer(token, f"/api/library/{pid}")[1])
             for alias, binding in held["bindings"].items():
-                pin = binding.get("pin") or {}
-                if binding["mode"] != "compatible" or not pin.get("version") or '"hash"' not in (pin.get("contract") or ""):
+                if binding["mode"] != "compatible" or not pinned(binding):
                     raise RuntimeError(f"'{alias}' was not pinned with its contract: {binding}")
             if any(p["cause"] == "unchecked" for p in held["bindingProblems"]):
                 raise RuntimeError(f"a pinned binding is still unchecked: {held['bindingProblems']}")
@@ -1080,18 +1084,19 @@ def bricks_pass():
             loose = {a: {**b, "mode": "tolerant"} for a, b in seeded.items()}
             status, body, _ = bearer(token, f"/api/library/{pid}/bindings", {"bindings": loose, "message": "smoke: tolerant"}, "PUT")
             tolerant = json.loads(bearer(token, f"/api/library/{pid}")[1])
-            if status != 200 or any(b["mode"] != "tolerant" or not (b.get("pin") or {}).get("version") or (b["pin"].get("contract")) for b in tolerant["bindings"].values()):
+            if status != 200 or any(b["mode"] != "tolerant" or not pinned(b) for b in tolerant["bindings"].values()):
                 raise RuntimeError(f"tolerant bindings: {status} {tolerant['bindings']}")
-            status, body, _ = bearer(token, f"/api/library/{pid}/bindings", {"bindings": seeded, "message": "smoke: strict"}, "PUT")
+            exact = {a: {**b, "mode": "strict"} for a, b in seeded.items()}
+            status, body, _ = bearer(token, f"/api/library/{pid}/bindings", {"bindings": exact, "message": "smoke: strict"}, "PUT")
             strict = json.loads(bearer(token, f"/api/library/{pid}")[1])
-            if status != 200 or any(b["mode"] != "strict" or not (b.get("pin") or {}).get("version") or b["pin"].get("contract") for b in strict["bindings"].values()):
+            if status != 200 or any(b["mode"] != "strict" or not pinned(b) for b in strict["bindings"].values()):
                 raise RuntimeError(f"strict bindings: {status} {strict['bindings']}")
         finally:
             try:
                 call(f"/api/library/{pid}", None, "DELETE")
             except ApiError:
                 pass
-        return "a save pins each brick's contract from the node's own read; no mode keeps the mode; tolerant and strict keep the version"
+        return "a save pins each brick's contract from the node's own read; no mode keeps the mode; every mode keeps the version and the contract"
 
     def health():
         # A supervisor reads /health with a service token whose identity the rights grant the kind monitor, and nothing else: the

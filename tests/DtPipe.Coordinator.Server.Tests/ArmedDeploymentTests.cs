@@ -226,7 +226,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
             new AutoPlacer(new BrickCatalog(_inventory), _inventory, null!, _rights).Check);
         await library.SaveAsync("p", Job, "create", CancellationToken.None);
         var validator = new StubValidator(
-            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", new BindingPin(version)) }), _ => checks++);
+            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", BindingPin.Of(version, ContractText)) }), _ => checks++);
         var arming = new LibraryArming(library, validator, _deployments, _bus);
         var unpinned = (await library.GetAsync("p", CancellationToken.None))!;
         Assert.Equal(BindingCauses.Unchecked, Assert.Single(unpinned.BindingProblems).Cause);
@@ -235,7 +235,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
 
         var held = (await library.GetAsync("p", CancellationToken.None))!;
         Assert.Empty(held.BindingProblems);
-        Assert.Equal(version, held.Bindings["src"].Pin!.Version);
+        Assert.Equal(BindingPin.Of(version, ContractText), held.Bindings["src"].Pin);
         Assert.Equal(held.Bindings, armed.Bindings);
         Assert.Equal(armed, _deployments.ArmedOf("p"));
         Assert.Equal(1, checks);
@@ -243,6 +243,63 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         await arming.ArmAsync(held, "ann@x.test", CancellationToken.None);
 
         Assert.Equal(1, checks);
+    }
+
+    private const string ContractText = """{"version":1,"hash":"0123456789abcdef","schema":{"fields":[]}}""";
+
+    /// <summary>
+    /// A library holds bindings in every form it ever wrote: a strict pin without a contract, a contract inline in <c>bindings.json</c>, no mode.
+    /// Each is read in the mode and the hash it had, armed and run whether or not the check can answer; the check that answers gives its
+    /// contract to the pin that has none and leaves the inline one as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "src": { "mode": "strict", "pin": { "version": "<v>" } } }""", "strict", false)]
+    [InlineData("""{ "src": { "mode": "compatible", "pin": { "version": "<v>", "contract": "{}" } } }""", "compatible", true)]
+    [InlineData("""{ "src": { "pin": { "version": "<v>" } } }""", "strict", false)]
+    public async Task A_Library_Of_An_Older_Form_Loads_Arms_And_Runs_In_The_Same_Mode_And_Hash(string kept, string mode, bool inline)
+    {
+        await NodeAsync("n", "crm", NodeRole.Data);
+        await NodeAsync("r1", "crm", NodeRole.Runner);
+        var version = Brick().Version;
+        var options = new CoordinatorServerOptions
+        {
+            StateDir = Path.Combine(_dir, "library-state"), Authority = "http://idp", Audience = "test", UiClientId = "ui", UiClientSecret = "secret",
+        };
+        PipelineLibrary Open() => new(options, new AutoPlacer(new BrickCatalog(_inventory), _inventory, null!, _rights).Check);
+        await Open().SaveAsync("p", Job, "create", CancellationToken.None);
+        var root = Path.Combine(options.StateDir, "library");
+        var bindings = Path.Combine(root, "pipelines", "p", "bindings.json");
+        await File.WriteAllTextAsync(bindings, kept.Replace("<v>", version), TestContext.Current.CancellationToken);
+        using (var git = System.Diagnostics.Process.Start("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qam", "as it was"]))
+            await git.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var asItWas = await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken);
+        var contract = inline ? ",\n      \"contract\": \"{}\"" : "";
+        var hash = PipelineLibrary.Sha(
+            $"{{\n  \"src\": {{\n    \"node\": \"n\",\n    \"brick\": \"src\",\n    \"mode\": \"{mode}\",\n    \"pin\": {{\n      \"version\": \"{version}\"{contract}\n    }}\n  }}\n}}");
+
+        var library = Open();
+        var doc = (await library.GetAsync("p", CancellationToken.None))!;
+        _jobs.Jobs[("p", doc.Commit!)] = Job;
+
+        Assert.Empty(doc.BindingProblems);
+        Assert.Equal((mode, hash), (Bindings.ModeOf(doc.Bindings["src"]), Bindings.Sha(doc.Bindings)));
+
+        // The check cannot answer: the pipeline is armed and runs as it did, and health says what nothing watches.
+        var silent = new LibraryArming(library, new StubValidator(_ => new DesignCheck(false, "No runner is online."), _ => { }), _deployments, _bus);
+        Assert.Equal(hash, (await silent.ArmAsync(doc, "ann@x.test", CancellationToken.None)).BindingsSha);
+        var run = _deployments.Enqueue("p");
+        await RanAsync(run);
+        Assert.Equal(RunState.Succeeded, Journaled(run.RunId).State);
+        Assert.Equal(asItWas, await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken));
+        var unpinned = (await ViewAsync()).Causes.Where(c => c.Code == HealthCauses.ContractUnpinned).Select(c => (c.Alias, c.Severity));
+        Assert.Equal(inline ? [] : [("src", HealthSeverity.Info)], unpinned);
+
+        var answering = new LibraryArming(library, new StubValidator(
+            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", BindingPin.Of(version, ContractText)) }), _ => { }), _deployments, _bus);
+        var armed = await answering.ArmAsync(doc, "ann@x.test", CancellationToken.None);
+        Assert.Equal(mode, Bindings.ModeOf(armed.Bindings["src"]));
+        Assert.Equal(inline ? new BindingPin(version, "{}") : BindingPin.Of(version, ContractText), armed.Bindings["src"].Pin);
+        if (inline) Assert.Equal(asItWas, await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -466,13 +523,15 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         return made!;
     }
 
-    [Fact]
-    public async Task A_Tolerant_Binding_Whose_Brick_Changed_Runs_And_Asks_No_Node()
+    [Theory]
+    [InlineData("tolerant", BindingVerdicts.Tolerated)]
+    [InlineData("compatible", BindingVerdicts.Unpinned)]
+    public async Task A_Tolerant_Binding_Or_One_Without_A_Contract_Whose_Brick_Changed_Runs_And_Asks_No_Node(string mode, string verdict)
     {
         // The default verifier reaches a node through a hub that does not exist: any question would refuse the run.
         await NodeAsync("n", "crm", NodeRole.Data, Changed());
         await NodeAsync("r1", "crm", NodeRole.Runner);
-        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "tolerant", new BindingPin("an-older-version"))), Job, CancellationToken.None);
+        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", mode, new BindingPin("an-older-version"))), Job, CancellationToken.None);
 
         var run = _deployments.Enqueue("p");
         await RanAsync(run);
@@ -480,7 +539,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         var done = Journaled(run.RunId);
         Assert.Equal(RunState.Succeeded, done.State);
         var binding = Assert.Single(done.Plan!.Bindings);
-        Assert.Equal(("tolerant", BindingVerdicts.Tolerated, VersionOf(Changed())), (binding.Mode, binding.Verdict, binding.BrickVersion));
+        Assert.Equal((mode, verdict, VersionOf(Changed())), (binding.Mode, binding.Verdict, binding.BrickVersion));
         // The fragment is the brick as it is now, not the text the job holds.
         var fragment = Assert.Single(_runs.Specs.Single().Fragments, f => f.Name == "p@n");
         Assert.Equal("src", Assert.Single(fragment.Spec.Units!, u => u.Key == "src").Brick);
@@ -506,12 +565,10 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         await NodeAsync("r1", "crm", NodeRole.Runner);
 
         var none = await _deployments.PlanLaunchAsync("p", Job, new Dictionary<string, Binding> { ["src"] = new Binding("n", "src", "tolerant") }, CancellationToken.None);
-        var noContract = await _deployments.PlanLaunchAsync("p", Job, new Dictionary<string, Binding> { ["src"] = new Binding("n", "src", "compatible", new BindingPin("v")) }, CancellationToken.None);
 
         Assert.False(none.Ok);
         Assert.Contains("'src'", none.Refusal);
         Assert.Contains("no check has pinned it", none.Refusal);
-        Assert.False(noContract.Ok);
         await Assert.ThrowsAsync<ConflictException>(() => _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "contract")), Job, CancellationToken.None));
     }
 

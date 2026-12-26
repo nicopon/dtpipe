@@ -306,21 +306,31 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 - **A save may carry the bindings it knows.** `LibrarySave.Bindings` sets the
   bindings it names into the ones the library keeps, entry by entry, in the same commit as the job; an alias it does not name
   keeps its node, and none leaves the bindings as they were. **A save drops the bindings of an alias the new job has no branch for**
-  (`Bindings.Prune`, in `PipelineLibrary.SaveAsync` under the lock and before the check): kept, one would block every arming as `no-branch`. A binding is a node, a brick (its id on that node), a mode and,
-  for a mode other than `strict`, a pin. **An entry that names no mode keeps the mode the library holds** (`Bindings.Merge`): a
-  a publisher that names no mode must not turn a `tolerant` binding back into `strict`; `dtpipe studio` sends none. The modes are `strict`, `contract`, `compatible` and `tolerant`; a request for another is refused (400),
+  (`Bindings.Prune`, in `PipelineLibrary.SaveAsync` under the lock and before the check): kept, one would block every arming as `no-branch`. A binding is a node, a brick (its id on that node), a mode and
+  a pin. **An entry that names no mode keeps the mode the library holds** (`Bindings.Merge`, and `SaveBindingsAsync` for a bindings save): a
+  publisher that names no mode must not turn a `tolerant` binding back into `strict`; `dtpipe studio` sends none. **A binding the library
+  does not hold yet is born `compatible`, and that mode is written, never deduced.** `PipelineLibrary` writes `Bindings.NewMode` under its
+  lock, where it knows what it held: in a save, for an alias with no entry that the job did not already reference, and in the seeds that
+  begin an empty library. A binding read without a mode, or a reference read without an entry, is `strict` (`Bindings.ModeOf`): reading the
+  new default there would change the mode and the hash of an armed pipeline. The modes are `strict`, `contract`, `compatible` and `tolerant`; a request for another is refused (400),
   and **a pin a request brings is never read**: the check writes it. A reference names its node and its brick, so the binding of its alias holds the mode and the pin
   alone, and `BrickReferences.Expand` puts the node and the brick back, inside the library's lock, whatever the request names.
   `[CI: BindingTests, StudioRoutesTests, StudioPublishTests]`
-- **The library keeps a job and its bindings, no plan.** `pipelines/<id>/` holds `pipeline.yaml` and
-  `bindings.json`. `[CI: LibraryRemoteTests, BindingTests]` `[unchecked: that nothing else is written there]`
+- **The library keeps a job, its bindings and their contracts, no plan.** `pipelines/<id>/` holds `pipeline.yaml`,
+  `bindings.json` and `contracts/<alias>.json`, the contract of each pinned brick, exactly as `--contract-save` writes it, so
+  `dtpipe contract` reads it in place. The pin holds the brick's version and the contract's hash; the file goes in the commit of its pin
+  and leaves with it (`WriteContractsAsync`, at every write). An alias names a file because a check refuses one that may not
+  (`JobCheck.NamesAFile`). **`PipelineLibrary.ReadBindings` is the one place that finds a pin's contract**: in the file when the pin holds a
+  hash, inline in `bindings.json` when it holds the contract itself, a form that is read and never rewritten into a file until a check pins
+  the brick again. Everything else reads `BindingPin.Contract`, and an armed deployment keeps the text. A file that is missing, or whose hash
+  is not the pin's, is an absence, logged once by name. **A library of an older form is read, never migrated or refused.**
+  `[CI: LibraryRemoteTests, BindingTests, StudioRoutesTests, ArmedDeploymentTests (a library of each older form)]` `[unchecked: that nothing else is written there]`
 - **The binding decides where a brick branch runs, and a bound branch never runs on the runner.** `bindings.json` maps the
   alias of each branch that references a brick to `{mode, pin}`; every branch that is neither a reference nor bound goes
   to the runner, which is stateless and never named. `AutoPlacer.Plan` places a referenced alias on its node or refuses the
   plan, never anywhere else: a bound branch that references no brick is an error naming the alias, the node and the
   brick. `AutoPlacer.Check` is the one function that says why bindings do not hold: a node with no identity (`unknown-node`), a
-  node that does not offer the brick (`not-offered`), a mode that is none of the four (`unsupported-mode`), a binding
-  in another mode that no check pinned, or pinned without the contract its mode compares, and a strict reference no check pinned (`unchecked`), a
+  node that does not offer the brick (`not-offered`), a mode that is none of the four (`unsupported-mode`), a reference no check pinned, whatever its mode (`unchecked`), a
   referenced brick whose version is no longer the pinned one (`brick-changed`), a binding for a branch
   that references no brick or is not in the job (`not-a-brick`, `no-branch`), all blocking, and a node with no connected replica
   (`offline`), which is not. A binding in a mode other than `strict` is judged by its node and its brick's id alone: the brick's
@@ -334,16 +344,18 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   the bindings it was armed with, so new bindings change nothing that runs until it is armed again.
   The designer's check (`DesignValidator`) samples each brick on the node its reference names. **A check writes the pins**: each source's, from the sample its node read
   (the brick's version and the contract that read produced), each sink's, from the contract that reaches it in the runner's dry-run
-  (`Bindings.Pinned`, in the same commit as the job); a referenced brick, in every mode, gets the version it was checked at: a strict reference is `brick-changed`, and so blocks a launch, from the moment its
+  (`Bindings.Pinned`, in the same commit as the job); a referenced brick, in every mode, gets the version it was checked at and the contract the check saw: a strict reference is `brick-changed`, and so blocks a launch, from the moment its
   brick's version moves until a person saves the pipeline again and arms it again (an armed deployment keeps the pins it was armed
   with). **An arming writes the pin of a reference that has none** (`LibraryArming`, behind `POST /api/library/{id}/deploy`): it runs the same check, saves
   the pins of those aliases alone in a commit of its own, and arms the library as it is then; a pin that exists is never moved by an arming, so a
-  `brick-changed` waits for a save, and a pipeline with any other blocking problem is refused before the check runs. A contract the node did
-  not send leaves a `contract` or `compatible` binding unpinned, so `unchecked`, never pinned to something that passes.
+  `brick-changed` waits for a save, and a pipeline with any other blocking problem is refused before the check runs. **A pin without a contract
+  is an absence, never a block**: a contract the node did not send leaves the version alone, `AutoPlacer.Check` finds nothing wrong,
+  and health tells `contract-unpinned` (`info`). An arming completes such a pin when the brick is still at its version (and, for a pin that
+  holds a hash, with the contract of that hash alone); a check or a write that fails there is logged and the pipeline is armed as it is.
   `[CI: BindingTests, ArmedDeploymentTests (the arming), LaunchRoutesTests, StudioRoutesTests]`
 - **A brick that changed since its binding was checked is judged once per version, by the node that hosts it, and a verdict that
   breaks refuses the run by name.** `BindingVerifier` gives, per non-strict binding of a launch: `unchanged` when the brick is at the
-  pin's version; `tolerated` for `tolerant` with no node asked; otherwise the node's answer: a source's `CheckSource` (its own sample
+  pin's version; `tolerated` for `tolerant` and `unpinned` for a pin without a contract, with no node asked; otherwise the node's answer: a source's `CheckSource` (its own sample
   against the pinned contract, by hash in `contract`, by `dtpipe contract diff` in `compatible`: `same`, `compatible`, `breaking`),
   a sink's `CheckSink` with the pinned contract (`accepted`, `breaking`; `contract` and `compatible` are one there). The server runs
   no dtpipe. `RunQueue` asks after the plan is deployable, outside the ledger's lock, and refuses the run naming the alias, the
@@ -363,7 +375,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   mode, a verdict that breaks or is unread, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
   a failed arming, a read that failed, a pipeline not armed), `warning` (a node with a connected replica that cannot run the fragment while another
   can, `ReplicasDisagree`, a verdict in flight, an arming under way) or `info`, which changes no status (a tolerant brick that
-  changed, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
+  changed, a pin without a contract, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
   nothing records how many are expected. One computation runs at a time, and its result is read again until the count of `nodes`,
   `rights`, `library`, `deploy`, `deployments` and `cursors` events moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
   with no event), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
@@ -458,7 +470,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   judges a secret: `dtpipe node` refused at load a brick that holds one (`NodeBricks.SecretRefusal`), and a host of the library that
   enables the setting answers for its own bricks. The route is no part of `CoordinatorApi`. The coordinator composes a fragment from ids and versions it by the versions of its bricks
   (`FragmentJob.VersionOf`); the node composes the job from its own declarations and compares. A reference names its node and its
-  brick, so `bindings.json` keeps for it the mode and the pin only: `BrickReferences.Expand` puts the node and the brick back for
+  brick, so the library keeps for it the mode and the pin only: `BrickReferences.Expand` puts the node and the brick back for
   everything that reads a `Binding`, and `Strip` takes them out before a write. `BrickCatalog` keeps what it reads of each
   announced brick and reads a brick announced again anew; the node's name and whether it is online are read at every call, so a
   brick is offline as soon as its node has no connected replica, one in its grace period included. A branch that holds text is

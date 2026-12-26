@@ -87,14 +87,21 @@ The rules in full: [REFERENCE.md](../REFERENCE.md#rights-and-identities).
 
 A brick's version is the hash of its declaration on the node. A check pins the version of each
 brick a pipeline uses: publishing from the studio runs one, and so does a first Deploy. The mode of
-each reference, chosen on the pipeline's library page, says what a later change does:
+each reference, chosen on the pipeline's library page, says what a later change does. A new
+reference is `compatible`; one the library already holds keeps its mode.
 
 | Mode | When the brick changed since its pin |
 |:---|:---|
-| `strict` (default) | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy |
+| `strict` | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy |
 | `contract` | The run goes ahead if the node finds the brick's schema unchanged |
-| `compatible` | The run goes ahead if the node finds the change compatible: a widened column passes, a changed type does not |
+| `compatible` (default) | The run goes ahead if the node finds the change compatible: a widened column passes, a changed type does not |
 | `tolerant` | The run goes ahead and no node is asked |
+
+The library keeps, with the version, the schema [contract](guides/preview-and-checkpoints.md) each
+brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`. `dtpipe contract show`
+and `dtpipe contract diff` read these files. A brick pinned without one, by an older coordinator or
+because its source had no column, runs as before, and its health says `contract-unpinned`: publish
+the pipeline, or deploy it again.
 
 For a sink, `contract` and `compatible` are one check: the run goes ahead if the brick still
 accepts what the pipeline sends.
