@@ -1,4 +1,5 @@
 using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
@@ -93,7 +94,7 @@ public class SchemaInspectorIntegrationTests : IAsyncLifetime
         var idCol = result.Columns.First(c => c.Name == "id");
         Assert.True(idCol.IsPrimaryKey);
         Assert.False(idCol.IsNullable);
-        Assert.Equal(typeof(int), idCol.InferredClrType);
+        Assert.Equal(typeof(int), ArrowTypeMapper.GetClrTypeFromField(idCol.Field!));
 
         var nameCol = result.Columns.First(c => c.Name == "name");
         Assert.False(nameCol.IsNullable);
@@ -102,13 +103,13 @@ public class SchemaInspectorIntegrationTests : IAsyncLifetime
 
         var emailCol = result.Columns.First(c => c.Name == "email");
         Assert.True(emailCol.IsNullable);
-        Assert.Equal(typeof(string), emailCol.InferredClrType);
+        Assert.Equal(typeof(string), ArrowTypeMapper.GetClrTypeFromField(emailCol.Field!));
 
         var salaryCol = result.Columns.First(c => c.Name == "salary");
-        Assert.Equal(typeof(decimal), salaryCol.InferredClrType);
+        Assert.Equal(typeof(decimal), ArrowTypeMapper.GetClrTypeFromField(salaryCol.Field!));
 
         var isActiveCol = result.Columns.First(c => c.Name == "is_active");
-        Assert.Equal(typeof(bool), isActiveCol.InferredClrType);
+        Assert.Equal(typeof(bool), ArrowTypeMapper.GetClrTypeFromField(isActiveCol.Field!));
     }
 
     [Fact]

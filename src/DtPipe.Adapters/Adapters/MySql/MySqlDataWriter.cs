@@ -302,7 +302,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// </summary>
     protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
     {
-        var read = _typeMapper.MapFromProviderType(column.Target.NativeType);
+        var read = MySqlColumns.ClrOf(column.Target.NativeType);
         Type? held = read == typeof(TimeSpan) && source.ClrType == typeof(string) ? typeof(TimeOnly)
             : read != typeof(bool) || source.ClrType == typeof(bool) || source.ClrType == typeof(string) ? null
             : column.Target.NativeType.StartsWith("bit", StringComparison.OrdinalIgnoreCase) ? typeof(ulong) : typeof(sbyte);
@@ -334,7 +334,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
             if (i > 0) sb.Append(", ");
             var col = colList[i];
             var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            var nativeType = GetTypeMapper().MapToProviderType(col);
+            var nativeType = GetTypeMapper().NativeTypeOf(col.Field);
             if (keySet.Contains(col.Name) && nativeType.Equals("LONGTEXT", StringComparison.OrdinalIgnoreCase))
                 nativeType = MySqlTypeConverter.KeyStringType;
             // A PRIMARY KEY member cannot be nullable in MySQL; it would be silently coerced to

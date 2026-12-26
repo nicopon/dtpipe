@@ -5,26 +5,14 @@ using DtPipe.Core.Models;
 
 namespace DtPipe.Adapters.Oracle;
 
-/// <summary>
-/// Oracle-specific type mapper implementing CLR ↔ Oracle type conversions.
-/// </summary>
 public class OracleTypeConverter : ITypeMapper
 {
     public static readonly OracleTypeConverter Instance = new();
 
-    public DecimalSpelling DecimalType => OracleColumns.Number;
+    public string NativeTypeOf(Field field) => OracleColumns.Number.Spell(field) ?? OracleColumns.KeywordOf(new PipeColumnInfo(field).ClrType);
 
-    public string MapToProviderType(Type clrType) => OracleColumns.KeywordOf(clrType);
-
-    public Type MapFromProviderType(string providerType) => OracleColumns.ClrOf(providerType);
-
-    public Field? FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
+    public Field FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
         => TargetField.Of(name, OracleColumns.ClrOf(nativeType), precision, scale, nullable);
-
-    public string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength)
-        => OracleColumns.NativeTypeOf(dataType, dataLength, precision, scale, charLength);
-
-    // === Oracle-specific methods (not part of ITypeMapper) ===
 
     /// <summary>
     /// The value ODP.NET binds for <paramref name="value"/> so the column holds what it says: a UUID as

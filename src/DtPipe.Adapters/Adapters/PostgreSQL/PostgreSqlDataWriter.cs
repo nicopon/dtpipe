@@ -215,10 +215,10 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         {
             var targetCol = existingTarget.Columns
                 .FirstOrDefault(c => c.Name.Equals(sourceCol.Name, StringComparison.OrdinalIgnoreCase));
-            if (targetCol?.InferredClrType == null) continue;
+            if (targetCol?.Field is not { } held) continue;
 
             var srcBase = Nullable.GetUnderlyingType(sourceCol.ClrType) ?? sourceCol.ClrType;
-            var tgtBase = Nullable.GetUnderlyingType(targetCol.InferredClrType) ?? targetCol.InferredClrType;
+            var tgtBase = ArrowTypeMapper.GetClrTypeFromField(held);
 
             if (srcBase != tgtBase)
             {
@@ -350,12 +350,9 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 // information_schema gives a scale on eleven bits with no sign, and a NUMERIC's goes from -1000 to 1000.
                 int? scale = colReader.IsDBNull(6) ? null : colReader.GetInt32(6) is > 1000 and var unsigned ? unsigned - 2048 : colReader.GetInt32(6);
                 var nativeType = BuildNativeType(dataType, udtName, maxLength, numericPrecision, scale);
-                // A temporal column reports the digits of a second it keeps as its precision, as SQL Server's does.
-                var precision = numericPrecision ?? (colReader.IsDBNull(7) ? null : colReader.GetInt32(7));
                 var field = _typeMapper.FieldOf(colName, udtName, numericPrecision, scale, isNullable);
-                columns.Add(new TargetColumnInfo(colName, nativeType, PostgreSqlColumns.ClrOf(udtName), isNullable, pkColumns.Contains(colName), uniqueColumns.Contains(colName), maxLength, Precision: precision, Scale: scale, IsCaseSensitive: colName != colName.ToLowerInvariant())
+                columns.Add(new TargetColumnInfo(colName, nativeType, field, isNullable, pkColumns.Contains(colName), uniqueColumns.Contains(colName), maxLength, IsCaseSensitive: colName != colName.ToLowerInvariant())
                 {
-                    Field = field,
                     Decimals = TargetField.DecimalsOf(field, scale),
                     FractionDigits = colReader.IsDBNull(7) ? null : colReader.GetInt32(7),
                 });

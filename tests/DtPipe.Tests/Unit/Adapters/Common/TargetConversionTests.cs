@@ -13,7 +13,7 @@ public class TargetConversionTests
 {
     private static TargetConversion Into(string native, Type held, int? fractionDigits = null, Func<object, object>? keep = null)
         => new([new TargetConversion.Column(0, "n",
-            new TargetColumnInfo("n", native, held, true, false, false) { Field = TargetField.Of("n", held, null, null, true), FractionDigits = fractionDigits },
+            new TargetColumnInfo("n", native, TargetField.Of("n", held, null, null, true), true, false, false) { FractionDigits = fractionDigits },
             keep)]);
 
     private static RecordBatch Batch(Type type, params object?[] values)
@@ -58,7 +58,7 @@ public class TargetConversionTests
     public void A_Column_Of_The_Same_Type_Still_Refuses_What_Its_Engine_Would_Change()
     {
         using var batch = Batch(typeof(int), 1, 2);
-        var conversion = Into("odd", typeof(int), keep: v => (int)v % 2 == 1 ? v : throw new ValueNotKeptException("'n' keeps odd numbers", v));
+        var conversion = Into("odd", typeof(int), keep: v => (int)v % 2 == 1 ? v : throw new ValueNotKeptException("'n' keeps odd numbers"));
 
         var refusal = Assert.Throws<ColumnValueRefusedException>(() => Cells(conversion, batch));
 

@@ -130,10 +130,18 @@ a reader that reads a decimal out of a text calls `TryRead`, which refuses what 
 **A `DateTimeOffset` leaving a reader is in UTC**, for the same reason. `[CI: ReadConformanceTests]`
 `[local: validate_type_conformance.sh, validate_declared_decimals.sh]`
 
-**A value its column would not keep exactly is refused, naming the column, not rounded.**
-`TargetColumnGuard` (engine) stands in front of every writer. It judges a decimal against an existing
-column's scale, armed from the compatibility report, so a new database writer is covered through its
-`ISchemaInspector`, which must report the target's scale. It judges a batch whose field is not the one
+**A value its column would not keep exactly is refused, naming the record and the column, not rounded.** A database writer is
+an `ITargetConversion`: `TargetConversion` (`DtPipe.Adapters.Shared`) gives, for each column of the target the source fills, a
+reading of a batch's cells in that column's type, which the run and a sample both ask. It gives a reading and builds no array: a
+driver takes values. A column of the target is one `Field`, which the writer's `ISchemaInspector` takes from `TargetField.Of`, and
+beside it what no field says (`TargetColumnInfo`: `Decimals`, `FractionDigits`, `MaxBytes`, `TakesValues`). What one engine alone
+does to a value of the column's type is that writer's `Keep` (the steps of a `datetime`, the years of a `YEAR`). Never judge a
+value in a writer beside it: a sample would show as written what the run refuses. A column the target lacks is not written, on
+every engine, and a table that has none of the source's is refused (`TargetConversion.RequireAColumn`).
+`[CI: TargetConversionTests, WriteConformanceTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
+
+**A writer without that conversion has `TargetColumnGuard` (engine) in front of it.** It judges a decimal against the scale of an
+existing column's field, so its `ISchemaInspector` must report one. It judges a batch whose field is not the one
 a created column was typed from (a `--merge` branch of another scale, width or unit) against that field,
 for a writer that declares it types its columns so (`IHoldsDeclaredColumns`): by the value, unless the
 field widens to the column's (`ArrowWidening`). A writer whose columns take any value of their type, or
@@ -192,9 +200,9 @@ framework's reader replaces in silence what it does not decode.
 `[CI: UndecodableTextTests]` `[unchecked: a new text reader that bypasses it]`
 
 **A value reaches a column of another type by one conversion, on every path of a writer.**
-`ColumnConverterFactory.Build` is the database writers' conversion, compiled once per source type and
+`ColumnConverterFactory.Build` is the database writers' conversion, compiled by `TargetConversion` once per source type and
 target column with what the column keeps (`ColumnKeeps`: precision, scale, digits of a second, read off its
-inspector). The column gives the value back or the run stops naming the column as its source spells it
+field and its inspector). The column gives the value back or the run stops naming the column as its source spells it
 (`BaseSqlDataWriter.SourceName`), its native type and the source's Arrow type (`ColumnSpelling`): a text reads by the readers' forms and only as what the column keeps, a double or a
 float into an exact column at the digits it guarantees (15, 7) or its shortest spelling, any other number when it
 converts back, a timestamp into a date at midnight, a value into a text column as `ValueText` spells it. `Build`
@@ -221,8 +229,9 @@ is what tells `-infinity` from a real `0001-01-01`.
 Full patterns: `EXTENDING.md`.
 - A writer implements `IDataWriter`: it receives batches (`WriteRecordBatchAsync`), and reads a cell through its column's reading
   (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
-- A database writer builds a `ColumnConverterFactory` converter once per column at init, never per-cell
-  `ValueConverter.ConvertValue()`, hands it the cells of a column `JudgesValues` names and lists no pair of types itself.
+- A database writer extends `BaseSqlDataWriter`, whose `ConversionAsync` gives it the batches read as the target's columns
+  (`TargetConversion`), never per-cell `ValueConverter.ConvertValue()`, and lists no pair of types itself. Its `ITypeMapper`
+  answers a field with a native type and a native type with a field; it overrides `Holding` for what its engine alone does.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`.
 
 `[unchecked]` Help attributes are a contract for models: `src/DtPipe.Adapters/CLAUDE.md`.

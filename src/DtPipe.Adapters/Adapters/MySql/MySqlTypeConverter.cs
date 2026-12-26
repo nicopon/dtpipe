@@ -1,12 +1,10 @@
 using Apache.Arrow;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Models;
 
 namespace DtPipe.Adapters.MySql;
 
-/// <summary>
-/// MySQL-specific type mapper implementing CLR ↔ MySQL type conversions.
-/// </summary>
 public class MySqlTypeConverter : ITypeMapper
 {
     public static readonly MySqlTypeConverter Instance = new();
@@ -19,30 +17,8 @@ public class MySqlTypeConverter : ITypeMapper
     /// </summary>
     public const string KeyStringType = "VARCHAR(255)";
 
-    public DecimalSpelling DecimalType => MySqlColumns.Decimal;
+    public string NativeTypeOf(Field field) => MySqlColumns.Decimal.Spell(field) ?? MySqlColumns.KeywordOf(new PipeColumnInfo(field).ClrType);
 
-    public string MapToProviderType(Type clrType) => MySqlColumns.KeywordOf(clrType);
-
-    public Type MapFromProviderType(string providerType) => MySqlColumns.ClrOf(providerType);
-
-    public Field? FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
+    public Field FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable)
         => TargetField.Of(name, MySqlColumns.ClrOf(nativeType), precision, scale, nullable);
-
-    public string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength)
-    {
-        // Introspection already hands back COLUMN_TYPE, which is the fully-rendered native type
-        // ("varchar(255)", "decimal(38,9)", "int unsigned"). Re-deriving it from the parts would
-        // only lose the unsigned/zerofill attributes that COLUMN_TYPE carries and DATA_TYPE drops.
-        var typeLower = dataType.ToLowerInvariant();
-        if (typeLower.Contains('(') || typeLower.Contains(' ')) return dataType;
-
-        var length = charLength ?? dataLength;
-        if (length is > 0 && (typeLower.Contains("char") || typeLower.Contains("binary")))
-            return $"{dataType}({length.Value})";
-
-        if (precision.HasValue && scale.HasValue && (typeLower == "decimal" || typeLower == "numeric"))
-            return $"{dataType}({precision.Value},{scale.Value})";
-
-        return dataType;
-    }
 }

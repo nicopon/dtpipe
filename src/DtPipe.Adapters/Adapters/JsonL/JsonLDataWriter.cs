@@ -3,6 +3,7 @@ using System.Collections;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -101,9 +102,9 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
                     columns.Add(new TargetColumnInfo(
                         prop.Name,
                         prop.Value.ValueKind.ToString().ToUpperInvariant(),
-                        clrType,
+                        ArrowTypeMapper.GetField(prop.Name, clrType),
                         true,
-                        false, false, null, null, null));
+                        false, false));
                 }
             }
 

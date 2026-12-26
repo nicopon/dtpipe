@@ -1,4 +1,5 @@
 using DtPipe.Adapters.DuckDB;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
@@ -86,16 +87,16 @@ public class DuckDbSchemaInspectorTests : IDisposable
         Assert.Equal(5, result.Columns.Count);
 
         var idCol = result.Columns.First(c => c.Name == "id");
-        Assert.Equal(typeof(int), idCol.InferredClrType);
+        Assert.Equal(typeof(int), ArrowTypeMapper.GetClrTypeFromField(idCol.Field!));
 
         var nameCol = result.Columns.First(c => c.Name == "name");
-        Assert.Equal(typeof(string), nameCol.InferredClrType);
+        Assert.Equal(typeof(string), ArrowTypeMapper.GetClrTypeFromField(nameCol.Field!));
 
         var salaryCol = result.Columns.First(c => c.Name == "salary");
-        Assert.True(salaryCol.InferredClrType == typeof(decimal) || salaryCol.InferredClrType == typeof(double));
+        Assert.True(ArrowTypeMapper.GetClrTypeFromField(salaryCol.Field!) == typeof(decimal) || ArrowTypeMapper.GetClrTypeFromField(salaryCol.Field!) == typeof(double));
 
         var isActiveCol = result.Columns.First(c => c.Name == "is_active");
-        Assert.Equal(typeof(bool), isActiveCol.InferredClrType);
+        Assert.Equal(typeof(bool), ArrowTypeMapper.GetClrTypeFromField(isActiveCol.Field!));
     }
 
     [Fact]

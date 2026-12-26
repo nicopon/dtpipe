@@ -8,13 +8,13 @@ using DtPipe.Core.Validation;
 namespace DtPipe.Engine;
 
 /// <summary>
-/// Stands in front of a writer and refuses, naming the column, a value its target column would not keep exactly: a
-/// decimal with more decimals than an existing column keeps, which every engine rounds to its scale or reports where a
-/// bulk load does not listen; and a value of a batch whose field is not the one a column was created from (a branch of
+/// Stands in front of a writer that has no conversion into its target's columns (<see cref="ITargetConversion"/>) and
+/// refuses, naming the column, a value its target column would not keep exactly: a decimal with more decimals than an
+/// existing column keeps; and a value of a batch whose field is not the one a column was created from (a branch of
 /// <c>--merge</c> of another scale, width or unit), which the column would round, truncate or overflow. Either way the
 /// run would end in code 0 with another value in the target. Whether a value fits is a question of the value, so the
-/// guard reads the cell where the types alone do not answer; it converts nothing. One point in front of all writers,
-/// where a check in each would be a copy per engine.
+/// guard reads the cell where the types alone do not answer; it converts nothing. One point in front of these writers,
+/// where a check in each would be a copy per format.
 /// <para>
 /// The column judged is the existing one the target reports, by its scale; or, for a target the run creates, the field
 /// the writer is told and creates the column from (<see cref="IHoldsDeclaredColumns"/>). A batch whose field widens to
@@ -51,14 +51,13 @@ internal static class TargetColumnGuard
         var judged = new List<Column>();
         foreach (var match in report.Columns)
         {
-            if (match is not { SourceColumn: { } source, TargetColumn: { Scale: int keeps and >= 0 } target }) continue;
-            if ((Nullable.GetUnderlyingType(source.ClrType) ?? source.ClrType) != typeof(decimal)) continue;
-            if (!IsExactNumber(target.InferredClrType)) continue;
+            if (match is not { SourceColumn: { } source, TargetColumn: { Field: { } held } target }) continue;
+            if (!IsDecimal(source.Field.DataType) || !IsDecimal(held.DataType)) continue;
 
             var ordinal = IndexOf(columns, source);
             if (ordinal < 0) continue;
 
-            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, keeps));
+            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, WidthOf(held).Scale));
         }
         return judged.ToArray();
     }
@@ -83,12 +82,6 @@ internal static class TargetColumnGuard
         }
         return -1;
     }
-
-    // A float column has no scale to round to, whatever its catalog reports for one.
-    private static bool IsExactNumber(Type? type)
-        => type == typeof(decimal) || type == typeof(long) || type == typeof(int) || type == typeof(short)
-           || type == typeof(sbyte) || type == typeof(byte) || type == typeof(ushort) || type == typeof(uint)
-           || type == typeof(ulong);
 
     private static bool IsDecimal(IArrowType type) => type is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type;
 

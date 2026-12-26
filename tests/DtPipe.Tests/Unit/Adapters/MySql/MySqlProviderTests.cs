@@ -1,3 +1,5 @@
+using DtPipe.Core.Models;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Adapters.MySql;
 using DtPipe.Core.Abstractions;
 using Xunit;
@@ -55,8 +57,8 @@ public class MySqlProviderTests
     [InlineData(typeof(Guid), "CHAR(36)")]
     [InlineData(typeof(byte[]), "LONGBLOB")]
     [InlineData(typeof(string), "LONGTEXT")]
-    public void MapToProviderType_Covers_The_Canonical_Clr_Types(Type clrType, string expected)
-        => Assert.Equal(expected, MySqlTypeConverter.Instance.MapToProviderType(clrType));
+    public void NativeTypeOf_Covers_The_Canonical_Clr_Types(Type clrType, string expected)
+        => Assert.Equal(expected, MySqlTypeConverter.Instance.NativeTypeOf(new PipeColumnInfo("c", clrType, true).Field));
 
     [Fact]
     public void An_Instant_Is_Refused_And_Its_Wall_Clock_Named_Instead()
@@ -92,8 +94,8 @@ public class MySqlProviderTests
     [InlineData("datetime(6)", typeof(DateTime))]
     [InlineData("date", typeof(DateOnly))]
     [InlineData("longblob", typeof(byte[]))]
-    public void MapFromProviderType_Reads_Column_Type_Not_Data_Type(string columnType, Type expected)
-        => Assert.Equal(expected, MySqlTypeConverter.Instance.MapFromProviderType(columnType));
+    public void FieldOf_Reads_Column_Type_Not_Data_Type(string columnType, Type expected)
+        => Assert.Equal(expected, ArrowTypeMapper.GetClrTypeFromField(MySqlTypeConverter.Instance.FieldOf("c", columnType, null, null, true)));
 
     // MySqlConnector reports a DATE column as DateTime; the reader announces the date it holds, so
     // a DATE copied to a DATE column compares equal to the target's type.
@@ -104,17 +106,6 @@ public class MySqlProviderTests
     [InlineData(typeof(TimeSpan), MySqlConnector.MySqlDbType.Time, typeof(TimeOnly))]
     public void The_Reader_Announces_A_Date_Or_Time_Column_As_One(Type driverType, MySqlConnector.MySqlDbType providerType, Type expected)
         => Assert.Equal(expected, MySqlReader.AnnouncedClrType(driverType, providerType));
-
-    [Fact]
-    public void BuildNativeType_Passes_Through_A_Rendered_Column_Type()
-    {
-        // COLUMN_TYPE arrives already rendered; re-deriving it from the parts would drop the
-        // unsigned attribute that only COLUMN_TYPE carries.
-        var mapper = MySqlTypeConverter.Instance;
-        Assert.Equal("int unsigned", mapper.BuildNativeType("int unsigned", null, null, null, null));
-        Assert.Equal("varchar(255)", mapper.BuildNativeType("varchar(255)", 255, null, null, 255));
-        Assert.Equal("decimal(38,9)", mapper.BuildNativeType("decimal", null, 38, 9, null));
-    }
 
     // ── Options contract ─────────────────────────────────────────────────────
 

@@ -112,12 +112,10 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
 
         var columns = table.CurrentSchema.Fields.Select(f =>
         {
-            Type? clr = null;
-            try { clr = ArrowTypeMapper.GetClrTypeFromField(IcebergColumns.ToArrowField(f)); }
+            Field? field = null;
+            try { field = IcebergColumns.ToArrowField(f); }
             catch (NotSupportedException) { }
-            var (precision, scale) = f.Type is DecimalType d ? (d.Precision, d.Scale) : ((int?)null, (int?)null);
-            return new TargetColumnInfo(f.Name, IcebergColumns.Spell(f.Type), clr, !f.IsRequired, IsPrimaryKey: false, IsUnique: false,
-                Precision: precision, Scale: scale, IsCaseSensitive: true);
+            return new TargetColumnInfo(f.Name, IcebergColumns.Spell(f.Type), field, !f.IsRequired, IsPrimaryKey: false, IsUnique: false, IsCaseSensitive: true);
         }).ToList();
 
         var summary = table.Metadata.Snapshots.FirstOrDefault(s => s.SnapshotId == table.Metadata.CurrentSnapshotId)?.Summary;

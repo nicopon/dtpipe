@@ -342,16 +342,13 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
                 var scale = reader.IsDBNull(scaleIdx) ? null : (int?)Convert.ToInt32(reader[scaleIdx]);
                 var collation = reader.IsDBNull(collIdx) ? null : reader.GetString(collIdx);
                 var datetimePrecision = (dtPrecIdx != -1 && !reader.IsDBNull(dtPrecIdx)) ? (int?)Convert.ToInt32(reader[dtPrecIdx]) : null;
-                var finalPrecision = precision ?? datetimePrecision;
                 bool isColCaseSensitive = collation != null
                     ? collation.Contains("_CS", StringComparison.OrdinalIgnoreCase)
                     : _isDbCaseSensitive;
 
                 cols.Add(new TargetColumnInfo(
-                    name, type, _typeMapper.MapFromProviderType(type), nullable, false, false, maxLength, finalPrecision, scale, IsCaseSensitive: isColCaseSensitive
-                )
+                    name, type, _typeMapper.FieldOf(name, type, precision, scale, nullable), nullable, false, false, maxLength, isColCaseSensitive)
                 {
-                    Field = _typeMapper.FieldOf(name, type, precision, scale, nullable),
                     FractionDigits = datetimePrecision
                 });
             }
@@ -435,7 +432,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             if (i > 0) sb.Append(", ");
             var col = colList[i];
             var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            var nativeType = GetTypeMapper().MapToProviderType(col);
+            var nativeType = GetTypeMapper().NativeTypeOf(col.Field);
             if (keySet.Contains(col.Name) && nativeType.Equals("NVARCHAR(MAX)", StringComparison.OrdinalIgnoreCase))
                 nativeType = "NVARCHAR(450)";
             sb.Append($"{safeName} {nativeType}");

@@ -27,30 +27,23 @@ public sealed record TargetSchemaInfo(
 /// </summary>
 /// <param name="Name">Column name</param>
 /// <param name="NativeType">Native database type (e.g., "VARCHAR(100)", "INTEGER", "NUMBER(10)")</param>
-/// <param name="InferredClrType">Equivalent CLR type (null if unable to infer)</param>
+/// <param name="Field">What a cell of the column is, a decimal with its width, or null when the target names no type a field has a form for</param>
 /// <param name="IsNullable">Whether the column allows NULL values</param>
 /// <param name="IsPrimaryKey">Whether the column is part of the primary key</param>
 /// <param name="IsUnique">Whether the column has a UNIQUE constraint</param>
 /// <param name="MaxLength">Maximum length for string/binary types (null if not applicable)</param>
-/// <param name="Precision">Precision for numeric types (null if not applicable)</param>
-/// <param name="Scale">Scale for numeric types (null if not applicable)</param>
 /// <param name="IsCaseSensitive">Whether the column identifier is explicitly case sensitive</param>
 public sealed record TargetColumnInfo(
     string Name,
     string NativeType,
-    Type? InferredClrType,
+    Field? Field,
     bool IsNullable,
     bool IsPrimaryKey,
     bool IsUnique,
     int? MaxLength = null,
-    int? Precision = null,
-    int? Scale = null,
     bool IsCaseSensitive = false
 )
 {
-    /// <summary>What a cell of the column is, or null when the target names no type of its own and takes a value as it comes.</summary>
-    public Field? Field { get; init; }
-
     /// <summary>The digits of a second a time or a timestamp keeps, which its field's unit does not say.</summary>
     public int? FractionDigits { get; init; }
 

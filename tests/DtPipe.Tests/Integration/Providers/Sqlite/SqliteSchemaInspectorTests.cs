@@ -1,4 +1,5 @@
 using DtPipe.Adapters.Sqlite;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -90,16 +91,16 @@ public class SqliteSchemaInspectorTests : IDisposable
 
         var nameCol = result.Columns.First(c => c.Name == "name");
         Assert.False(nameCol.IsNullable);
-        Assert.Equal(typeof(string), nameCol.InferredClrType);
+        Assert.Equal(typeof(string), ArrowTypeMapper.GetClrTypeFromField(nameCol.Field!));
 
         var ageCol = result.Columns.First(c => c.Name == "age");
         Assert.True(ageCol.IsNullable);
 
         var salaryCol = result.Columns.First(c => c.Name == "salary");
-        Assert.Equal(typeof(double), salaryCol.InferredClrType);
+        Assert.Equal(typeof(double), ArrowTypeMapper.GetClrTypeFromField(salaryCol.Field!));
 
         var dataCol = result.Columns.First(c => c.Name == "data");
-        Assert.Equal(typeof(byte[]), dataCol.InferredClrType);
+        Assert.Equal(typeof(byte[]), ArrowTypeMapper.GetClrTypeFromField(dataCol.Field!));
     }
 
     [Fact]

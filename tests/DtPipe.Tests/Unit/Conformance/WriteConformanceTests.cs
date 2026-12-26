@@ -396,7 +396,7 @@ public sealed class WriteConformanceTests : IDisposable
         var (_, _, column, row, columnar) = SqlServerMaxColumns.Single(c => c.Case == name && c.Created == created);
         var @case = ArrowTypeCases.Named(name);
         var source = ArrowTypeMap.GetClrTypeFromField(@case.Field);
-        if (created) Assert.Equal(column, SqlServerTypeConverter.Instance.MapToProviderType(source));
+        if (created) Assert.Equal(column, SqlServerTypeConverter.Instance.NativeTypeOf(@case.Field));
 
         var array = @case.Build();
         using var batch = new RecordBatch(new Schema([@case.Field], null), [array], array.Length);
@@ -410,7 +410,7 @@ public sealed class WriteConformanceTests : IDisposable
     {
         var dataType = column.Split('(')[0].ToLowerInvariant();
         var field = SqlServerTypeConverter.Instance.FieldOf("v", dataType, null, null, true)!;
-        var target = new TargetColumnInfo("v", dataType, ArrowTypeMap.GetClrTypeFromField(field), true, false, false) { Field = field };
+        var target = new TargetColumnInfo("v", dataType, field, true, false, false);
         return new ObjectListDataReader(new TargetConversion([new TargetConversion.Column(0, "v", target)]), batch);
     }
 
@@ -801,7 +801,7 @@ public sealed class WriteConformanceTests : IDisposable
             _ => PostgreSqlTypeConverter.Instance
         };
 
-        Assert.Equal(expected, mapper.MapToProviderType(new DtPipe.Core.Models.PipeColumnInfo("v", typeof(decimal), true)));
+        Assert.Equal(expected, mapper.NativeTypeOf(new DtPipe.Core.Models.PipeColumnInfo("v", typeof(decimal), true).Field));
     }
 
     /// <summary>The list a gate answers from is the switch that reads a value: two lists, one truth.</summary>

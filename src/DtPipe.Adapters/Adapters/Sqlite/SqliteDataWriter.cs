@@ -34,7 +34,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     protected override TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source)
     {
         var (name, native) = (column.SourceName, column.Target.NativeType);
-        var decimalBecomesDouble = _typeMapper.MapFromProviderType(native) == typeof(double);
+        var decimalBecomesDouble = SqliteColumns.ClrOf(native) == typeof(double);
         var textBecomesNumber = HasNumericAffinity(native);
 
         return column with { Target = column.Target with { Field = null }, Keep = Kept };
@@ -269,14 +269,11 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
             columns.Add(new TargetColumnInfo(
                 colName,
                 dataType.ToUpperInvariant(),
-                _typeMapper.MapFromProviderType(dataType),
+                _typeMapper.FieldOf(colName, dataType, null, null, !notNull && !isPk),
                 !notNull && !isPk,
                 isPk,
                 false,
-                ExtractMaxLength(dataType))
-            {
-                Field = _typeMapper.FieldOf(colName, dataType, null, null, !notNull && !isPk)
-            });
+                ExtractMaxLength(dataType)));
         }
 
         long? rowCount = null;

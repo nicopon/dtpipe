@@ -151,10 +151,10 @@ public static class SchemaCompatibilityAnalyzer
         }
 
         // Check type compatibility
-        if (target.InferredClrType is not null)
+        if (target.Field is not null)
         {
             var srcType = Nullable.GetUnderlyingType(source.ClrType) ?? source.ClrType;
-            var tgtType = Nullable.GetUnderlyingType(target.InferredClrType) ?? target.InferredClrType;
+            var tgtType = ArrowTypeMap.GetClrTypeFromField(target.Field);
 
             // Direct match
             if (srcType == tgtType)

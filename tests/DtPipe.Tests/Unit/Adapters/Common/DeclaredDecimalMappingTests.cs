@@ -37,38 +37,33 @@ public class DeclaredDecimalMappingTests
     [MemberData(nameof(Dialects))]
     public void A_Declared_Decimal_Is_Created_At_Its_Width(DialectCase d)
     {
-        var type = d.Mapper.MapToProviderType(Column(typeof(decimal), 18, 9));
+        var type = d.Mapper.NativeTypeOf(Column(typeof(decimal), 18, 9).Field);
 
         if (d.HonoursDeclaration)
             Assert.Contains("(18,9)", type.Replace(" ", ""));
         else
-            Assert.Equal(d.Mapper.MapToProviderType(typeof(decimal)), type);
+            Assert.Equal(d.Mapper.NativeTypeOf(Column(typeof(decimal), null, null).Field), type);
     }
 
     [Theory]
     [MemberData(nameof(Dialects))]
     public void A_Nullable_Declared_Decimal_Is_Treated_Like_A_Decimal(DialectCase d)
     {
-        var type = d.Mapper.MapToProviderType(Column(typeof(decimal?), 10, 2));
+        var type = d.Mapper.NativeTypeOf(Column(typeof(decimal?), 10, 2).Field);
 
         Assert.Equal(d.HonoursDeclaration, type.Replace(" ", "").Contains("(10,2)"));
     }
 
     [Theory]
     [MemberData(nameof(Dialects))]
-    public void An_Undeclared_Decimal_Takes_The_Type_Of_The_Clr_Decimal(DialectCase d)
-        => Assert.Equal(d.Mapper.MapToProviderType(typeof(decimal)), d.Mapper.MapToProviderType(Column(typeof(decimal), null, null)));
-
-    [Theory]
-    [MemberData(nameof(Dialects))]
     public void A_Declaration_Out_Of_Range_Takes_The_Type_Of_The_Clr_Decimal(DialectCase d)
     {
-        var fallback = d.Mapper.MapToProviderType(typeof(decimal));
+        var fallback = d.Mapper.NativeTypeOf(Column(typeof(decimal), null, null).Field);
 
-        Assert.Equal(fallback, d.Mapper.MapToProviderType(Column(typeof(decimal), 0, 0)));
-        Assert.Equal(fallback, d.Mapper.MapToProviderType(Column(typeof(decimal), 10, 11)));
-        Assert.Equal(fallback, d.Mapper.MapToProviderType(Column(typeof(decimal), 10, -1)));
-        Assert.Equal(fallback, d.Mapper.MapToProviderType(Column(typeof(decimal), 10, null)));
+        Assert.Equal(fallback, d.Mapper.NativeTypeOf(Column(typeof(decimal), 0, 0).Field));
+        Assert.Equal(fallback, d.Mapper.NativeTypeOf(Column(typeof(decimal), 10, 11).Field));
+        Assert.Equal(fallback, d.Mapper.NativeTypeOf(Column(typeof(decimal), 10, -1).Field));
+        Assert.Equal(fallback, d.Mapper.NativeTypeOf(Column(typeof(decimal), 10, null).Field));
     }
 
     [Fact]
@@ -76,19 +71,19 @@ public class DeclaredDecimalMappingTests
     {
         // A column travels at 38 digits at most: one that declares more declares no width.
         foreach (var narrow in new ITypeMapper[] { PostgreSqlTypeConverter.Instance, MySqlTypeConverter.Instance, SqlServerTypeConverter.Instance, OracleTypeConverter.Instance, DuckDbTypeConverter.Instance })
-            Assert.Equal(narrow.MapToProviderType(typeof(decimal)), Map(narrow, 60, 2));
+            Assert.Equal(narrow.NativeTypeOf(Column(typeof(decimal), null, null).Field), Map(narrow, 60, 2));
 
         // MySQL stops at 30 decimals whatever the precision.
-        Assert.Equal(MySqlTypeConverter.Instance.MapToProviderType(typeof(decimal)), Map(MySqlTypeConverter.Instance, 38, 31));
+        Assert.Equal(MySqlTypeConverter.Instance.NativeTypeOf(Column(typeof(decimal), null, null).Field), Map(MySqlTypeConverter.Instance, 38, 31));
     }
 
     private static string Map(ITypeMapper mapper, int precision, int scale)
-        => mapper.MapToProviderType(Column(typeof(decimal), precision, scale));
+        => mapper.NativeTypeOf(Column(typeof(decimal), precision, scale).Field);
 
     [Theory]
     [MemberData(nameof(Dialects))]
     public void A_Declaration_On_Another_Type_Changes_Nothing(DialectCase d)
-        => Assert.Equal(d.Mapper.MapToProviderType(typeof(long)), d.Mapper.MapToProviderType(Column(typeof(long), 18, 9)));
+        => Assert.Equal(d.Mapper.NativeTypeOf(Column(typeof(long), null, null).Field), d.Mapper.NativeTypeOf(Column(typeof(long), 18, 9).Field));
 
     private static PipeColumnInfo Column(Type clr, int? precision, int? scale)
         => new("c", clr, true, Precision: precision, Scale: scale);

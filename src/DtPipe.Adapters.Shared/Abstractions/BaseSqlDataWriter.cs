@@ -96,10 +96,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
         {
             var native = GetTypeMapper().NativeTypeOf(c.Field);
             var width = DecimalSpelling.WidthOf(native);
-            return new TargetColumnInfo(c.Name, native, c.ClrType, true, false, false)
-            {
-                Field = GetTypeMapper().FieldOf(c.Name, native, width?.Precision, width?.Scale, true)
-            };
+            return new TargetColumnInfo(c.Name, native, GetTypeMapper().FieldOf(c.Name, native, width?.Precision, width?.Scale, true), true, false, false);
         }).ToList(), true, null, null, null);
     #endregion
 
@@ -190,12 +187,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
 
             if (targetCol != null)
             {
-                // The target's type, when it names one, is what the converters write: the column is described as it.
-                var targetType = targetCol.InferredClrType;
-                var described = targetType is null || targetType == col.ClrType
-                    ? col.Renamed(targetCol.Name)
-                    : new PipeColumnInfo(targetCol.Name, targetType, col.IsNullable, OriginalName: col.OriginalName, Precision: col.Precision, Scale: col.Scale);
-                synced.Add(described with { IsCaseSensitive = targetCol.IsCaseSensitive });
+                synced.Add(col.Renamed(targetCol.Name) with { IsCaseSensitive = targetCol.IsCaseSensitive });
             }
             else
             {

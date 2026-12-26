@@ -363,8 +363,7 @@ public static class ColumnConverterFactory
             : throw new ValueNotKeptException(
                 $"Column '{column.Name}' is date and the source sends " +
                 $"{moment.ToString("yyyy-MM-dd HH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture)}, " +
-                $"whose time of day the column does not hold and the writer does not drop: cast it in the query, CAST({column.Name} AS DATE).",
-                moment);
+                $"whose time of day the column does not hold and the writer does not drop: cast it in the query, CAST({column.Name} AS DATE).");
 
     private static bool IsExactNumber(Type type)
         => type == typeof(decimal) || type == typeof(int) || type == typeof(long) || type == typeof(short)

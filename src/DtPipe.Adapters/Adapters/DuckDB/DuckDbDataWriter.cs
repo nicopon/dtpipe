@@ -80,10 +80,6 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
     public void InvalidateSchemaCache() => _cachedSchema = null;
 
-    // The catalog's data_type spells a decimal's width in its name.
-    private static readonly System.Text.RegularExpressions.Regex DeclaredDecimal =
-        new(@"^DECIMAL\((\d+),\s*(\d+)\)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
-
     private DuckDbArrowAppender? _appender;
 
     private readonly IStringContentResolver? _resolver;
@@ -442,7 +438,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                     catch (InvalidCastException)
                     {
                         throw new InvalidOperationException(
-                            $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
+                            $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.NativeTypeOf(source.Field)}, " +
                             $"which the writer does not convert: cast it in the query, {cast}.");
                     }
                 };
@@ -460,7 +456,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             if (i > 0) sb.Append(", ");
             var col = list[i];
             var safeName = _dialect.Quote(col.Name);
-            var nativeType = _typeMapper.MapToProviderType(col);
+            var nativeType = _typeMapper.NativeTypeOf(col.Field);
             sb.Append($"{safeName} {nativeType}");
         }
 
@@ -491,16 +487,12 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         ReadHeld([.. described.Select(c => c.Name)]);
         var columns = described.Select(c =>
         {
-            var width = DeclaredDecimal.Match(c.Type);
+            var width = DecimalSpelling.WidthOf(c.Type);
+            var field = _typeMapper.FieldOf(c.Name, c.Type, width?.Precision, width?.Scale, c.Nullable);
             return new TargetColumnInfo(
-                c.Name, c.Type.ToUpperInvariant(), _typeMapper.MapFromProviderType(c.Type), c.Nullable,
+                c.Name, c.Type.ToUpperInvariant(), field, c.Nullable,
                 pkCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase),
-                uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase), null,
-                Precision: width.Success ? int.Parse(width.Groups[1].ValueSpan) : null,
-                Scale: width.Success ? int.Parse(width.Groups[2].ValueSpan) : null)
-            {
-                Field = _held[c.Name].Form?.Field
-            };
+                uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase));
         }).ToList();
 
         using var cmd = _connection!.CreateCommand();
@@ -625,7 +617,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         foreach (var col in missingColumns)
         {
             var safeName = _dialect.Quote(col.Name);
-            var nativeType = _typeMapper.MapToProviderType(col);
+            var nativeType = _typeMapper.NativeTypeOf(col.Field);
             await ExecuteNonQueryAsync($"ALTER TABLE {_quotedTargetTableName} ADD COLUMN {safeName} {nativeType}", ct);
         }
 

@@ -5,6 +5,7 @@ using CsvHelper;
 using CsvHelper.Configuration;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -111,11 +112,10 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
                     var columns = headers.Select(h => new TargetColumnInfo(
                         h,
                         "STRING",
-                        typeof(string),
+                        ArrowTypeMapper.GetField(h, typeof(string)),
                         true,
                         false,
-                        false,
-                        null, null, null
+                        false
                     )).ToList();
 
                     return new TargetSchemaInfo(columns, true, null, new FileInfo(outputPath).Length, null);

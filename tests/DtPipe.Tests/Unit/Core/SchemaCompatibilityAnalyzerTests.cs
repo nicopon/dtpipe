@@ -1,4 +1,5 @@
 using DtPipe.Cli.Infrastructure;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
@@ -60,8 +61,8 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Id", "INTEGER", typeof(int), false, true, false),
-                new("Name", "VARCHAR(100)", typeof(string), true, false, false, 100)
+                new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false),
+                new("Name", "VARCHAR(100)", ArrowTypeMapper.GetField("Name", typeof(string)), true, false, false, 100)
             },
             Exists: true,
             RowCount: 0,
@@ -91,7 +92,7 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Id", "INTEGER", typeof(int), false, true, false)
+                new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false)
             },
             Exists: true,
             RowCount: 100,
@@ -123,8 +124,8 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Id", "INTEGER", typeof(int), false, true, false),
-                new("LegacyField", "VARCHAR(50)", typeof(string), true, false, false) // Extra nullable
+                new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false),
+                new("LegacyField", "VARCHAR(50)", ArrowTypeMapper.GetField("LegacyField", typeof(string)), true, false, false) // Extra nullable
             },
             Exists: true,
             RowCount: 50,
@@ -155,8 +156,8 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Id", "INTEGER", typeof(int), false, true, false),
-                new("RequiredField", "INTEGER", typeof(int), false, false, false) // Extra NOT NULL
+                new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false),
+                new("RequiredField", "INTEGER", ArrowTypeMapper.GetField("RequiredField", typeof(int)), false, false, false) // Extra NOT NULL
             },
             Exists: true,
             RowCount: 0,
@@ -187,7 +188,7 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Status", "VARCHAR(20)", typeof(string), false, false, false) // NOT NULL target
+                new("Status", "VARCHAR(20)", ArrowTypeMapper.GetField("Status", typeof(string)), false, false, false) // NOT NULL target
             },
             Exists: true,
             RowCount: 0,
@@ -217,7 +218,7 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("Id", "INTEGER", typeof(int), false, true, false)
+                new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false)
             },
             Exists: true,
             RowCount: 10000,
@@ -258,7 +259,7 @@ public class SchemaCompatibilityAnalyzerTests
         var targetSchema = new TargetSchemaInfo(
             new List<TargetColumnInfo>
             {
-                new("SmallValue", "BIGINT", typeof(long), false, false, false) // long - larger
+                new("SmallValue", "BIGINT", ArrowTypeMapper.GetField("SmallValue", typeof(long)), false, false, false) // long - larger
             },
             Exists: true,
             RowCount: 0,

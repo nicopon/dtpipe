@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.DryRun;
@@ -60,8 +61,8 @@ public class DryRunConstraintValidationTests
         {
             TargetColumns = new List<TargetColumnInfo>
             {
-                new("id", "int", typeof(int), false, true, false), // PK, Not Null
-                new("name", "varchar", typeof(string), false, false, false) // NOT NULL
+                new("id", "int", ArrowTypeMapper.GetField("id", typeof(int)), false, true, false), // PK, Not Null
+                new("name", "varchar", ArrowTypeMapper.GetField("name", typeof(string)), false, false, false) // NOT NULL
             }
         };
 
@@ -95,8 +96,8 @@ public class DryRunConstraintValidationTests
         {
             TargetColumns = new List<TargetColumnInfo>
             {
-                new("id", "int", typeof(int), false, true, false),
-                new("email", "varchar", typeof(string), true, false, true) // Unique
+                new("id", "int", ArrowTypeMapper.GetField("id", typeof(int)), false, true, false),
+                new("email", "varchar", ArrowTypeMapper.GetField("email", typeof(string)), true, false, true) // Unique
             },
             TargetUniqueCols = new List<string> { "email" }
         };
@@ -130,8 +131,8 @@ public class DryRunConstraintValidationTests
         {
             TargetColumns = new List<TargetColumnInfo>
             {
-                new("id", "int", typeof(int), false, true, false),
-                new("email", "varchar", typeof(string), false, false, true) // Not Null, Unique
+                new("id", "int", ArrowTypeMapper.GetField("id", typeof(int)), false, true, false),
+                new("email", "varchar", ArrowTypeMapper.GetField("email", typeof(string)), false, false, true) // Not Null, Unique
             },
             TargetUniqueCols = new List<string> { "email" }
         };
@@ -164,8 +165,8 @@ public class DryRunConstraintValidationTests
         {
             TargetColumns = new List<TargetColumnInfo>
             {
-                new("id", "int", typeof(int), false, true, false),
-                new("description", "varchar", typeof(string), true, false, false) // Nullable
+                new("id", "int", ArrowTypeMapper.GetField("id", typeof(int)), false, true, false),
+                new("description", "varchar", ArrowTypeMapper.GetField("description", typeof(string)), true, false, false) // Nullable
             }
         };
 

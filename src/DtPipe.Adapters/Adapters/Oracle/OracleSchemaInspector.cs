@@ -166,23 +166,20 @@ public sealed class OracleSchemaInspector : ISchemaInspector
 
             var characterSet = reader.IsDBNull(7) ? "" : reader.GetString(7);
 
-            var nativeType = OracleTypeConverter.Instance.BuildNativeType(dataType, dataLength, precision, scale, charLength);
+            var nativeType = OracleColumns.NativeTypeOf(dataType, dataLength, precision, scale, charLength);
             var maxLength = charLength ?? dataLength;
 
             var field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable);
             columns.Add(new TargetColumnInfo(
                 colName,
                 nativeType,
-                OracleTypeConverter.Instance.MapFromProviderType(dataType),
+                field,
                 isNullable,
                 pkColumns.Contains(colName),
                 uniqueColumns.Contains(colName),
                 maxLength,
-                precision,
-                scale,
                 IsCaseSensitive: colName != colName.ToUpperInvariant())
             {
-                Field = field,
                 Decimals = TargetField.DecimalsOf(field, scale),
                 MaxBytes = OracleColumns.CountsBytes(dataType, characterSet) ? dataLength : null,
                 // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.

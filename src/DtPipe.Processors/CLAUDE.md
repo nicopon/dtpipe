@@ -62,7 +62,7 @@ run while `_sources` and its `GCHandle` / converted schemas / `--ref` batches ar
 - `MergeTransformer` judges each channel against the first, before any of its rows: count, names, and
   the type each cell reads as (`GetClrTypeFromField`), so a unit, a zone, a width or an encoding a
   rewriting step changes is not compared. It never converts: each batch goes on with its own schema, and the writer refuses, naming the column, a value
-  of a later branch its column would not keep (`TargetColumnGuard`).
+  of a later branch its column would not keep (`TargetConversion`, `TargetColumnGuard`).
   **`OpenAsync` judges every channel whose schema is known without rows, so a branch that differs is
   refused before the target exists; a branch that waits for a SQL step, directly or through its
   inputs, is judged when the merge reaches it**, since that step may drain a reference the merge has

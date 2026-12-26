@@ -690,7 +690,8 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
 | A value the existing column does not give back: a decimal `2.5` into an `INTEGER`, `70000` into a `SMALLINT`, `5` into a `BOOLEAN`, 22:30 into a `DATE`, an integer past 2⁵³ a `DOUBLE` rounds | The database writers but `sqlite:`, with or without a step | A rounding or a cast in the source query or a SQL step, or a wider column |
-| A time or a timestamp with more digits of a second than the existing column keeps: `10:11:12.5` into an Oracle `DATE`, a MySQL `DATETIME`, a SQL Server `datetime2(0)`, a PostgreSQL `timestamp(0)`; past the millisecond into a `datetime` | The database writers but `sqlite:`, with or without a step | Cut it in the source query or a SQL step, `date_trunc('second', seen)`, or a column that keeps the fraction |
+| A time or a timestamp with more digits of a second than the existing column keeps: `10:11:12.5` into an Oracle `DATE`, a MySQL `DATETIME`, a SQL Server `datetime2(0)`, a PostgreSQL `timestamp(0)` | The database writers but `sqlite:`, with or without a step | Cut it in the source query or a SQL step, `date_trunc('second', seen)`, or a column that keeps the fraction |
+| A value the existing column would move, round or cut by a rule of its own: a time between two steps of a `datetime`, seconds into a `smalldatetime`, more than 4 decimals into a `smallmoney`, a number under 100 into a MySQL `YEAR`, more decimals than a MySQL `DOUBLE(10,2)` declares, `1250` into a `NUMERIC(5,-2)`, which keeps the hundreds, and, under `--insert-mode Bulk`, a text or bytes longer than the Oracle column | `mssql:`, `mysql:`, `ora:`, `pg:` writers | Round or cut it in the source query or a SQL step, or a wider column |
 | A value of a type the existing column has no conversion for: a binary into a text, a number into a time, a binary or a UUID, a time of day into a date | The database writers but `sqlite:` | A cast in the source query or a SQL step |
 | Any value into an existing column whose type takes no text: `money`, `oid`, a network, geometric or range type, an array | `pg:` writer | A `text` column, cast in the database |
 | A text the existing column would round or cut, or that does not read as its type: `12.345` into a `numeric(10,2)`, `2.5` into an `INTEGER`, `1,5` into a `DOUBLE`, more digits than a `DOUBLE` gives back, digits past the microsecond into a `TIMESTAMP`, a time of day into a `DATE` | The database writers, with or without a step | A rounding or a cast in the source query or a SQL step |
@@ -731,6 +732,9 @@ on the difference. Three flags describe four modes and an off switch.
 
 `--no-schema-validation` cannot be combined with either of the other two, since both need the
 inspection it skips; the combination is refused.
+
+A table that has none of the source's columns is refused, whatever the regime: nothing of a record
+would be written.
 
 Each run states the regime it validated under, in one line, whatever the outcome:
 
@@ -1638,8 +1642,8 @@ pipeline execution will fail immediately.
 `--dry-run N` runs the real pipeline over the first N **source** rows with the writer neutralised:
 same reader, same steps. A step that expands or aggregates shows a
 different row count from its neighbour (`10 → 3 rows`). A column type the writer refuses fails the
-preview with the same message as the run; what only writing finds (a constraint, a value too wide,
-a row past N) is not seen.
+preview with the same message as the run, and so does a value a column of an existing database table
+would not keep; what only writing finds (a constraint, a value too wide, a row past N) is not seen.
 
 ```bash
 dtpipe -i pg:"Host=db;Database=app" --query "SELECT * FROM orders" \

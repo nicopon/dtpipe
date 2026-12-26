@@ -1,4 +1,5 @@
 using DtPipe.Adapters.Oracle;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
@@ -86,19 +87,19 @@ public class OracleSchemaInspectorTests : IAsyncLifetime
 
         var idCol = result.Columns.First(c => c.Name == "ID");
         Assert.True(idCol.IsPrimaryKey);
-        Assert.Equal(typeof(decimal), idCol.InferredClrType);
+        Assert.Equal(typeof(decimal), ArrowTypeMapper.GetClrTypeFromField(idCol.Field!));
 
         var nameCol = result.Columns.First(c => c.Name == "NAME");
         Assert.False(nameCol.IsNullable);
-        Assert.Equal(typeof(string), nameCol.InferredClrType);
+        Assert.Equal(typeof(string), ArrowTypeMapper.GetClrTypeFromField(nameCol.Field!));
         Assert.Equal(100, nameCol.MaxLength);
 
         var valueCol = result.Columns.First(c => c.Name == "VALUE");
-        Assert.Equal(typeof(decimal), valueCol.InferredClrType);
+        Assert.Equal(typeof(decimal), ArrowTypeMapper.GetClrTypeFromField(valueCol.Field!));
 
         var dateCol = result.Columns.First(c => c.Name == "CREATED");
         Assert.True(dateCol.IsNullable);
-        Assert.Equal(typeof(DateTime), dateCol.InferredClrType);
+        Assert.Equal(typeof(DateTime), ArrowTypeMapper.GetClrTypeFromField(dateCol.Field!));
     }
 
     #endregion
