@@ -37,6 +37,11 @@ sub-namespace.
   its wrapper (`IObjectWrapper`), never by `ToObject()`, which makes a plain object, a `Set` or a `Map` a sequence too:
   a step that skips what it cannot read loses its rows with exit code 0.
   `[CI: WindowDataTransformerTests, ExpandDataTransformerTests]`
+- **A step names no Arrow type**: it reads a column through `ArrowTypeMap.CompileValueReader` and writes one through
+  `ProducedColumn`, and a reader hands it one form per type (`CanonicalForm`), so it plans for no dictionary and no
+  narrow decimal. Three places name types for speed alone, each a hot path: the seed keys (`StableHash.cs`), the cells a
+  script computes on (`CompileJsReader`) and the generators of `--fake`, whose typed loops write what `ProducedColumn`
+  would. `[CI: FakeSeedKeyTests, JsColumnReaderTests, FakeTypedColumnTests]` `[unchecked: a new list of types]`
 - **A step that makes a value converts it to its column by `ProducedValue`**: one table for
   `--compute`, `--expand`, `--window-script` and `--fake`, through `ProducedColumn`. A text reads by
   the type hints' own readings (`TextNumber`, `TemporalNormalization`), never a copy of them.

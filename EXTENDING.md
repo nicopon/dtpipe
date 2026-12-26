@@ -230,6 +230,53 @@ public class MyTransformer : BaseColumnarTransformer
 }
 ```
 
+#### Reading and writing a column
+
+A transformer names no Arrow type. One call reads a column, one writes it, whatever its type:
+
+| To | Call |
+|:---|:---|
+| read a cell as a .NET value, null for a null cell | `ArrowTypeMap.CompileValueReader(array, field)`, once per column and batch |
+| write a column from the values you make | `ProducedColumn.For(field)`, then `Append` and `Build`: a value the column cannot take is refused, naming the column |
+| describe a column you write | `ArrowTypeMapper.GetField(name, clrType, isNullable)`, given to `Rewritten` |
+| write a value as text | `ValueText.Of(value)`, null for a list or a struct |
+| keep, repeat or reorder rows | `ArrowTake.Take(batch, positions)` |
+| compare two types, name one in a message | `ArrowTypeEquality.Same`, `ArrowTypeMap.Spell` |
+
+This one replaces a column by its text:
+
+```csharp
+    private int _index;
+    private PipeColumnInfo? _written;
+
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
+        IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    {
+        _index = columns.ToList().FindIndex(c => c.Name == _options.Columns.Single());
+        var column = columns[_index];
+        _written = column.Rewritten(ArrowTypeMapper.GetField(column.Name, typeof(string), isNullable: true));
+        return ValueTask.FromResult<IReadOnlyList<PipeColumnInfo>>(
+            columns.Select((c, i) => i == _index ? _written : c).ToList());
+    }
+
+    protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(
+        RecordBatch batch, CancellationToken ct = default)
+    {
+        var read = ArrowTypeMap.CompileValueReader(batch.Column(_index), batch.Schema.GetFieldByIndex(_index));
+        var cells = ProducedColumn.For(_written!.Field);
+        for (var row = 0; row < batch.Length; row++)
+            cells.Append(read(row) is { } value ? ValueText.Of(value) : null);
+
+        var fields = batch.Schema.FieldsList.Select((f, i) => i == _index ? _written.Field : f).ToList();
+        var columns = fields.Select((_, i) => i == _index ? cells.Build() : ArrowOwnership.RetainArray(batch.Column(i)));
+        return new ValueTask<RecordBatch?>(new RecordBatch(new Schema(fields, batch.Schema.Metadata), columns, batch.Length));
+    }
+```
+
+A reader hands over one form per type (a text under 32-bit offsets, a timestamp in microseconds, no
+dictionary), so there is no other form to plan for. Add a line for one type only where a measure shows
+that its boxed value costs too much, with a test that it reads the cell as `CompileValueReader` does.
+
 ### Step 3 — IDataTransformerFactory
 
 Derive from `TransformerFactoryBase<TOptions>` (`DtPipe.Transformers.Abstract`), which supplies

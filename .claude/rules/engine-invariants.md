@@ -62,8 +62,11 @@ RFC 4122 big-endian.
 **A cell reads alike cell by cell and column by column.** `ArrowTypeMap.CompileValueReader(array,
 field)` is `GetValue`'s switch resolved once per column, for a caller that walks a column; it returns
 what `GetValue` returns for every index, null and exceptions included. Change the two together, and
-never write a third reading: a per-type copy in a consumer drifted from the map unseen.
-`[CI: CompileValueReaderTests — every case of the conformance catalogue, whole and sliced]`
+never write a third reading: a per-type copy in a consumer drifts from the map unseen and rounds what
+it refuses. A hot path may name a type to read its cell without boxing it, where a measure shows the
+cost and a test holds that line to the generic reading over the catalogue.
+`[CI: CompileValueReaderTests — every case of the conformance catalogue, whole and sliced;
+JsColumnReaderTests, FakeSeedKeyTests — the two hot paths]`
 
 **A cell is written alike by every step.** `ArrowTypeMap.CompileAppender(field)` is the one writing
 of a cell from a CLR value, resolved once per column, the mirror of `CompileValueReader`: it takes a
