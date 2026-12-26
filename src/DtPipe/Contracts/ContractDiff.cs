@@ -20,7 +20,11 @@ public enum ContractChangeKind
     NullabilityTightened,
 }
 
-/// <param name="Column">The column the change is about.</param>
+/// <param name="Column">
+/// The column the change is about, or the path to the field inside it: <c>address.city</c> for a field of a
+/// struct, <c>tags[]</c> for the element of a list, <c>attributes[key]</c> and <c>attributes[value]</c> for
+/// the two sides of a map, joined when they nest (<c>orders[].amount</c>).
+/// </param>
 /// <param name="Kind">What changed.</param>
 /// <param name="Breaking">Whether a consumer the old contract satisfied is no longer satisfied.</param>
 /// <param name="Detail">One line, naming both sides.</param>
@@ -48,6 +52,11 @@ public sealed record ContractChange(string Column, ContractChangeKind Kind, bool
 /// target-table analysis reads too, rather than restated. Two widening tables would eventually
 /// disagree about whether a producer's change is breaking, and only one of them gates a pull request.
 /// </para>
+///
+/// <para>
+/// A nested type is compared field by field, by the rules of a column: an element that widens is
+/// compatible, a struct field that disappears breaks. Equality of the whole type would refuse both.
+/// </para>
 /// </remarks>
 public static class ContractDiff
 {
@@ -60,54 +69,59 @@ public static class ContractDiff
     /// <summary>Every change from <paramref name="older"/> to <paramref name="newer"/>.</summary>
     public static IReadOnlyList<ContractChange> Compare(Schema older, Schema newer)
     {
-        var changes = new List<ContractChange>();
+        return [.. CompareFields("", older.FieldsList, newer.FieldsList)];
+    }
 
+    /// <summary>
+    /// The changes between two lists of named fields, a schema's columns or a struct's fields, each reported under
+    /// <paramref name="prefix"/>.
+    /// </summary>
+    private static IEnumerable<ContractChange> CompareFields(string prefix, IReadOnlyList<Field> older, IReadOnlyList<Field> newer)
+    {
         // By name, never by position: a writer resolves columns by name, so a reordering is not a
         // change. Comparing positionally would report every column of a reordered schema.
-        var before = older.FieldsList.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-        var after = newer.FieldsList.ToDictionary(f => f.Name, StringComparer.OrdinalIgnoreCase);
-
-        foreach (var name in before.Keys.OrderBy(n => n, StringComparer.Ordinal))
+        foreach (var was in older.OrderBy(f => f.Name, StringComparer.Ordinal))
         {
-            if (!after.TryGetValue(name, out var now))
-            {
-                changes.Add(new ContractChange(name, ContractChangeKind.Removed, true,
-                    "dropped by the producer"));
-                continue;
-            }
-
-            changes.AddRange(CompareField(before[name], now));
+            if (Named(newer, was.Name) is { } now)
+                foreach (var change in CompareField(prefix + now.Name, was, now))
+                    yield return change;
+            else
+                yield return new ContractChange(prefix + was.Name, ContractChangeKind.Removed, true,
+                    "dropped by the producer");
         }
 
-        foreach (var name in after.Keys.OrderBy(n => n, StringComparer.Ordinal))
-            if (!before.ContainsKey(name))
-                changes.Add(new ContractChange(name, ContractChangeKind.Added, false,
-                    $"new, {Describe(after[name].DataType)} — a consumer ignores what it does not read"));
-
-        return changes;
+        foreach (var now in newer.OrderBy(f => f.Name, StringComparer.Ordinal))
+            if (Named(older, now.Name) is null)
+                yield return new ContractChange(prefix + now.Name, ContractChangeKind.Added, false,
+                    $"new, {Describe(now.DataType)} — a consumer ignores what it does not read");
     }
+
+    /// <summary>The field of that name, whatever its case, the exact spelling first: a JSON object may hold both <c>id</c> and <c>ID</c>.</summary>
+    private static Field? Named(IReadOnlyList<Field> fields, string name)
+        => fields.FirstOrDefault(f => f.Name == name)
+            ?? fields.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>True when nothing in <paramref name="changes"/> breaks a consumer.</summary>
     public static bool IsCompatible(IEnumerable<ContractChange> changes) => !changes.Any(c => c.Breaking);
 
-    private static IEnumerable<ContractChange> CompareField(Field before, Field after)
+    private static IEnumerable<ContractChange> CompareField(string column, Field before, Field after)
     {
         // A producer that starts sending NULL where it never did breaks a consumer that relied on
         // it. The reverse only narrows what the producer emits, which no consumer can notice.
         if (!before.IsNullable && after.IsNullable)
-            yield return new ContractChange(after.Name, ContractChangeKind.NullabilityRelaxed, true,
+            yield return new ContractChange(column, ContractChangeKind.NullabilityRelaxed, true,
                 "was never null, may now be null");
         else if (before.IsNullable && !after.IsNullable)
-            yield return new ContractChange(after.Name, ContractChangeKind.NullabilityTightened, false,
+            yield return new ContractChange(column, ContractChangeKind.NullabilityTightened, false,
                 "may no longer be null");
 
         if (Extension(before) is { } wasExtension && Extension(after) != wasExtension)
-            yield return new ContractChange(after.Name, ContractChangeKind.ExtensionRemoved, true,
+            yield return new ContractChange(column, ContractChangeKind.ExtensionRemoved, true,
                 Extension(after) is { } nowExtension
                     ? $"extension type changed, {wasExtension} → {nowExtension}"
                     : $"extension type {wasExtension} dropped — the value arrives as raw storage");
 
-        foreach (var change in CompareType(after.Name, before.DataType, after.DataType))
+        foreach (var change in CompareType(column, before.DataType, after.DataType))
             yield return change;
     }
 
@@ -118,7 +132,12 @@ public static class ContractDiff
         if (before is DictionaryType wasDictionary) before = wasDictionary.ValueType;
         if (after is DictionaryType nowDictionary) after = nowDictionary.ValueType;
 
-        if (Describe(before) == Describe(after)) yield break;
+        if (Describe(before) == Describe(after))
+        {
+            foreach (var change in CompareChildren(column, before, after))
+                yield return change;
+            yield break;
+        }
 
         // Decimals carry precision and scale, and losing either loses data. Checked before the
         // numeric lattice, which sees both sides as 'decimal' and would call this compatible.
@@ -158,12 +177,35 @@ public static class ContractDiff
             $"{Describe(before)} → {Describe(after)}");
     }
 
+    /// <summary>
+    /// The changes inside two nested types of one spelling. A struct's fields are found by name; a list's element,
+    /// a map's key and value and a union's members have a place and not a name, since what a producer calls an
+    /// element (<c>item</c>, <c>element</c>) says nothing of the value.
+    /// </summary>
+    private static IEnumerable<ContractChange> CompareChildren(string column, IArrowType before, IArrowType after)
+        => (before, after) switch
+        {
+            (StructType was, StructType now) => CompareFields(column + ".", was.Fields, now.Fields),
+            (MapType was, MapType now) =>
+                CompareField(column + "[key]", was.KeyField, now.KeyField)
+                    .Concat(CompareField(column + "[value]", was.ValueField, now.ValueField)),
+            // The spelling of a union holds its type ids, so both sides have the same members in the same places.
+            (UnionType was, UnionType now) =>
+                was.Fields.Zip(now.Fields).Zip(was.TypeIds)
+                    .SelectMany(m => CompareField($"{column}[{m.Second}]", m.First.First, m.First.Second)),
+            // The runs are storage, as a dictionary's keys are: the values are the column.
+            (RunEndEncodedType was, RunEndEncodedType now) => CompareField(column, was.ValuesField, now.ValuesField),
+            (NestedType { Fields: [var was] }, NestedType { Fields: [var now] }) => CompareField(column + "[]", was, now),
+            _ => []
+        };
+
     private static string? Extension(Field field)
         => field.Metadata is not null && field.Metadata.TryGetValue(ExtensionKey, out var name) ? name : null;
 
     /// <summary>
     /// The type as the contract spells it, so a message names what the file says rather than a
-    /// .NET class the reader never saw.
+    /// .NET class the reader never saw. A nested type is spelled without its fields, which
+    /// <see cref="CompareChildren"/> compares.
     /// </summary>
     private static string Describe(IArrowType type)
     {

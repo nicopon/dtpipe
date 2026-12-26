@@ -1738,6 +1738,11 @@ Exit `0` when the new contract still satisfies a consumer the old one satisfied,
 | A timestamp's time zone changed or dropped | **breaks** |
 | Extension metadata dropped (`arrow.uuid` → raw binary) | **breaks** |
 | Column order | indifferent |
+| A field inside a `struct`, a list or a map | by the rules above, at any depth |
+
+A nested field is named by its path: `address.city` for a field of a `struct`, `tags[]` for the
+element of a list, `labels[key]` and `labels[value]` for a map, `orders[].amount` when they nest.
+The name a file gives a list's element is not compared.
 
 A decimal with no declared width is written as `decimal128:38:18` with the field metadata
 `Apache.Arrow.Serialization:decimal-width = undeclared`.

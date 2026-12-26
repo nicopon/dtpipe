@@ -260,6 +260,37 @@ public class ContractDiffTests
         Assert.True(change.Breaking);
     }
 
+    // ── inside a nested type ─────────────────────────────────────────────────
+
+    [Fact]
+    public void A_Struct_Field_That_Disappears_Is_Breaking_And_Named_By_Its_Path()
+    {
+        var change = Single(
+            Of(F("address", new StructType([F("city", StringType.Default), F("zip", StringType.Default)]))),
+            Of(F("address", new StructType([F("city", StringType.Default)]))));
+
+        Assert.Equal(("address.zip", ContractChangeKind.Removed, true), (change.Column, change.Kind, change.Breaking));
+    }
+
+    /// <summary>The element is compared by the widening rule of a column, and what each producer calls it is no change.</summary>
+    [Fact]
+    public void A_List_Element_That_Widens_Is_Not_Breaking_Whatever_Its_Name()
+    {
+        var change = Single(
+            Of(F("tags", new ListType(F("item", Int32Type.Default)))),
+            Of(F("tags", new ListType(F("element", Int64Type.Default)))));
+
+        Assert.Equal(("tags[]", ContractChangeKind.TypeWidened, false), (change.Column, change.Kind, change.Breaking));
+    }
+
+    [Fact]
+    public void Two_Structs_Of_The_Same_Fields_Are_Not_A_Change_Whatever_Their_Order()
+    {
+        Assert.Empty(ContractDiff.Compare(
+            Of(F("a", new StructType([F("id", Int32Type.Default), F("ID", StringType.Default)]))),
+            Of(F("a", new StructType([F("ID", StringType.Default), F("id", Int32Type.Default)])))));
+    }
+
     // ── the verdict ──────────────────────────────────────────────────────────
 
     [Fact]
