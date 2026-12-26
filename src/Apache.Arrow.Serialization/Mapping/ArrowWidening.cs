@@ -59,10 +59,10 @@ public static class ArrowWidening
     public static bool Widens(IArrowType source, IArrowType target)
     {
         var digits = IntegerDigits(source);
-        if (digits is not null && DecimalShape(target) is var (precision, scale))
+        if (digits is not null && ArrowTypeMap.DecimalShape(target) is var (precision, scale))
             return precision - scale >= digits;
 
-        if (DecimalShape(source) is var (fromPrecision, fromScale) && DecimalShape(target) is var (toPrecision, toScale))
+        if (ArrowTypeMap.DecimalShape(source) is var (fromPrecision, fromScale) && ArrowTypeMap.DecimalShape(target) is var (toPrecision, toScale))
             return toScale >= fromScale && toPrecision - toScale >= fromPrecision - fromScale;
 
         if (source is TimestampType from && target is TimestampType to)
@@ -71,15 +71,6 @@ public static class ArrowWidening
         if (!IsNumeric(source) || !IsNumeric(target)) return false;
         return Widens(ArrowTypeMap.GetClrType(source), ArrowTypeMap.GetClrType(target));
     }
-
-    private static (int Precision, int Scale)? DecimalShape(IArrowType type) => type switch
-    {
-        Decimal32Type d => (d.Precision, d.Scale),
-        Decimal64Type d => (d.Precision, d.Scale),
-        Decimal128Type d => (d.Precision, d.Scale),
-        Decimal256Type d => (d.Precision, d.Scale),
-        _ => null
-    };
 
     // A finer unit ranks higher.
     private static int Rank(TimeUnit unit) => unit switch

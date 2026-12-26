@@ -2,7 +2,6 @@ using System.Numerics;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
-using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -167,7 +166,7 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
         return new ColumnKeeps(width.Precision, width.Scale);
     }
 
-    private static bool IsDecimal(Field field) => field.DataType is Decimal128Type or Decimal256Type;
+    private static bool IsDecimal(Field field) => ArrowTypeMap.DecimalShape(field.DataType) is not null;
 
     // The conversion of a column that takes no value: a null goes through, as it does before every other refusal.
     private static Func<object?, object?> Refusing(string column, ColumnSpelling spelling)

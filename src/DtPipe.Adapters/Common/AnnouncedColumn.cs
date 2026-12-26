@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 
 namespace DtPipe.Adapters.Common;
@@ -15,11 +16,9 @@ internal static class AnnouncedColumn
     public static bool Takes(Field announced, Field received)
     {
         if (ReferenceEquals(announced, received)) return false;
-        return (announced.DataType, received.DataType) switch
-        {
-            (Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type, Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type) => true,
-            (TimestampType a, TimestampType b) => string.IsNullOrEmpty(a.Timezone) == string.IsNullOrEmpty(b.Timezone),
-            _ => false
-        };
+        if (announced.DataType is TimestampType a && received.DataType is TimestampType b)
+            return string.IsNullOrEmpty(a.Timezone) == string.IsNullOrEmpty(b.Timezone);
+
+        return ArrowTypeMap.DecimalShape(announced.DataType) is not null && ArrowTypeMap.DecimalShape(received.DataType) is not null;
     }
 }

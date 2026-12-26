@@ -84,7 +84,7 @@ internal static class HeldCells
                 if (FirstOutside(times, start, count, 0, LastOfDay(((Time64Type)times.Data.DataType).Unit)) is { } longTime)
                     TemporalUnits.ReadTimeOfDay(times, longTime, column);
                 break;
-            case FixedSizeBinaryArray numbers when PrecisionOf(numbers.Data.DataType) is { } precision:
+            case FixedSizeBinaryArray numbers and not Decimal256Array when ArrowTypeMap.DecimalShape(numbers.Data.DataType) is var (precision, _):
                 RequireDigits(numbers, start, count, precision, column);
                 break;
             // Before ListArray: a map derives from it, and its ListArray.Values holds the entries struct.
@@ -166,14 +166,6 @@ internal static class HeldCells
                 throw new ArrowValueException(column, numbers.Data.DataType, nameof(OverflowException));
         }
     }
-
-    private static int? PrecisionOf(IArrowType type) => type switch
-    {
-        Decimal32Type d => d.Precision,
-        Decimal64Type d => d.Precision,
-        Decimal128Type d => d.Precision,
-        _ => null
-    };
 
     private static long LastOfDay(TimeUnit unit) => TemporalUnits.FromTicks(TimeSpan.FromDays(1), unit) - 1;
 }

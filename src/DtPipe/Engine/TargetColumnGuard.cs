@@ -57,7 +57,7 @@ internal static class TargetColumnGuard
             var ordinal = IndexOf(columns, source);
             if (ordinal < 0) continue;
 
-            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, WidthOf(held).Scale));
+            judged.Add(new Column(ordinal, source.Name, columns[ordinal].Field, target.NativeType, DecimalWidth.OfColumn(held).Scale));
         }
         return judged.ToArray();
     }
@@ -83,15 +83,7 @@ internal static class TargetColumnGuard
         return -1;
     }
 
-    private static bool IsDecimal(IArrowType type) => type is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type;
-
-    // The width a column of a decimal field holds: its own, a Decimal128's undeclared mark read as the default.
-    private static DecimalWidth WidthOf(Field field) => field.DataType switch
-    {
-        Decimal32Type d => DecimalWidth.Of(d.Precision, d.Scale),
-        Decimal64Type d => DecimalWidth.Of(d.Precision, d.Scale),
-        _ => DecimalWidth.OfColumn(field)
-    };
+    private static bool IsDecimal(IArrowType type) => ArrowTypeMap.DecimalShape(type) is not null;
 
     /// <summary>
     /// What the cells of one column are read by, chosen for the field a batch brings and kept while the batches bring
@@ -116,7 +108,7 @@ internal static class TargetColumnGuard
         private Action<IArrowArray, long>? Choose(Field field)
         {
             if (column.ExistingScale is int keeps)
-                return IsDecimal(field.DataType) && WidthOf(field).Scale > keeps
+                return IsDecimal(field.DataType) && DecimalWidth.OfColumn(field).Scale > keeps
                     ? (cells, before) => Decimals(cells, field, before, value => DecimalWidth.Keeps(value, keeps), ExistingRefusal(column, field))
                     : null;
 
@@ -125,7 +117,7 @@ internal static class TargetColumnGuard
 
             if (IsDecimal(field.DataType) && IsDecimal(created.DataType))
             {
-                var width = WidthOf(created);
+                var width = DecimalWidth.OfColumn(created);
                 return (cells, before) => Decimals(cells, field, before, value => width.TryRead(value, out _), CreatedRefusal(column, field));
             }
 

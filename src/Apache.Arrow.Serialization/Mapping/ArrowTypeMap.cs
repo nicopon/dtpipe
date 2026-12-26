@@ -132,6 +132,16 @@ public static class ArrowTypeMap
         DefaultDecimalType,
         new Dictionary<string, string> { [DecimalWidthKey] = UndeclaredDecimalWidth });
 
+    /// <summary>The precision and scale of a decimal type at any storage, null for a type that is no decimal.</summary>
+    public static (int Precision, int Scale)? DecimalShape(IArrowType type) => type switch
+    {
+        Decimal32Type d => (d.Precision, d.Scale),
+        Decimal64Type d => (d.Precision, d.Scale),
+        Decimal128Type d => (d.Precision, d.Scale),
+        Decimal256Type d => (d.Precision, d.Scale),
+        _ => null
+    };
+
     /// <summary>
     /// True when the field is a decimal at <see cref="DefaultDecimalType"/> standing for a width the source
     /// did not declare (see <see cref="DecimalWidthKey"/>): none, or one past what a Decimal128 holds. Its
@@ -167,10 +177,7 @@ public static class ArrowTypeMap
     public static string Spell(IArrowType type) => type switch
     {
         // Before FixedSizeBinaryType, which every decimal type derives from.
-        Decimal32Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal64Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal128Type d => $"decimal({d.Precision}, {d.Scale})",
-        Decimal256Type d => $"decimal({d.Precision}, {d.Scale})",
+        _ when DecimalShape(type) is var (precision, scale) => $"decimal({precision}, {scale})",
         TimestampType t => string.IsNullOrEmpty(t.Timezone) ? $"timestamp[{Unit(t.Unit)}]" : $"timestamp[{Unit(t.Unit)}, {t.Timezone}]",
         Time32Type t => $"time32[{Unit(t.Unit)}]",
         Time64Type t => $"time64[{Unit(t.Unit)}]",
@@ -577,12 +584,7 @@ public static class ArrowTypeMap
     /// precision. A narrower column pays no check: a valid cell of it is a decimal.
     /// </summary>
     private static bool CanExceedADecimal(FixedSizeBinaryArray array)
-        => array.Data.DataType switch
-        {
-            Decimal128Type t => t.Precision,
-            Decimal256Type t => t.Precision,
-            _ => 0
-        } > DecimalWidth.MaxDigitsOfADecimal;
+        => DecimalShape(array.Data.DataType) is { Precision: > DecimalWidth.MaxDigitsOfADecimal };
 
     // A cell no decimal reads without loss, or past the column's precision, is refused naming its column:
     // Apache.Arrow's reading would round or truncate it, fault without the column, or read it whole. The
