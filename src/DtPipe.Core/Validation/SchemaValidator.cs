@@ -1,6 +1,8 @@
 namespace DtPipe.Core.Validation;
 
 using System.Globalization;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 using DtPipe.Core.Models;
 
 public record ValueValidationResult(
@@ -41,7 +43,7 @@ public static class SchemaValidator
 
         // 2. Check Length Violation (for string types)
         // Restrict to String type to avoid false positives on binary-sized types like Oracle DATE.
-        if (column.InferredClrType == typeof(string) && column.MaxLength.HasValue && column.MaxLength.Value > 0)
+        if (column.Field is { } text && ArrowTypeMap.GetClrTypeFromField(text) == typeof(string) && column.MaxLength.HasValue && column.MaxLength.Value > 0)
         {
             var strVal = value.ToString() ?? "";
             actualLength = strVal.Length;
@@ -52,11 +54,10 @@ public static class SchemaValidator
         }
 
         // 3. Check Precision Violation (for numeric types)
-        if (column.Precision.HasValue && IsNumericType(value.GetType()))
+        if (column.Field is { DataType: Decimal128Type or Decimal256Type } number && !ArrowTypeMap.IsUndeclaredDecimal(number) && IsNumericType(value.GetType()))
         {
-            int precision = column.Precision.Value;
-            int scale = column.Scale ?? 0;
-            maxIntegerDigits = precision - scale;
+            var width = DecimalWidth.OfColumn(number);
+            maxIntegerDigits = width.Precision - width.Scale;
 
             if (maxIntegerDigits > 0)
             {

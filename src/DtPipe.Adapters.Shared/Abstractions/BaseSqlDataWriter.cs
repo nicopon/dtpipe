@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.Shared.Abstractions;
 /// Abstract base class for SQL-based DataWriters that share common lifecycle logic:
 /// Connection management, Table resolution, Strategy handling (Recreate/Truncate/etc.), and Schema introspection.
 /// </summary>
-public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, ITargetGate
+public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, ITargetGate, ITargetConversion
 {
     protected readonly string _connectionString;
     protected IDbConnection? _connection;
@@ -48,6 +48,56 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     /// Actual implementation of schema inspection, to be implemented by derived classes.
     /// </summary>
     protected abstract Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct);
+    #endregion
+
+    #region ITargetConversion Implementation
+    private TargetConversion? _conversion;
+
+    /// <inheritdoc/>
+    public IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
+        => new TargetConversion(Placed(NormalizeColumns(columns), target));
+
+    /// <summary>
+    /// The batches of the run as the columns of its target, as the strategy left it: every cell a writer sends comes from there.
+    /// A table the inspection does not see (one of the session itself) is the one the run's columns declare.
+    /// </summary>
+    protected async ValueTask<TargetConversion> ConversionAsync(CancellationToken ct)
+    {
+        if (_conversion is not null) return _conversion;
+        var target = await InspectTargetAsync(ct);
+        var placed = Placed(_columns!, target is { Exists: true, Columns.Count: > 0 } ? target : Declared(_columns!));
+        TargetConversion.RequireAColumn(_quotedTargetTableName, placed, _columns!.Select(SourceName));
+        return _conversion = new TargetConversion(placed);
+    }
+
+    /// <summary>
+    /// What <paramref name="column"/> holds of a value of <paramref name="source"/>, where the type its catalog reports does not
+    /// say it.
+    /// </summary>
+    protected virtual TargetConversion.Column Holding(TargetConversion.Column column, PipeColumnInfo source) => column;
+
+    /// <summary>Whether a column of the run and one of the target are the same.</summary>
+    protected virtual bool IsSameColumn(string source, string target) => string.Equals(source, target, StringComparison.OrdinalIgnoreCase);
+
+    // The run's columns the target has a place for; the engine's report of the target names the others.
+    private List<TargetConversion.Column> Placed(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
+    {
+        var placed = new List<TargetConversion.Column>(columns.Count);
+        for (var i = 0; i < columns.Count; i++)
+        {
+            if (target.Columns.FirstOrDefault(c => IsSameColumn(columns[i].Name, c.Name)) is { } column)
+                placed.Add(Holding(new TargetConversion.Column(i, SourceName(columns[i]), column), columns[i]));
+        }
+        return placed;
+    }
+
+    private TargetSchemaInfo Declared(IReadOnlyList<PipeColumnInfo> columns)
+        => new(columns.Select(c =>
+        {
+            var native = GetTypeMapper().NativeTypeOf(c.Field);
+            var width = DecimalSpelling.WidthOf(native);
+            return new TargetColumnInfo(c.Name, native, GetTypeMapper().FieldOf(c.Name, native, width?.Precision, width?.Scale, true), true, false, false);
+        }).ToList(), true, null, null, null);
     #endregion
 
     #region IKeyValidator Implementation
@@ -137,12 +187,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
 
             if (targetCol != null)
             {
-                // The target's type, when it names one, is what the converters write: the column is described as it.
-                var targetType = targetCol.InferredClrType;
-                var described = targetType is null || targetType == col.ClrType
-                    ? col.Renamed(targetCol.Name)
-                    : new PipeColumnInfo(targetCol.Name, targetType, col.IsNullable, OriginalName: col.OriginalName, Precision: col.Precision, Scale: col.Scale);
-                synced.Add(described with { IsCaseSensitive = targetCol.IsCaseSensitive });
+                synced.Add(col.Renamed(targetCol.Name) with { IsCaseSensitive = targetCol.IsCaseSensitive });
             }
             else
             {
@@ -446,7 +491,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
             if (i > 0) sb.Append(", ");
             var col = colList[i];
             var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            var nativeType = GetTypeMapper().MapToProviderType(col);
+            var nativeType = GetTypeMapper().NativeTypeOf(col.Field);
             sb.Append($"{safeName} {nativeType}");
         }
 
@@ -477,7 +522,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     protected virtual string GetAddColumnSql(string tableName, PipeColumnInfo column)
     {
         var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, column);
-        var type = GetTypeMapper().MapToProviderType(column);
+        var type = GetTypeMapper().NativeTypeOf(column.Field);
         var nullability = column.IsNullable ? "" : " NOT NULL";
         return $"ALTER TABLE {tableName} {AddColumnKeyword} {safeName} {type}{nullability}";
     }

@@ -96,13 +96,10 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
                 .Select(c => new TargetColumnInfo(
                     c.Name,
                     c.ClrType.Name,
-                    c.ClrType,
+                    c.Field,
                     c.IsNullable,
                     IsPrimaryKey: false,
-                    IsUnique: false,
-                    MaxLength: null,
-                    Precision: null,
-                    Scale: null))
+                    IsUnique: false))
                 .ToList();
 
             return new TargetSchemaInfo(columns, true, await reader.CountRowsAsync(ct), new FileInfo(outputPath).Length, null);

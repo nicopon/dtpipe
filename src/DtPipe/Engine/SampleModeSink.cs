@@ -36,6 +36,9 @@ internal sealed class SampleModeSinkWriter : IDataWriter, ISampleModeSink
     public IDataWriter Inner { get; }
     public long RowsWritten { get; private set; }
 
+    /// <summary>The real writer's reading of a batch as its target's columns, asked here so a value the run refuses is refused.</summary>
+    public IBatchConversion? Conversion { private get; set; }
+
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
         => ValueTask.CompletedTask;
 
@@ -46,8 +49,12 @@ internal sealed class SampleModeSinkWriter : IDataWriter, ISampleModeSink
     /// </summary>
     public ValueTask WriteRecordBatchAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        RowsWritten += batch.Length;
-        batch.Dispose();
+        using (batch)
+        {
+            foreach (var column in Conversion?.Read(batch) ?? [])
+                for (var row = 0; column.Converted is { } read && row < batch.Length; row++) read(row);
+            RowsWritten += batch.Length;
+        }
         return ValueTask.CompletedTask;
     }
 

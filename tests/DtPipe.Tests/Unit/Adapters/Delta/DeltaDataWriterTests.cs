@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using AwesomeAssertions;
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DeltaLake;
 using DeltaLake.Tests;
@@ -846,8 +847,8 @@ public sealed class DeltaDataWriterTests : IDisposable
 
         info!.Exists.Should().BeTrue();
         info.RowCount.Should().Be(2);
-        info.Columns.Select(c => (c.Name, c.NativeType, c.IsNullable, c.Precision, c.Scale)).Should().Equal(
-            ("id", "integer", false, null, null), ("amount", "decimal(10,2)", true, 10, 2));
+        info.Columns.Select(c => (c.Name, c.NativeType, c.IsNullable, ArrowTypeMap.Spell(c.Field!))).Should().Equal(
+            ("id", "integer", false, "int32"), ("amount", "decimal(10,2)", true, "decimal(10, 2)"));
     }
 
     [Fact]

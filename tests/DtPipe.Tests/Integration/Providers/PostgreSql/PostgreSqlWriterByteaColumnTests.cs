@@ -1,4 +1,5 @@
 using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Tests.Fixtures;
 using DtPipe.Tests.Helpers;
@@ -38,7 +39,7 @@ public class PostgreSqlWriterByteaColumnTests(GlobalDatabaseFixture fixture)
 
         await using var writer = NewWriter(connectionString);
         await writer.InitializeAsync(columns);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await writer.WriteRecordBatchAsync(batch));
+        var ex = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () => await writer.WriteRecordBatchAsync(batch));
 
         Assert.Contains($"Column 'n' is bytea and the source sends {arrowName}", ex.Message);
         Assert.Contains("convert it in the query to a binary type", ex.Message);

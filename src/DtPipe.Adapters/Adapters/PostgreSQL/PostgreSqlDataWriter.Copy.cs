@@ -28,66 +28,48 @@ public sealed partial class PostgreSqlDataWriter
 
     private void WriteColumnarToCopy(NpgsqlBinaryImporter writer, RecordBatch batch, CancellationToken ct = default)
     {
-        // A vendor's opaque column is stored as bytes but declared as the value its codec decodes:
-        // it is read through its field, never by its storage type. A decimal column is read through the
-        // canonical reading of its column, which refuses a cell no decimal holds naming the column: the
-        // array's own reading rounds it.
-        // A column of another type than its source's is read cell by cell and goes through the column's converter
-        // (ColumnConverterFactory); the column writers below only read arrays of the column's own CLR type.
-        var opaque = new Field?[_targetToSourceMap!.Length];
-        var decimals = new Func<int, object?>?[opaque.Length];
-        var judged = new Func<int, object?>?[opaque.Length];
-        for (int j = 0; j < opaque.Length; j++)
-        {
-            var field = batch.Schema.GetFieldByIndex(_targetToSourceMap[j]);
-            if (_judged![j])
-                judged[j] = ArrowTypeMap.CompileValueReader(batch.Column(_targetToSourceMap[j]), field);
-            else if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext) && ext == "arrow.opaque")
-                opaque[j] = field;
-            else if (_columnTypes![j] == NpgsqlTypes.NpgsqlDbType.Numeric && batch.Column(_targetToSourceMap[j]) is Decimal128Array decimalColumn)
-                decimals[j] = ArrowTypeMap.CompileValueReader(decimalColumn, field);
-        }
+        // Every cell is of the type its target's column holds (TargetConversion). A decimal is read through the canonical
+        // reading of its column, which refuses a cell no decimal holds naming the column: the array's own reading rounds it.
+        var columns = _conversion!.Read(batch);
+        var read = new Func<int, object?>?[columns.Count];
+        for (int j = 0; j < read.Length; j++)
+            read[j] = _columnTypes![j] == NpgsqlTypes.NpgsqlDbType.Numeric ? columns[j].Reader() : columns[j].Converted;
 
         for (int row = 0; row < batch.Length; row++)
         {
             ct.ThrowIfCancellationRequested();
             writer.StartRow();
-            for (int j = 0; j < _targetToSourceMap.Length; j++)
+            for (int j = 0; j < read.Length; j++)
             {
-                var array = batch.Column(_targetToSourceMap[j]);
-                if (array.IsNull(row))
+                if (columns[j].Array.IsNull(row))
                     writer.WriteNull();  // sync, no allocation
-                else if (judged[j] is { } read)
-                    WriteConverted(writer, _converters![j](read(row)), j);
-                else if (opaque[j] is { } field)
-                    writer.Write(ArrowTypeMapper.GetValueForField(array, field, row)!, _columnTypes![j]);
-                else if (decimals[j] is { } readDecimal)
-                    writer.Write((decimal)readDecimal(row)!, NpgsqlTypes.NpgsqlDbType.Numeric);
+                else if (read[j] is { } cell)
+                    WriteConverted(writer, cell(row), j);
                 else
-                    _arrowColumnWriters![j](array, row, writer);  // sync, zero-boxing
+                    _arrowColumnWriters![j](columns[j].Array, row, writer);  // sync, zero-boxing
             }
         }
     }
 
-    // A value the column's converter gave, written as the column's type.
-    private void WriteConverted(NpgsqlBinaryImporter writer, object? val, int j)
+    // A value of the column's type, a decimal without boxing it again.
+    private void WriteConverted(NpgsqlBinaryImporter writer, object? value, int j)
     {
-        if (val is null || val == DBNull.Value)
+        switch (value)
         {
-            writer.WriteNull();
-            return;
+            case null:
+                writer.WriteNull();
+                return;
+            case decimal number:
+                writer.Write(number, _columnTypes![j]);
+                return;
+            case DateTime moment when _columnTypes![j] == NpgsqlTypes.NpgsqlDbType.Timestamp && moment.Kind != DateTimeKind.Unspecified:
+                value = DateTime.SpecifyKind(moment, DateTimeKind.Unspecified);
+                break;
+            case DateTime { Kind: DateTimeKind.Unspecified } moment when _columnTypes![j] == NpgsqlTypes.NpgsqlDbType.TimestampTz:
+                value = DateTime.SpecifyKind(moment, DateTimeKind.Utc);
+                break;
         }
-
-        if (val is DateTime dt)
-        {
-            var dbType = _columnTypes![j];
-            if (dbType == NpgsqlTypes.NpgsqlDbType.Timestamp && dt.Kind != DateTimeKind.Unspecified)
-                val = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
-            else if (dbType == NpgsqlTypes.NpgsqlDbType.TimestampTz && dt.Kind == DateTimeKind.Unspecified)
-                val = DateTime.SpecifyKind(dt, DateTimeKind.Utc);
-        }
-
-        writer.Write(val, _columnTypes![j]);
+        writer.Write(value, _columnTypes![j]);
     }
 
     private string BuildCopySql(string tableName)
@@ -108,9 +90,8 @@ public sealed partial class PostgreSqlDataWriter
     internal Action<IArrowArray, int, NpgsqlBinaryImporter> BuildNpgsqlColumnWriter(
         NpgsqlTypes.NpgsqlDbType npgsqlType, string sourceColumn) => npgsqlType switch
         {
-            // A canonical bool8 is an int8 whose non-zero values mean true.
             NpgsqlTypes.NpgsqlDbType.Boolean =>
-                static (arr, row, w) => w.Write(arr is Int8Array bool8 ? bool8.GetValue(row)!.Value != 0 : ((BooleanArray)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Boolean),
+                static (arr, row, w) => w.Write(((BooleanArray)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Boolean),
 
             NpgsqlTypes.NpgsqlDbType.Smallint =>
                 static (arr, row, w) => w.Write(((Int16Array)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Smallint),
@@ -127,20 +108,12 @@ public sealed partial class PostgreSqlDataWriter
             NpgsqlTypes.NpgsqlDbType.Double =>
                 static (arr, row, w) => w.Write(((DoubleArray)arr).GetValue(row)!.Value, NpgsqlTypes.NpgsqlDbType.Double),
 
-            // A Decimal128 column is read by WriteColumnarToCopy; any other array has no value the writer would pick.
-            NpgsqlTypes.NpgsqlDbType.Numeric =>
-                (arr, _, _) => throw new InvalidOperationException(
-                    $"Column '{sourceColumn}' is numeric and the source sends {ArrowTypeMap.Spell(arr.Data.DataType)}, " +
-                    "which the writer does not convert: convert it in the query to a decimal type."),
-
             NpgsqlTypes.NpgsqlDbType.Text or NpgsqlTypes.NpgsqlDbType.Varchar
                 or NpgsqlTypes.NpgsqlDbType.Char or NpgsqlTypes.NpgsqlDbType.Name =>
                 (arr, row, w) => w.Write(((StringArray)arr).GetString(row)!, npgsqlType),
 
             NpgsqlTypes.NpgsqlDbType.Bytea =>
-                static (arr, row, w) => w.Write(
-                    arr is FixedSizeBinaryArray f ? f.GetBytes(row).ToArray() : ((BinaryArray)arr).GetBytes(row).ToArray(),
-                    NpgsqlTypes.NpgsqlDbType.Bytea),
+                static (arr, row, w) => w.Write(((BinaryArray)arr).GetBytes(row).ToArray(), NpgsqlTypes.NpgsqlDbType.Bytea),
 
             // DtPipe UUID convention: Binary(16) = RFC 4122 big-endian bytes
             // UUID: arrow.uuid extension uses FixedSizeBinaryType(16)
@@ -152,13 +125,10 @@ public sealed partial class PostgreSqlDataWriter
             NpgsqlTypes.NpgsqlDbType.Date =>
                 static (arr, row, w) => w.Write(((Date32Array)arr).GetDateOnly(row) ?? default, NpgsqlTypes.NpgsqlDbType.Date),
 
-            // A Date64 reads as a DateTime, as a timestamp with no zone does.
             NpgsqlTypes.NpgsqlDbType.Timestamp =>
                 static (arr, row, w) =>
                 {
-                    var dt = arr is Date64Array d64
-                        ? d64.GetDateTime(row) ?? default
-                        : ((TimestampArray)arr).GetTimestamp(row)?.DateTime ?? default;
+                    var dt = ((TimestampArray)arr).GetTimestamp(row)?.DateTime ?? default;
                     w.Write(DateTime.SpecifyKind(dt, DateTimeKind.Unspecified), NpgsqlTypes.NpgsqlDbType.Timestamp);
                 }
             ,

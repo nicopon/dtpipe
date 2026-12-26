@@ -246,7 +246,6 @@ public class ColumnConverterFactoryTests
         var ex = Assert.Throws<ValueNotKeptException>(() => convert("2024-01-02 03:04:05"));
         Assert.Contains("2024-01-02 03:04:05", ex.Message);
         Assert.Contains("CAST(n AS DATE)", ex.Message);
-        Assert.Equal(new DateTime(2024, 1, 2, 3, 4, 5), ex.Read);
     }
 
     [Fact]
@@ -366,7 +365,7 @@ public class ColumnConverterFactoryTests
     [InlineData(typeof(TimeOnly), typeof(TimeSpan))]
     public void A_Column_That_Keeps_Whole_Seconds_Refuses_A_Fraction_Naming_The_Column(Type source, Type target)
     {
-        var keeps = ColumnKeeps.Of(target, 0, null);
+        var keeps = new ColumnKeeps(FractionDigits: 0);
         var convert = ColumnConverterFactory.Build(source, target, "seen", keeps);
 
         Assert.True(ColumnConverterFactory.JudgesValues(source, target, keeps));

@@ -1,6 +1,7 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using MySqlConnector;
 
@@ -107,6 +108,19 @@ internal static class MySqlColumns
         if (isUnsigned && ByName.TryGetValue(baseType + " unsigned", out var unsigned)) return unsigned.Clr;
         return ByName.GetValueOrDefault(baseType, Default).Clr;
     }
+
+    /// <summary>
+    /// What a column a target reports by its <c>COLUMN_TYPE</c> does to a value it holds, where the server changes one without
+    /// a word, or null: a <c>YEAR</c> reads a number under 100 as a year of two digits.
+    /// </summary>
+    public static Func<object, object>? KeepOf(string column, string providerType)
+        => !providerType.StartsWith("year", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : v => v is not (short and >= 0 and < 100)
+                ? v
+                : throw new ValueNotKeptException(
+                    $"Column '{column}' is {providerType}, which takes a number under 100 for a year of two digits, and the source " +
+                    "sends one: write the year in full, or write it to a smallint column.");
 
     /// <summary>
     /// The CLR type the reader announces for a column the driver reports as <paramref name="driverType"/> under

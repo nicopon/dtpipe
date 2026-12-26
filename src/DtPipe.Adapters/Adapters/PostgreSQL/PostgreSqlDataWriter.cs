@@ -26,19 +26,14 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
 
     private readonly PostgreSqlWriterOptions _options;
     private readonly List<string> _keyColumns = new();
-    private Type[]? _targetTypes;
     private string[]? _targetNames;
     private NpgsqlTypes.NpgsqlDbType[]? _columnTypes;
     private readonly ILogger<PostgreSqlDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
     private bool _metaDataInitialized;
 
-    // Stable mapping: Metadata Index -> Source Index
-    private int[]? _targetToSourceMap;
-    // Per-column converters, built once in EnsureMetaDataInitializedAsync: the cells of a column whose type
-    // ColumnConverterFactory judges value by value go through them.
-    private Func<object?, object?>[]? _converters;
-    private bool[]? _judged;
+    // The batches read as the target's columns: past it, every cell is of the type its column holds.
+    private TargetConversion? _conversion;
     // Per-column typed writers — built once in EnsureMetaDataInitializedAsync (columnar path)
     // Action<array, rowIndex, importer> — sync Npgsql Write<T>(), zero boxing, zero Task allocation
     private Action<IArrowArray, int, NpgsqlBinaryImporter>[]? _arrowColumnWriters;
@@ -126,110 +121,36 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
             await ResolveKeysAsync(ct);
         }
 
-        // Robust Column Mapping
-        var targetInfo = await InspectTargetAsync(ct);
-        var map = new List<int>();
-        var tTypes = new List<Type>();
-        var tNames = new List<string>();
-        var cTypes = new List<NpgsqlTypes.NpgsqlDbType>();
-        var keeps = new List<ColumnKeeps>();
-        var nativeTypes = new List<string?>();
-
-        if (targetInfo == null || !targetInfo.Exists)
-        {
-            // Fallback to source columns if target doesn't exist (e.g. Recreate)
-            // This keeps the writer stable.
-            for (int i = 0; i < _columns!.Count; i++)
-            {
-                map.Add(i);
-                tTypes.Add(_columns[i].ClrType);
-                tNames.Add(_columns[i].Name);
-                cTypes.Add(PostgreSqlColumns.WriteTypeOf(_columns[i].ClrType));
-                keeps.Add(default);
-                nativeTypes.Add(null);
-            }
-        }
-        else
-        {
-            for (int i = 0; i < _columns!.Count; i++)
-            {
-                var sourceCol = _columns[i];
-                var targetCol = targetInfo.Columns.FirstOrDefault(c => IsFuzzyMatch(sourceCol.Name, c.Name));
-
-                if (targetCol == null)
-                {
-                    _logger.LogWarning("Column {ColumnName} not found in target table. Skipping.", sourceCol.Name);
-                    continue;
-                }
-
-                map.Add(i);
-                tTypes.Add(targetCol.InferredClrType ?? sourceCol.ClrType);
-                tNames.Add(targetCol.Name);
-                cTypes.Add(PostgreSqlColumns.WriteTypeOf(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.NativeType));
-                keeps.Add(ColumnKeeps.Of(targetCol.InferredClrType ?? sourceCol.ClrType, targetCol.Precision, targetCol.Scale));
-                nativeTypes.Add(targetCol.NativeType.ToLowerInvariant());
-            }
-        }
-
-        _targetToSourceMap = map.ToArray();
-        _targetTypes = tTypes.ToArray();
-        _targetNames = tNames.ToArray();
-        _columnTypes = cTypes.ToArray();
-
-        // A type the table does not name is taken for text; a column whose type does not read one takes no value.
-        var closed = nativeTypes.Any(t => t is not null && !PostgreSqlColumns.Names(t)) ? await ColumnsClosedToTextAsync(ct) : [];
-
-        _converters = new Func<object?, object?>[_targetToSourceMap.Length];
-        _judged = new bool[_targetToSourceMap.Length];
-        for (int k = 0; k < _targetToSourceMap.Length; k++)
-        {
-            var source = _columns![_targetToSourceMap[k]];
-            if (nativeTypes[k] is { } native && !PostgreSqlColumns.Names(native) && closed.Contains(_targetNames[k]))
-            {
-                _converters[k] = Refusing(SourceName(source), ColumnSpelling.Of(native, source.Field));
-                _judged[k] = true;
-                continue;
-            }
-
-            _converters[k] = CompositeCellJson.Wrap(ColumnConverterFactory.Build(
-                source.ClrType, _targetTypes[k], SourceName(source), keeps[k], ColumnSpelling.Of(nativeTypes[k], source.Field)), _targetTypes[k]);
-            // A binary COPY carries a value under the column's own type: one of any other type is converted first, the
-            // exact widenings JudgesValues leaves to a driver included.
-            _judged[k] = source.ClrType != _targetTypes[k] || ColumnConverterFactory.JudgesValues(source.ClrType, _targetTypes[k], keeps[k]);
-        }
+        _conversion = await ConversionAsync(ct);
+        var columns = _conversion.Columns;
+        _targetNames = columns.Select(c => c.Target.Name).ToArray();
+        _columnTypes = columns.Select(c => c.Target.TakesValues
+            ? PostgreSqlColumns.WriteTypeOf(ArrowTypeMapper.GetClrTypeFromField(c.Target.Field!), c.Target.NativeType)
+            : NpgsqlTypes.NpgsqlDbType.Text).ToArray();
 
         // Build per-column Arrow writers — sync Npgsql Write<T>(), zero boxing (columnar path)
-        _arrowColumnWriters = new Action<IArrowArray, int, NpgsqlBinaryImporter>[_targetToSourceMap.Length];
-        for (int k = 0; k < _targetToSourceMap.Length; k++)
-        {
-            _arrowColumnWriters[k] = BuildNpgsqlColumnWriter(_columnTypes[k], SourceName(_columns![_targetToSourceMap[k]]));
-        }
+        _arrowColumnWriters = columns.Select((c, k) => BuildNpgsqlColumnWriter(_columnTypes[k], c.SourceName)).ToArray();
 
         _metaDataInitialized = true;
     }
 
+    protected override bool IsSameColumn(string source, string target) => IsFuzzyMatch(source, target);
+
     // The columns of the target whose type has a binary form a text is not (PostgreSqlColumns.TakesText); a domain answers
     // as the type under it.
-    private async Task<HashSet<string>> ColumnsClosedToTextAsync(CancellationToken ct)
+    private static async Task<HashSet<string>> ColumnsClosedToTextAsync(NpgsqlConnection connection, string schema, string table, CancellationToken ct)
     {
-        await using var cmd = ((NpgsqlConnection)_connection!).CreateCommand();
+        await using var cmd = connection.CreateCommand();
         cmd.CommandText = "SELECT a.attname FROM pg_attribute a JOIN pg_type c ON c.oid = a.atttypid " +
                           "JOIN pg_type t ON t.oid = COALESCE(NULLIF(c.typbasetype, 0), c.oid) " +
-                          $"WHERE a.attrelid = to_regclass(@table)::oid AND a.attnum > 0 AND NOT a.attisdropped AND NOT {PostgreSqlColumns.TakesText}";
-        cmd.Parameters.AddWithValue("table", _quotedTargetTableName);
+                          $"WHERE a.attrelid = format('%I.%I', @schema::text, @table::text)::regclass AND a.attnum > 0 AND NOT a.attisdropped AND NOT {PostgreSqlColumns.TakesText}";
+        cmd.Parameters.AddWithValue("schema", schema);
+        cmd.Parameters.AddWithValue("table", table);
         var closed = new HashSet<string>(StringComparer.Ordinal);
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) closed.Add(reader.GetString(0));
         return closed;
     }
-
-    // The conversion of a column that takes no value: a null goes through, as it does before every other refusal.
-    private static Func<object?, object?> Refusing(string column, ColumnSpelling spelling)
-        => v => v is null || v == DBNull.Value
-            ? DBNull.Value
-            : throw new InvalidOperationException(
-                $"Column '{column}' is {spelling.NativeType} and the source sends {spelling.SourceType}, " +
-                "which the writer does not convert: write it to a text column and cast it in the database.");
 
     private async Task EnsureTableExistsAsync(CancellationToken ct)
     {
@@ -269,23 +190,16 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
             await EnsureConnectionOpenAsync(ct);
             await EnsureMetaDataInitializedAsync(ct);
 
-            // COPY BINARY has no composite form a text column can accept, so a struct or a list
-            // column becomes JSON before the column writers see it. Same reference back when the
-            // batch holds none, which is the ordinary case.
-            using var payload = CompositeCellJson.RenderComposites(batch);
-
             if (_options.Strategy is PostgreSqlWriteStrategy.Upsert or PostgreSqlWriteStrategy.Ignore)
             {
-                await WriteRecordBatchViaStagingAsync(payload.Batch, ct);
+                await WriteRecordBatchViaStagingAsync(batch, ct);
             }
             else
             {
-                await WriteRecordBatchDirectAsync(payload.Batch, ct);
+                await WriteRecordBatchDirectAsync(batch, ct);
             }
         }
     }
-
-
 
     /// <summary>
     /// Checks that every source column has a CLR type compatible with the existing target column.
@@ -301,10 +215,10 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         {
             var targetCol = existingTarget.Columns
                 .FirstOrDefault(c => c.Name.Equals(sourceCol.Name, StringComparison.OrdinalIgnoreCase));
-            if (targetCol?.InferredClrType == null) continue;
+            if (targetCol?.Field is not { } held) continue;
 
             var srcBase = Nullable.GetUnderlyingType(sourceCol.ClrType) ?? sourceCol.ClrType;
-            var tgtBase = Nullable.GetUnderlyingType(targetCol.InferredClrType) ?? targetCol.InferredClrType;
+            var tgtBase = ArrowTypeMapper.GetClrTypeFromField(held);
 
             if (srcBase != tgtBase)
             {
@@ -433,12 +347,25 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 var isNullable = colReader.GetString(3) == "YES";
                 var maxLength = colReader.IsDBNull(4) ? (int?)null : colReader.GetInt32(4);
                 var numericPrecision = colReader.IsDBNull(5) ? (int?)null : colReader.GetInt32(5);
-                var nativeType = BuildNativeType(dataType, udtName, maxLength, numericPrecision, colReader.IsDBNull(6) ? null : colReader.GetInt32(6));
-                // A temporal column reports the digits of a second it keeps as its precision, as SQL Server's does.
-                var precision = numericPrecision ?? (colReader.IsDBNull(7) ? null : colReader.GetInt32(7));
-                columns.Add(new TargetColumnInfo(colName, nativeType, _typeMapper.MapFromProviderType(udtName), isNullable, pkColumns.Contains(colName), uniqueColumns.Contains(colName), maxLength, Precision: precision, Scale: colReader.IsDBNull(6) ? null : colReader.GetInt32(6), IsCaseSensitive: colName != colName.ToLowerInvariant()));
+                // information_schema gives a scale on eleven bits with no sign, and a NUMERIC's goes from -1000 to 1000.
+                int? scale = colReader.IsDBNull(6) ? null : colReader.GetInt32(6) is > 1000 and var unsigned ? unsigned - 2048 : colReader.GetInt32(6);
+                var nativeType = BuildNativeType(dataType, udtName, maxLength, numericPrecision, scale);
+                var field = _typeMapper.FieldOf(colName, udtName, numericPrecision, scale, isNullable);
+                columns.Add(new TargetColumnInfo(colName, nativeType, field, isNullable, pkColumns.Contains(colName), uniqueColumns.Contains(colName), maxLength, IsCaseSensitive: colName != colName.ToLowerInvariant())
+                {
+                    Decimals = TargetField.DecimalsOf(field, scale),
+                    FractionDigits = colReader.IsDBNull(7) ? null : colReader.GetInt32(7),
+                });
             }
         }
+
+        // A type the table does not name is taken for text; a column whose type does not read one takes no value.
+        if (columns.Any(c => !PostgreSqlColumns.Names(c.NativeType)))
+        {
+            var closed = await ColumnsClosedToTextAsync(connection, schemaName, tableName, ct);
+            columns = columns.Select(c => PostgreSqlColumns.Names(c.NativeType) || !closed.Contains(c.Name) ? c : c with { TakesValues = false }).ToList();
+        }
+
         return new TargetSchemaInfo(columns, true, rowCount >= 0 ? rowCount : null, sizeBytes, pkColumns.Count > 0 ? pkColumns.ToList() : null, uniqueColumns.Count > 0 ? uniqueColumns.ToList() : null, IsRowCountEstimate: true);
     }
     #endregion

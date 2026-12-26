@@ -166,7 +166,7 @@ public class DialectUpsertTests
             Assert.Equal(dialect.BuildStagingMerge(KeyOnly(MergeMode.Ignore)), dialect.BuildStagingMerge(KeyOnly(MergeMode.Upsert)));
 
         Assert.Equal("ON CONFLICT (\"Id\") DO NOTHING", new SqliteDialect().BuildParameterizedConflictClause(["Id"], [Id]));
-        string Oracle(bool isUpsert) => OracleSqlBuilder.BuildMergeSql("\"tgt\"", [Id], ["Id"], new OracleDialect(), isUpsert, default).Sql;
+        string Oracle(bool isUpsert) => OracleSqlBuilder.BuildMergeSql("\"tgt\"", [Id], ["Id"], new OracleDialect(), isUpsert, default);
         Assert.Equal(Oracle(isUpsert: false), Oracle(isUpsert: true));
     }
 }

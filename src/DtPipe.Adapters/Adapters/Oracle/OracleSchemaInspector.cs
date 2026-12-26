@@ -1,5 +1,6 @@
 using System.Data;
 using DtPipe.Core.Abstractions;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Oracle.ManagedDataAccess.Client;
@@ -10,66 +11,53 @@ namespace DtPipe.Adapters.Oracle;
 public sealed class OracleSchemaInspector : ISchemaInspector
 {
     private readonly string _connectionString;
-    private readonly string _tableName;
+    private readonly string _schema;
+    private readonly string _table;
     private readonly ILogger _logger;
 
-    public OracleSchemaInspector(string connectionString, string tableName, ILogger logger)
+    /// <summary>The inspector of <paramref name="table"/>, in <paramref name="schema"/> or, when it is empty, the session's own; both bare.</summary>
+    public OracleSchemaInspector(string connectionString, string schema, string table, ILogger logger)
     {
         _connectionString = connectionString;
-        _tableName = tableName;
+        _schema = schema;
+        _table = table;
         _logger = logger;
     }
 
     public bool RequiresTargetInspection => true;
 
+    // The database's character set, which says whether a text column's length in bytes is its length in characters.
+    private const string CharacterSet = "(SELECT value FROM nls_database_parameters WHERE parameter = 'NLS_CHARACTERSET')";
+
     public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
     {
-        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Starting target schema inspection for table {Table}", _tableName);
+        if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Starting target schema inspection for table {Table}", _table);
         await using var connection = new OracleConnection(_connectionString);
         await connection.OpenAsync(ct);
 
-        // Parse optional schema prefix (e.g., "MYSCHEMA.MyTable" → owner=MYSCHEMA, table=MyTable)
-        string? inputOwner = null;
-        string inputTable = _tableName;
-
-        // Strip quotes if present for catalog lookup
-        static string Unquote(string s) => s.StartsWith('"') && s.EndsWith('"') ? s[1..^1] : s;
-
-        var dotIndex = _tableName.IndexOf('.');
-        if (dotIndex > 0)
-        {
-            inputOwner = Unquote(_tableName[..dotIndex]);
-            inputTable = Unquote(_tableName[(dotIndex + 1)..]);
-        }
-        else
-        {
-            inputTable = Unquote(_tableName);
-        }
-
-        bool hasOwner = !string.IsNullOrEmpty(inputOwner);
+        var hasOwner = _schema.Length > 0;
         string GetView(string viewSuffix) => hasOwner ? $"ALL_{viewSuffix}" : $"USER_{viewSuffix}";
 
-        // Case-insensitive catalog lookup to find the actual table name AND its size
+        // Case-insensitive catalog lookup to find the actual table name and its size
         var tablesView = GetView("TABLES");
-        var segView = GetView("SEGMENTS");
+        // Oracle has no ALL_SEGMENTS: the size of a table of a named schema is in a view only an administrator reads.
         var findSql = hasOwner
-            ? $@"SELECT t.table_name, t.num_rows, s.bytes
+            ? $@"SELECT t.table_name, t.num_rows, NULL
                  FROM {tablesView} t
-                 LEFT JOIN {segView} s ON t.table_name = s.segment_name AND t.owner = s.owner AND s.segment_type = 'TABLE'
                  WHERE UPPER(t.owner) = UPPER(:p_owner) AND UPPER(t.table_name) = UPPER(:p_table)"
             : $@"SELECT t.table_name, t.num_rows, s.bytes
                  FROM {tablesView} t
-                 LEFT JOIN {segView} s ON t.table_name = s.segment_name AND s.segment_type = 'TABLE'
+                 LEFT JOIN USER_SEGMENTS s ON t.table_name = s.segment_name AND s.segment_type = 'TABLE'
                  WHERE UPPER(t.table_name) = UPPER(:p_table)";
 
         using var findCmd = connection.CreateCommand();
         findCmd.BindByName = true;
         findCmd.CommandText = findSql;
-        if (hasOwner) findCmd.Parameters.Add(new OracleParameter("p_owner", inputOwner));
-        findCmd.Parameters.Add(new OracleParameter("p_table", inputTable));
+        if (hasOwner) findCmd.Parameters.Add(new OracleParameter("p_owner", _schema));
+        findCmd.Parameters.Add(new OracleParameter("p_table", _table));
 
         if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Case-insensitive table lookup with size: {Sql} with table={Table}", findSql, inputTable);
+            _logger.LogDebug("Case-insensitive table lookup with size: {Sql} with table={Table}", findSql, _table);
 
         var matches = new List<(string TableName, long? RowCount, long? SizeBytes)>();
         using (var findReader = await findCmd.ExecuteReaderAsync(ct))
@@ -86,7 +74,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         if (matches.Count == 0)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
-                _logger.LogDebug("Table {Table} not found in catalog", inputTable);
+                _logger.LogDebug("Table {Table} not found in catalog", _table);
             return new TargetSchemaInfo([], false, null, null, null);
         }
 
@@ -104,7 +92,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         else
         {
             // Multiple matches (e.g., "MaTable" and "MATABLE" both exist)
-            var exactMatch = matches.FirstOrDefault(m => m.TableName == inputTable);
+            var exactMatch = matches.FirstOrDefault(m => m.TableName == _table);
             if (exactMatch.TableName != null)
             {
                 tableName = exactMatch.TableName;
@@ -114,7 +102,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             else
             {
                 // No exact match — use uppercase version (Oracle default)
-                var upperMatch = matches.FirstOrDefault(m => m.TableName == inputTable.ToUpperInvariant());
+                var upperMatch = matches.FirstOrDefault(m => m.TableName == _table.ToUpperInvariant());
                 if (upperMatch.TableName != null)
                 {
                     tableName = upperMatch.TableName;
@@ -130,27 +118,24 @@ public sealed class OracleSchemaInspector : ISchemaInspector
 
                 if (_logger.IsEnabled(LogLevel.Warning))
                     _logger.LogWarning("Ambiguous table name '{Input}': found {Count} matches ({Names}). Using '{Resolved}'.",
-                        inputTable, matches.Count, string.Join(", ", matches.Select(m => m.TableName)), tableName);
+                        _table, matches.Count, string.Join(", ", matches.Select(m => m.TableName)), tableName);
             }
         }
 
-        string owner = inputOwner ?? "";
-
         void AddOwnerParam(OracleCommand cmd)
         {
-            if (hasOwner) cmd.Parameters.Add(new OracleParameter("p_owner", owner));
+            if (hasOwner) cmd.Parameters.Add(new OracleParameter("p_owner", _schema));
         }
-
 
         var colView = GetView("TAB_COLUMNS");
         var columnsSql = hasOwner
             ? $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
             FROM {colView}
-            WHERE owner = :p_owner AND table_name = :p_table
+            WHERE UPPER(owner) = UPPER(:p_owner) AND table_name = :p_table
             ORDER BY column_id"
             : $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
             FROM {colView}
             WHERE table_name = :p_table
             ORDER BY column_id";
@@ -161,7 +146,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         AddOwnerParam(columnsCmd);
         columnsCmd.Parameters.Add(new OracleParameter("p_table", tableName));
 
-        var allConstraints = await GetAllConstraintColumnsAsync(connection, GetView("CONSTRAINTS"), GetView("CONS_COLUMNS"), hasOwner, owner, tableName, ct);
+        var allConstraints = await GetAllConstraintColumnsAsync(connection, GetView("CONSTRAINTS"), GetView("CONS_COLUMNS"), hasOwner, _schema, tableName, ct);
         var pkColumns = allConstraints.Where(c => c.Type == "P").Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var uniqueColumns = allConstraints.Where(c => c.Type == "U").Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
@@ -179,21 +164,28 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             var scale = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5);
             var charLength = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
 
-            var nativeType = OracleTypeConverter.Instance.BuildNativeType(dataType, dataLength, precision, scale, charLength);
+            var characterSet = reader.IsDBNull(7) ? "" : reader.GetString(7);
+
+            var nativeType = OracleColumns.NativeTypeOf(dataType, dataLength, precision, scale, charLength);
             var maxLength = charLength ?? dataLength;
 
+            var field = OracleTypeConverter.Instance.FieldOf(colName, nativeType, precision, scale, isNullable);
             columns.Add(new TargetColumnInfo(
                 colName,
                 nativeType,
-                OracleTypeConverter.Instance.MapFromProviderType(dataType),
+                field,
                 isNullable,
                 pkColumns.Contains(colName),
                 uniqueColumns.Contains(colName),
                 maxLength,
-                precision,
-                scale,
-                IsCaseSensitive: colName != colName.ToUpperInvariant()
-            ));
+                IsCaseSensitive: colName != colName.ToUpperInvariant())
+            {
+                Decimals = TargetField.DecimalsOf(field, scale),
+                MaxBytes = OracleColumns.CountsBytes(dataType, characterSet) ? dataLength : null,
+                // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
+                FractionDigits = nativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase) ? 0
+                    : nativeType.StartsWith("TIMESTAMP", StringComparison.OrdinalIgnoreCase) ? scale : null
+            });
         }
 
         return new TargetSchemaInfo(
@@ -213,7 +205,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             ? $@"SELECT cols.column_name, cons.constraint_type
                  FROM {consView} cons
                  JOIN {consColView} cols ON cons.constraint_name = cols.constraint_name AND cons.owner = cols.owner
-                 WHERE cons.owner = :p_owner AND cons.table_name = :p_table AND cons.constraint_type IN ('P', 'U')"
+                 WHERE UPPER(cons.owner) = UPPER(:p_owner) AND cons.table_name = :p_table AND cons.constraint_type IN ('P', 'U')"
             : $@"SELECT cols.column_name, cons.constraint_type
                  FROM {consView} cons
                  JOIN {consColView} cols ON cons.constraint_name = cols.constraint_name

@@ -1,3 +1,4 @@
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Adapters.SqlServer;
 using Xunit;
 
@@ -19,6 +20,6 @@ public class SqlServerReaderDateColumnTests
     [Fact]
     public void The_Reader_And_The_Target_Read_A_Date_Column_As_One_Type()
         => Assert.Equal(
-            SqlServerTypeConverter.Instance.MapFromProviderType("date"),
+            ArrowTypeMapper.GetClrTypeFromField(SqlServerTypeConverter.Instance.FieldOf("d", "date", null, null, true)),
             SqlServerReader.AnnouncedClrType(typeof(DateTime), "date"));
 }

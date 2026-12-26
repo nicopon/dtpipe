@@ -120,13 +120,12 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
         var columns = new List<TargetColumnInfo>();
         foreach (var field in schema.FieldsList)
         {
-            var clrType = ArrowTypeMapper.GetClrTypeFromField(field);
             columns.Add(new TargetColumnInfo(
                 field.Name,
                 ArrowTypeMap.Spell(field),
-                clrType,
+                field,
                 field.IsNullable,
-                false, false, null, null, null));
+                false, false));
         }
         return columns;
     }

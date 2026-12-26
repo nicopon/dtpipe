@@ -262,9 +262,9 @@ public class DuckDbWriterTests : IAsyncLifetime
         var act = async () => await columnarWriter!.WriteRecordBatchAsync(rows.ToRecordBatch(columns), CancellationToken.None);
 
         // Assert
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(act);
-        // The writer names the column, its type and the type the source sends.
-        ex.Message.Should().StartWith("Column 'Id' is INTEGER and the source sends VARCHAR");
+        var ex = await Assert.ThrowsAsync<ColumnValueRefusedException>(act);
+        // The writer names the record, the column, its type and the type the source sends.
+        ex.Message.Should().StartWith("Record 1: Column 'Id' is INTEGER and the source sends VARCHAR");
     }
     [Fact]
     public async Task Write_Truncate_EmptyTable_BeforeInsert()

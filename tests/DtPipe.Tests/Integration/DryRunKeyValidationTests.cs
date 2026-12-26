@@ -1,3 +1,4 @@
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.DryRun;
@@ -20,7 +21,7 @@ public class DryRunKeyValidationTests
         public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
         {
             var cols = TargetColumns.Select(c => new TargetColumnInfo(
-                c.Name, "VARCHAR", typeof(string), true, false, false)).ToList();
+                c.Name, "VARCHAR", ArrowTypeMapper.GetField(c.Name, typeof(string)), true, false, false)).ToList();
 
             return Task.FromResult<TargetSchemaInfo?>(
                 new TargetSchemaInfo(cols, true, 0, 0, TargetPKs)

@@ -146,12 +146,10 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
 
         var columns = snapshot.Schema.Fields.Select(f =>
         {
-            Type? clr = null;
-            try { clr = ArrowTypeMapper.GetClrTypeFromField(DeltaColumns.ToArrowField(f)); }
+            Field? field = null;
+            try { field = DeltaColumns.ToArrowField(f); }
             catch (NotSupportedException) { }
-            var (precision, scale) = f.Type is DeltaDecimalType d ? (d.Precision, d.Scale) : ((int?)null, (int?)null);
-            return new TargetColumnInfo(f.Name, f.Type.Spell(), clr, f.Nullable, IsPrimaryKey: false, IsUnique: false,
-                Precision: precision, Scale: scale, IsCaseSensitive: true);
+            return new TargetColumnInfo(f.Name, f.Type.Spell(), field, f.Nullable, IsPrimaryKey: false, IsUnique: false, IsCaseSensitive: true);
         }).ToList();
 
         var records = snapshot.Files.Values.Select(RecordsOf).ToList();

@@ -168,7 +168,8 @@ public sealed class ServerConformanceTests : IDisposable
     /// column. A text reads as the column's type and is refused where the column would round or cut it; a double is read
     /// at its 15 digits; a pair with no conversion is refused. The source is a CSV of a <c>text</c> or a <c>double</c>,
     /// or <c>duck</c>, whose value is the expression DuckDB reads. <c>mysqlstd</c> is MySQL under
-    /// <c>--insert-mode Standard</c>, what a server with <c>local_infile=OFF</c> gets.
+    /// <c>--insert-mode Standard</c>, what a server with <c>local_infile=OFF</c> gets, and <c>orabulk</c> Oracle under
+    /// <c>--insert-mode Bulk</c>, whose load cuts what its column is too short for.
     /// </summary>
     private static readonly (string Server, string Column, string Source, string Value, string Expected)[] TypedColumns =
     [
@@ -226,15 +227,24 @@ public sealed class ServerConformanceTests : IDisposable
         ("pg", "JSONB", "duck", "{'a': 1}", """{"a": 1}"""),
         ("pg", "JSONPATH", "duck", "'$.a'", "$.\"a\""),
         ("pg", "VARBIT", "duck", "'1011'", "1011"),
+        ("pg", "NUMERIC(5,-2)", "duck", "1200::INTEGER", "1200"),
+        ("pg", "NUMERIC(5,-2)", "duck", "1250::INTEGER", "named"),
+        ("pg", "NUMERIC(2,5)", "duck", "0.000123::DECIMAL(10,6)", "named"),
         ("mssql", "NVARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mssql", "DATETIMEOFFSET", "duck", Moment, "2024-03-01T10:11:12.1234560+00:00"),
         ("mssql", "BIT", "duck", "5::INTEGER", "named"),
         ("mssql", "FLOAT", "duck", "9007199254740993::BIGINT", "named"),
         ("mssql", "DATETIME2(6)", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000"),
+        ("mssql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.123'", "2024-03-01T10:11:12.1230000"),
+        ("mssql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.124'", "named"),
+        ("mssql", "SMALLDATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:31'", "named"),
+        ("mssql", "SMALLMONEY", "duck", "1.23456::DECIMAL(10,5)", "named"),
         ("mssql", "DATETIME2(0)", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
         ("mysql", "VARCHAR(60)", "duck", Moment, "2024-03-01 10:11:12.123456"),
         ("mysql", "VARCHAR(60)", "duck", Bytes, "named"),
         ("mysql", "DATETIME", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
+        ("mysql", "YEAR", "duck", "70::INTEGER", "named"),
+        ("mysql", "DOUBLE(10,2)", "duck", "1.239::DOUBLE", "named"),
         ("mysql", "GEOMETRY", "duck", Point, "POINT(1 2)"),
         ("mysqlstd", "GEOMETRY", "duck", Point, "POINT(1 2)"),
         ("mysqlstd", "TINYINT(1)", "duck", "5::INTEGER", "5"),
@@ -245,6 +255,13 @@ public sealed class ServerConformanceTests : IDisposable
         ("ora", "VARCHAR2(60)", "duck", Bytes, "named"),
         ("ora", "TIMESTAMP(6) WITH TIME ZONE", "duck", "DATE '2024-03-01'", "2024-03-01T00:00:00.0000000+00:00"),
         ("ora", "BINARY_FLOAT", "duck", "1e300::DOUBLE", "named"),
+        ("ora", "INTEGER", "double", "2.5", "named"),
+        ("ora", "NUMBER(5,-2)", "duck", "1200::INTEGER", "1200"),
+        ("ora", "NUMBER(5,-2)", "duck", "1250::INTEGER", "named"),
+        ("orabulk", "VARCHAR2(3)", "duck", "'ééé'", "named"),
+        ("orabulk", "NVARCHAR2(3)", "duck", "'ééé'", "ééé"),
+        ("orabulk", "NVARCHAR2(3)", "duck", "'abcd'", "named"),
+        ("orabulk", "RAW(2)", "duck", "'abc'::BLOB", "named"),
         ("ora", "DATE", "duck", "TIMESTAMP '2024-03-01 10:11:12.5'", "named"),
     ];
 
@@ -392,7 +409,7 @@ public sealed class ServerConformanceTests : IDisposable
         await TableLock.WaitAsync();
         try
         {
-            var engine = server == "mysqlstd" ? "mysql" : server;
+            var engine = server switch { "mysqlstd" => "mysql", "orabulk" => "ora", _ => server };
             var endpoint = Endpoint(engine);
             var cell = System.Array.FindIndex(TypedColumns, c => c.Server == server && c.Column == column && c.Source == source && c.Value == value);
             var expected = TypedColumns[cell].Expected;
@@ -411,12 +428,12 @@ public sealed class ServerConformanceTests : IDisposable
                 _ => "v",
             };
 
-            string[] mode = server == "mysqlstd" ? ["--insert-mode", "Standard"] : [];
+            string[] mode = server switch { "mysqlstd" => ["--insert-mode", "Standard"], "orabulk" => ["--insert-mode", "Bulk"], _ => [] };
             string[] step = road == "columnar" ? ["--filter", "true"] : [];
             var written = await RunAsync([.. await SourceAsync(source, value), .. step, "-o", endpoint, "-t", table, .. mode, "--no-stats"]);
 
             var actual = written.Exit == 0
-                ? await ReadAsync(endpoint, server == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT {read} FROM {table}", row: false)
+                ? await ReadAsync(endpoint, engine == "ora" ? $"SELECT v AS \"v\" FROM {table}" : $"SELECT {read} FROM {table}", row: false)
                 : written.Named ? "named" : $"raw: exit {written.Exit}";
             Assert.Equal(expected, actual);
         }

@@ -1,7 +1,9 @@
+using System.Data.SqlTypes;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.SqlServer;
@@ -44,7 +46,7 @@ internal static class SqlServerColumns
         new("SMALLINT", typeof(short), "smallint"),
         new("TINYINT", typeof(byte), "tinyint"),
         new("NVARCHAR(MAX)", typeof(string), "nvarchar", "varchar", "text", "ntext", "char", "nchar"),
-        new("DATETIME2", typeof(DateTime), "datetime", "datetime2"),
+        new("DATETIME2", typeof(DateTime), "datetime", "datetime2", "smalldatetime"),
         new("DATETIMEOFFSET", typeof(DateTimeOffset), "datetimeoffset"),
         new("BIT", typeof(bool), "bit"),
         new("FLOAT", typeof(double), "float"),
@@ -53,7 +55,7 @@ internal static class SqlServerColumns
         // TIME(6): the microseconds an Arrow time64 carries, no more.
         new("TIME(6)", typeof(TimeOnly), "time") { DriverClr = typeof(TimeSpan) },
         // The two money types fix their scale in their name, which is not a width the driver reports.
-        new(Decimal.Undeclared, typeof(decimal), "decimal", "numeric", "money")
+        new(Decimal.Undeclared, typeof(decimal), "decimal", "numeric", "money", "smallmoney")
         {
             Widths = new Dictionary<string, (int, int)> { ["money"] = (19, 4), ["smallmoney"] = (10, 4) }
         },
@@ -79,6 +81,26 @@ internal static class SqlServerColumns
     /// <summary>The CLR type of a column a target reports by this name (a length or precision ignored), a string when the table names none.</summary>
     public static Type ClrOf(string providerType)
         => ByName.GetValueOrDefault(providerType.Split('(')[0].Trim().ToLowerInvariant(), Default).Clr;
+
+    /// <summary>
+    /// What a column a target reports by this name does to a moment it holds, where the server moves one to the step the type
+    /// keeps without a word, or null: a <c>datetime</c> keeps three-hundredths of a second, which read back at the millisecond,
+    /// and a <c>smalldatetime</c> the minute.
+    /// </summary>
+    public static Func<object, object>? KeepOf(string column, string providerType) => providerType.ToLowerInvariant() switch
+    {
+        "datetime" => v => v is not DateTime moment || new SqlDateTime(moment).Value == moment
+            ? v
+            : throw new ValueNotKeptException(
+                $"Column '{column}' is datetime, which keeps a second by steps of a three-hundredth, and the source sends a time " +
+                "between two, which the writer does not move: round it in the query, or write it to a datetime2 column."),
+        "smalldatetime" => v => v is not DateTime moment || moment.Ticks % TimeSpan.TicksPerMinute == 0
+            ? v
+            : throw new ValueNotKeptException(
+                $"Column '{column}' is smalldatetime, which keeps the minute, and the source sends a time with seconds, which " +
+                "the writer does not cut: round it in the query, or write it to a datetime2 column."),
+        _ => null
+    };
 
     /// <summary>
     /// The CLR type the reader announces for a column the driver reports as <paramref name="driverType"/> under

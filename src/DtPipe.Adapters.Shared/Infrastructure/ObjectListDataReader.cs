@@ -9,49 +9,36 @@ using Apache.Arrow.Serialization.Mapping;
 namespace DtPipe.Adapters.Shared.Infrastructure;
 
 /// <summary>
-/// A <see cref="DbDataReader"/> over the cells of a batch, which a bulk loader reads without a <see cref="DataTable"/>
-/// in between. <see cref="Read"/> maps each written column to its source cell, read as
-/// <see cref="ArrowTypeMap.CompileValueReader"/> reads it, and converts it through the column's converter into one
-/// array the reader reuses; a converter returns <see cref="object"/>, so a value type is boxed once per cell.
+/// A <see cref="DbDataReader"/> over a batch read as its target's columns, which a bulk loader reads without a
+/// <see cref="DataTable"/> in between. <see cref="Read"/> puts the cells of a record in one array the reader reuses; a cell is
+/// an <see cref="object"/>, so a value type is boxed once per cell.
 /// </summary>
 public sealed class ObjectListDataReader : DbDataReader
 {
-    private readonly Func<int, object?>?[] _cells;
+    private readonly Func<int, object?>[] _cells;
     private readonly int _rowCount;
+    private readonly Func<object, object>? _bind;
     private readonly string[] _columnNames;
     private readonly Type[] _columnTypes;
-    private readonly int[] _sourceIndices;
-    private readonly Func<object?, object?>[] _converters;
     private readonly object[] _currentRow;
     private readonly int _fieldCount;
     private int _row = -1;
     private bool _closed;
 
     /// <summary>
-    /// A reader over the cells of <paramref name="batch"/>, which stays the caller's: column <c>i</c> written is the
-    /// batch's column <c>sourceIndices[i]</c>, through <c>converters[i]</c>.
+    /// A reader over the cells <paramref name="conversion"/> reads off <paramref name="batch"/>, which stays the caller's: one
+    /// field per column of the target, under its name and in the type it holds. <paramref name="bind"/> gives what the driver
+    /// takes for a value, where it takes another than the value itself.
     /// </summary>
-    public ObjectListDataReader(
-        RecordBatch batch,
-        string[] columnNames,
-        Type[] columnTypes,
-        int[] sourceIndices,
-        Func<object?, object?>[] converters)
+    public ObjectListDataReader(TargetConversion conversion, RecordBatch batch, Func<object, object>? bind = null)
     {
-        ArgumentNullException.ThrowIfNull(batch);
-        _columnNames = columnNames ?? throw new ArgumentNullException(nameof(columnNames));
-        _columnTypes = columnTypes ?? throw new ArgumentNullException(nameof(columnTypes));
-        _sourceIndices = sourceIndices ?? throw new ArgumentNullException(nameof(sourceIndices));
-        _converters = converters ?? throw new ArgumentNullException(nameof(converters));
-        _fieldCount = _columnNames.Length;
+        _columnNames = conversion.Columns.Select(c => c.Target.Name).ToArray();
+        _columnTypes = conversion.Columns.Select(c => ArrowTypeMap.GetClrTypeFromField(c.Target.Field!)).ToArray();
+        _cells = conversion.Read(batch).Select(c => c.Reader()).ToArray();
+        _fieldCount = _cells.Length;
         _currentRow = new object[_fieldCount];
         _rowCount = batch.Length;
-        _cells = new Func<int, object?>?[batch.ColumnCount];
-        foreach (var source in sourceIndices)
-        {
-            if (source >= 0 && _cells[source] is null)
-                _cells[source] = ArrowTypeMap.CompileValueReader(batch.Column(source), batch.Schema.GetFieldByIndex(source));
-        }
+        _bind = bind;
     }
 
     public override bool Read()
@@ -61,18 +48,7 @@ public sealed class ObjectListDataReader : DbDataReader
             return false;
 
         for (int i = 0; i < _fieldCount; i++)
-        {
-            int srcIdx = _sourceIndices[i];
-            if (srcIdx < 0)
-            {
-                _currentRow[i] = DBNull.Value;
-                continue;
-            }
-            var raw = _cells[srcIdx]!(_row);
-            _currentRow[i] = raw is null || raw == DBNull.Value
-                ? DBNull.Value
-                : _converters[i](raw) ?? DBNull.Value;
-        }
+            _currentRow[i] = _cells[i](_row) is { } value ? _bind is null ? value : _bind(value) : DBNull.Value;
         return true;
     }
 

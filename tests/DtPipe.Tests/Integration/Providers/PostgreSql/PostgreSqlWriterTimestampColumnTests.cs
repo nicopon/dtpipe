@@ -1,4 +1,5 @@
 using DtPipe.Adapters.PostgreSQL;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Tests.Fixtures;
 using DtPipe.Tests.Helpers;
@@ -39,7 +40,7 @@ public class PostgreSqlWriterTimestampColumnTests(GlobalDatabaseFixture fixture)
 
         await using var writer = NewWriter(connectionString);
         await writer.InitializeAsync(columns);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () => await writer.WriteRecordBatchAsync(batch));
+        var ex = await Assert.ThrowsAsync<ColumnValueRefusedException>(async () => await writer.WriteRecordBatchAsync(batch));
 
         Assert.Contains($"Column 'n' is {columnType} and the source sends {arrowName}", ex.Message);
         if (cast.Length > 0)

@@ -54,6 +54,8 @@ Schema mode: discard - incompatibilities are reported and the run continues;
 columns missing from the target are not written.
 ```
 
+A table that has none of the source's columns is refused: nothing of a record would be written.
+
 ## SQL around the transfer
 
 | Hook | Runs on the target |

@@ -81,7 +81,8 @@ internal sealed partial class ExportRunState
 
         // Schema Validation
         var targetReport = await _svc.SchemaValidator.ValidateAndMigrateAsync(Writer, exportableSchema, writerSchemaSettings, ct);
-        EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, targetReport, exportableSchema);
+        if (Writer is not ITargetConversion)
+            EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, targetReport, exportableSchema);
         AnnounceOnChannel();
 
         await EffectiveWriter.InitializeAsync(exportableSchema, ct);
@@ -198,7 +199,10 @@ internal sealed partial class ExportRunState
         var report = InspectedTarget is { } inspected
             ? DtPipe.Core.Validation.SchemaCompatibilityAnalyzer.Analyze(exportableSchema, inspected, (Writer as IHasSqlDialect)?.Dialect)
             : null;
-        EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, report, exportableSchema);
+        if (Writer is ITargetConversion conversion && InspectedTarget is { Exists: true } target)
+            ((SampleModeSinkWriter)sink).Conversion = conversion.Into(exportableSchema, target);
+        else
+            EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, report, exportableSchema);
 
         await EffectiveWriter.InitializeAsync(exportableSchema, ct);
 

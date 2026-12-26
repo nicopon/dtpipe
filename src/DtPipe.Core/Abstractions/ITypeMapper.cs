@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Models;
 
@@ -8,7 +11,7 @@ namespace DtPipe.Core.Abstractions;
 /// <param name="MaxPrecision">Widest precision the engine accepts.</param>
 /// <param name="MaxScale">Largest scale the engine accepts, never above the precision.</param>
 /// <param name="BareIsExact">Whether the keyword alone is an exact type of no fixed width.</param>
-public sealed record DecimalSpelling(string Keyword, int MaxPrecision, int MaxScale, bool BareIsExact = false)
+public sealed partial record DecimalSpelling(string Keyword, int MaxPrecision, int MaxScale, bool BareIsExact = false)
 {
     /// <summary>
     /// The declaration for a column that declares no width. It holds every value such a column carries:
@@ -28,53 +31,37 @@ public sealed record DecimalSpelling(string Keyword, int MaxPrecision, int MaxSc
            && p >= 1 && p <= MaxPrecision && s >= 0 && s <= p && s <= MaxScale
             ? $"{Keyword}({p},{s})"
             : null;
+
+    /// <summary>The declaration for a column of <paramref name="field"/>, or null when it is no decimal or <see cref="Spell(int?, int?)"/> has none for it.</summary>
+    public string? Spell(Field field)
+    {
+        var column = new PipeColumnInfo(field);
+        return (Nullable.GetUnderlyingType(column.ClrType) ?? column.ClrType) == typeof(decimal) ? Spell(column.Precision, column.Scale) : null;
+    }
+
+    /// <summary>The precision and scale a declaration such as <c>DECIMAL(10,2)</c> spells, or null when it spells none.</summary>
+    public static (int Precision, int Scale)? WidthOf(string nativeType)
+        => DeclaredWidth().Match(nativeType) is { Success: true } width
+            ? (int.Parse(width.Groups[1].ValueSpan, CultureInfo.InvariantCulture), int.Parse(width.Groups[2].ValueSpan, CultureInfo.InvariantCulture))
+            : null;
+
+    [GeneratedRegex(@"\(\s*(\d+)\s*,\s*(\d+)\s*\)\s*$")]
+    private static partial Regex DeclaredWidth();
 }
 
-/// <summary>
-/// Interface for bidirectional type mapping between CLR types and database-specific types.
-/// Each database adapter implements this with its own mapping logic.
-/// </summary>
+/// <summary>How a dialect's column types and dtpipe's fields answer each other. Each SQL adapter has its own table of them.</summary>
 public interface ITypeMapper
 {
     /// <summary>
-    /// Maps a CLR type to the corresponding provider-specific type string.
-    /// Used when generating CREATE TABLE statements from source column metadata.
-    /// Example: typeof(DateTime) → "TIMESTAMP" (Oracle), "TIMESTAMP" (PG), "DATETIME2" (SQL Server)
+    /// The native type a <c>CREATE TABLE</c> or an <c>ADD COLUMN</c> gives a column of <paramref name="field"/>. A decimal
+    /// that declares a width keeps it within the dialect's limits (<see cref="DecimalSpelling.Spell(Field)"/>); anything else
+    /// takes the type the dialect gives its CLR type.
     /// </summary>
-    string MapToProviderType(Type clrType);
+    string NativeTypeOf(Field field);
 
     /// <summary>
-    /// How this dialect spells a declared decimal, or null when it has no fixed-point type to
-    /// honour one with (SQLite stores a float whatever is declared).
+    /// What a cell of the column <paramref name="name"/> of the native type <paramref name="nativeType"/> is, with the width
+    /// its catalog reports. A type the dialect's table does not name is taken for text.
     /// </summary>
-    DecimalSpelling? DecimalType => null;
-
-    /// <summary>
-    /// Maps a source column. The CLR type fixes the native type except for a decimal the source
-    /// declared a precision and scale for, which keeps them within the dialect's limits; anything
-    /// undeclared or out of range takes the type of the CLR type, <see cref="DecimalSpelling.Undeclared"/>
-    /// for a decimal. This is the single place that decision is made, for CREATE TABLE and for ADD
-    /// COLUMN alike.
-    /// </summary>
-    string MapToProviderType(PipeColumnInfo column)
-    {
-        var underlying = Nullable.GetUnderlyingType(column.ClrType) ?? column.ClrType;
-        return (underlying == typeof(decimal) ? DecimalType?.Spell(column.Precision, column.Scale) : null)
-               ?? MapToProviderType(column.ClrType);
-    }
-
-    /// <summary>
-    /// Maps a provider-specific type string to the corresponding CLR type.
-    /// Used when introspecting target schema to determine what CLR type a column expects.
-    /// Example: "TIMESTAMP" → typeof(DateTime), "VARCHAR2" → typeof(string)
-    /// </summary>
-    Type MapFromProviderType(string providerType);
-
-    /// <summary>
-    /// Builds the full native type string from schema parameters.
-    /// Used when generating CREATE TABLE from introspected schema (BuildCreateTableFromIntrospection).
-    /// Example: ("VARCHAR2", length=100) → "VARCHAR2(100)", ("NUMBER", precision=10, scale=2) → "NUMBER(10,2)"
-    /// If the adapter doesn't need this level of detail, return dataType unchanged.
-    /// </summary>
-    string BuildNativeType(string dataType, int? dataLength, int? precision, int? scale, int? charLength);
+    Field FieldOf(string name, string nativeType, int? precision, int? scale, bool nullable);
 }

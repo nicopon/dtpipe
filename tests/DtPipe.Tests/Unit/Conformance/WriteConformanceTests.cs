@@ -396,22 +396,22 @@ public sealed class WriteConformanceTests : IDisposable
         var (_, _, column, row, columnar) = SqlServerMaxColumns.Single(c => c.Case == name && c.Created == created);
         var @case = ArrowTypeCases.Named(name);
         var source = ArrowTypeMap.GetClrTypeFromField(@case.Field);
-        if (created) Assert.Equal(column, SqlServerTypeConverter.Instance.MapToProviderType(source));
+        if (created) Assert.Equal(column, SqlServerTypeConverter.Instance.NativeTypeOf(@case.Field));
 
         var array = @case.Build();
         using var batch = new RecordBatch(new Schema([@case.Field], null), [array], array.Length);
-        using DbDataReader reader = road == "row" ? SqlServerRowRoad(batch, column, source) : new RecordBatchDataReader(batch);
+        using DbDataReader reader = road == "row" ? SqlServerRowRoad(batch, column) : new RecordBatchDataReader(batch);
 
         Assert.Equal(road == "row" ? row : columnar, BulkCopyReads(reader));
     }
 
-    // The road of a column the SQL Server writer judges, its buffer type and converter built from the target it
-    // inspects, whose DATA_TYPE is the bare name of the column's type.
-    private static ObjectListDataReader SqlServerRowRoad(RecordBatch batch, string column, Type source)
+    // What the SQL Server writer hands its bulk copy for a column it inspects, whose DATA_TYPE is the bare name of the type.
+    private static ObjectListDataReader SqlServerRowRoad(RecordBatch batch, string column)
     {
         var dataType = column.Split('(')[0].ToLowerInvariant();
-        var (bufferType, convert) = SqlServerDataWriter.BufferColumn(dataType, SqlServerTypeConverter.Instance.MapFromProviderType(dataType), source, "v");
-        return new ObjectListDataReader(batch, ["v"], [bufferType], [0], [convert]);
+        var field = SqlServerTypeConverter.Instance.FieldOf("v", dataType, null, null, true)!;
+        var target = new TargetColumnInfo("v", dataType, field, true, false, false);
+        return new ObjectListDataReader(new TargetConversion([new TargetConversion.Column(0, "v", target)]), batch);
     }
 
     // The first row's value, and the bounded copy of bytes or text: asked for its length, then read in
@@ -459,8 +459,7 @@ public sealed class WriteConformanceTests : IDisposable
         if (expected == "named")
         {
             Assert.Equal(1, exit);
-            Assert.Contains("Record 2: column 'v'", text);
-            Assert.Contains("written to DECIMAL(18,3)", text);
+            Assert.Contains("Record 2: Column 'v' is DECIMAL(18,3)", text);
             Assert.DoesNotContain(value, text);
             Assert.Equal(["0.000"], ReadBackDecimals(target));
             return;
@@ -486,7 +485,7 @@ public sealed class WriteConformanceTests : IDisposable
         var (exit, text, target) = await AppendToDecimalColumnAsync("1.23456", "DECIMAL(18,3)", ["--dry-run", "2"]);
 
         Assert.Equal(1, exit);
-        Assert.Contains("column 'v'", text);
+        Assert.Contains("Column 'v'", text);
         Assert.Equal(["0.000"], ReadBackDecimals(target));
     }
 
@@ -768,13 +767,9 @@ public sealed class WriteConformanceTests : IDisposable
     {
         var writer = new PostgreSqlDataWriter("Host=none;Database=none", new PostgreSqlWriterOptions(), NullLogger<PostgreSqlDataWriter>.Instance, PostgreSqlTypeConverter.Instance);
         var wide = ArrowTypeCases.Unheld.Single(c => c.Name == "30 digits in decimal(38,18)").Build();
-        var integers = ArrowTypeCases.Named("int32").Build();
 
         var unfit = Assert.Throws<ArrowValueException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Oid, "v")(wide, 1, null!));
         Assert.Equal("v", unfit.Column);
-
-        var mismatch = Assert.Throws<InvalidOperationException>(() => writer.BuildNpgsqlColumnWriter(NpgsqlTypes.NpgsqlDbType.Numeric, "v")(integers, 0, null!));
-        Assert.Contains("Column 'v' is numeric and the source sends int32", mismatch.Message);
     }
 
     [Fact]
@@ -806,7 +801,7 @@ public sealed class WriteConformanceTests : IDisposable
             _ => PostgreSqlTypeConverter.Instance
         };
 
-        Assert.Equal(expected, mapper.MapToProviderType(new DtPipe.Core.Models.PipeColumnInfo("v", typeof(decimal), true)));
+        Assert.Equal(expected, mapper.NativeTypeOf(new DtPipe.Core.Models.PipeColumnInfo("v", typeof(decimal), true).Field));
     }
 
     /// <summary>The list a gate answers from is the switch that reads a value: two lists, one truth.</summary>

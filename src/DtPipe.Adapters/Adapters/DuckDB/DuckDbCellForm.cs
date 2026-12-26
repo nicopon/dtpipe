@@ -119,6 +119,26 @@ internal sealed class DuckDbCellForm
         };
     }
 
+    /// <summary>
+    /// Whether no value of a source is written to a column of <paramref name="type"/>: a composite, and a list of composites, of
+    /// lists or of bytes, for which no source column is taken (<see cref="DuckDbColumns.ListElementOf"/>), so the run ends before
+    /// it reads a row.
+    /// </summary>
+    public static bool IsUnwritable(DuckDBLogicalType type)
+    {
+        if (DuckTypes.DuckDBGetTypeId(type) is not (DuckDBType.List or DuckDBType.Array)) return IsComposite(type);
+
+        using var element = ElementOf(type);
+        return IsComposite(element) || DuckTypes.DuckDBGetTypeId(element) is DuckDBType.List or DuckDBType.Array or DuckDBType.Blob;
+    }
+
+    private static bool IsComposite(DuckDBLogicalType type)
+        => DuckTypes.DuckDBGetTypeId(type) is DuckDBType.Struct or DuckDBType.Map or DuckDBType.Union;
+
+    /// <summary>What a refusal says of a value past what <paramref name="column"/> holds.</summary>
+    public static string NotHeld(TargetConversion.Column column)
+        => $"Column '{column.SourceName}' is {column.Target.NativeType} and cannot hold a value of the source.";
+
     /// <summary>A conversion that would round or cut the value.</summary>
     public sealed class LossException : Exception;
 

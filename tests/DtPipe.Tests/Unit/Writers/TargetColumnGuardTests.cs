@@ -1,6 +1,7 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
@@ -168,7 +169,7 @@ public class TargetColumnGuardTests
 
     private static SchemaCompatibilityReport Existing(IReadOnlyList<PipeColumnInfo> columns, int scale)
         => SchemaCompatibilityAnalyzer.Analyze(columns, new TargetSchemaInfo(
-            columns.Select(c => new TargetColumnInfo(c.Name, $"DECIMAL(10,{scale})", typeof(decimal), true, false, false, Precision: 10, Scale: scale)).ToList(),
+            columns.Select(c => new TargetColumnInfo(c.Name, $"DECIMAL(10,{scale})", ArrowTypeMapper.GetField(c.Name, typeof(decimal), true, 10, scale), true, false, false)).ToList(),
             true, 1, null, null));
 
     private static RecordBatch Decimals(Decimal128Type type, params decimal[] values)

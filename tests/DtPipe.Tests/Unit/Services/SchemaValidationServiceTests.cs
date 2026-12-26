@@ -1,4 +1,5 @@
 using DtPipe.Configuration;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -75,7 +76,7 @@ public class SchemaValidationServiceTests
         var mockInspector = mockWriter.As<ISchemaInspector>();
         mockInspector.Setup(i => i.RequiresTargetInspection).Returns(true);
         mockInspector.Setup(i => i.InspectTargetAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new TargetSchemaInfo(
-            new List<TargetColumnInfo> { new TargetColumnInfo("ID", "INTEGER", typeof(int), false, true, false) },
+            new List<TargetColumnInfo> { new TargetColumnInfo("ID", "INTEGER", ArrowTypeMapper.GetField("ID", typeof(int)), false, true, false) },
             true, null, null, new List<string> { "ID" }));
 
         // Act
@@ -150,7 +151,7 @@ public class SchemaValidationServiceTests
         // Arrange
         var options = new SchemaSettings { StrictSchema = strict, AutoMigrate = autoMigrate, NoSchemaValidation = noValidation };
         var schema = new List<PipeColumnInfo> { new("ID", typeof(int), false) };
-        var mockWriter = InspectableWriter(true, new TargetColumnInfo("ID", "INTEGER", typeof(int), false, true, false));
+        var mockWriter = InspectableWriter(true, new TargetColumnInfo("ID", "INTEGER", ArrowTypeMapper.GetField("ID", typeof(int)), false, true, false));
         mockWriter.As<ISchemaMigrator>();
 
         var messages = new List<string>();
@@ -171,7 +172,7 @@ public class SchemaValidationServiceTests
     public async Task ValidateAndMigrateAsync_NamesTheRegime_EvenWhenTheOutcomeIsIdentical()
     {
         var schema = new List<PipeColumnInfo> { new("ID", typeof(int), false) };
-        var column = new TargetColumnInfo("ID", "INTEGER", typeof(int), false, true, false);
+        var column = new TargetColumnInfo("ID", "INTEGER", ArrowTypeMapper.GetField("ID", typeof(int)), false, true, false);
 
         var discard = new List<string>();
         _mockObserver.Setup(o => o.LogMessage(It.IsAny<string>(), It.IsAny<MessageTone>())).Callback<string, MessageTone>((m, _) => discard.Add(m));
