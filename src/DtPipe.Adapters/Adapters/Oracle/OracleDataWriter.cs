@@ -51,7 +51,9 @@ public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHold
 
     protected override async Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct = default)
     {
-        return await new OracleSchemaInspector(_connectionString, _options.Table, _logger).InspectTargetAsync(ct);
+        // An empty schema is the session's own.
+        var (schema, table) = await PlaceRequestedTableAsync(ct);
+        return await new OracleSchemaInspector(_connectionString, schema, table, _logger).InspectTargetAsync(ct);
     }
 
     protected override IDbConnection CreateConnection(string connectionString)

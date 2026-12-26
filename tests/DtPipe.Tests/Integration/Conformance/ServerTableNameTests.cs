@@ -54,6 +54,9 @@ public sealed class ServerTableNameTests : IDisposable
             Assert.Equal(rows.ToString(), await ReadAsync(endpoint, $"SELECT count(*) AS n FROM {name}"));
         }
 
+        Assert.Equal(0, await RunAsync(["-i", "generate:1", "-o", endpoint, "-t", name, "--strategy", "Append", "--no-stats"]));
+        Assert.Equal("4", await ReadAsync(endpoint, $"SELECT count(*) AS n FROM {name}"));
+
         Assert.Equal(0, await RunAsync(["-i", "generate:1", "-o", endpoint, "-t", name, "--strategy", "Recreate", "--post-exec", $"DROP TABLE {name}", "--no-stats"]));
     }
 
