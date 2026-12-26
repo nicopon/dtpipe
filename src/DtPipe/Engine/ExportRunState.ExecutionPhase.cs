@@ -492,10 +492,10 @@ internal sealed partial class ExportRunState
     /// one that did — and the consumer checking it has no way to tell the two apart.
     ///
     /// <para>
-    /// A run that yielded no batch at all still gets a contract, derived from the column list and
-    /// marked <c>columns</c>. That schema is FLAT — a struct or a list the reader really publishes
-    /// is not in it — so the two sources must stay distinguishable in the file rather than being
-    /// quietly equivalent.
+    /// A run that yielded no batch at all still gets a contract, of the columns the branch announced
+    /// and marked <c>columns</c>. Each column carries its field, nested types included, so a source
+    /// read with no step gives the contract its rows would. A step may announce another nullability
+    /// than its batches carry, which is why the file says where its schema came from.
     /// </para>
     ///
     /// <para>

@@ -51,11 +51,7 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
         // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
         Schema = ArrowSchemaFactory.Create(Columns);
 
-        Config = new AdoToArrowConfigBuilder()
-            .SetTypeResolver(DeclaredTypeResolver)
-            .SetTargetBatchSize(BatchSize)
-            .SetMaxBatchBytes(MaxBatchBytes)
-            .Build();
+        Config = DeclaredConversion();
     }
 
     // The DateTime the driver gives stops at a tenth of a microsecond, where a TIMESTAMP(9) goes on for two digits.

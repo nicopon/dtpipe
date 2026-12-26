@@ -77,13 +77,28 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     /// </summary>
     protected Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> DeclaredTypeResolver => col =>
     {
-        var declared = col.ColumnOrdinal is int i && Columns is { } columns && i >= 0 && i < columns.Count
-            ? columns[i]
-            : null;
+        var declared = Published(col);
         var clrType = declared?.ClrType ?? col.DataType ?? typeof(string);
         clrType = Nullable.GetUnderlyingType(clrType) ?? clrType;
         return ArrowTypeMapper.GetLogicalType(clrType, declared?.Precision, declared?.Scale);
     };
+
+    /// <summary>
+    /// The conversion every ADO reader hands its rows to, built once <see cref="Columns"/> is set: a column has the type and
+    /// the nullability the reader published, so a batch carries the schema a source with no row has. Never leave either
+    /// to the driver's own column schema: the contract of a source then depends on its rows.
+    /// </summary>
+    protected AdoToArrowConfig DeclaredConversion()
+        => new AdoToArrowConfigBuilder()
+            .SetTypeResolver(DeclaredTypeResolver)
+            .SetNullabilityResolver(col => Published(col)?.IsNullable ?? true)
+            .SetTargetBatchSize(BatchSize)
+            .SetMaxBatchBytes(MaxBatchBytes)
+            .Build();
+
+    /// <summary>The column of <see cref="Columns"/> the driver describes as <paramref name="col"/>, matched by ordinal.</summary>
+    private PipeColumnInfo? Published(DbColumn col)
+        => col.ColumnOrdinal is int i && Columns is { } columns && i >= 0 && i < columns.Count ? columns[i] : null;
 
     public virtual async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)

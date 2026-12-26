@@ -1697,7 +1697,7 @@ dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders
 | Field | Meaning |
 |:---|:---|
 | `hash` | SHA-256 of the canonical schema. An unchanged pipeline keeps it |
-| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none, in which case nested types are missing |
+| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none: the schema the branch announced, nested types included |
 | `enforcement` | What a sample run could guarantee about not writing to its source; empty for a real run |
 | `producer`, `branchAlias` | The build that captured it, and the branch it describes |
 

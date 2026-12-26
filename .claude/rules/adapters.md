@@ -118,6 +118,15 @@ one the driver has already cut (`OracleReader`). Never add a case for an encodin
 reader: what one forgot failed or was cut there. `[CI: CanonicalFormTests, ReadConformanceTests, WriteConformanceTests]`
 `[local: validate_type_conformance.sh]` `[unchecked: a new reader of Arrow that bypasses it]`
 
+**A source publishes, once open, the schema of every batch it hands over, rows or none.** `Schema`, the fields of `Columns`
+and the schema of each batch are one, so a contract taken over an emptied source is the one taken over its rows. A column's
+nullability is what the source declares of its result, never what the values show. SQLite's driver describes the column of
+the table instead, which an outer join fills with nulls whatever it declares, so that reader publishes every column nullable.
+An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
+reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
+`[CI: SourceSchemaTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]` `[unchecked: a column a server's
+result leaves unnamed; the files of a glob that differ by nullability; a type read off the rows, which no row leaves unknown]`
+
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back
 on an engine's own default: a scale narrower than the value's rounds it, in code 0.

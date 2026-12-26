@@ -39,6 +39,12 @@ public sealed class AdoToArrowConfig
     public Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> TypeResolver { get; }
 
     /// <summary>
+    /// Gets the function that says whether a <see cref="DbColumn"/> is nullable in the Arrow schema.
+    /// Defaults to what the driver reports (<see cref="DbColumn.AllowDBNull"/>), a column it says nothing of being nullable.
+    /// </summary>
+    public Func<DbColumn, bool> NullabilityResolver { get; }
+
+    /// <summary>
     /// Gets the exact-match, case-insensitive overrides applied before <see cref="TypeResolver"/>.
     /// Keyed on <see cref="System.Data.Common.DbColumn.DataTypeName"/>. Built from
     /// <see cref="AdoToArrowConfigBuilder.AddDataTypeNameOverride"/>.
@@ -50,12 +56,14 @@ public sealed class AdoToArrowConfig
         long maxBatchBytes,
         bool includeMetadata,
         Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> typeResolver,
+        Func<DbColumn, bool> nullabilityResolver,
         IReadOnlyDictionary<string, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> dataTypeNameOverrides)
     {
         TargetBatchSize = targetBatchSize;
         MaxBatchBytes = maxBatchBytes;
         IncludeMetadata = includeMetadata;
         TypeResolver = typeResolver;
+        NullabilityResolver = nullabilityResolver;
         DataTypeNameOverrides = dataTypeNameOverrides;
     }
 }

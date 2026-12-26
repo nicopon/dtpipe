@@ -36,9 +36,8 @@ public sealed record DataContract
 
     /// <summary>
     /// <c>batch</c> when the schema came off a real <see cref="RecordBatch"/>, <c>columns</c> when
-    /// the run produced none and it was derived from the column list instead. The difference is
-    /// worth carrying: a column-derived schema is flat, so a struct or a list the reader really
-    /// publishes is absent from it.
+    /// the run produced none and it is the one the branch announced. Both hold every column's field,
+    /// nested types included; they may differ by the nullability a step announced.
     /// </summary>
     public required string SchemaSource { get; init; }
 

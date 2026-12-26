@@ -17,6 +17,7 @@ public sealed class AdoToArrowConfigBuilder
     private long _maxBatchBytes = 0;
     private bool _includeMetadata = false;
     private Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult>? _typeResolver;
+    private Func<DbColumn, bool> _nullabilityResolver = static column => column.AllowDBNull ?? true;
 
     // Pre-populated with well-known timezone-aware DataTypeName patterns.
     // Keys are matched case-insensitively against DbColumn.DataTypeName before the TypeResolver is called.
@@ -73,6 +74,17 @@ public sealed class AdoToArrowConfigBuilder
     }
 
     /// <summary>
+    /// Sets whether a <see cref="DbColumn"/> is nullable in the produced Arrow schema, for a driver whose
+    /// <see cref="DbColumn.AllowDBNull"/> describes the column of a table and not that of the result: an outer join gives
+    /// nulls in a column its table declares <c>NOT NULL</c>.
+    /// </summary>
+    public AdoToArrowConfigBuilder SetNullabilityResolver(Func<DbColumn, bool> nullabilityResolver)
+    {
+        _nullabilityResolver = nullabilityResolver ?? throw new ArgumentNullException(nameof(nullabilityResolver));
+        return this;
+    }
+
+    /// <summary>
     /// Registers an exact-match (case-insensitive) override for a specific <see cref="DbColumn.DataTypeName"/>.
     /// The override is applied before <see cref="SetTypeResolver"/> for columns whose
     /// <c>DataTypeName</c> matches <paramref name="dataTypeName"/>.
@@ -119,6 +131,6 @@ public sealed class AdoToArrowConfigBuilder
                     return baseResolver(col);
                 };
 
-        return new AdoToArrowConfig(_targetBatchSize, _maxBatchBytes, _includeMetadata, composedResolver, overrides);
+        return new AdoToArrowConfig(_targetBatchSize, _maxBatchBytes, _includeMetadata, composedResolver, _nullabilityResolver, overrides);
     }
 }
