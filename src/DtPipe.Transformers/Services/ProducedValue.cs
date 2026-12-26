@@ -99,14 +99,14 @@ internal static class ProducedValue
     }
 
     /// <summary>
-    /// The field of a column a step writes from values of <paramref name="clrType"/>: that type's own field, which
-    /// declares no width, since the values are the step's. A type with no field of its own (a struct, a map) keeps
-    /// the field the column had.
+    /// <paramref name="column"/> as a script that returns values of <paramref name="clrType"/> writes it: that type's own
+    /// field, which declares no width, since the values are the script's, and nullable, since a script may return null. A
+    /// type with no field of its own (a struct, a map) keeps the field the column had.
     /// </summary>
-    public static Field WrittenField(PipeColumnInfo column, Type clrType, bool isNullable)
+    public static PipeColumnInfo Written(PipeColumnInfo column, Type clrType)
         => ArrowTypeMapper.TryGetLogicalType(clrType, out _)
-            ? ArrowTypeMapper.GetField(column.Name, clrType, isNullable)
-            : new Field(column.Name, column.Field.DataType, isNullable, column.Field.HasMetadata ? column.Field.Metadata : null);
+            ? column.Rewritten(ArrowTypeMapper.GetField(column.Name, clrType, isNullable: true))
+            : column.Nullable();
 
     private static string Text(Field field, object value) => value switch
     {

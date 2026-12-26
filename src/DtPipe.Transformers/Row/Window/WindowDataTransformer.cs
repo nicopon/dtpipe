@@ -70,11 +70,8 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         }
 
         // The script emits every value of every row it yields, so a decimal keeps no width its source declared (see
-        // ComputeDataTransformer for the same rule); every other column keeps its field. Its batches declare every
-        // column nullable, since a script may return null.
-        _outputColumns = sourceColumns.Select(c => c.ClrType == typeof(decimal)
-            ? c.Rewritten(ProducedValue.WrittenField(c, c.ClrType, c.IsNullable))
-            : c).ToList();
+        // ComputeDataTransformer for the same rule); every other column keeps its type. Any of them may come out null.
+        _outputColumns = sourceColumns.Select(c => c.ClrType == typeof(decimal) ? ProducedValue.Written(c, c.ClrType) : c.Nullable()).ToList();
         return _outputColumns;
     }
 
@@ -83,9 +80,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (_wrappedScript == null || _columnNames == null || _outputColumns == null)
             return new ValueTask<RecordBatch?>(batch);
 
-        _outputBatchSchema ??= new Schema(_outputColumns.Select(c => c.IsNullable
-            ? c.Field
-            : new Field(c.Name, c.Field.DataType, nullable: true, c.Field.HasMetadata ? c.Field.Metadata : null)).ToList(), batch.Schema.Metadata);
+        _outputBatchSchema ??= new Schema(_outputColumns.Select(c => c.Field).ToList(), batch.Schema.Metadata);
         if (batch.Length == 0)
             return new ValueTask<RecordBatch?>(result: null);
 

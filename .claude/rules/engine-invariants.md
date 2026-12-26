@@ -100,7 +100,7 @@ A sink or a decorator in front of a writer is an `IDataWriter` too, so the sampl
 **A consumer reads a batch by its schema, so every batch the engine hands on describes its arrays.**
 A step that leaves a column alone hands on its field, one that writes a column gives it the field of
 what it wrote, and a channel announces, before any row, the fields of the columns its writer is told:
-`PipeColumnInfo` carries the field its batches carry, nullability aside. `DeclaredTypeGuard` (Core,
+`PipeColumnInfo` carries the field its batches carry, nullability included. `DeclaredTypeGuard` (Core,
 `Infrastructure/Readers/`) refuses a field that does not describe its array (layout, unit, a zone or
 none, decimal scale, width), naming the column and what handed it over: at the source, after each
 columnar step, and at the entry of a SQL step, where `ReadsAlike` then judges the cells against the

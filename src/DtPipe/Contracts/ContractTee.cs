@@ -22,9 +22,8 @@ public sealed class ContractTee
     /// Yields every batch of <paramref name="source"/> unchanged, capturing the first one's schema.
     /// </summary>
     /// <remarks>
-    /// The schema is taken from the batch, which is what the writer receives. The column list says the
-    /// same of every column a source publishes, nested types and extension metadata included, but a
-    /// step may announce a nullability its batches do not carry: the contract promises what was handed over.
+    /// The schema is taken from the batch, which is what the writer receives. The columns the branch
+    /// announces say the same, nullability, nested types and extension metadata included.
     /// </remarks>
     public async IAsyncEnumerable<RecordBatch> TeeAsync(
         IAsyncEnumerable<RecordBatch> source,

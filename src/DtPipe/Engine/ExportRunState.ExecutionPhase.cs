@@ -493,9 +493,8 @@ internal sealed partial class ExportRunState
     ///
     /// <para>
     /// A run that yielded no batch at all still gets a contract, of the columns the branch announced
-    /// and marked <c>columns</c>. Each column carries its field, nested types included, so a source
-    /// read with no step gives the contract its rows would. A step may announce another nullability
-    /// than its batches carry, which is why the file says where its schema came from.
+    /// and marked <c>columns</c>. Each column carries its field, nullability and nested types included,
+    /// so it is the contract its rows would give.
     /// </para>
     ///
     /// <para>

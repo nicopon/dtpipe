@@ -32,8 +32,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     private string[]? _columnNames;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
     private ScriptColumnProcessor[]? _processors;
-    // The field of each column a script writes, by its index in the output, as its batches declare it: nullable, since a
-    // script may return null; null for a column handed on as it came.
+    // The field of each column a script writes, by its index in the output; null for a column handed on as it came.
     private Field?[]? _writtenFields;
     private int _inputColumnCount;
 
@@ -107,7 +106,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
                 // declared no longer describes them: a DECIMAL(10,2) whose script returns a
                 // third decimal digit would be refused by a builder held to the source's scale.
                 var written = outputColumns[colIndex];
-                outputColumns[colIndex] = written.Rewritten(ProducedValue.WrittenField(written, written.ClrType, written.IsNullable));
+                outputColumns[colIndex] = ProducedValue.Written(written, written.ClrType);
             }
 
             writtenIndices.Add(colIndex);
@@ -122,15 +121,12 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         foreach (var entry in _typeHints)
         {
             if (nameToIndex.TryGetValue(entry.Key, out var idx) && writtenIndices.Contains(idx))
-                outputColumns[idx] = outputColumns[idx].Rewritten(ProducedValue.WrittenField(outputColumns[idx], entry.Value, outputColumns[idx].IsNullable));
+                outputColumns[idx] = ProducedValue.Written(outputColumns[idx], entry.Value);
         }
 
         var writtenFields = new Field?[outputColumns.Count];
         foreach (var index in writtenIndices)
-        {
-            var field = outputColumns[index].Field;
-            writtenFields[index] = field.IsNullable ? field : new Field(field.Name, field.DataType, nullable: true, field.HasMetadata ? field.Metadata : null);
-        }
+            writtenFields[index] = outputColumns[index].Field;
         _writtenFields = writtenFields;
 
         _columnNames = outputColumns.Select(c => c.Name).ToArray();

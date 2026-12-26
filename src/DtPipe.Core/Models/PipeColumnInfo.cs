@@ -77,6 +77,10 @@ public sealed record PipeColumnInfo
     public PipeColumnInfo Renamed(string name)
         => new(new Field(name, Field.DataType, Field.IsNullable, Field.HasMetadata ? Field.Metadata : null), IsCaseSensitive, OriginalName);
 
+    /// <summary>The same column, whose cells a step may leave null.</summary>
+    public PipeColumnInfo Nullable()
+        => IsNullable ? this : Rewritten(new Field(Name, Field.DataType, nullable: true, Field.HasMetadata ? Field.Metadata : null));
+
     /// <summary>The column with the cells <paramref name="field"/> describes, under the same name and spelling.</summary>
     public PipeColumnInfo Rewritten(Field field) => new(field, IsCaseSensitive, OriginalName);
 
