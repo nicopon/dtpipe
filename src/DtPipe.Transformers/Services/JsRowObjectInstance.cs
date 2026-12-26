@@ -427,73 +427,21 @@ internal sealed class ArrowRowObjectInstance : RowViewObject
         return reader(_rowIndex);
     }
 
+    /// <summary>
+    /// What a script receives of a cell: <see cref="JsValueConversion.ClrToJsValue"/> of what
+    /// <see cref="ArrowTypeMap.CompileValueReader"/> reads, its refusals included. A type is named here only to spare the
+    /// boxed value of the columns scripts compute on.
+    /// </summary>
     internal static Func<int, JsValue> CompileJsReader(Engine engine, IArrowArray array, Field field)
     {
-        // Metadata-bearing columns (arrow.uuid, arrow.bool8, arrow.opaque, undeclared decimals)
-        // must flow through ArrowTypeMap so a script reads each cell as every other reader does.
-        if (field.HasMetadata)
-        {
-            var metaReader = ArrowTypeMap.CompileValueReader(array, field);
-            return i => JsValueConversion.ClrToJsValue(engine, metaReader(i));
-        }
-
         switch (array)
         {
-            case DoubleArray d:
-                return d.NullCount == 0
-                    ? i => JsNumber.Create(d.Values[i])
-                    : i => d.IsNull(i) ? JsValue.Null : JsNumber.Create(d.Values[i]);
-            case FloatArray f:
-                return f.NullCount == 0
-                    ? i => JsNumber.Create(f.Values[i])
-                    : i => f.IsNull(i) ? JsValue.Null : JsNumber.Create(f.Values[i]);
-            case Int32Array i32:
-                return i32.NullCount == 0
-                    ? i => JsNumber.Create(i32.Values[i])
-                    : i => i32.IsNull(i) ? JsValue.Null : JsNumber.Create(i32.Values[i]);
-            case Int64Array i64:
-                return i64.NullCount == 0
-                    ? i => JsValueConversion.Whole(i64.Values[i])
-                    : i => i64.IsNull(i) ? JsValue.Null : JsValueConversion.Whole(i64.Values[i]);
-            case Int16Array i16:
-                return i16.NullCount == 0
-                    ? i => JsNumber.Create(i16.Values[i])
-                    : i => i16.IsNull(i) ? JsValue.Null : JsNumber.Create(i16.Values[i]);
-            case Int8Array i8:
-                return i8.NullCount == 0
-                    ? i => JsNumber.Create(i8.Values[i])
-                    : i => i8.IsNull(i) ? JsValue.Null : JsNumber.Create(i8.Values[i]);
-            case UInt8Array u8:
-                return u8.NullCount == 0
-                    ? i => JsNumber.Create(u8.Values[i])
-                    : i => u8.IsNull(i) ? JsValue.Null : JsNumber.Create(u8.Values[i]);
-            case UInt16Array u16:
-                return u16.NullCount == 0
-                    ? i => JsNumber.Create(u16.Values[i])
-                    : i => u16.IsNull(i) ? JsValue.Null : JsNumber.Create(u16.Values[i]);
-            case UInt32Array u32:
-                return u32.NullCount == 0
-                    ? i => JsNumber.Create((double)u32.Values[i])
-                    : i => u32.IsNull(i) ? JsValue.Null : JsNumber.Create((double)u32.Values[i]);
-            case UInt64Array u64:
-                return u64.NullCount == 0
-                    ? i => JsValueConversion.Whole(u64.Values[i])
-                    : i => u64.IsNull(i) ? JsValue.Null : JsValueConversion.Whole(u64.Values[i]);
-            case Decimal128Array dec:
-                return dec.NullCount == 0
-                    ? i => JsValueConversion.Decimal(engine, dec.GetValue(i)!.Value)
-                    : i => dec.IsNull(i) ? JsValue.Null : JsValueConversion.Decimal(engine, dec.GetValue(i)!.Value);
-            case StringArray s:
-                return s.NullCount == 0
-                    ? i => JsString.Create(s.GetString(i))
-                    : i => s.IsNull(i) ? JsValue.Null : JsString.Create(s.GetString(i));
-            case BooleanArray b:
-                return b.NullCount == 0
-                    ? i => b.GetValue(i)!.Value ? JsBoolean.True : JsBoolean.False
-                    : i => b.IsNull(i) ? JsValue.Null : (b.GetValue(i)!.Value ? JsBoolean.True : JsBoolean.False);
+            case Int32Array a: return i => a.GetValue(i) is { } v ? JsNumber.Create(v) : JsValue.Null;
+            case Int64Array a: return i => a.GetValue(i) is { } v ? JsValueConversion.Whole(v) : JsValue.Null;
+            case DoubleArray a: return i => a.GetValue(i) is { } v ? JsNumber.Create(v) : JsValue.Null;
             default:
-                var fallback = ArrowTypeMap.CompileValueReader(array, field);
-                return i => JsValueConversion.ClrToJsValue(engine, fallback(i));
+                var read = ArrowTypeMap.CompileValueReader(array, field);
+                return i => JsValueConversion.ClrToJsValue(engine, read(i));
         }
     }
 }
