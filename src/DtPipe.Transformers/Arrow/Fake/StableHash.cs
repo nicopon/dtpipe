@@ -6,6 +6,7 @@ using System.Text;
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
@@ -280,8 +281,7 @@ internal static class ArrowSeedKeyExtractor
     }
 
     /// <summary>
-    /// The key of a value read as a boxed object, for a cell that is not read in place: it gives the
-    /// key the typed loop of the same value gives.
+    /// The key of a value read as a boxed object, which is the one <see cref="CompileKey"/> gives a cell it reads in place.
     /// </summary>
     private static ulong HashValue(object value) => value switch
     {
@@ -383,411 +383,54 @@ internal static class ArrowSeedKeyExtractor
 
     private static void AccumulateColumn(IArrowArray array, Field field, int lane, int rowCount, ulong[] keys, bool[] hasKey)
     {
-        bool noNulls = array.NullCount == 0;
-
-        switch (array)
-        {
-            case StringArray a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    var bytes = a.GetBytes(i, out bool isNull);
-                    if (isNull)
-                    {
-                        keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    }
-                    else
-                    {
-                        keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(bytes));
-                        hasKey[i] = true;
-                    }
-                }
-                break;
-
-            case Int64Array a:
-                {
-                    var values = a.Values;
-                    if (noNulls)
-                    {
-                        for (int i = 0; i < rowCount; i++)
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(values[i]));
-                            hasKey[i] = true;
-                        }
-                    }
-                    else
-                    {
-                        for (int i = 0; i < rowCount; i++)
-                        {
-                            if (a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                            else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(values[i])); hasKey[i] = true; }
-                        }
-                    }
-                    break;
-                }
-
-            case Int32Array a:
-                {
-                    var values = a.Values;
-                    if (noNulls)
-                    {
-                        for (int i = 0; i < rowCount; i++)
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i]));
-                            hasKey[i] = true;
-                        }
-                    }
-                    else
-                    {
-                        for (int i = 0; i < rowCount; i++)
-                        {
-                            if (a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                            else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                        }
-                    }
-                    break;
-                }
-
-            case Int16Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            // A canonical bool8 is a boolean, keyed as the BooleanArray of the same value is.
-            case Int8Array a when ArrowExtensionInfo.TryRead(field, out var bool8Ext) && bool8Ext.Is("arrow.bool8"):
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(a.Values[i] != 0 ? 1UL : 0UL)); hasKey[i] = true; }
-                }
-                break;
-
-            case Int8Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            case UInt64Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            case UInt32Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            case UInt16Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            case UInt8Array a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64((long)values[i])); hasKey[i] = true; }
-                    }
-                    break;
-                }
-
-            case DoubleArray a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, DoubleKey(values[i]));
-                            hasKey[i] = true;
-                        }
-                    }
-                    break;
-                }
-
-            case FloatArray a:
-                {
-                    var values = a.Values;
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        else
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, FloatKey(values[i]));
-                            hasKey[i] = true;
-                        }
-                    }
-                    break;
-                }
-
-            case BooleanArray a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else
-                    {
-                        ulong v = a.GetValue(i) == true ? 1UL : 0UL;
-                        keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(v));
-                        hasKey[i] = true;
-                    }
-                }
-                break;
-
-            case BinaryArray a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    var bytes = a.GetBytes(i, out bool isNull);
-                    if (isNull) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(bytes)); hasKey[i] = true; }
-                }
-                break;
-
-            // Decimal128Array/Decimal256Array derive from FixedSizeBinaryArray and must precede it.
-            case Decimal128Array a:
-                AccumulateWideDecimal(a, noNulls, lane, rowCount, keys, hasKey);
-                break;
-
-            case Decimal256Array a:
-                AccumulateWideDecimal(a, noNulls, lane, rowCount, keys, hasKey);
-                break;
-
-            // Decimal32Array/Decimal64Array derive from FixedSizeBinaryArray too: their bytes depend on the
-            // scale, so the key is the decimal they read, as a Decimal128Array's is.
-            case Decimal32Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, ComputeDecimal64(a.GetValue(i)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case Decimal64Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, ComputeDecimal64(a.GetValue(i)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case FixedSizeBinaryArray a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, StableHash.Compute64(a.GetBytes(i))); hasKey[i] = true; }
-                }
-                break;
-
-            case Date32Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, DateKey(a.GetDateOnly(i)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case Date64Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, DateTimeKey(a.GetDateTime(i)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            // The unit and the zone are storage: the key is the instant the reader returns, which a
-            // zone-less column reads as the wall clock of the same ticks.
-            case TimestampArray a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, InstantKey(a.GetTimestamp(i)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case Time32Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(TemporalUnits.ReadTimeOfDay(a, i, field.Name)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case Time64Array a:
-                for (int i = 0; i < rowCount; i++)
-                {
-                    if (!noNulls && a.IsNull(i)) keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    else { keys[i] = StableHash.Combine64(keys[i], lane, TimeKey(TemporalUnits.ReadTimeOfDay(a, i, field.Name)!.Value)); hasKey[i] = true; }
-                }
-                break;
-
-            case DictionaryArray a:
-                AccumulateDictionary(a, field, lane, rowCount, keys, hasKey);
-                break;
-
-            default:
-                {
-                    var reader = ArrowTypeMap.CompileValueReader(array, field);
-                    for (int i = 0; i < rowCount; i++)
-                    {
-                        var val = reader(i);
-                        if (val is null)
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                        }
-                        else
-                        {
-                            keys[i] = StableHash.Combine64(keys[i], lane, HashValue(val));
-                            hasKey[i] = true;
-                        }
-                    }
-                    break;
-                }
-        }
-    }
-
-    private static void AccumulateWideDecimal(FixedSizeBinaryArray array, bool noNulls, int lane, int rowCount, ulong[] keys, bool[] hasKey)
-    {
-        var dec128 = array as Decimal128Array;
-        var dec256 = array as Decimal256Array;
+        var keyOf = CompileKey(array, field);
         for (int i = 0; i < rowCount; i++)
         {
-            if (!noNulls && array.IsNull(i))
-            {
-                keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-            }
-            else
-            {
-                ulong valHash;
-                try
-                {
-                    decimal value = dec128 is not null ? dec128.GetValue(i)!.Value : dec256!.GetValue(i)!.Value;
-                    valHash = ComputeDecimal64(value);
-                }
-                catch (OverflowException)
-                {
-                    valHash = StableHash.Compute64(array.GetBytes(i));
-                }
-                keys[i] = StableHash.Combine64(keys[i], lane, valHash);
-                hasKey[i] = true;
-            }
+            var key = keyOf(i);
+            keys[i] = StableHash.Combine64(keys[i], lane, key ?? NullLaneSentinel);
+            if (key is not null) hasKey[i] = true;
         }
     }
 
     /// <summary>
-    /// A dictionary column is the values its indices point at: each referenced entry is decoded and
-    /// hashed once on demand (with <paramref name="field"/> metadata for extensions such as
-    /// <c>arrow.bool8</c>, <c>arrow.uuid</c>, and <c>arrow.opaque</c>), and a row takes the key of its
-    /// entry. A null index, a null entry and an index out of range are a null, as the reader reads them.
+    /// The key of a cell, null for a null one: <see cref="HashValue"/> of what <see cref="ArrowTypeMap.CompileValueReader"/>
+    /// reads. A type is named here only to spare that reading its boxed value or its copy, never to key a cell otherwise.
     /// </summary>
-    private static void AccumulateDictionary(DictionaryArray array, Field field, int lane, int rowCount, ulong[] keys, bool[] hasKey)
+    private static Func<int, ulong?> CompileKey(IArrowArray array, Field field)
     {
-        var dictionary = array.Dictionary;
-        int dictLen = dictionary.Length;
-        if (dictLen == 0)
+        switch (array)
         {
-            for (int i = 0; i < rowCount; i++)
-                keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-            return;
-        }
+            case Int64Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64(v) : null;
+            case Int32Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case Int16Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case Int8Array a when !field.HasMetadata: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case UInt64Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64(v) : null;
+            case UInt32Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case UInt16Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case UInt8Array a: return i => a.GetValue(i) is { } v ? StableHash.Compute64((long)v) : null;
+            case DoubleArray a: return i => a.GetValue(i) is { } v ? DoubleKey(v) : null;
+            case FloatArray a: return i => a.GetValue(i) is { } v ? FloatKey(v) : null;
+            case BooleanArray a: return i => a.GetValue(i) is { } v ? StableHash.Compute64(v ? 1UL : 0UL) : null;
+            case Date32Array a: return i => a.GetDateOnly(i) is { } v ? DateKey(v) : null;
+            case TimestampArray a: return i => a.GetTimestamp(i) is { } v ? InstantKey(v) : null;
+            case Decimal128Array a: return i => a.IsNull(i) ? null : WideDecimalKey(a, i);
 
-        var valueField = field.HasMetadata
-            ? new Field(field.Name, dictionary.Data.DataType, true, field.Metadata)
-            : new Field(field.Name, dictionary.Data.DataType, true);
-        var reader = ArrowTypeMap.CompileValueReader(dictionary, valueField);
+            // A text too: its key is that of the bytes its buffer holds.
+            case BinaryArray a: return i => a.IsNull(i) ? null : StableHash.Compute64(a.GetBytes(i));
 
-        ulong[] entryKeys = ArrayPool<ulong>.Shared.Rent(dictLen);
-        byte[] entryState = ArrayPool<byte>.Shared.Rent(dictLen);
-        entryState.AsSpan(0, dictLen).Clear();
+            // A decimal derives from it, and its bytes depend on its scale.
+            case FixedSizeBinaryArray { Data.DataType.TypeId: ArrowTypeId.FixedSizedBinary } a: return i => a.IsNull(i) ? null : StableHash.Compute64(a.GetBytes(i));
 
-        try
-        {
-            var indices = array.Indices;
-            bool checkArrayNulls = array.NullCount > 0;
-            bool checkIndexNulls = indices.NullCount > 0;
-            for (int i = 0; i < rowCount; i++)
-            {
-                int position = (checkArrayNulls && array.IsNull(i)) || (checkIndexNulls && indices.IsNull(i))
-                    ? -1
-                    : PositionAt(indices, i);
-                if ((uint)position >= (uint)dictLen)
-                {
-                    keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                    continue;
-                }
-
-                byte state = entryState[position];
-                if (state == 0)
-                {
-                    if (reader(position) is { } entry)
-                    {
-                        entryKeys[position] = HashValue(entry);
-                        entryState[position] = state = 2;
-                    }
-                    else
-                    {
-                        entryState[position] = state = 1;
-                    }
-                }
-
-                if (state == 2)
-                {
-                    keys[i] = StableHash.Combine64(keys[i], lane, entryKeys[position]);
-                    hasKey[i] = true;
-                }
-                else
-                {
-                    keys[i] = StableHash.Combine64(keys[i], lane, NullLaneSentinel);
-                }
-            }
-        }
-        finally
-        {
-            ArrayPool<ulong>.Shared.Return(entryKeys);
-            ArrayPool<byte>.Shared.Return(entryState);
+            default:
+                var read = ArrowTypeMap.CompileValueReader(array, field);
+                return i => read(i) is { } value ? HashValue(value) : null;
         }
     }
 
-    private static int PositionAt(IArrowArray indices, int i) => indices switch
+    // A decimal past what .NET's holds is keyed on its bytes.
+    private static ulong WideDecimalKey(Decimal128Array array, int row)
     {
-        Int8Array a => a.Values[i] is var v && v >= 0 ? v : -1,
-        Int16Array a => a.Values[i] is var v && v >= 0 ? v : -1,
-        Int32Array a => a.Values[i] is var v && v >= 0 ? v : -1,
-        Int64Array a => a.Values[i] is var v and >= 0 and <= int.MaxValue ? (int)v : -1,
-        UInt8Array a => a.Values[i],
-        UInt16Array a => a.Values[i],
-        UInt32Array a => a.Values[i] <= int.MaxValue ? (int)a.Values[i] : -1,
-        UInt64Array a => a.Values[i] <= int.MaxValue ? (int)a.Values[i] : -1,
-        _ => ArrowTypeMap.GetValue(indices, i) is { } v && Convert.ToInt64(v, CultureInfo.InvariantCulture) is var l and >= 0 and <= int.MaxValue ? (int)l : -1,
-    };
+        try { return ComputeDecimal64(array.GetValue(row)!.Value); }
+        catch (OverflowException) { return StableHash.Compute64(array.GetBytes(row)); }
+    }
 }

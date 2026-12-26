@@ -1,6 +1,8 @@
 using System.Globalization;
 using Apache.Arrow;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 using DtPipe.Tests.Unit.Conformance;
 using DtPipe.Transformers.Services;
 using Jint;
@@ -52,6 +54,18 @@ public class JsColumnReaderTests : IDisposable
         if (withoutNull.NullCount != 0) return;
 
         AssertSameReading(withoutNull, @case.Field);
+    }
+
+    /// <summary>A script receives the value or none: a decimal .NET's cannot hold is refused, as a writer refuses it.</summary>
+    [Fact]
+    public void A_Decimal_Past_What_Is_Held_Is_Refused_Rather_Than_Rounded()
+    {
+        var type = new Decimal128Type(38, 10);
+        var column = new Decimal128Array.Builder(type).Append("1234567890123456789012345678.1234567891").Build();
+
+        var read = ArrowRowObjectInstance.CompileJsReader(_js.GetEngine(), column, new Field("d", type, true));
+
+        Assert.Equal("d", Assert.Throws<ArrowValueException>(() => read(0)).Column);
     }
 
     private void AssertSameReading(IArrowArray array, Field field)

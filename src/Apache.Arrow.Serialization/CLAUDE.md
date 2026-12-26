@@ -38,7 +38,8 @@ another field (`DuckDbArrowColumn.ReadsAlike`), whether the files of a glob carr
 without a rebuild (`--expand`), whether a batch's column goes into a Parquet file as it is. Never compare types in a switch of
 your own, which forgets a unit, a scale or the element of a map. Every message names a type through
 `ArrowTypeMap.Spell`, with its unit, zone and width, and what a list, a map or a struct holds: a text of its own names two
-types alike in the refusal that opposes them. A contract's spelling is `ArrowSchemaSerializer`'s, and `contract diff` quotes it.
+types alike in the refusal that opposes them. `ArrowTypeMap.DecimalShape` says whether a type is a decimal, at any storage, and
+its precision and scale: never unfold the four decimal types to know. A contract's spelling is `ArrowSchemaSerializer`'s, and `contract diff` quotes it.
 `[CI: ArrowTypeEqualityTests]` `[unchecked: a new switch over two types; a message with a type's bare name]`
 
 `FixedSizeBinaryArrayBuilder` exists only in `Reflection/FixedSizeBinaryArrayBuilder.cs`; Core

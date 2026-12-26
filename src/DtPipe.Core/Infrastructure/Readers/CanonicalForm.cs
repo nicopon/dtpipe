@@ -214,7 +214,7 @@ public sealed class CanonicalForm
                 }
             // Before FixedSizeBinaryArray, which every decimal array derives from.
             case Decimal32Array or Decimal64Array or Decimal256Array:
-                return Decimals((FixedSizeBinaryArray)source, rows, ScaleOf(from.DataType), to, cell => new BigInteger(cell));
+                return Decimals((FixedSizeBinaryArray)source, rows, ArrowTypeMap.DecimalShape(from.DataType)!.Value.Scale, to, cell => new BigInteger(cell));
             case FixedSizeBinaryArray integers when IsInt128(from, out var signed):
                 return Decimals(integers, rows, 0, to, cell => new BigInteger(cell, isUnsigned: !signed));
             case StringViewArray or BinaryViewArray:
@@ -358,13 +358,6 @@ public sealed class CanonicalForm
                 : throw new Unfit(k, $"holds more digits than {ArrowTypeMap.Spell(target)} keeps", "Cast it to a text or a double in the source's query.");
         });
     }
-
-    private static int ScaleOf(IArrowType type) => type switch
-    {
-        Decimal32Type d => d.Scale,
-        Decimal64Type d => d.Scale,
-        _ => ((Decimal256Type)type).Scale,
-    };
 
     private static IArrowArray Fixed<T>(int[] rows, IArrowType to, Func<int, int, T> read) where T : unmanaged
     {

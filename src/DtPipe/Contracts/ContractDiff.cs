@@ -124,8 +124,8 @@ public static class ContractDiff
         // numeric lattice, which sees both sides as 'decimal' and would call this compatible.
         if (before is Decimal128Type or Decimal256Type && after is Decimal128Type or Decimal256Type)
         {
-            var (wasPrecision, wasScale) = DecimalShape(before);
-            var (nowPrecision, nowScale) = DecimalShape(after);
+            var (wasPrecision, wasScale) = ArrowTypeMap.DecimalShape(before)!.Value;
+            var (nowPrecision, nowScale) = ArrowTypeMap.DecimalShape(after)!.Value;
             if (nowPrecision < wasPrecision || nowScale < wasScale)
                 yield return new ContractChange(column, ContractChangeKind.PrecisionReduced, true,
                     $"{Describe(before)} → {Describe(after)}, narrower");
@@ -157,13 +157,6 @@ public static class ContractDiff
         yield return new ContractChange(column, ContractChangeKind.TypeChanged, true,
             $"{Describe(before)} → {Describe(after)}");
     }
-
-    private static (int Precision, int Scale) DecimalShape(IArrowType type) => type switch
-    {
-        Decimal128Type d => (d.Precision, d.Scale),
-        Decimal256Type d => (d.Precision, d.Scale),
-        _ => (0, 0),
-    };
 
     private static string? Extension(Field field)
         => field.Metadata is not null && field.Metadata.TryGetValue(ExtensionKey, out var name) ? name : null;

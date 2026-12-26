@@ -224,14 +224,7 @@ internal static class DeltaColumns
         // A decimal that declared no width is written at the width it arrives with.
         var (precision, scale) = ArrowTypeMap.IsUndeclaredDecimal(field)
             ? (ArrowTypeMap.DefaultDecimalType.Precision, ArrowTypeMap.DefaultDecimalType.Scale)
-            : field.DataType switch
-            {
-                Decimal32Type d => (d.Precision, d.Scale),
-                Decimal64Type d => (d.Precision, d.Scale),
-                Decimal128Type d => (d.Precision, d.Scale),
-                Decimal256Type d => (d.Precision, d.Scale),
-                _ => throw new ArgumentOutOfRangeException(nameof(field))
-            };
+            : ArrowTypeMap.DecimalShape(field.DataType) ?? throw new ArgumentOutOfRangeException(nameof(field));
 
         if (precision > 38)
             throw Refused(column, $"decimal({precision}, {scale})",

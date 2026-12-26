@@ -164,14 +164,7 @@ internal static class IcebergColumns
     {
         var (precision, scale) = ArrowTypeMap.IsUndeclaredDecimal(field)
             ? (ArrowTypeMap.DefaultDecimalType.Precision, ArrowTypeMap.DefaultDecimalType.Scale)
-            : ((A.FixedSizeBinaryType)field.DataType) switch
-            {
-                A.Decimal32Type d => (d.Precision, d.Scale),
-                A.Decimal64Type d => (d.Precision, d.Scale),
-                A.Decimal128Type d => (d.Precision, d.Scale),
-                A.Decimal256Type d => (d.Precision, d.Scale),
-                _ => throw new ArgumentOutOfRangeException(nameof(field))
-            };
+            : ArrowTypeMap.DecimalShape(field.DataType) ?? throw new ArgumentOutOfRangeException(nameof(field));
         return precision is >= 1 and <= 38 && scale >= 0 && scale <= precision
             ? new Ice.DecimalType(precision, scale)
             : throw Refused(field.Name, $"decimal({precision}, {scale})");

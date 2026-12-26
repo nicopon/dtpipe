@@ -14,8 +14,8 @@ namespace DtPipe.Adapters.Common;
 /// How a text reader reads a cell of a column it was given a type for (<c>--column-types</c>,
 /// <c>--auto-column-types</c>): an empty cell is null, a text the column's parser reads is its value,
 /// and any other text, blank included, stops the run naming the column, the type and where the cell
-/// stands. The CSV and XML readers keep their own parsers, which accept different spellings; this
-/// class holds what they share, so an unread cell is never written as null by one of them.
+/// stands. One parser per type serves every text reader, so an unread cell is never written as null by
+/// one of them; a format that accepts other spellings of a type keeps its parser of that type alone.
 /// </summary>
 internal static class TypedTextCell
 {
@@ -29,6 +29,56 @@ internal static class TypedTextCell
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static object? Parse(Func<string, object?> parser, string text)
         => text.Length == 0 ? null : parser(text);
+
+    /// <summary>
+    /// The parser of a column of <paramref name="clrType"/>, or null for a text column. It returns
+    /// <see cref="Unreadable"/> for a text it does not read, a decimal past <paramref name="width"/> included.
+    /// </summary>
+    internal static Func<string, object?>? ParserOf(Type clrType, DecimalWidth? width = null)
+    {
+        if (clrType == typeof(Guid))
+            return static s => Guid.TryParse(s, out var g) ? g : Unreadable;
+
+        if (clrType == typeof(int))
+            return static s => TextNumber.TryReadInteger(s, out int v) ? v : Unreadable;
+
+        if (clrType == typeof(long))
+            return static s => TextNumber.TryReadInteger(s, out long v) ? v : Unreadable;
+
+        if (clrType == typeof(double))
+            return static s => TextNumber.TryReadDouble(s, out var v) ? v : Unreadable;
+
+        if (clrType == typeof(float))
+            return static s => TextNumber.TryReadFloat(s, out var v) ? v : Unreadable;
+
+        if (clrType == typeof(decimal))
+        {
+            var column = width ?? DecimalWidth.Undeclared;
+            return s => TextNumber.TryReadDecimal(s, out var v) && column.TryRead(v, out var read) ? read : Unreadable;
+        }
+
+        if (clrType == typeof(bool))
+            return static s =>
+            {
+                if (bool.TryParse(s, out var b)) return b;
+                return s.ToLowerInvariant() switch { "1" or "yes" or "true" => true, "0" or "no" or "false" => false, _ => Unreadable };
+            };
+
+        if (clrType == typeof(DateTime))
+            return ReadDateTime;
+
+        if (clrType == typeof(DateTimeOffset))
+            return ReadDateTimeOffset;
+
+        if (clrType == typeof(DateOnly))
+            return ReadDate;
+
+        if (clrType == typeof(TimeOnly))
+            return ReadTime;
+
+        // A string column, or a type no parser reads: the cell stays text.
+        return null;
+    }
 
     /// <summary>The value of a <c>datetime</c> cell, under <see cref="TemporalNormalization.TryParseWallClock"/>.</summary>
     internal static object ReadDateTime(string text)

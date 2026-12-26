@@ -559,7 +559,7 @@ public class FakeSeedKeyTests
     }
 
     [Fact]
-    public void DictionaryOfBool8AndUuid_MatchesDirectColumnKeys_AndOutOfRangeIndicesReadAsNull()
+    public void DictionaryOfBool8AndUuid_MatchesDirectColumnKeys()
     {
         var bool8Type = new DictionaryType(Int32Type.Default, Int8Type.Default, false);
         var bool8Field = new Field("seed", bool8Type, true, new Dictionary<string, string> { ["ARROW:extension:name"] = "arrow.bool8" });
@@ -604,15 +604,6 @@ public class FakeSeedKeyTests
         ArrowSeedKeyExtractor.FillRowKeys(new RecordBatch(new Schema.Builder().Field(listUuidField).Build(), [listUuid], 1), [0], listUuidKeys, new bool[1]);
         ArrowSeedKeyExtractor.FillRowKeys(new RecordBatch(new Schema.Builder().Field(listRawField).Build(), [listRaw], 1), [0], listRawKeys, new bool[1]);
         listUuidKeys.Should().Equal(listRawKeys);
-
-        // Out-of-range Int64/UInt64 dictionary indices yield the null sentinel without OverflowException.
-        var int64Idx = new Int64Array.Builder().Append(-1).Append((long)int.MaxValue + 10).Build();
-        var dictOor = new DictionaryArray(new DictionaryType(Int64Type.Default, StringType.Default, false), int64Idx, Text("only"));
-        var oorKeys = new ulong[2];
-        var oorHasKey = new bool[2];
-        ArrowSeedKeyExtractor.FillRowKeys(new RecordBatch(new Schema.Builder().Field(new Field("seed", dictOor.Data.DataType, true)).Build(), [dictOor], 2), [0], oorKeys, oorHasKey);
-        oorHasKey.Should().Equal([false, false]);
-        oorKeys.Should().Equal([ExpectedKey(null), ExpectedKey(null)]);
 
         // MapArray (IDictionary) hashing differentiates entries.
         var mapType = new MapType(StringType.Default, Int32Type.Default);

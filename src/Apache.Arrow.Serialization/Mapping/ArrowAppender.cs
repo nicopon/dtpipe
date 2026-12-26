@@ -90,31 +90,18 @@ public sealed class ArrowAppender : IArrowArrayBuilder
     public IArrowArray Build() => _build();
 
     /// <summary>Whether a column of <paramref name="type"/> has an appender, its children and elements included.</summary>
-    internal static bool Supports(IArrowType type) => type switch
-    {
-        StructType s => s.Fields.All(f => Supports(f.DataType)),
-        // A map derives from a list, and is not one.
-        MapType => false,
-        ListType l => Supports(l.ValueDataType),
-        // The narrow decimals derive from FixedSizeBinaryType, and have no builder here.
-        Decimal32Type or Decimal64Type => false,
-        _ => type.TypeId is ArrowTypeId.Boolean
-            or ArrowTypeId.Int8 or ArrowTypeId.Int16 or ArrowTypeId.Int32 or ArrowTypeId.Int64
-            or ArrowTypeId.UInt8 or ArrowTypeId.UInt16 or ArrowTypeId.UInt32 or ArrowTypeId.UInt64
-            or ArrowTypeId.Float or ArrowTypeId.Double
-            or ArrowTypeId.String or ArrowTypeId.Binary or ArrowTypeId.FixedSizedBinary
-            or ArrowTypeId.Decimal128 or ArrowTypeId.Decimal256
-            or ArrowTypeId.Date32 or ArrowTypeId.Date64 or ArrowTypeId.Time32 or ArrowTypeId.Time64
-            or ArrowTypeId.Timestamp or ArrowTypeId.Duration
-    };
+    internal static bool Supports(IArrowType type) => Resolve(new Field(string.Empty, type, nullable: true)) is not null;
 
     internal static ArrowAppender For(Field field)
     {
         if (field is null) throw new ArgumentNullException(nameof(field));
-        if (!Supports(field.DataType))
-            throw new NotSupportedException(
-                $"Column '{field.Name}' is {ArrowTypeMap.Spell(field.DataType)}, which no step writes from a value: cast it at the source, or in a SQL step.");
+        return Resolve(field) ?? throw new NotSupportedException(
+            $"Column '{field.Name}' is {ArrowTypeMap.Spell(field.DataType)}, which no step writes from a value: cast it at the source, or in a SQL step.");
+    }
 
+    // Null for a type with no appender, or one that holds such a type at any depth.
+    private static ArrowAppender? Resolve(Field field)
+    {
         if (field.HasMetadata && ArrowExtensionInfo.TryRead(field, out var ext))
         {
             if (ArrowTypeMap.IsUuid(field))
@@ -207,7 +194,8 @@ public sealed class ArrowAppender : IArrowArrayBuilder
             DoubleType => Cells(field, new DoubleArray.Builder(), (b, v) => b.Append(ToDouble(field, v)), b => b.AppendNull(), b => b.Build()),
             StringType => Text(field),
             BinaryType => Binary(field),
-            // Before FixedSizeBinaryType, which both decimal types derive from.
+            // Before FixedSizeBinaryType, which every decimal type derives from; the narrow ones have no builder here.
+            Decimal32Type or Decimal64Type => null,
             Decimal128Type t => Decimal(field, t.Scale, new Decimal128Array.Builder(t), (b, d) => b.Append(d), b => b.AppendNull(), b => b.Build()),
             Decimal256Type t => Decimal(field, t.Scale, new Decimal256Array.Builder(t), (b, d) => b.Append(d), b => b.AppendNull(), b => b.Build()),
             FixedSizeBinaryType t => FixedWidth(field, t.ByteWidth, v => v is byte[] bytes && bytes.Length == t.ByteWidth ? bytes : null),
@@ -241,7 +229,7 @@ public sealed class ArrowAppender : IArrowArrayBuilder
                 b => b.AppendNull(), b => b.Build()),
             StructType t => Struct(field, t),
             ListType t => List(field, t),
-            _ => throw new NotSupportedException($"Column '{field.Name}' is {ArrowTypeMap.Spell(field.DataType)}, which no step writes from a value.")
+            _ => null
         };
     }
 
@@ -310,9 +298,11 @@ public sealed class ArrowAppender : IArrowArrayBuilder
         }, () => appendNull(builder), () => build(builder));
     }
 
-    private static ArrowAppender Struct(Field field, StructType type)
+    private static ArrowAppender? Struct(Field field, StructType type)
     {
-        var children = type.Fields.Select(For).ToArray();
+        var children = type.Fields.Select(Resolve).OfType<ArrowAppender>().ToArray();
+        if (children.Length != type.Fields.Count) return null;
+
         var names = type.Fields.Select(f => f.Name).ToArray();
         var validity = new ArrowBuffer.BitmapBuilder();
         var nulls = 0;
@@ -364,9 +354,10 @@ public sealed class ArrowAppender : IArrowArrayBuilder
             () => validity.Length);
     }
 
-    private static ArrowAppender List(Field field, ListType type)
+    private static ArrowAppender? List(Field field, ListType type)
     {
-        var item = For(type.ValueField);
+        if (Resolve(type.ValueField) is not { } item) return null;
+
         var offsets = new ArrowBuffer.Builder<int>();
         var validity = new ArrowBuffer.BitmapBuilder();
         var nulls = 0;

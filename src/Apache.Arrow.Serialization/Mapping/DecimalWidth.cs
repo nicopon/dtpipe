@@ -59,13 +59,14 @@ public sealed class DecimalWidth
             : Undeclared;
 
     /// <summary>
-    /// The width a column holds a written value to: a Decimal128 as <see cref="Of(Field)"/> reads it, a
-    /// Decimal256 at the precision and scale it declares. A Decimal256 builder counts no digits, so without
-    /// this a value past its precision would be written whole.
+    /// The width a column holds a written value to: a Decimal128 as <see cref="Of(Field)"/> reads it, a decimal
+    /// of another storage at the precision and scale it declares. A Decimal256 builder counts no digits, so
+    /// without this a value past its precision would be written whole.
     /// </summary>
     public static DecimalWidth OfColumn(Field field)
-        => field.DataType is Decimal256Type d && !ArrowTypeMap.IsUndeclaredDecimal(field)
-            ? new DecimalWidth(d.Precision, d.Scale, declared: true)
+        => field.DataType is not Decimal128Type && ArrowTypeMap.DecimalShape(field.DataType) is var (precision, scale)
+                && !ArrowTypeMap.IsUndeclaredDecimal(field)
+            ? new DecimalWidth(precision, scale, declared: true)
             : Of(field);
 
     /// <summary>

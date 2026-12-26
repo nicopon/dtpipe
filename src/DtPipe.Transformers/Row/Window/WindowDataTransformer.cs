@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -73,8 +72,8 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         // The script emits every value of every row it yields, so a decimal keeps no width its source declared (see
         // ComputeDataTransformer for the same rule); every other column keeps its field. Its batches declare every
         // column nullable, since a script may return null.
-        _outputColumns = sourceColumns.Select(c => c.Field.DataType is Decimal128Type or Decimal256Type or Decimal32Type or Decimal64Type
-            ? c.Rewritten(ArrowTypeMapper.GetField(c.Name, c.ClrType, c.IsNullable))
+        _outputColumns = sourceColumns.Select(c => c.ClrType == typeof(decimal)
+            ? c.Rewritten(ProducedValue.WrittenField(c, c.ClrType, c.IsNullable))
             : c).ToList();
         return _outputColumns;
     }
@@ -84,7 +83,9 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (_wrappedScript == null || _columnNames == null || _outputColumns == null)
             return new ValueTask<RecordBatch?>(batch);
 
-        EnsureOutputBatchSchema(batch.Schema);
+        _outputBatchSchema ??= new Schema(_outputColumns.Select(c => c.IsNullable
+            ? c.Field
+            : new Field(c.Name, c.Field.DataType, nullable: true, c.Field.HasMetadata ? c.Field.Metadata : null)).ToList(), batch.Schema.Metadata);
         if (batch.Length == 0)
             return new ValueTask<RecordBatch?>(result: null);
 
@@ -245,12 +246,8 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
     public override async IAsyncEnumerable<RecordBatch> FlushBatchAsync([EnumeratorCancellation] CancellationToken ct = default)
     {
-        if (_buffer.Count == 0 || _wrappedScript == null || _columnNames == null || _outputColumns == null)
+        if (_buffer.Count == 0 || _wrappedScript == null || _columnNames == null || _outputBatchSchema == null)
             yield break;
-
-        _outputBatchSchema ??= new Schema(_outputColumns.Select(c => c.IsNullable
-            ? c.Field
-            : new Field(c.Name, c.Field.DataType, nullable: true, c.Field.HasMetadata ? c.Field.Metadata : null)).ToList(), null);
 
         var engine = _jsEngineProvider.GetEngine();
         var state = GetOrCreateState(engine);
@@ -285,27 +282,6 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                 outArrays[i]?.Dispose();
             throw;
         }
-    }
-
-    private void EnsureOutputBatchSchema(Schema inputSchema)
-    {
-        if (_outputBatchSchema != null) return;
-
-        var fields = new Field[inputSchema.FieldsList.Count];
-        for (int i = 0; i < fields.Length; i++)
-        {
-            var f = inputSchema.GetFieldByIndex(i);
-            if (f.DataType is Decimal128Type or Decimal256Type or Decimal32Type or Decimal64Type)
-            {
-                var outCol = _outputColumns![i];
-                fields[i] = ArrowTypeMapper.GetField(outCol.Name, outCol.ClrType, isNullable: true, precision: null, scale: null);
-            }
-            else
-            {
-                fields[i] = f.IsNullable ? f : new Field(f.Name, f.DataType, nullable: true, f.Metadata);
-            }
-        }
-        _outputBatchSchema = new Schema(fields, inputSchema.Metadata);
     }
 
     private int ExecuteWindowRowsIntoBuilders(

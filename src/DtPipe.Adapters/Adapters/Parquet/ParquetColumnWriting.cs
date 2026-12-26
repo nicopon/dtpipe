@@ -123,7 +123,7 @@ internal sealed class ParquetColumnWriting
         if (column.ClrType == typeof(object) || column.ClrType == typeof(string))
             return new Field(column.Name, StringType.Default, true);
 
-        if (column.Field.DataType is Decimal32Type or Decimal64Type or Decimal128Type or Decimal256Type)
+        if (ArrowTypeMap.DecimalShape(column.Field.DataType) is not null)
         {
             IArrowType decimals = column is { Precision: int p, Scale: int s } && p >= 1 && p <= 38 && s >= 0 && s <= p
                 ? new Decimal128Type(p, s)

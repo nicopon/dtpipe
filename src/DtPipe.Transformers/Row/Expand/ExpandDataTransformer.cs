@@ -159,21 +159,14 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     // The unnest hands the list's values over as they are, so the target field must describe them exactly.
     // A TypeId alone leaves a decimal's precision and scale, a timestamp's unit and zone and a fixed width
     // unchecked: the batch's schema would then misdescribe the buffer, and every reader would misread it.
-    // A type not named here, nested or parameterised, takes the JavaScript path.
+    // A nested type takes the JavaScript path.
     internal static bool MovesAsIs(Field values, Field target)
     {
         if (!target.IsNullable && values.IsNullable)
             return false;
 
         // An extension name or a decimal's undeclared mark changes how a cell reads, so the fields carry the same metadata.
-        return values.DataType.TypeId is ArrowTypeId.Boolean
-                or ArrowTypeId.Int8 or ArrowTypeId.Int16 or ArrowTypeId.Int32 or ArrowTypeId.Int64
-                or ArrowTypeId.UInt8 or ArrowTypeId.UInt16 or ArrowTypeId.UInt32 or ArrowTypeId.UInt64
-                or ArrowTypeId.HalfFloat or ArrowTypeId.Float or ArrowTypeId.Double
-                or ArrowTypeId.Decimal32 or ArrowTypeId.Decimal64 or ArrowTypeId.Decimal128 or ArrowTypeId.Decimal256
-                or ArrowTypeId.String or ArrowTypeId.LargeString or ArrowTypeId.Binary or ArrowTypeId.LargeBinary
-                or ArrowTypeId.FixedSizedBinary or ArrowTypeId.Date32 or ArrowTypeId.Date64
-                or ArrowTypeId.Timestamp or ArrowTypeId.Time32 or ArrowTypeId.Time64 or ArrowTypeId.Duration
+        return values.DataType is not NestedType
             && ArrowTypeEquality.SameMetadata(values, target)
             && ArrowTypeEquality.Same(values.DataType, target.DataType);
     }
