@@ -60,14 +60,22 @@ internal static class SourceSchema
 /// contract taken over an empty source is the one taken over its rows. <c>ServerSourceSchemaTests</c> holds the readers
 /// that need a server.
 /// </summary>
+[Collection(SessionStateCollection.Name)]
 public sealed class SourceSchemaTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "dtpipe-source-schema-" + Guid.NewGuid().ToString("N"));
 
-    public SourceSchemaTests() => Directory.CreateDirectory(_dir);
+    private readonly string? _savedState = Environment.GetEnvironmentVariable(UserStatePaths.RootEnvironmentVariable);
+
+    public SourceSchemaTests()
+    {
+        Directory.CreateDirectory(_dir);
+        Environment.SetEnvironmentVariable(UserStatePaths.RootEnvironmentVariable, Path.Combine(_dir, "state"));
+    }
 
     public void Dispose()
     {
+        Environment.SetEnvironmentVariable(UserStatePaths.RootEnvironmentVariable, _savedState);
         try { Directory.Delete(_dir, recursive: true); } catch { /* best effort */ }
     }
 
