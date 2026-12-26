@@ -333,8 +333,19 @@ public sealed class DuckDbWriterColumnTests : IDisposable
         await WriteAsync(DuckDbWriteStrategy.Append, announced, new NullArray(1));
         var write = () => WriteAsync(DuckDbWriteStrategy.Append, announced, Text("forty"u8.ToArray()));
 
-        await write.Should().ThrowAsync<InvalidOperationException>().WithMessage("Column 'v' is INTEGER*");
+        await write.Should().ThrowAsync<InvalidOperationException>().WithMessage("Record 1: Column 'v' is INTEGER*");
         Query("SELECT v FROM t ORDER BY v").Should().Equal("42", "NULL");
+    }
+
+    /// <summary>A record would be written of nulls alone.</summary>
+    [Fact]
+    public async Task A_Table_With_None_Of_The_Source_Columns_Is_Refused()
+    {
+        await WriteAsync(DuckDbWriteStrategy.Recreate, new Field("other", Int32Type.Default, true), new NullArray(1));
+        var write = () => WriteAsync(DuckDbWriteStrategy.Append, new Field("v", Int32Type.Default, true), new NullArray(1));
+
+        await write.Should().ThrowAsync<InvalidOperationException>().WithMessage("*none of the source's columns (v)*");
+        Query("SELECT count(*) FROM t").Should().Equal("1");
     }
 
     /// <summary>The road changes with the array, the schema staying the same.</summary>

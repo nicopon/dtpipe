@@ -63,7 +63,7 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
         // Neither row of the failed run is written: not the one that fits, nor the one that does not.
         Assert.Equal(["1 | 10"], ReadBack(target, "n"));
         Assert.Equal(1, code);
-        Assert.Contains("Column 'n' cannot hold a value of the source.", output);
+        Assert.Contains($"Column 'n' is {targetType} and cannot hold a value of the source.", output);
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public sealed class DuckDbWriterValueOverflowTests : IDisposable
         var (code, output) = await AppendAsync(target, "select 2 as id, 1e300::DOUBLE as n");
 
         Assert.Equal(1, code);
-        Assert.Contains("Column 'n' cannot hold a value of the source.", output);
+        Assert.Contains("Column 'n' is FLOAT and cannot hold a value of the source.", output);
         Assert.Equal(["1 | NULL"], ReadBack(target, "n"));
     }
 

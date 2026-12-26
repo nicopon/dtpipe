@@ -1,6 +1,6 @@
 using Apache.Arrow;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
-using DtPipe.Core.Models;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
 using Appenders = DuckDB.NET.Native.NativeMethods.Appender;
@@ -27,13 +27,14 @@ internal sealed class DuckDbArrowAppender : IDisposable
     /// <summary>
     /// Opens the appender of a table, found on the connection's search path for what <paramref name="catalog"/> or
     /// <paramref name="schema"/> leaves null.
-    /// <paramref name="columns"/> are the table's in its order, each with the source column that fills it.
+    /// <paramref name="columns"/> are the table's in its order, each with the source column that fills it, if any, and the form its
+    /// cells are rebuilt in.
     /// </summary>
     /// <exception cref="InvalidOperationException">DuckDB has no such table to write to, its columns are not those
     /// given, or one of them takes no value of a source.</exception>
     public static DuckDbArrowAppender Open(
         DuckDBNativeConnection connection, string? catalog, string? schema, string table,
-        IReadOnlyList<(TargetColumnInfo Target, DuckDbColumnSource? Source)> columns, ILogger logger)
+        IReadOnlyList<(TargetConversion.Column? Source, DuckDbCellForm? Form)> columns, ILogger logger)
     {
         var state = Appenders.DuckDBAppenderCreateExt(connection, catalog!, schema!, table, out var appender);
         var opened = new List<DuckDbTargetColumn>(columns.Count);
@@ -49,7 +50,7 @@ internal sealed class DuckDbArrowAppender : IDisposable
 
             for (var i = 0; i < columns.Count; i++)
                 opened.Add(new DuckDbTargetColumn(
-                    connection, Appenders.DuckDBAppenderColumnType(appender, (ulong)i), columns[i].Target, columns[i].Source, logger));
+                    connection, Appenders.DuckDBAppenderColumnType(appender, (ulong)i), columns[i].Source, columns[i].Form, logger));
 
             return new DuckDbArrowAppender(appender, [.. opened]);
         }

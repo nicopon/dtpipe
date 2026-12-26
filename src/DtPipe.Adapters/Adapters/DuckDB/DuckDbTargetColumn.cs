@@ -1,20 +1,16 @@
 using DtPipe.Adapters.Common;
 using Apache.Arrow;
+using DtPipe.Adapters.Shared.Infrastructure;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Models;
 using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
 using DuckTypes = DuckDB.NET.Native.NativeMethods.LogicalType;
 
 namespace DtPipe.Adapters.DuckDB;
-
-/// <summary>The source column that fills a column of the target, and what the refusal of a value it sends says:
-/// one of a type the writer does not convert, one the conversion would round or cut.</summary>
-internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotConverted, string NotKept);
 
 /// <summary>
 /// One column of a DuckDB table being written. Its source's cells reach DuckDB by one of two roads, chosen on
@@ -23,7 +19,8 @@ internal sealed record DuckDbColumnSource(int Ordinal, string Name, string NotCo
 /// <item>as they are, their buffers handed over, when DuckDB reads that type as the column's own or as one
 /// it casts to it with no value changed (<see cref="Carries"/>), each cell within what the type holds
 /// (<see cref="HeldCells.Require"/>);</item>
-/// <item>rebuilt one by one in the column's type otherwise (<see cref="DuckDbCellForm"/>).</item>
+/// <item>rebuilt one by one otherwise, in the column's form (<see cref="DuckDbCellForm"/>), from the cells the shared
+/// conversion reads (<see cref="TargetConversion.Reading"/>).</item>
 /// </list>
 /// No other cast is left to DuckDB, which rounds without saying so. A cell no road carries is refused naming
 /// the column.
@@ -36,7 +33,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
 
     private readonly DuckDBNativeConnection _connection;
     private readonly DuckDBLogicalType _type;
-    private readonly DuckDbColumnSource? _source;
+    private readonly TargetConversion.Column? _source;
     private readonly DuckDbCellForm? _form;
     private readonly ILogger _logger;
 
@@ -46,29 +43,20 @@ internal sealed class DuckDbTargetColumn : IDisposable
     private IArrowType? _sent;
     private Road _road;
     private DuckDbArrowColumn? _handed;
-    private Func<object, object>? _convert;
+    private Func<IArrowArray, Field, long, Func<int, object?>>? _cells;
+    private long _records;
 
     /// <summary>
-    /// The column <paramref name="target"/>, filled by <paramref name="source"/>, or by nulls when there is none.
-    /// Takes ownership of <paramref name="type"/>, its DuckDB type.
+    /// The column <paramref name="source"/> fills, its cells rebuilt in <paramref name="form"/>, or a column of nulls when there is
+    /// no source. Takes ownership of <paramref name="type"/>, its DuckDB type.
     /// </summary>
-    /// <exception cref="InvalidOperationException">No value of a source is written to a column of this type.</exception>
-    public DuckDbTargetColumn(DuckDBNativeConnection connection, DuckDBLogicalType type, TargetColumnInfo target, DuckDbColumnSource? source, ILogger logger)
+    public DuckDbTargetColumn(DuckDBNativeConnection connection, DuckDBLogicalType type, TargetConversion.Column? source, DuckDbCellForm? form, ILogger logger)
     {
         _connection = connection;
         _type = type;
         _source = source;
+        _form = form;
         _logger = logger;
-        if (source is null) return;
-
-        _form = DuckDbCellForm.Of(type, source.Name);
-        if (IsUnwritable(type))
-        {
-            type.Dispose();
-            throw new InvalidOperationException(
-                $"Column '{target.Name}' is {target.NativeType}, which the DuckDB appender cannot write: " +
-                "write to a column of another type.");
-        }
     }
 
     /// <summary>The DuckDB type of the cells <see cref="Fill"/> references, once <see cref="Read"/> chose the road.</summary>
@@ -88,11 +76,11 @@ internal sealed class DuckDbTargetColumn : IDisposable
         if (_road == Road.Rebuilt)
         {
             _handed = new DuckDbArrowColumn(_connection, _form?.Field ?? Nulls, _logger);
-            _convert = _form?.From(ArrowTypeMap.GetClrTypeFromField(field));
+            _cells = _source is null ? null : TargetConversion.Reading(field, _source);
         }
 
         _field = field;
-        if (_source is not null) _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.Name, _road);
+        if (_source is not null) _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.SourceName, _road);
     }
 
     // What the array is, which the schema may not say: a step may announce a column as another type than it passes
@@ -128,7 +116,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
     public void Fill(DuckDBDataChunk chunk, int index, RecordBatch rows)
     {
         if (!_handed!.TryReference(Cells(rows), chunk.DangerousGetHandle(), (ulong)index, out var error))
-            throw new InvalidOperationException($"Column '{_source?.Name}': DuckDB refused its cells: {error}");
+            throw new InvalidOperationException($"Column '{_source?.SourceName}': DuckDB refused its cells: {error}");
     }
 
     private IArrowArray Cells(RecordBatch rows)
@@ -136,44 +124,35 @@ internal sealed class DuckDbTargetColumn : IDisposable
         if (_source is null) return new NullArray(rows.Length);
 
         var cells = rows.Column(_source.Ordinal);
-        if (_road == Road.Rebuilt) return Rebuild(cells);
+        var before = _records;
+        _records += cells.Length;
+        if (_road == Road.Rebuilt) return Rebuild(cells, before);
 
-        HeldCells.Require(cells, _source.Name, DuckDbHeldCells.Leaf);
+        HeldCells.Require(cells, _source.SourceName, DuckDbHeldCells.Leaf);
         RequireArrayLength(cells);
         return ArrowOwnership.RetainArray(cells);
     }
 
-    private IArrowArray Rebuild(IArrowArray cells)
+    // A column whose type has no form takes nulls alone: the reading refuses any other cell.
+    private IArrowArray Rebuild(IArrowArray cells, long before)
     {
-        var read = ArrowTypeMap.CompileValueReader(cells, _field!);
+        var read = _cells!(cells, _field!, before);
         var rebuilt = _form is null ? null : ArrowTypeMap.CompileAppender(_form.Field);
         rebuilt?.Reserve(cells.Length);
 
         for (var row = 0; row < cells.Length; row++)
         {
-            if (ValueOf(read, row) is not { } value) rebuilt?.AppendNull();
-            else if (rebuilt is null) throw NotConverted();
-            else Append(rebuilt, value);
+            if (read(row) is { } value) Append(rebuilt!, value);
+            else rebuilt?.AppendNull();
         }
         return rebuilt?.Build() ?? new NullArray(cells.Length);
     }
 
-    // The reading names the element of a list and not its column, and .NET's own fault quotes the value.
-    private object? ValueOf(Func<int, object?> read, int row)
-    {
-        try { return read(row); }
-        catch (ArrowValueException ex) { throw new ArrowValueException(_source!.Name, ex.ArrowType, ex.CauseTypeName); }
-        catch (Exception ex) when (ArrowValueException.IsValueFault(ex)) { throw new ArrowValueException(_source!.Name, _field!.DataType, ex.GetType().Name); }
-    }
-
+    // Not chained: the engine words the cause it finds in the chain, and this one knows only the cell's form.
     private void Append(ArrowAppender rebuilt, object value)
     {
-        try { rebuilt.Append(_convert!(value)); }
-        catch (OverflowException ex) { throw NotHeld(ex); }
-        catch (DuckDbCellForm.LossException) { throw new InvalidOperationException(_source!.NotKept); }
-        catch (InvalidCastException) { throw NotConverted(); }
-        // Not chained: the engine words the cause it finds in the chain, and this one knows only the cell's form.
-        catch (ArrowValueException ex) { throw ex.CauseTypeName == nameof(OverflowException) ? NotHeld() : NotConverted(); }
+        try { rebuilt.Append(value); }
+        catch (Exception refusal) when (refusal is OverflowException or ArrowValueException) { throw NotHeld(); }
     }
 
     // A list goes to an ARRAY as it is, and DuckDB refuses one of another length without naming the column.
@@ -187,10 +166,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
                 throw NotHeld();
     }
 
-    private InvalidOperationException NotHeld(Exception? cause = null)
-        => new($"Column '{_source!.Name}' cannot hold a value of the source.", cause);
-
-    private InvalidOperationException NotConverted() => new(_source!.NotConverted);
+    private InvalidOperationException NotHeld() => new(DuckDbCellForm.NotHeld(_source!));
 
     /// <summary>
     /// Whether DuckDB takes a column that reads as <paramref name="source"/> into one of <paramref name="column"/>
@@ -225,19 +201,6 @@ internal sealed class DuckDbTargetColumn : IDisposable
         using var held = DuckDbCellForm.ElementOf(column);
         return IsSame(sent, held);
     }
-
-    // A composite, and a list of composites, of lists or of bytes: no source column is taken for one
-    // (DuckDbColumns.ListElementOf), so the run ends before it reads a row.
-    private static bool IsUnwritable(DuckDBLogicalType type)
-    {
-        if (DuckTypes.DuckDBGetTypeId(type) is not (DuckDBType.List or DuckDBType.Array)) return IsComposite(type);
-
-        using var element = DuckDbCellForm.ElementOf(type);
-        return IsComposite(element) || DuckTypes.DuckDBGetTypeId(element) is DuckDBType.List or DuckDBType.Array or DuckDBType.Blob;
-    }
-
-    private static bool IsComposite(DuckDBLogicalType type)
-        => DuckTypes.DuckDBGetTypeId(type) is DuckDBType.Struct or DuckDBType.Map or DuckDBType.Union;
 
     public void Dispose()
     {

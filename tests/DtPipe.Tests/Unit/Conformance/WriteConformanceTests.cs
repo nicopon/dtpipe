@@ -459,8 +459,7 @@ public sealed class WriteConformanceTests : IDisposable
         if (expected == "named")
         {
             Assert.Equal(1, exit);
-            Assert.Contains("Record 2: column 'v'", text);
-            Assert.Contains("written to DECIMAL(18,3)", text);
+            Assert.Contains("Record 2: Column 'v' is DECIMAL(18,3)", text);
             Assert.DoesNotContain(value, text);
             Assert.Equal(["0.000"], ReadBackDecimals(target));
             return;
@@ -486,7 +485,7 @@ public sealed class WriteConformanceTests : IDisposable
         var (exit, text, target) = await AppendToDecimalColumnAsync("1.23456", "DECIMAL(18,3)", ["--dry-run", "2"]);
 
         Assert.Equal(1, exit);
-        Assert.Contains("column 'v'", text);
+        Assert.Contains("Column 'v'", text);
         Assert.Equal(["0.000"], ReadBackDecimals(target));
     }
 

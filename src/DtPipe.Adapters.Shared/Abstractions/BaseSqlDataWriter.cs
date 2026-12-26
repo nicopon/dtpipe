@@ -66,12 +66,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
         if (_conversion is not null) return _conversion;
         var target = await InspectTargetAsync(ct);
         var placed = Placed(_columns!, target is { Exists: true, Columns.Count: > 0 } ? target : Declared(_columns!));
-        if (placed.Count == 0)
-        {
-            throw new InvalidOperationException(
-                $"Table {_quotedTargetTableName} has none of the source's columns ({string.Join(", ", _columns!.Select(SourceName))}): " +
-                "nothing of a record would be written.");
-        }
+        TargetConversion.RequireAColumn(_quotedTargetTableName, placed, _columns!.Select(SourceName));
         return _conversion = new TargetConversion(placed);
     }
 

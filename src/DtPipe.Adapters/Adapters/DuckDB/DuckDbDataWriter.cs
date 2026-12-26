@@ -11,6 +11,7 @@ using DtPipe.Core.Models;
 using DtPipe.Core.Expressions;
 using DtPipe.Core.Security;
 using DuckDB.NET.Data;
+using DuckDB.NET.Native;
 using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Adapters.DuckDB;
@@ -25,7 +26,7 @@ namespace DtPipe.Adapters.DuckDB;
 /// the hooks run outside it.
 /// </para>
 /// </summary>
-public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, ITargetGate, IHoldsDeclaredColumns
+public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValidator, ISchemaMigrator, IColumnTypeGate, ITargetGate, ITargetConversion, IHoldsDeclaredColumns
 {
     /// <summary>What the type table has no column type for is refused before the target is touched (<see cref="DuckDbColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema)
@@ -71,6 +72,10 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     private string? _stagingTableName;
     private IReadOnlyList<PipeColumnInfo>? _columns;
     private TargetSchemaInfo? _cachedSchema;
+    // What the target's columns take, by name, as the inspection behind _cachedSchema found them.
+    private readonly Dictionary<string, (DuckDbCellForm? Form, bool Writable)> _held = new(StringComparer.OrdinalIgnoreCase);
+    // The source's columns the target has a place for.
+    private List<PipeColumnInfo> _placed = [];
     private List<string> _keyColumns = new();
 
     public void InvalidateSchemaCache() => _cachedSchema = null;
@@ -154,7 +159,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                 QuotedTargetTable: _quotedTargetTableName,
                 SourceTable: _stagingTable,
                 KeyColumns: _keyColumns,
-                Columns: _columns!,
+                Columns: _placed,
                 Mode: mode,
                 ConstraintVerified: hasRequiredConstraints && _keyColumns.Count > 0);
 
@@ -353,7 +358,10 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         if (target is not { Columns.Count: > 0 })
             throw new InvalidOperationException($"DuckDB lists no column of {_quotedTargetTableName} to write to.");
 
-        var columns = target.Columns.Select(column => (column, SourceOf(column))).ToArray();
+        var sources = Placed(_columns!, target);
+        TargetConversion.RequireAColumn(_quotedTargetTableName, sources, _columns!.Select(c => c.Name));
+        _placed = [.. sources.OrderBy(c => c.Ordinal).Select(c => _columns![c.Ordinal])];
+        var columns = target.Columns.Select(column => (sources.Find(c => ReferenceEquals(c.Target, column)), _held[column.Name].Form)).ToArray();
         // The staging table goes unqualified: the temporary catalog comes first in DuckDB's search path.
         var (catalog, schema, table) = _stagingTableName is { } staging
             ? (null, null, staging)
@@ -384,22 +392,62 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
     private static string Literal(string text) => $"'{text.Replace("'", "''")}'";
 
-    // The source column of the same name, case ignored; none leaves the column to nulls.
-    private DuckDbColumnSource? SourceOf(TargetColumnInfo target)
-    {
-        for (var i = 0; i < _columns!.Count; i++)
-        {
-            var source = _columns[i];
-            if (!string.Equals(source.Name, target.Name, StringComparison.OrdinalIgnoreCase)) continue;
+    /// <inheritdoc/>
+    public IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target) => new TargetConversion(Placed(columns, target));
 
-            var cast = $"CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, source.Name)} AS {target.NativeType})";
-            return new DuckDbColumnSource(i, source.Name,
-                NotConverted: $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
-                              $"which the writer does not convert: cast it in the query, {cast}.",
-                NotKept: $"Column '{source.Name}' is {target.NativeType} and would keep only a part of a value of the source: " +
-                         $"round or cast it in the query, {cast}.");
+    // The target's columns the source has one for, of the same name, case ignored; a run leaves the others to nulls.
+    private List<TargetConversion.Column> Placed(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
+    {
+        var placed = new List<TargetConversion.Column>(target.Columns.Count);
+        foreach (var column in target.Columns)
+        {
+            for (var i = 0; i < columns.Count; i++)
+            {
+                if (!string.Equals(columns[i].Name, column.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                placed.Add(Filling(column, i, columns[i]));
+                break;
+            }
         }
-        return null;
+        return placed;
+    }
+
+    // The conversion of a cell is its form's, for the run and for a sample; what a refusal says names the cast to write.
+    private TargetConversion.Column Filling(TargetColumnInfo target, int ordinal, PipeColumnInfo source)
+    {
+        var (form, writable) = _held[target.Name];
+        if (!writable)
+        {
+            throw new InvalidOperationException(
+                $"Column '{target.Name}' is {target.NativeType}, which the DuckDB appender cannot write: " +
+                "write to a column of another type.");
+        }
+
+        var cast = $"CAST({SqlIdentifierHelper.GetSafeIdentifier(_dialect, source.Name)} AS {target.NativeType})";
+        var column = new TargetConversion.Column(ordinal, source.Name, target);
+        return column with
+        {
+            Convert = sent =>
+            {
+                var convert = form?.From(sent);
+                return value =>
+                {
+                    try { return convert is null ? throw new InvalidCastException() : convert(value); }
+                    catch (OverflowException) { throw new OverflowException(DuckDbCellForm.NotHeld(column)); }
+                    catch (DuckDbCellForm.LossException)
+                    {
+                        throw new ValueNotKeptException(
+                            $"Column '{source.Name}' is {target.NativeType} and would keep only a part of a value of the source: " +
+                            $"round or cast it in the query, {cast}.");
+                    }
+                    catch (InvalidCastException)
+                    {
+                        throw new InvalidOperationException(
+                            $"Column '{source.Name}' is {target.NativeType} and the source sends {_typeMapper.MapToProviderType(source)}, " +
+                            $"which the writer does not convert: cast it in the query, {cast}.");
+                    }
+                };
+            }
+        };
     }
 
     private string GenerateCreateTableSql(string tableName, IEnumerable<PipeColumnInfo> columns, IReadOnlyList<string>? keyColumns = null)
@@ -440,6 +488,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         var (pkCols, uniqueCols) = await DeclaredKeysAsync(
             [.. described.Where(c => c.Key == "PRI").Select(c => c.Name)], [.. described.Where(c => c.Key == "UNI").Select(c => c.Name)], ct);
 
+        ReadHeld([.. described.Select(c => c.Name)]);
         var columns = described.Select(c =>
         {
             var width = DeclaredDecimal.Match(c.Type);
@@ -448,7 +497,10 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                 pkCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase),
                 uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase), null,
                 Precision: width.Success ? int.Parse(width.Groups[1].ValueSpan) : null,
-                Scale: width.Success ? int.Parse(width.Groups[2].ValueSpan) : null);
+                Scale: width.Success ? int.Parse(width.Groups[2].ValueSpan) : null)
+            {
+                Field = _held[c.Name].Form?.Field
+            };
         }).ToList();
 
         using var cmd = _connection!.CreateCommand();
@@ -472,6 +524,28 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         _cachedSchema = new TargetSchemaInfo(columns, true, rowCount, null,
             pkCols.Count > 0 ? pkCols : null, uniqueCols.Count > 0 ? uniqueCols : null);
         return _cachedSchema;
+    }
+
+    // What each column of the target takes, read off its DuckDB type, which a query that gives no row carries whole: the
+    // members of an ENUM, the length of an ARRAY.
+    private void ReadHeld(IReadOnlyList<string> names)
+    {
+        _held.Clear();
+        var connection = ((DuckDBConnection)_connection!).NativeConnection;
+        var state = NativeMethods.Query.DuckDBQuery(connection, $"SELECT * FROM {_quotedTargetTableName} LIMIT 0", out var result);
+        try
+        {
+            if (state != DuckDBState.Success) throw new InvalidOperationException($"DuckDB cannot read the columns of {_quotedTargetTableName}.");
+            for (var i = 0; i < names.Count; i++)
+            {
+                using var type = NativeMethods.Query.DuckDBColumnLogicalType(ref result, i);
+                _held[names[i]] = (DuckDbCellForm.Of(type, names[i]), !DuckDbCellForm.IsUnwritable(type));
+            }
+        }
+        finally
+        {
+            NativeMethods.Query.DuckDBDestroyResult(ref result);
+        }
     }
 
     /// <summary>

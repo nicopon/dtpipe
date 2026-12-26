@@ -1,4 +1,5 @@
 using Apache.Arrow;
+using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
@@ -28,7 +29,21 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
     /// What the engine does to a value of the column's type that the type does not say: it gives the value back, or refuses it
     /// with a <see cref="ValueNotKeptException"/>. Null for a column that keeps every value of its type.
     /// </param>
-    public sealed record Column(int Ordinal, string SourceName, TargetColumnInfo Target, Func<object, object>? Keep = null);
+    /// <param name="Convert">
+    /// The conversion of a value of a CLR type into the column's, for an engine whose types the writers' own does not reach (an
+    /// enumeration, the elements of a list): it judges every value, so <paramref name="Keep"/> is not asked. Null for the
+    /// writers' own.
+    /// </param>
+    public sealed record Column(
+        int Ordinal, string SourceName, TargetColumnInfo Target, Func<object, object>? Keep = null, Func<Type, Func<object, object>>? Convert = null);
+
+    /// <summary>Refuses a table that has a place for none of the source's columns, where a record would be written of nulls.</summary>
+    public static void RequireAColumn(string table, IReadOnlyCollection<Column> placed, IEnumerable<string> sourceNames)
+    {
+        if (placed.Count > 0) return;
+        throw new InvalidOperationException(
+            $"Table {table} has none of the source's columns ({string.Join(", ", sourceNames)}): nothing of a record would be written.");
+    }
 
     private readonly Func<IArrowArray, Field, long, Func<int, object?>>?[] _convert = new Func<IArrowArray, Field, long, Func<int, object?>>?[columns.Count];
     private Schema? _schema;
@@ -41,7 +56,7 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
     {
         if (!ReferenceEquals(batch.Schema, _schema))
         {
-            for (var i = 0; i < _convert.Length; i++) _convert[i] = Conversion(batch.Schema.GetFieldByIndex(columns[i].Ordinal), columns[i]);
+            for (var i = 0; i < _convert.Length; i++) _convert[i] = Reading(batch.Schema.GetFieldByIndex(columns[i].Ordinal), columns[i]);
             _schema = batch.Schema;
         }
 
@@ -75,9 +90,19 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
             && !ColumnConverterFactory.JudgesValues(ArrowTypeMapper.GetClrTypeFromField(sent), ArrowTypeMapper.GetClrTypeFromField(held), KeepsOf(target, held));
     }
 
-    private static Func<IArrowArray, Field, long, Func<int, object?>>? Conversion(Field sent, Column column)
+    /// <summary>
+    /// The reading of the cells of an array sent as <paramref name="sent"/> in the type of <paramref name="column"/>, given the
+    /// array, its field and the records of the run before it; null when they are of that type as they are.
+    /// </summary>
+    public static Func<IArrowArray, Field, long, Func<int, object?>>? Reading(Field sent, Column column)
     {
         var spelling = ColumnSpelling.Of(column.Target.NativeType.ToLowerInvariant(), sent);
+        if (column.Convert is { } own)
+        {
+            var into = own(ArrowTypeMapper.GetClrTypeFromField(sent));
+            return Cells(v => v is null || v == DBNull.Value ? null : into(v), column.SourceName, spelling);
+        }
+
         if (!column.Target.TakesValues) return Cells(Refusing(column.SourceName, spelling), column.SourceName, spelling);
 
         if (Passes(sent, column.Target))
@@ -92,14 +117,18 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
     }
 
     // The reading of an array's cells through a conversion. A fault of the array's own reading is not the conversion's: it
-    // goes through as it is.
+    // names the column, where the reading names the element of a list and .NET's own fault quotes the value.
     private static Func<IArrowArray, Field, long, Func<int, object?>> Cells(Func<object?, object?> convert, string column, ColumnSpelling spelling)
         => (array, field, before) =>
         {
             var read = ArrowTypeMap.CompileValueReader(array, field);
             return row =>
             {
-                var cell = read(row);
+                object? cell;
+                try { cell = read(row); }
+                catch (ArrowValueException fault) { throw new ArrowValueException(column, fault.ArrowType, fault.CauseTypeName); }
+                catch (Exception fault) when (ArrowValueException.IsValueFault(fault)) { throw new ArrowValueException(column, field.DataType, fault.GetType().Name); }
+
                 try { return convert(cell) is { } value && value != DBNull.Value ? value : null; }
                 catch (Exception refusal) when (refusal is OverflowException or InvalidOperationException)
                 {
