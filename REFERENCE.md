@@ -304,7 +304,7 @@ strings:
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
-| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
+| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -1796,9 +1796,9 @@ The file is a contract. A `.dtschema` file is read as well, by its path or by it
   declared type, and a missing value in one declared `nullable: false` stops the run, naming the
   record. A type no text is read in (a binary, a 16-bit integer) is refused.
 - **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
-  is refused only when it is declared `nullable: false`. JSONL refuses a key the schema does not
-  name; XML does not read an element it does not name. A field inside a `struct` or a list is not
-  held to `nullable: false`: a schema that declares one so is refused.
+  is refused only when it is declared `nullable: false`. A key, an element, an attribute or a text
+  (`_value`) the schema does not name stops the run, naming it. A field inside a `struct` or a list
+  is not held to `nullable: false`: a schema that declares one so is refused.
 - `--column-types` and `--auto-column-types` give the types again and are refused beside it.
 - It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
   refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.

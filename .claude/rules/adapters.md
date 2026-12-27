@@ -129,6 +129,11 @@ reader that breaks the rule is corrected itself, never compensated in `ArrowType
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
 `[unchecked: a type read off the rows, which no row leaves unknown]`
 
+**A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
+`Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
+declaration: dropped, the value is lost in code 0. `--column-types` alone projects. Never judge the names in one reader.
+`[CI: XmlInferenceTests, JsonLInferredNestedTypesTests]` `[unchecked: a new reader of such a format that bypasses it]`
+
 **A column of a query's result has a name, or the reader refuses it at open**, all of them in one message with their ranks and
 `AS` (`AdoColumnarReader`). Never make a name up for one, nor pass the empty one on: the contract then spells it one way with
 rows and another without, and a JSON object holds two keys alike. `Apache.Arrow.Ado`, which knows no query, keeps its own fallback.

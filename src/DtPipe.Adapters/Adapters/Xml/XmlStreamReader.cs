@@ -45,6 +45,10 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private Dictionary<string, Type>? _typeOverrides;
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
 
+    // Set when the columns come from the sample or from a declared schema: a record with an element, an attribute or a text of its
+    // own (_value) the schema has no column for is then refused, never written without it. --column-types is a projection.
+    private RecordShape? _shape;
+
     public int BatchSize { get; set; } = DefaultBatchSize;
     public long MaxBatchBytes { get; set; }
 
@@ -101,6 +105,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         if (!string.IsNullOrWhiteSpace(_options.Schema))
         {
             BuildSchemaFromArrowJson(_options.Schema);
+            _shape = RecordShape.Of(Schema!, sampled: null);
             // reader is already positioned at 0 — no extra pass needed
         }
         else if (CanBuildSchemaFromTypeOverrides())
@@ -118,6 +123,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
             await InferSchemaAsync(ct);
             await ResetReaderAsync(ct);
+            _shape = RecordShape.Of(Schema!, _options.MaxSample);
         }
     }
 
@@ -439,10 +445,12 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         var maxBytes = MaxBatchBytes;
         long bytes = 0;
         var batch = new List<Dictionary<string, object?>>(batchSize);
+        long number = 0;
 
         // Drain STDIN buffer (records consumed during schema inference)
         if (_stdinBuffer != null)
         {
+            number = _stdinBuffer.Count;
             foreach (var buffered in _stdinBuffer)
             {
                 batch.Add(buffered);
@@ -460,6 +468,8 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         await foreach (var record in EnumerateRawRecordsAsync(ct))
         {
             var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record };
+            number++;
+            _shape?.RefuseOutside(dict, number, "XML", "field");
             batch.Add(dict);
             if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 

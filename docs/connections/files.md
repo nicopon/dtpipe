@@ -84,6 +84,8 @@ file of a feed under one schema, declare it with `--schema-load`: see
 
 - A number uses `.` as its decimal point and no thousands separator: `1,5` is refused.
 - A value that does not fit its type stops the run, naming the line and the column.
+- A JSONL key, or an XML element or attribute, that first appears after the sample stops the run,
+  naming it. Raise `--max-sample`, or list the columns to keep with `--column-types`.
 - Inference never rounds: a number that a `double` cannot hold exactly stays a `decimal` or text.
   Declare `decimal` for exact arithmetic, since `4.29` is inferred as a `double`.
 

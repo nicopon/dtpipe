@@ -136,8 +136,8 @@ A run hands each source brick the schema its node read last, and the brick is he
 mode of its reference. A source that moved since fails the run with the cause `contract-drift`,
 before its first row and before the target is touched. The next launch reads the brick again.
 
-- A JSONL file that gains a key fails one run, and the log of its node names the key. The next run
-  passes if the mode accepts the change.
+- A JSONL file that gains a key, or an XML file an element, fails one run, and the log of its node
+  names it. The next run passes if the mode accepts the change.
 - These bricks are handed nothing: a `tolerant` one, one that carries steps, one that declares its
   schema or its types, and one that runs with a value other than its parameter's default.
 - A node or a `dtpipe` that predates this runs its bricks as before.
