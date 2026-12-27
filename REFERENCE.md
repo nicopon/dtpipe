@@ -633,6 +633,14 @@ The pg reader cannot read these 2 columns, and nothing was read:
 Write each expression in the query where the column is selected.
 ```
 
+**A column of a query has a name, or the reader refuses it when it opens.** SQL Server names no
+expression and MySQL no empty text, so `SELECT COUNT(*) FROM orders` stops there on SQL Server;
+write `SELECT COUNT(*) AS total FROM orders`. The message gives the rank of every such column:
+
+```
+The query gives no name to columns 1, 3 of its result, and nothing was read. Name each one in the query with AS, for example: SELECT COUNT(*) AS total.
+```
+
 **Each type travels in one form, whichever encoding its source uses.** A source that holds Arrow or
 Parquet (`duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`) may write one type several ways; its
 reader brings the column, at any depth, to the form every step and every writer knows:

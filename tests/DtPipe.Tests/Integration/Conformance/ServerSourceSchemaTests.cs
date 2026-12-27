@@ -42,6 +42,18 @@ public sealed class ServerSourceSchemaTests
         await HoldsAsync(server, connection, $"SELECT a.id, b.v FROM {Table} a LEFT JOIN {Table} b ON b.id = a.id + 1", " WHERE 1 = 0");
     }
 
+    /// <summary>The query a server answers with columns it does not name, and their ranks. PostgreSQL and Oracle name every column.</summary>
+    [Theory]
+    [InlineData("mysql", "SELECT 1, ''", "2")]
+    [InlineData("mssql", "SELECT COUNT(*), 1 AS one, 'a' FROM sys.objects", "1, 3")]
+    public async Task A_Column_A_Server_Leaves_Unnamed_Is_Refused_At_Open(string server, string query, string ranks)
+    {
+        await using var reader = Open(server, ComponentSelector.Select(Endpoint(server), server).Cleaned, query);
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => reader.OpenAsync());
+        Assert.Contains($" {ranks} ", refusal.Message);
+        Assert.Contains(" AS ", refusal.Message);
+    }
+
     private static async Task<(string Schema, long Rows)> HoldsAsync(string server, string connection, string query, string none)
     {
         var held = await SourceSchema.HeldAsync(Open(server, connection, query));

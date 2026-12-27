@@ -130,7 +130,7 @@ echo "      MSSQL 1M..."
 MSSQL_CONN_EXT="mssql:Server=localhost,1434;Database=master;User Id=sa;Password=Password123!;TrustServerCertificate=True;Encrypt=False;MultipleActiveResultSets=True;Connect Timeout=${TEST_CONNECT_TIMEOUT}"
 "$DTPIPE" -i "parquet:$INPUT_DIR/high_volume.parquet" -o "$MSSQL_CONN_EXT" \
   --table "VolData" --strategy Recreate --no-stats > /dev/null
-"$DTPIPE" -i "$MSSQL_CONN" --query "SELECT COUNT(*) FROM VolData" \
+"$DTPIPE" -i "$MSSQL_CONN" --query "SELECT COUNT(*) AS total FROM VolData" \
   -o csv --no-stats > "$INPUT_DIR/result_vol_mssql.csv"
 COUNT=$(tail -n 1 "$INPUT_DIR/result_vol_mssql.csv" | tr -d '\r' | sed 's/\.0*$//')
 [ "$COUNT" = "1000000" ] && echo "✅ MSSQL 1M Load Verified." \

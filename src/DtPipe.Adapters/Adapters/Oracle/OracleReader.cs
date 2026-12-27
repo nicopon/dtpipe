@@ -78,7 +78,7 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
 
         foreach (DataRow row in schemaTable.Rows)
         {
-            var name = row["ColumnName"]?.ToString() ?? $"Column{columns.Count}";
+            var name = (string)row["ColumnName"];
             var clrType = row["DataType"] as Type ?? typeof(object);
             var allowNull = row["AllowDBNull"] as bool? ?? true;
             var (precision, scale) = DeclaredDecimalShape(row);

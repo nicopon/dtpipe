@@ -140,6 +140,17 @@ public sealed class SourceSchemaTests : IDisposable
         Assert.Equal(schema, empty);
     }
 
+    [Theory]
+    [InlineData("SELECT id, v AS \"\", 1 AS \"\" FROM a", "columns 2, 3 ")]
+    [InlineData("SELECT v AS \"\", id FROM a", "column 1 ")]
+    public async Task A_Column_With_No_Name_Is_Refused_At_Open(string query, string ranks)
+    {
+        await using var reader = Sqlite(query);
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => reader.OpenAsync());
+        Assert.Contains(ranks, refusal.Message);
+        Assert.Contains(" AS ", refusal.Message);
+    }
+
     [Fact]
     public void Every_Reader_Has_A_Case()
     {

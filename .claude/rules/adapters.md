@@ -127,7 +127,13 @@ holds (`ConcatenatedStreamReader`, local files and object stores alike).
 An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
 reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
-`[unchecked: a column a server's result leaves unnamed; a type read off the rows, which no row leaves unknown]`
+`[unchecked: a type read off the rows, which no row leaves unknown]`
+
+**A column of a query's result has a name, or the reader refuses it at open**, all of them in one message with their ranks and
+`AS` (`AdoColumnarReader`). Never make a name up for one, nor pass the empty one on: the contract then spells it one way with
+rows and another without, and a JSON object holds two keys alike. `Apache.Arrow.Ado`, which knows no query, keeps its own fallback.
+`[CI: SourceSchemaTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]` `[unchecked: a reader that builds
+its columns outside AdoColumnarReader]`
 
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back
