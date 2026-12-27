@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end check of the lab: every pipeline, distributed, against its monolithic witness.
 
-Seven passes by default and four more, named. The Lab view's: each pipelines/*.yaml with its catalog layout, deployed and run one
+Eight passes by default and four more, named. The Lab view's: each pipelines/*.yaml with its catalog layout, deployed and run one
 after the other. The library's: each library pipeline planned automatically, then all of them deployed at once and their runs queued together, as the page does: runs
 that share a data node must never be in flight together.
 The rights': the embedded IDP, people's sessions and the studio's bearer tokens, the flow matrix refusing a plan and then, edited under a deployed
@@ -17,6 +17,11 @@ witness runs it with the text its nodes declare (tools/lab_bricks.py).
 The cursor's: an incremental pipeline (a source brick that filters with `${{cursor://|0}}`, a sink brick that follows `order_id`) run
 four times: the second run reads only the orders added since; a launch beside a run is refused by name; a run that fails advances nothing;
 a reset starts again from the default. The coordinator keeps the cursor, read through /api/library/{id}/cursors.
+The drift's: a source that moves under a brick whose declaration stands still, with library pipelines, which alone are observed and
+held. A lost column turns `/health/pipelines` critical and refuses the launch, or, when it goes after the brick was observed, fails the
+run with the cause `contract-drift`; an added one and an emptied table stay `ok`; a new JSONL key fails one run, named in the node's log, then passes; a brick
+that hides columns lets no hidden value out of its node and is held to nothing. Each case makes its own source (what the probe bricks of
+node-1 read) and leaves the source, the library and the warehouse as it found them, its failure included.
 The sandbox': on sandbox nodes any reader or writer is accepted, but a join or a processor on a data
 node is refused all the same: a data node only reads and writes. Runs on disjoint data nodes are in
 flight together, the runner they share notwithstanding.
@@ -46,18 +51,18 @@ encrypted-psk at both ends of each edge; a throwaway host of node-4's identity w
 once no sealed replica of node-4 is left the plan and the arming refuse the edge, with the coordinator's own sentence, and keep nothing. The
 host in the clear is stopped and node-4 started again. The deployment's required protection is the coordinator's setting, which the stack does
 not change: its floor is not played.
-Usage: smoke.py <lab-url> <dtpipe> <state-dir> [lab|library|rights|faults|bricks|cursor|sandbox|replicas|restart|keys|e2e] [pipeline-id-substring ...]
+Usage: smoke.py <lab-url> <dtpipe> <state-dir> [lab|library|rights|faults|bricks|cursor|drift|sandbox|replicas|restart|keys|e2e] [pipeline-id-substring ...]
 A leading pass name runs that pass alone.
 Against the compose stack (`lab.sh stack smoke`, LAB_TARGET=stack) the state directory is `.stack/`: the
 witness reads the databases the nodes seeded there and the lake through the proxy, the library is the coordinator's own directory, its
 log is the container's, and the enrollment check's host is a throwaway container of the stack's `node` image.
 Exits 0 when every selected pipeline passes, 1 otherwise. Standard library only.
 """
-import base64, csv, glob, io, itertools, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, contextlib, csv, glob, io, itertools, json, os, re, signal, sqlite3, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime
 
 URL, DTPIPE, STATE = sys.argv[1].rstrip("/"), sys.argv[2], sys.argv[3]
-PASSES = {"lab", "library", "rights", "faults", "bricks", "cursor", "sandbox", "replicas", "restart", "keys", "e2e"}
+PASSES = {"lab", "library", "rights", "faults", "bricks", "cursor", "drift", "sandbox", "replicas", "restart", "keys", "e2e"}
 ONLY = sys.argv[4] if len(sys.argv) > 4 and sys.argv[4] in PASSES else None
 SELECTED = sys.argv[5:] if ONLY else sys.argv[4:]
 RUN_TIMEOUT = 180
@@ -144,6 +149,13 @@ def query(connection, sql):
     if out.returncode != 0:
         raise RuntimeError(f"query on {connection} failed: {out.stderr.strip().splitlines()[-1:]}")
     return list(csv.reader(io.StringIO(out.stdout)))
+
+
+def duck_run(database, sql):
+    out = subprocess.run([DTPIPE, "-i", f"duck:{database}", "--duck-init", sql, "--query", "SELECT 1 AS x", "-o", "csv:-", "--no-stats"],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        raise RuntimeError(f"{sql}: {out.stderr.strip().splitlines()[-1:]}")
 
 
 def check_of(yaml):
@@ -965,6 +977,17 @@ def mirror_jobs():
     return mirror, narrower, elsewhere
 
 
+def monitor_token():
+    """The token of the lab's supervisor, whose identity is added when the rights predate the seed (a stack keeps its rights across restarts)."""
+    rights = call("/api/rights")
+    if not any(i["clientId"] == "monitor-1" for i in rights["identities"]):
+        call("/api/rights/identities", {"clientId": "monitor-1", "description": "Supervisor", "kind": "monitor"})
+    status, monitor = sec.token_for(rights["idp"]["issuer"], "monitor-1", "monitor-1-lab-secret")
+    if status != 200:
+        raise RuntimeError(f"the IdP gave no token to monitor-1: {status}")
+    return monitor
+
+
 MIRROR_PLACEMENT = {"customers": "node-1", "mirror": "node-4"}
 MIRROR_BRICKS = {"customers": "customers", "mirror": "customers-mirror"}
 
@@ -1104,20 +1127,18 @@ def bricks_pass():
         # rights predate the seed (a stack keeps its rights across restarts); the IdP clients are in idp-clients.json. The pipeline is
         # armed for the check and undone after it.
         pid = "customers-mirror"
+        monitor = monitor_token()
         identities = call("/api/rights")["identities"]
-        if not any(i["clientId"] == "monitor-1" for i in identities):
-            call("/api/rights/identities", {"clientId": "monitor-1", "description": "Supervisor", "kind": "monitor"})
         mine = next((i for i in identities if i["clientId"] == "launcher-1"), None)
         if mine is None:
             call("/api/rights/identities", {"clientId": "launcher-1", "description": "Scheduler", "kind": "launcher", "pipelines": [pid]})
         elif pid not in mine["pipelines"]:
             call("/api/rights/identities/launcher-1", {"pipelines": [*mine["pipelines"], pid]}, "PUT")
         issuer = call("/api/rights")["idp"]["issuer"]
-        status, monitor = sec.token_for(issuer, "monitor-1", "monitor-1-lab-secret")
         status_node, node = sec.token_for(issuer, "node-1", "node-1-lab-secret")
         status_launcher, launcher = sec.token_for(issuer, "launcher-1", "launcher-1-lab-secret")
-        if status != 200 or status_node != 200 or status_launcher != 200:
-            raise RuntimeError(f"the IdP gave no token: monitor {status}, node {status_node}, launcher {status_launcher}")
+        if status_node != 200 or status_launcher != 200:
+            raise RuntimeError(f"the IdP gave no token: node {status_node}, launcher {status_launcher}")
 
         def read(path, token=monitor):
             code, body, _ = bearer(token, path, csrf=False)
@@ -1458,23 +1479,17 @@ def cursor_pass():
         state["kept"] = int(cursor_of()["value"])
         return "refused with the run's id and not queued: " + refused.split(":", 1)[-1].strip()[:90]
 
-    def duck_run(sql):
-        out = subprocess.run([DTPIPE, "-i", f"duck:{warehouse}", "--duck-init", sql, "--query", "SELECT 1 AS x", "-o", "csv:-", "--no-stats"],
-                             capture_output=True, text=True)
-        if out.returncode != 0:
-            raise RuntimeError(f"{sql}: {out.stderr.strip().splitlines()[-1:]}")
-
     def failed_run_advances_nothing():
         # The sink's table is swapped for one whose key is text, so the writer refuses what it is sent: a failure that does not
         # depend on timing and leaves the cursor's own value alone.
         before = cursor_of()["value"]
         add_orders(2)
-        duck_run("DROP TABLE orders_incremental; CREATE TABLE orders_incremental (order_id VARCHAR PRIMARY KEY)")
+        duck_run(warehouse, "DROP TABLE orders_incremental; CREATE TABLE orders_incremental (order_id VARCHAR PRIMARY KEY)")
         try:
             final = run_to_end()
             kept = cursor_of()
         finally:
-            duck_run("DROP TABLE orders_incremental")
+            duck_run(warehouse, "DROP TABLE orders_incremental")
         if final["state"] == "succeeded":
             raise RuntimeError("the run succeeded into a table that cannot take its rows")
         if kept["value"] != before or final.get("cursors"):
@@ -1513,6 +1528,217 @@ def cursor_pass():
         except Exception as e:
             failures[0] += 1
             print(f"FAIL  cursor   {'clean-up':28} {e}")
+    return failures[0]
+
+
+DRIFT_PIPELINE = "smoke-drift"
+
+
+@contextlib.contextmanager
+def as_found(path):
+    """Puts the file back as it was, or away when there was none, whatever happens in between."""
+    before = None
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            before = f.read()
+    try:
+        yield
+    finally:
+        if before is not None:
+            with open(path, "wb") as f:
+                f.write(before)
+        elif os.path.exists(path):
+            os.remove(path)
+
+
+def drift_pass():
+    """A source moves under a brick whose declaration stands still. Each case publishes and arms one library pipeline over a source of its
+    own, whose columns carry a mark of that case: its pin is then one the coordinator never observed, so the first health read or launch
+    reads the brick, and what an earlier play observed counts for nothing here."""
+    failures = [0]
+    check = checker("drift", failures)
+    databases = seeded_databases()
+    crm, events, warehouse = databases["LAB_CRM_DB"], databases["LAB_PROBE_EVENTS"], databases["LAB_WAREHOUSE_DB"]
+    monitor = monitor_token()
+
+    def source(*statements, rows=()):
+        """The table the probe bricks read, changed in place: the node's database is never replaced, which other bricks read."""
+        with contextlib.closing(sqlite3.connect(crm)) as db, db:
+            db.execute("PRAGMA secure_delete = ON")
+            for statement in statements:
+                db.execute(statement)
+            if rows:
+                db.executemany(f"INSERT INTO smoke_probe VALUES ({', '.join('?' * len(rows[0]))})", rows)
+
+    def write_events(records):
+        with open(events, "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in records)
+
+    def publish(brick, step=""):
+        """Publishes and arms source -> drift_probe, by reference; the bindings name no mode, so they take the default one."""
+        call(f"/api/library/{DRIFT_PIPELINE}", {"yaml": f"# Drift probe\nprobe:\n  input: brick:node-1/{brick}\n{step}load:\n"
+             f"  from: {'step' if step else 'probe'}\n  output: brick:node-4/drift-probe\n", "message": "smoke: drift"}, "PUT")
+        deploy_library(DRIFT_PIPELINE)
+        binding = call(f"/api/library/{DRIFT_PIPELINE}")["bindings"]["probe"]
+        if binding["mode"] != "compatible" or not (binding.get("pin") or {}).get("contract"):
+            raise RuntimeError(f"the new binding is not compatible and pinned with its contract: {binding}")
+
+    def health():
+        """(status, causes of the source) as the monitor reads them, once the node has said what its bricks produce."""
+        def settled():
+            code, body, _ = bearer(monitor, f"/health/pipelines/{DRIFT_PIPELINE}", csrf=False)
+            if code != 200:
+                raise RuntimeError(f"/health/pipelines/{DRIFT_PIPELINE}: {code} {body[:200]!r}")
+            view = json.loads(body)["pipelines"][0]
+            return None if any(c["code"] == "verdict-pending" for c in view["causes"]) else view
+        view = until(settled, 90, "the bricks to be observed")
+        return view["status"], [c for c in view["causes"] if c.get("alias") == "probe"]
+
+    def healthy():
+        status, causes = health()
+        if status != "ok" or causes:
+            raise RuntimeError(f"the health before the source moves: {status} {causes}")
+
+    def critical(column):
+        """The last verdict holds while the brick is read again, so a read that starts that reading still answers it: ask until it moves."""
+        def named():
+            status, causes = health()
+            return status == "critical" and any(c["code"] == "contract-drift" and c["severity"] == "critical" and column in c["message"] for c in causes)
+        try:
+            until(named, 60, column)
+        except RuntimeError:
+            raise RuntimeError(f"the health should be critical, contract-drift, naming {column}: {health()}") from None
+
+    def launch():
+        """The run, over, and whether its node held the source to a contract: the line it logs when it starts the fragment."""
+        run = call("/api/runs", {"pipelineId": DRIFT_PIPELINE})["runId"]
+        final = until(lambda: _finished(run), RUN_TIMEOUT, f"{run} to finish")
+        started = [line for line in service_log("node-1").splitlines() if f" of {run} (" in line and "Running " in line]
+        return final, any("holding probe to the contract observed last" in line for line in started) if started else None
+
+    def succeeded(rows, held=True):
+        final, holding = launch()
+        if final["state"] != "succeeded":
+            raise RuntimeError(f"{final['runId']} {final['state']}: {final.get('refusal') or final.get('reason') or final.get('description')}")
+        crossed = {(e["sent"], e["received"]) for e in final["result"]["edgeCounts"]}
+        if crossed != {(rows, rows)} or holding is not held:
+            raise RuntimeError(f"{final['runId']}: {crossed} crossed for {rows} rows, held to its contract: {holding}, expected {held}")
+        return final
+
+    def refused_launch(column):
+        final, started = launch()
+        if final["state"] != "refused" or column not in (final.get("refusal") or "") or started is not None:
+            raise RuntimeError(f"the launch should be refused, naming {column}: {final['state']} {final.get('refusal') or final.get('reason')}")
+        return final["runId"]
+
+    def target(columns):
+        return query(f"duck:{warehouse}", f"SELECT {columns} FROM drift_probe ORDER BY id")[1:]
+
+    def lost_before(mark):
+        source(f"CREATE TABLE smoke_probe (id INTEGER PRIMARY KEY, name TEXT NOT NULL, {mark} TEXT)", rows=[(1, "a", "x"), (2, "b", "y")])
+        publish("probe-table")
+        source(f"ALTER TABLE smoke_probe DROP COLUMN {mark}")
+        critical(mark)
+        return f"critical, contract-drift; {refused_launch(mark)} refused, both naming the column"
+
+    def lost_after(mark):
+        source(f"CREATE TABLE smoke_probe (id INTEGER PRIMARY KEY, name TEXT NOT NULL, {mark} TEXT)", rows=[(1, "a", "x"), (2, "b", "y")])
+        publish("probe-table")
+        succeeded(2)
+        healthy()
+        source(f"ALTER TABLE smoke_probe DROP COLUMN {mark}", "UPDATE smoke_probe SET name = 'moved'")
+        final, held = launch()
+        if (final["state"], final["result"]["causeKind"], held) != ("failed", "contract-drift", True) or mark not in (final.get("reason") or ""):
+            raise RuntimeError(f"{final['state']} {final.get('result')}, held {held}: {final.get('reason')}")
+        if target(f"name, {mark}") != [["a", "x"], ["b", "y"]]:
+            raise RuntimeError(f"the target moved with a run that was refused its source: {target('*')}")
+        critical(mark)
+        return f"{final['runId']} failed, contract-drift, naming the column, the target as it was; then critical, and {refused_launch(mark)} refused"
+
+    def added(mark):
+        source(f"CREATE TABLE smoke_probe (id INTEGER PRIMARY KEY, base_{mark} TEXT)", rows=[(1, "a"), (2, "b")])
+        publish("probe-table")
+        source(f"ALTER TABLE smoke_probe ADD COLUMN {mark} TEXT DEFAULT 'new'")
+        status, causes = health()
+        if status != "ok" or [(c["code"], c["severity"]) for c in causes] != [("contract-drift", "info")] or mark not in causes[0]["message"]:
+            raise RuntimeError(f"an added column should be told and stay ok: {status} {causes}")
+        final = succeeded(2)
+        if target(mark) != [["new"], ["new"]]:
+            raise RuntimeError(f"the added column did not arrive: {target('*')}")
+        return f"ok, told as info; {final['runId']} held to the contract with the column, which arrived"
+
+    def emptied(mark):
+        source(f"CREATE TABLE smoke_probe (id INTEGER PRIMARY KEY, {mark} TEXT NOT NULL)", rows=[(1, "a"), (2, "b")])
+        publish("probe-table")
+        source("DELETE FROM smoke_probe")
+        healthy()
+        return f"ok, no cause; {succeeded(0)['runId']} succeeded on no row, held to its contract"
+
+    def new_key(mark):
+        records = [{"id": 1, "base_" + mark: "a"}, {"id": 2, "base_" + mark: "b"}]
+        write_events(records)
+        publish("probe-events")
+        healthy()
+        write_events([*records, {"id": 3, "base_" + mark: "c", mark: "new"}])
+        final, held = launch()
+        if (final["state"], held) != ("failed", True) or f"key '{mark}'" not in service_log("node-1"):
+            raise RuntimeError(f"the first run should fail naming {mark}: {final['state']}, held {held}: {final.get('reason')}")
+        again = succeeded(3)
+        if target(f"id, {mark}") != [["1", ""], ["2", ""], ["3", "new"]]:
+            raise RuntimeError(f"the new key did not arrive: {target('*')}")
+        return f"{final['runId']} failed, the key named in its node's log; {again['runId']} passed, held to the contract with it"
+
+    def protected(mark):
+        source("CREATE TABLE smoke_probe (id INTEGER PRIMARY KEY, email TEXT, note TEXT)",
+               rows=[(i, f"{mark}@corp.test", f"note {mark}") for i in range(1, 4)])
+        publish("probe-protected", "step:\n  from: probe\n  provider-options:\n    sql:\n      query: SELECT * FROM probe\n")
+        healthy()
+        final = succeeded(3, held=False)
+        rows = target("*")
+        if rows != [[str(i), "hidden"] for i in range(1, 4)]:
+            raise RuntimeError(f"the target should hold the ids and what replaced the emails, alone: {rows}")
+        token = studio_tokens(URL, "labdesigner")["access_token"]
+        said = {"the target": json.dumps(rows), "the run": json.dumps(final), "the runs": json.dumps(call("/api/runs")),
+                "the library": json.dumps(call(f"/api/library/{DRIFT_PIPELINE}")),
+                "the preview": json.dumps(call("/api/bricks/node-1/probe-protected/preview", {})),
+                "the sample": bearer(token, "/api/bricks/node-1/probe-protected/sample?rows=5", None, "POST")[1].decode("latin-1"),
+                **{f"the log of {n}": service_log(n) for n in ("coordinator", "node-1", "node-2", "node-3", "node-4", "runner-1")}}
+        found = [where for where, text in said.items() if mark in text]
+        # What the lab keeps on disk, one directory for each service: the source's own must hold the value, or its absence elsewhere says nothing.
+        listed = subprocess.run(["grep", "-rlaF", mark, STATE], capture_output=True, text=True).stdout.split("\n")
+        places = {os.path.relpath(p, STATE).split(os.sep)[0] for p in listed if p}
+        if STACK:
+            for name in ("coordinator", "node-4", "runner-1"):
+                inside = subprocess.run(["docker", "compose", "-f", os.path.join(LAB_DIR, "compose.yaml"), "exec", "-T", name, "grep", "-rlaF", mark, "/tmp", "/var", "/run", "/home"],
+                                        capture_output=True, text=True).stdout.split()
+                found += [f"{name}:{p}" for p in inside]
+        if found or places != {"node-1"}:
+            raise RuntimeError(f"the value hidden on node-1 is in {found} and in the directories of {sorted(places)}")
+        return f"{final['runId']} carried 3 rows, held to nothing; the value is in node-1's directory and in none of {len(said)} other places read"
+
+    def alone(case):
+        """The case, on a source, a library and a warehouse put back as they were found."""
+        def test():
+            with as_found(events):
+                source("DROP TABLE IF EXISTS smoke_probe")  # what a play that was killed left
+                try:
+                    return case("m" + uuid.uuid4().hex[:10])
+                finally:
+                    undeploy(DRIFT_PIPELINE)
+                    try:
+                        if any(p["id"] == DRIFT_PIPELINE for p in call("/api/library")):
+                            call(f"/api/library/{DRIFT_PIPELINE}", None, "DELETE")
+                    finally:
+                        source("DROP TABLE IF EXISTS smoke_probe")
+                        duck_run(warehouse, "DROP TABLE IF EXISTS drift_probe")
+        return test
+
+    check("a lost column", alone(lost_before))
+    check("lost once observed", alone(lost_after))
+    check("an added column", alone(added))
+    check("an emptied table", alone(emptied))
+    check("a new JSONL key", alone(new_key))
+    check("a brick that hides", alone(protected))
     return failures[0]
 
 
@@ -2234,7 +2460,8 @@ def main():
     ctx = Context()
     failures = (catalog_pass(ctx) if ONLY in (None, "lab") else 0) + (library_pass(ctx) if ONLY in (None, "library") else 0) \
         + (rights_pass() if ONLY in (None, "rights") else 0) + (faults_pass() if ONLY in (None, "faults") else 0) \
-        + (bricks_pass() if ONLY in (None, "bricks") else 0) + (cursor_pass() if ONLY in (None, "cursor") else 0) + (sandbox_pass() if ONLY in (None, "sandbox") else 0) \
+        + (bricks_pass() if ONLY in (None, "bricks") else 0) + (cursor_pass() if ONLY in (None, "cursor") else 0) + (drift_pass() if ONLY in (None, "drift") else 0) \
+        + (sandbox_pass() if ONLY in (None, "sandbox") else 0) \
         + (replicas_pass() if ONLY == "replicas" else 0) + (restart_pass() if ONLY == "restart" else 0) + (keys_pass() if ONLY == "keys" else 0) \
         + (e2e_pass() if ONLY == "e2e" else 0)
     return 1 if failures else 0

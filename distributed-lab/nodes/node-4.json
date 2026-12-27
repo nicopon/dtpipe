@@ -125,6 +125,21 @@
       }
     },
     {
+      "id": "drift-probe",
+      "kind": "sink",
+      "title": "drift_probe, upserted on id: the target of smoke.py drift, dropped after each case",
+      "branch": {
+        "output": "duck:${{LAB_WAREHOUSE_DB}}",
+        "provider-options": {
+          "duck-writer": {
+            "table": "drift_probe",
+            "strategy": "Upsert",
+            "key": "id"
+          }
+        }
+      }
+    },
+    {
       "id": "orders-lake",
       "kind": "sink",
       "title": "sales.orders, an Iceberg table of the lake, upserted on order_id",

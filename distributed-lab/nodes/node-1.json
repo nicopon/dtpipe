@@ -13,6 +13,11 @@
       "variable": "LAB_CLIENTS_DB",
       "file": "clients.sqlite",
       "description": "clients (client_number, client_type), fed by tools/clients_feed.sh"
+    },
+    {
+      "variable": "LAB_PROBE_EVENTS",
+      "file": "probe.jsonl",
+      "description": "records whose keys smoke.py drift changes; absent outside that pass"
     }
   ],
   "bricks": [
@@ -107,6 +112,57 @@
             "default": "business"
           }
         }
+      }
+    },
+    {
+      "id": "probe-table",
+      "kind": "source",
+      "title": "Probe, every column of a table",
+      "description": "Reads whatever columns smoke_probe has, a table smoke.py drift makes, changes and drops.",
+      "branch": {
+        "input": "sqlite:${{LAB_CRM_DB}}",
+        "provider-options": {
+          "sqlite-reader": {
+            "query": "SELECT * FROM smoke_probe"
+          }
+        }
+      }
+    },
+    {
+      "id": "probe-events",
+      "kind": "source",
+      "title": "Probe, records of a JSONL file",
+      "description": "Reads whatever keys the records have: smoke.py drift adds one.",
+      "branch": {
+        "input": "jsonl:${{LAB_PROBE_EVENTS}}"
+      }
+    },
+    {
+      "id": "probe-protected",
+      "kind": "source",
+      "title": "Probe, its personal columns hidden on the node",
+      "description": "Of smoke_probe, the email is replaced and the note is dropped before any row leaves the node.",
+      "branch": {
+        "input": "sqlite:${{LAB_CRM_DB}}",
+        "provider-options": {
+          "sqlite-reader": {
+            "query": "SELECT * FROM smoke_probe"
+          }
+        },
+        "transformers": [
+          {
+            "type": "overwrite",
+            "mappings": {
+              "email": "hidden"
+            }
+          },
+          {
+            "type": "project",
+            "options": {
+              "project": "id,email"
+            }
+          }
+        ]
       }
     }
   ]

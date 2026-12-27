@@ -26,7 +26,7 @@ open http://127.0.0.1:5180          # sign in as labadmin / labadminpwd; Lab vie
 |:---|:---|
 | `./lab.sh up` | Builds, seeds databases on first run, and starts the IdP, coordinator, and nodes |
 | `./lab.sh status` | Shows running processes and coordinator node status |
-| `./lab.sh smoke [pass] [id…]` | Runs end-to-end checks (`lab`, `sandbox`, `library`, `rights`, `faults`, `bricks`, `cursor`) |
+| `./lab.sh smoke [pass] [id…]` | Runs end-to-end checks (`lab`, `sandbox`, `library`, `rights`, `faults`, `bricks`, `cursor`, `drift`) |
 | `LAB_REPLICAS=node-4=2 ./lab.sh smoke replicas` | Tests multi-replica routing, disconnection, and rolling updates against `node-4` |
 | `./lab.sh nodes strict\|sandbox` | Restarts data nodes in `strict` (bricks only) or `sandbox` (raw fragments for `/lab/`) |
 | `./lab.sh studio` / `ui` | Drives `dtpipe studio` or coordinator pages in headless Chrome (screenshots in `.state/`) |
