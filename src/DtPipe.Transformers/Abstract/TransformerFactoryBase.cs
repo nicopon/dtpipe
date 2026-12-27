@@ -29,6 +29,8 @@ public abstract class TransformerFactoryBase<TOptions> : IDataTransformerFactory
 
     public abstract string Category { get; }
 
+    public abstract bool IsDeclarative { get; }
+
     public virtual Type OptionsType => typeof(TOptions);
 
     public bool CanHandle(string connectionString) => false;

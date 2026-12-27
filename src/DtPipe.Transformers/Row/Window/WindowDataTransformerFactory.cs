@@ -20,6 +20,8 @@ public class WindowDataTransformerFactory : TransformerFactoryBase<WindowOptions
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => false;
+
     protected override IDataTransformer? CreateFromTypedOptions(WindowOptions options)
     {
         return new WindowDataTransformer(options, _jsEngineProvider);

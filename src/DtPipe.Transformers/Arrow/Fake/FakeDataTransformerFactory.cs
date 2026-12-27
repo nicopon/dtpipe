@@ -17,6 +17,8 @@ public class FakeDataTransformerFactory : TransformerFactoryBase<FakeOptions>
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => true;
+
     public override IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)
     {
         var globalOptions = Registry.Get<DtPipe.Transformers.Arrow.Fake.FakeOptions>();

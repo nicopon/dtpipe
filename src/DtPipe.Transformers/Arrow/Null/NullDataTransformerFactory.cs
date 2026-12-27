@@ -17,6 +17,8 @@ public class NullDataTransformerFactory : TransformerFactoryBase<NullOptions>
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => true;
+
     protected override IDataTransformer? CreateFromTypedOptions(NullOptions options)
     {
         return new NullDataTransformer(options);

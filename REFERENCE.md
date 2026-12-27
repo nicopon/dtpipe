@@ -250,7 +250,10 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 
 > `dtpipe providers` lists what the binary carries, as a table on stderr. `dtpipe providers --format
 > json` writes the same inventory to stdout for a script: one object per component with `name`,
-> `kind` (`reader`, `writer` or `stream-processor`), `stdio` and `category`.
+> `kind` (`reader`, `writer`, `stream-processor` or `transformer`), `stdio` and `category`. A
+> `transformer` also has `declarative`: `true` when its options say all it does, `false` when it
+> runs code or reads a file. A source brick may carry only the first
+> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)).
 
 > For Stdin/Stdout: use `-` as the connection string (`csv:-`) or the bare provider name (`csv` =
 > `csv:-`).

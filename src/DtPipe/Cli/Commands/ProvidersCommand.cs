@@ -32,6 +32,7 @@ public class ProvidersCommand : Command
             var readers = serviceProvider.GetServices<IStreamReaderFactory>();
             var writers = serviceProvider.GetServices<IDataWriterFactory>();
             var streamTransformers = serviceProvider.GetServices<IStreamTransformerFactory>();
+            var transformers = serviceProvider.GetServices<IDataTransformerFactory>();
 
             if (string.Equals(parseResult.GetValue(formatOption), "json", StringComparison.OrdinalIgnoreCase))
             {
@@ -40,6 +41,7 @@ public class ProvidersCommand : Command
                 var entries = readers.Select(r => Describe(r, "reader"))
                     .Concat(writers.Select(w => Describe(w, "writer")))
                     .Concat(streamTransformers.Select(st => new ProviderEntry(st.ComponentName, "stream-processor", false, st.Category)))
+                    .Concat(transformers.Select(t => new ProviderEntry(t.ComponentName, "transformer", false, t.Category, t.IsDeclarative)))
                     .OrderBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Kind, StringComparer.Ordinal);
                 Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(entries, JsonOptions));
                 return Task.CompletedTask;
@@ -106,9 +108,11 @@ public class ProvidersCommand : Command
     {
         WriteIndented = true,
         PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    private sealed record ProviderEntry(string Name, string Kind, bool Stdio, string Category);
+    // Declarative is a transformer's alone: an entry of another kind does not carry the key.
+    private sealed record ProviderEntry(string Name, string Kind, bool Stdio, string Category, bool? Declarative = null);
 
     private static ProviderEntry Describe(IDataFactory factory, string kind)
         => new(factory.ComponentName, kind, factory.SupportsStdio, factory.Category);

@@ -13,6 +13,8 @@ public class NotNullDataTransformerFactory : TransformerFactoryBase<NotNullOptio
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => true;
+
     protected override IDataTransformer? CreateFromTypedOptions(NotNullOptions options) => new NotNullDataTransformer(options);
 
     public override IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)

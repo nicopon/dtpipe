@@ -17,6 +17,8 @@ public class OverwriteDataTransformerFactory : TransformerFactoryBase<OverwriteO
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => true;
+
 
     protected override IDataTransformer? CreateFromTypedOptions(OverwriteOptions options)
     {

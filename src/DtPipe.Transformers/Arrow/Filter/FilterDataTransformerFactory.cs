@@ -24,6 +24,8 @@ public class FilterDataTransformerFactory : TransformerFactoryBase<FilterOptions
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => false;
+
 
 
     protected override IDataTransformer? CreateFromTypedOptions(FilterOptions options)
