@@ -6,6 +6,9 @@ namespace DtPipe.PipelineNode;
 /// </summary>
 public sealed class FragmentLaunch
 {
+    /// <summary>The flag <see cref="SchemaRefusalPath"/> is passed as.</summary>
+    public const string SchemaRefusalFlag = "--schema-refusal";
+
     public required string DtPipeExecutable { get; init; }
     public required string FragmentJobPath { get; init; }
     public required IReadOnlyList<EdgeBinding> Edges { get; init; }
@@ -35,6 +38,13 @@ public sealed class FragmentLaunch
     /// relative paths resolve, and the host's whole environment.
     /// </summary>
     public bool EdgesOnly { get; init; }
+
+    /// <summary>
+    /// Where the child writes, as columns, how a source differs from the schema its branch declares when it refuses it, passed as
+    /// <see cref="SchemaRefusalFlag"/>; a file of <see cref="RunDirectory"/>, so it goes with the run. Null passes nothing, which a dtpipe that
+    /// does not know the flag needs.
+    /// </summary>
+    public string? SchemaRefusalPath { get; init; }
 
     /// <summary>The size of the chunks relayed between the child's pipes and a transfer: the node host's setting, so both default to one value.</summary>
     public int ReadChunkBytes { get; init; } = NodeClientOptions.DefaultReadChunkBytes;

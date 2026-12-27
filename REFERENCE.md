@@ -889,7 +889,8 @@ would change nothing. The flags that apply to every branch of the loaded job are
 `--bind-compression-level` and `--edges-only`; `--checkpoint`, `--from-checkpoint`,
 `--contract-save`, `--from-contract`, `--schema-load` and `--schema-load-mode` are keys of the file,
 not overrides. The flags of the whole command line (`--no-stats`, `--log`, `--strict-bindings`,
-`--export-job`, `--cursor-from`, `--bind-input`, `--bind-output`) are given beside it as anywhere.
+`--export-job`, `--cursor-from`, `--bind-input`, `--bind-output`, `--schema-refusal`) are given
+beside it as anywhere.
 
 ---
 
@@ -953,6 +954,7 @@ not overrides. The flags of the whole command line (`--no-stats`, `--log`, `--st
 | `--bind-compression none\|lz4\|zstd` | Compress the Arrow IPC stream of every `arrow:-` output |
 | `--bind-compression-level N` | Level of that codec; needs `--bind-compression`. Default: the codec's own |
 | `--edges-only` | Refuse every reader and writer that is not an `arrow:-` edge, and run `--sql` without external access |
+| `--schema-refusal FILE` | When a source is refused for its `schema-load`, write how it differs to `FILE` |
 
 A fragment keeps the boundary its text names — a branch whose input or output is exactly
 `arrow:-` — and a single shell pipe wires a two-process chain without either flag. Beyond one
@@ -979,6 +981,10 @@ location specific to this run.
 nothing is given on the reading side. The two flags never enter a job's text. An unknown codec or
 a level that is not an integer is refused before the run starts. The `arrow` writer's `compression`
 option takes the same three values and is refused at build time when it holds anything else.
+
+`--schema-refusal` is for the program that starts the run. The error stays the same, and the file
+says it as JSON: the `branch` and its `differences`, a `column` and a `detail` each, never a value.
+No file is written when no source is refused.
 
 `--edges-only` is what a pipeline node gives a runner's fragment, whose host the fragments of every
 run share. The job's text may name `arrow:-` as an input or an output and nothing else; a location

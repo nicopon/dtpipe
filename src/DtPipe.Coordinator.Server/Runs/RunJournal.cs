@@ -98,9 +98,9 @@ public sealed record RunView(
 
     /// <summary>
     /// The one line of a failed run's reason. A result that says what its cause names (<see cref="RunResult.CauseKind"/>) is read by
-    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a message is itself. A result that says nothing of
-    /// it (kept before the field, or written by an older coordinator) is read as a fragment is, by guessing from the reports: the
-    /// cause's own report when it names a fragment that reported, else the cause itself.
+    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a source that is refused which columns differ, a
+    /// message is itself. A result that says nothing of it (kept before the field, or written by an older coordinator) is read as a
+    /// fragment is, by guessing from the reports: the cause's own report when it names a fragment that reported, else the cause itself.
     /// </summary>
     private static string? FailureLine(RunResult result, string cause)
     {
@@ -110,6 +110,10 @@ public sealed record RunView(
                 return $"The ends of {cause} are set differently for end-to-end encryption, or its stream was altered on its way.";
             case CauseKinds.MuteReceiver:
                 return $"{cause} stopped acknowledging what it was sent.";
+            case CauseKinds.ContractDrift when result.Reports.GetValueOrDefault(cause)?.SchemaRefusal is { } refusal:
+                return $"The source of '{refusal.Brick}' no longer has the schema it is held to: "
+                    + string.Join("; ", refusal.Differences.Take(MaxColumnsNamed).Select(d => $"'{d.Column}' {d.Detail}"))
+                    + (refusal.Differences.Count > MaxColumnsNamed ? $"; and {refusal.Differences.Count - MaxColumnsNamed} more." : ".");
             case CauseKinds.Message:
                 return cause;
         }
@@ -117,6 +121,9 @@ public sealed record RunView(
             return FirstLine(report.FirstFault);
         return result.CauseIsUnresponsive ? $"{cause} stopped answering." : cause;
     }
+
+    // A line a person reads: the report of the run holds every column.
+    private const int MaxColumnsNamed = 5;
 
     private static string? RefusalLine(string? refusal)
     {

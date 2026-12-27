@@ -99,6 +99,42 @@ public sealed partial class ArmedDeploymentTests
         Assert.Empty(_runs.Specs);
     }
 
+    /// <summary>
+    /// A run is held to what the node observed, never to the pin, under the rule of the mode; a pin the hash alone agrees with, and a mode
+    /// that observes nothing, hand nothing. A source that refused its contract is observed again before the next run.
+    /// </summary>
+    [Theory]
+    [InlineData("strict", ContractRules.Same)]
+    [InlineData("contract", ContractRules.Same)]
+    [InlineData("compatible", ContractRules.Compatible)]
+    [InlineData("tolerant", null)]
+    public async Task A_Run_Hands_Its_Source_The_Contract_Last_Observed_Under_The_Rule_Of_Its_Mode(string mode, string? rule)
+    {
+        var node = await ArmedObservedAsync(mode);
+        node.Produces = ContractOf(OtherHash);
+        node.Judges = new SourceCheck(SourceVerdicts.Same, "");
+
+        await LaunchedAsync();
+        var asked = node.Calls.Count;
+        _runs.Refuses = "p@n";
+        await LaunchedAsync();
+        _runs.Refuses = null;
+        node.Produces = ContractOf(PinnedHash);
+        await LaunchedAsync();
+
+        var handed = _runs.Specs.Select(s => s.Fragments.Single(f => f.Name == "p@n").Contracts).ToList();
+        Assert.All(_runs.Specs, s => Assert.Null(s.Fragments.Single(f => f.Name == "p@r1").Contracts));
+        if (rule is null)
+        {
+            Assert.Equal([null, null, null], handed);
+            return;
+        }
+        Assert.Equal(
+            [(ContractOf(OtherHash), rule), (ContractOf(OtherHash), rule), (ContractOf(PinnedHash), rule)],
+            handed.Select(h => (h!["src"].Contract, h["src"].Rule)));
+        Assert.True(node.Calls.Count > asked, "the source that refused its contract was not observed again");
+    }
+
     [Fact]
     public async Task An_Observation_That_Cannot_Be_Renewed_Goes_From_Ok_To_Warning_To_Critical_With_Its_Age()
     {

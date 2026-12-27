@@ -230,6 +230,17 @@ none. One node per process, which is one replica of its node's identity; a secon
   after `CursorValues` has judged it. A `LaunchRequest.Cursor` is judged by the same rule before the child starts and reaches it as
   `DTPIPE_CURSOR_OVERRIDE`; a refused value is a refused launch. The files are deleted with the run. A fragment written as a job (a
   runner's) is never armed. `[CI: Hosting.Tests FragmentCursorsTests]`
+- **A source brick is held to the contract a launch hands it by a file of the node's own, unless its owner or its run says otherwise.**
+  `FragmentContracts.Arm` writes each contract of `LaunchRequest.Contracts` in the run's directory and sets `schema-load` and
+  `schema-load-mode` on the branch the node composed: the brick's text and its version do not move. A brick that says its schema or its
+  types (`BrickRules.SaysItsSchema`), one that carries steps (its contract is the one after them, not its source's) and one whose
+  parameters a run gives another value than their defaults (an observation reads with those) are left as they are: the node alone holds
+  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch. The
+  child writes why it refused a source at `FragmentLaunch.SchemaRefusalPath`, beside the contracts; `ReplicaRuns` reads it before the
+  directory goes and sends it in `FragmentExit.SchemaRefusal`, cut to what a message of the channel holds. The host and its dtpipe may
+  be of two releases: `NodeAgent` asks the binary for the flag (`DtPipeCommand.KnowsFlagAsync`) before it announces
+  `launch-contracts`, and one that does not know it is given neither the keys nor the flag.
+  `[CI: Hosting.Tests FragmentContractsTests; PipelineNode.Tests ContractLaunchTests]` `[unchecked: a dtpipe of an earlier release]`
 - **A run's parameter values reach the data node's child alone, judged by the node's own declarations.** `BrickHost` announces each
   brick's declaration whole in `BrickInfo.Parameters`. `ReplicaRuns` judges `LaunchRequest.Parameters` against the declarations of the
   bricks it composed the job from (`FragmentParameters.Refusal`: a name no brick declares, a value its type refuses, each a refused

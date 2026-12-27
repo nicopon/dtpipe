@@ -49,8 +49,18 @@ internal sealed partial class ExportRunState
     private void RequireDeclaredSchema()
     {
         var published = Reader.Schema is { FieldsList.Count: > 0 } schema ? schema : ArrowSchemaFactory.Create(Reader.Columns ?? []);
-        if (_declaredSchema?.Refusal(BranchName, ProviderName, published) is { } refusal)
-            throw new InvalidOperationException(refusal);
+        if (_declaredSchema?.Differences(published) is not { Count: > 0 } differences) return;
+
+        if (!string.IsNullOrEmpty(Options.SchemaRefusal))
+        {
+            // The refusal is what the run says, whether or not its file could be written.
+            try { SchemaRefusalFile.Write(Options.SchemaRefusal, BranchName, differences); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogWarning("The refusal of '{Branch}' could not be written to {File}: {Error}", BranchName, Options.SchemaRefusal, ex.Message);
+            }
+        }
+        throw new InvalidOperationException(_declaredSchema.Refusal(BranchName, ProviderName, differences));
     }
 
     private string BranchName => Alias ?? "main";

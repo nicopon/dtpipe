@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Coordinator.Server.Stores;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -57,8 +58,8 @@ public sealed class RunJournalTests
     }
 
     /// <summary>
-    /// A failed run's reason reads the kind of its cause when the result names one: an edge and a receiver say why in words, a message
-    /// is itself, a fragment its own first line. A result kept before the field (the same document without it) reads with no kind and
+    /// A failed run's reason reads the kind of its cause when the result names one: an edge, a receiver and a source that
+    /// refused its schema say why in words, a message is itself, a fragment its own first line. A result kept before the field (the same document without it) reads with no kind and
     /// keeps the line it always had, guessed from the reports.
     /// </summary>
     [Fact]
@@ -67,6 +68,8 @@ public sealed class RunJournalTests
         var reports = new Dictionary<string, FragmentExitReport>
         {
             ["p"] = new("p", 1, FaultOrigin.Local, "Conversion Error: boom\n  at somewhere", new Dictionary<string, long>()),
+            ["d"] = new("d", 1, FaultOrigin.Local, "child dtpipe exited 1", new Dictionary<string, long>(), SchemaRefusal: new SchemaRefusal(
+                "orders", [new SchemaDifference("city", "was in the contract, is gone"), new SchemaDifference("vat", "is new")])),
         };
         RunView Failed(string runId, string cause, string kind, bool unresponsive = false) => new(
             runId, "plan-1", RunState.Failed, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
@@ -75,6 +78,7 @@ public sealed class RunJournalTests
         {
             (Run: Failed("run-1", "p -> c", CauseKinds.Edge), Line: "The ends of p -> c are set differently for end-to-end encryption, or its stream was altered on its way."),
             (Run: Failed("run-2", "c", CauseKinds.MuteReceiver), Line: "c stopped acknowledging what it was sent."),
+            (Run: Failed("run-6", "d", CauseKinds.ContractDrift), Line: "The source of 'orders' no longer has the schema it is held to: 'city' was in the contract, is gone; 'vat' is new."),
             (Run: Failed("run-3", "transfer p -> c could not be opened by the hub", CauseKinds.Message), Line: "transfer p -> c could not be opened by the hub"),
             (Run: Failed("run-4", "p", CauseKinds.Fragment), Line: "Conversion Error: boom"),
             (Run: Failed("run-5", "c", CauseKinds.Fragment, unresponsive: true), Line: "c stopped answering."),

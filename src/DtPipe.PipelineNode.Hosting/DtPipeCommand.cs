@@ -88,6 +88,23 @@ internal sealed class DtPipeCommand(
             : TransformerTraits.None("'dtpipe providers' names none, so this dtpipe is older than the node that runs it");
     }
 
+    /// <summary>
+    /// Whether the binary knows <paramref name="flag"/>, as its own completion says (<c>dtpipe [suggest]</c>); false when it says nothing. A
+    /// process of its own answers, never a read worker, which serves reads alone.
+    /// </summary>
+    public async Task<bool> KnowsFlagAsync(string flag, CancellationToken ct)
+    {
+        try
+        {
+            var result = await RunChildAsync(["[suggest]", "1", flag], ct, TimeSpan.FromSeconds(15), null, null);
+            return result.Succeeded && result.Stdout.Split('\n').Any(line => line.Trim() == flag);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     // childEnvironment: variables of this child alone, set after the node's own and never written to this process's environment.
     public async Task<DtPipeCommandResult> RunAsync(IEnumerable<string> args, CancellationToken ct, TimeSpan? timeout = null, string? inDirectory = null,
         IReadOnlyDictionary<string, string>? childEnvironment = null)

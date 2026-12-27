@@ -218,6 +218,7 @@ public class LinearPipelineService
             FromContract = job.FromContract,
             SchemaLoad = job.SchemaLoad,
             SchemaLoadMode = job.SchemaLoadMode,
+            SchemaRefusal = run.Globals?.SchemaRefusal,
             Session = job.Session
         };
         _optionsRegistry.Register(pipelineOptions);

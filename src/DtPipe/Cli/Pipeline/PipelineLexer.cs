@@ -384,6 +384,7 @@ public class PipelineLexer
             BindCompression = dict.TryGetValue("--bind-compression", out var bcVal) ? bcVal?.ToString() : null,
             BindCompressionLevel = dict.TryGetValue("--bind-compression-level", out var bclVal) ? bclVal?.ToString() : null,
             EdgesOnly = dict.ContainsKey("--edges-only"),
+            SchemaRefusal = dict.TryGetValue("--schema-refusal", out var srVal) ? NamedFile("--schema-refusal", srVal?.ToString()) : null,
             IgnoreNulls = dict.ContainsKey("--ignore-nulls"),
             CursorFrom = dict.TryGetValue("--cursor-from", out var cfVal) ? cfVal?.ToString() : null,
             Params = dict.TryGetValue("--params", out var paramsVal) ? paramsVal?.ToString() : null,

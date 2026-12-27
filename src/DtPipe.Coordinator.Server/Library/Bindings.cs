@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 
@@ -66,6 +67,17 @@ public static class Bindings
 
     /// <summary>The mode of a binding the library holds: <see cref="BindingModes.Strict"/> when it names none.</summary>
     public static string ModeOf(Binding binding) => string.IsNullOrWhiteSpace(binding.Mode) ? BindingModes.Strict : binding.Mode;
+
+    /// <summary>
+    /// How far the source of <paramref name="binding"/> may differ, in a run, from the contract its node observed last, a word of
+    /// <see cref="ContractRules"/>; null for a mode that refuses nothing.
+    /// </summary>
+    public static string? RuleOf(Binding binding) => ModeOf(binding) switch
+    {
+        BindingModes.Strict or BindingModes.Contract => ContractRules.Same,
+        BindingModes.Compatible => ContractRules.Compatible,
+        _ => null,
+    };
 
     public static bool IsStrict(Binding binding) => ModeOf(binding) == BindingModes.Strict;
 

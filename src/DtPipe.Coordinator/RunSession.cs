@@ -208,7 +208,10 @@ internal sealed class RunSession
         lock (_launched) _launched.Add(fragment.Name);
         try
         {
-            var result = await _services.Link.LaunchAsync(replica, new LaunchRequest(Spec.RunId, fragment.Spec, token, fragment.Cursor, fragment.Parameters), bound);
+            // A replica that does not say it takes contracts is launched without them, and its source runs as it reads now.
+            var contracts = _chosen[fragment.Name].Announcement.Offers(NodeAnnouncement.LaunchContracts) ? fragment.Contracts : null;
+            var result = await _services.Link.LaunchAsync(
+                replica, new LaunchRequest(Spec.RunId, fragment.Spec, token, fragment.Cursor, fragment.Parameters, contracts), bound);
             return result.Started ? new LaunchAttempt(fragment.Name, LaunchKind.Started)
                 : new LaunchAttempt(fragment.Name, LaunchKind.Refused, result.Refusal ?? "the replica gave no reason.");
         }

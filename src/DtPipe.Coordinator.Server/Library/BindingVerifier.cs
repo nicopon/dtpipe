@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
@@ -9,10 +10,15 @@ namespace DtPipe.Coordinator.Server.Library;
 /// <summary>
 /// What a binding's mode found of its brick, a <see cref="BindingVerdicts"/> word and its report. <see cref="Blocking"/>: the verdict
 /// that refuses a run, <see cref="BindingVerdicts.Breaking"/> or <see cref="BindingVerdicts.Unread"/> (nothing recent says what the brick
-/// produces, which is no verdict on it but never lets a run through).
+/// produces, which is no verdict on it but never lets a run through). <see cref="Contract"/> is what a source was observed to produce when
+/// the verdict was given, which a run that starts on it holds the source to: null for a sink and where nothing was observed. Never the
+/// pinned one, and shown nowhere.
 /// </summary>
 public sealed record BindingVerdict(string Verdict, string Report = "")
 {
+    [JsonIgnore]
+    public string? Contract { get; init; }
+
     public bool Blocking => Verdict is BindingVerdicts.Breaking or BindingVerdicts.Unread;
 }
 
@@ -68,6 +74,9 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
     {
         public BindingVerdict? Found;
         public DateTimeOffset ReadAt;
+
+        /// <summary>A run refused the source on what was found: it is read again before it is believed, however recent.</summary>
+        public bool Outdated;
         public string? Error;
         public DateTimeOffset FailedAt;
         public Task? Reading;
@@ -94,7 +103,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         lock (_lock)
         {
             watch = WatchOf(brick, pin);
-            if (watch.Found is { } found && _time.GetUtcNow() - watch.ReadAt < _age && Under(mode, found) is { Blocking: false } verdict) return verdict;
+            if (watch.Found is { } found && !watch.Outdated && _time.GetUtcNow() - watch.ReadAt < _age && Under(mode, found) is { Blocking: false } verdict) return verdict;
             reading = watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin), CancellationToken.None);
         }
         string? late = null;
@@ -118,11 +127,21 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         {
             var watch = WatchOf(brick, pin);
             var now = _time.GetUtcNow();
-            if ((watch.Found is null || now - watch.ReadAt >= _age) && (watch.Error is null || now - watch.FailedAt >= _retry))
+            if ((watch.Found is null || watch.Outdated || now - watch.ReadAt >= _age) && (watch.Error is null || now - watch.FailedAt >= _retry))
                 watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin));
             var counts = watch.Found is not null && (watch.Error is null || !Lost(watch));
             return new BindingObservation(counts ? Under(Bindings.ModeOf(binding), watch.Found!) : null, watch.ReadAt, watch.Error);
         }
+    }
+
+    /// <summary>
+    /// Says that a run was held to what is known of the brick of <paramref name="binding"/> and failed on it: the source moved since, in one
+    /// sense or the other, so the next launch or health read observes it again rather than refuse it on what it was.
+    /// </summary>
+    public void Outdate(Binding binding)
+    {
+        if (binding.Pin is not { } pin || bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick) return;
+        lock (_lock) if (_watches.TryGetValue((brick.Node, brick.Id, brick.Version, pin), out var watch)) watch.Outdated = true;
     }
 
     /// <summary>Why <paramref name="binding"/> refuses a run, as a launch and the health both say it.</summary>
@@ -165,7 +184,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         lock (_lock)
         {
             if (found.Verdict == BindingVerdicts.Unread) (watch.Error, watch.FailedAt) = (found.Report, _time.GetUtcNow());
-            else (watch.Found, watch.ReadAt, watch.Error) = (found, at, null);
+            else (watch.Found, watch.ReadAt, watch.Error, watch.Outdated) = (found, at, null, false);
             watch.Reading = null;
         }
         bus.Publish(Subject, new { });
@@ -193,7 +212,8 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
             if (last is not null) return last;
         }
         else if (seen.Contract is null) return new BindingVerdict(BindingVerdicts.Unwatched, "its source shows no column now.");
-        else if (BindingPin.HashOf(seen.Contract) is { } hash && hash == BindingPin.HashOf(pin.Contract!)) return new BindingVerdict(BindingVerdicts.Same);
+        else if (BindingPin.HashOf(seen.Contract) is { } hash && hash == BindingPin.HashOf(pin.Contract!))
+            return new BindingVerdict(BindingVerdicts.Same) { Contract = seen.Contract };
 
         // The question is the widest one, which every host answers by the structure of the two contracts: the modes judge the answer.
         var check = await nodes.AskAsync<SourceCheck>(
@@ -204,7 +224,8 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
             SourceVerdicts.Compatible => check.Report.Length == 0 ? BindingVerdicts.Same : BindingVerdicts.Compatible,
             SourceVerdicts.Breaking => BindingVerdicts.Breaking,
             _ => BindingVerdicts.Unread,
-        }, check.Report);
+        }, check.Report)
+        { Contract = seen.Contract };
     }
 
     /// <summary>The contract the brick produces now, read once for the pins that ask for it at the same time.</summary>

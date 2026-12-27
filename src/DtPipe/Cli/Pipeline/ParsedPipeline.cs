@@ -33,6 +33,9 @@ public record GlobalOptions
     /// <summary>--edges-only: every reader and writer is an <c>arrow:-</c> edge or a location --bind-input/--bind-output gave one. See <see cref="EdgesOnlyRule"/>.</summary>
     public bool EdgesOnly { get; init; }
 
+    /// <summary>--schema-refusal &lt;file&gt;: where a branch whose source is not the one it declares writes how it differs. See <see cref="DtPipe.Contracts.SchemaRefusalFile"/>.</summary>
+    public string? SchemaRefusal { get; init; }
+
     /// <summary>F17: when true, binding failures (unrecognized flags, unparsable values) exit non-zero instead of being skipped.</summary>
     public bool StrictBindings { get; init; }
 

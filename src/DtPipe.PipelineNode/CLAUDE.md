@@ -48,7 +48,8 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   the child starts and wired into it via `--bind-input`/`--bind-output alias=arrow:pipe://<name>`
   (`AliasBindingApplier` does the substitution). The edge codec rides the child's command line
   (`--bind-compression`, `--bind-compression-level`), never its environment; the applier gives it to every
-  `arrow:-` output. `[CI: ChildCompressionArgvTests]` On Unix a pipe is a socket under the node's temp directory and the
+  `arrow:-` output. `[CI: ChildCompressionArgvTests]` `--schema-refusal` rides it too, for a fragment that gives
+  `SchemaRefusalPath`: a pre-warmed child gets both with the rest of its arguments. On Unix a pipe is a socket under the node's temp directory and the
   child is handed its whole path, since a bare name resolves under the temp directory of whoever opens it and the child's is
   its run directory; a Windows pipe keeps a bare name. `ConnectPipeAsync` races the pipe's own
   `WaitForConnectionAsync()` against the child's exit, so a child that dies before ever dialing in

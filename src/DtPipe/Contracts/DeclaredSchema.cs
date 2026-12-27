@@ -80,22 +80,20 @@ public sealed class DeclaredSchema
     /// <summary>The command that writes the schema of a source, before any step, to <paramref name="file"/>.</summary>
     public static string CaptureCommand(string file) => $"'dtpipe -i <source> -o null: --dry-run 100 --contract-save {file}'";
 
-    /// <summary>
-    /// Why a source that publishes <paramref name="published"/> is refused, each column named, or null when the rule accepts it.
-    /// </summary>
+    /// <summary>What the rule does not accept of a source that publishes <paramref name="published"/>, column by column: none when it is accepted.</summary>
+    public IReadOnlyList<ContractChange> Differences(Schema published)
+        => ContractDiff.Compare(Schema, CanonicalForm.Of(published)).Where(c => _same || c.Breaking).ToList();
+
+    /// <summary>Why a source is refused for <paramref name="changes"/>, each column named.</summary>
     /// <param name="branch">The branch that declares the schema.</param>
     /// <param name="provider">The provider that reads the source; never its connection string.</param>
-    public string? Refusal(string branch, string provider, Schema published)
-    {
-        var changes = ContractDiff.Compare(Schema, CanonicalForm.Of(published)).Where(c => _same || c.Breaking).ToList();
-        if (changes.Count == 0) return null;
-
-        return $"'{branch}' declares the schema of its source with {Key} '{_name}', and the source ({provider}) gives another "
+    /// <param name="changes">Its <see cref="Differences"/>.</param>
+    public string Refusal(string branch, string provider, IReadOnlyList<ContractChange> changes)
+        => $"'{branch}' declares the schema of its source with {Key} '{_name}', and the source ({provider}) gives another "
              + $"({ModeKey} {(_same ? Same : Compatible)}): "
              + string.Join("; ", changes.Select(c => $"'{c.Column}' {c.Detail}"))
              + ". No row was read. Correct the source or the query, or, when the change is meant, capture the schema again: "
              + CaptureCommand("<file>") + ".";
-    }
 
     private static bool IsNamedForm(string path) => path.EndsWith(NamedExtension, StringComparison.OrdinalIgnoreCase);
 

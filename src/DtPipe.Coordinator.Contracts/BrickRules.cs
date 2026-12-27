@@ -54,6 +54,9 @@ public static class BrickRules
         [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed", SchemaKey, "schema-load-mode"],
         StringComparer.Ordinal);
     private const string SchemaKey = "schema-load";
+
+    // The other options a reader takes the types of its columns from: beside them a schema is refused.
+    private static readonly string[] SchemaOptions = [SchemaKey, "column-types", "auto-column-types"];
     private static readonly YamlScalarNode FromKey = new(JobKeys.From);
 
     /// <summary>The column a sink brick tracks the highest value of; the node adds the file that keeps it.</summary>
@@ -138,6 +141,17 @@ public static class BrickRules
 
     /// <summary>Whether a branch carries steps: what its declaration is then judged on is the word of the dtpipe that would run them.</summary>
     public static bool HasSteps(YamlMappingNode branch) => JobYaml.Has(branch, JobKeys.Transformers);
+
+    /// <summary>
+    /// Whether the owner of a branch said the schema or the types of what it reads, on the branch or in the options of its reader, in any
+    /// spelling dtpipe reads an option's key in: nothing else says them then.
+    /// </summary>
+    public static bool SaysItsSchema(YamlMappingNode branch) =>
+        new[] { branch }.Concat(JobYaml.Mapping(branch, JobKeys.ProviderOptions)?.Children.Values.OfType<YamlMappingNode>() ?? [])
+            .SelectMany(options => options.Children.Keys.OfType<YamlScalarNode>())
+            .Any(key => SchemaOptions.Any(option => Bare(option) == Bare(key.Value ?? "")));
+
+    private static string Bare(string key) => key.Replace("-", "").Replace("_", "").ToLowerInvariant();
 
     /// <summary>
     /// Why the brick <paramref name="id"/> may not carry the steps its <paramref name="branch"/> holds, or <c>null</c> when it may: a

@@ -229,6 +229,12 @@ internal sealed class DeploymentService
         return (launch, armed.Bindings, verdicts);
     }
 
+    /// <summary>A run held to what <paramref name="bindings"/> were observed to produce failed on it: their bricks are observed again (<see cref="BindingVerifier.Outdate"/>).</summary>
+    public void Outdate(IEnumerable<Binding> bindings)
+    {
+        foreach (var binding in bindings) _verifier.Outdate(binding);
+    }
+
     /// <summary>The nodes a run of <paramref name="deployment"/> holds, runners excepted: those its bindings name, or its fixed plan's.</summary>
     public IReadOnlySet<string> HeldNodes(Deployment deployment, IReadOnlyDictionary<string, NodeRole> roles) =>
         deployment.Armed is { } armed

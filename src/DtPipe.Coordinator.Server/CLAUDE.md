@@ -372,7 +372,12 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `tolerant` binding (`unchanged`, `tolerated`), and a source that shows no column now, or whose brick a sample run refuses, is
   `unwatched`, which lets the run through; a refused brick whose text changed is judged once for its version, by `CheckSource`. Limit: a
   `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin moves only by a check a
-  person triggers, never by a verdict. `[CI: ArmedDeploymentTests (Drift), BindingTests, Hosting.Tests BrickCheckTests]`
+  person triggers, never by a verdict. **The run that starts on a verdict holds its source to what was observed for it**
+  (`BindingVerdict.Contract`, by `RunQueue.ContractsByFragment` under `Bindings.RuleOf`): what satisfies it satisfies the pin too, so
+  the pin is never what a run is held to, and it is in no journal and on no page. A fragment that fails by itself under one has its
+  bricks observed again before the next run (`BindingVerifier.Outdate`): without that, a source put right, or one that only grew, would
+  be refused on what it was for as long as the observation counts.
+  `[CI: ArmedDeploymentTests (Drift), BindingTests, Hosting.Tests BrickCheckTests]`
 - **Health is read, never acted on, and a read is kept.** `PipelineHealth` says whether each armed pipeline can be launched, from
   the job at its armed commit (`IJobSource`, never the library as it is now) and its armed bindings: `AutoPlacer.Check`, the plan
   `LaunchPlanner.ChooseAsync` makes (`Launch.Causes`: no runner, no admissible runner, an edge the matrix forbids, a fragment with
@@ -701,7 +706,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   A run that had started carries `RunView.SinkMayBePartial` (also in `/service/runs`), true: its fragments had been launched and a sink may hold part of
   what they wrote. It is a label only: nothing ranks resumption strategies or reruns the run, and a run that was only queued, or that ended any other way, has none.
   **A run says why in one line, and saying it changes nothing**: `RunView.Reason` is derived each time it is read from `Result` and `Refusal`
-  (the first line of the failing fragment's own error, the fragment that stopped answering, an edge or a receiver said in words, a refusal
+  (the first line of the failing fragment's own error, the fragment that stopped answering, an edge, a receiver or the columns of a source said in words, a refusal
   without the runner it was tried on), read from `RunResult.CauseKind` when the result has one and, for a result kept without it, guessed
   from the reports, in one function (`FailureLine`); never stored as a verdict and never an input to one: state, `Result` and `Refusal` are what the run reports, and a cancelled
   or successful run has no reason. The pages show it wherever a run is shown (`endNotes` in `core.js`), and count rows as
@@ -762,7 +767,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   table gives a word per end from `EdgeCount.ProducerProtection` and `ConsumerProtection`, through the table of words of `core.js`:
   null, and a run kept without the field, are unknown, never in clear and never sealed, and a word the table has no entry for shows
   as the server wrote it, escaped. Nothing is drawn from the two ends: the verdict is the run's cause. `RunResult.CauseKind` says how
-  a cause reads (`causeKindChip`, `causeLine`): an edge and a receiver that does not acknowledge are said as such, any other kind
+  a cause reads (`causeKindChip`, `causeLine`): an edge, a receiver that does not acknowledge and a source that is refused are said as such, any other kind
   and an absent one read as a fragment or a sentence, and no text is parsed to learn what a cause names. A refusal and a reason
   are the server's lines, shown whole. The health cause `protection-mismatch` reaches the pages by the health read alone
   (`pipeline-status.js`). `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`

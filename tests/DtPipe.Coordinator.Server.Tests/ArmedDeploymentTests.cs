@@ -53,9 +53,18 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         /// <summary>What the sinks of each run report of their cursors, by alias; nothing when null.</summary>
         public IReadOnlyDictionary<string, CursorReport>? Cursors { get; set; }
 
+        /// <summary>The fragment that refuses its source in each run; none when null.</summary>
+        public string? Refuses { get; set; }
+
         public Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct = default)
         {
             Specs.Enqueue(spec);
+            if (Refuses is { } refusing)
+                return Task.FromResult(new RunResult(RunOutcome.Failed, refusing, [], new Dictionary<string, FragmentExitReport>
+                {
+                    [refusing] = new(refusing, 1, FaultOrigin.Local, "child dtpipe exited 1", new Dictionary<string, long>(),
+                        SchemaRefusal: new SchemaRefusal("src", [new SchemaDifference("city", "was in the contract, is gone")])),
+                }, [], CauseKind: CauseKinds.ContractDrift));
             var reports = Cursors is null
                 ? new Dictionary<string, FragmentExitReport>()
                 : new Dictionary<string, FragmentExitReport> { ["sink"] = new("sink", 0, null, null, new Dictionary<string, long>(), Cursors) };
