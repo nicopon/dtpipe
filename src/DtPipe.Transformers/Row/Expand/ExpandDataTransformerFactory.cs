@@ -26,6 +26,8 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => false;
+
 
 
     protected override IDataTransformer? CreateFromTypedOptions(ExpandOptions options)

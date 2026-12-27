@@ -18,6 +18,7 @@ public class CliDataTransformerFactory : IDataTransformerFactory, ICliContributo
     public string ComponentName => _inner.ComponentName;
     public string Category => _inner.Category;
     public Type OptionsType => _inner.OptionsType;
+    public bool IsDeclarative => _inner.IsDeclarative;
 
     public bool CanHandle(string connectionString) => _inner.CanHandle(connectionString);
 

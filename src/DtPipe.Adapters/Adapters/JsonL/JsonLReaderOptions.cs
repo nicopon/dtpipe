@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.JsonL;
     examples: new[] {
         "main:\n  input: \"events.jsonl\"\n  provider-options:\n    jsonl:\n      path: \"items.data\"\n  output: \"<adapter-prefix>:<target>\""
     })]
-public class JsonLReaderOptions : NavigableSourceOptions, IOptionSet, IHasSchemaOverride
+public class JsonLReaderOptions : NavigableSourceOptions, IOptionSet
 {
     public static string Prefix => JsonLConstants.ProviderName;
     public static string DisplayName => "JsonL Reader";
@@ -23,7 +23,4 @@ public class JsonLReaderOptions : NavigableSourceOptions, IOptionSet, IHasSchema
     {
         MaxSample = DefaultMaxSample;
     }
-
-    /// <summary>Full Arrow schema JSON. Set by --export-job; consumed by --job. Not a CLI flag.</summary>
-    public string Schema { get; set; } = "";
 }

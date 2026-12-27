@@ -9,7 +9,7 @@ namespace DtPipe.Coordinator.Server.Library;
 
 /// <summary>
 /// What a check found. <see cref="Pins"/>: for every brick it sampled (a source) or whose target it judged (a sink), by alias, the
-/// brick and the pin a binding in a mode other than strict keeps (<see cref="Bindings.Pinned"/>); only a passing check has any.
+/// brick and the pin its binding keeps (<see cref="Bindings.Pinned"/>); only a passing check has any.
 /// </summary>
 public sealed record DesignCheck(bool Ok, string? Report, IReadOnlyDictionary<string, CheckedPin>? Pins = null);
 
@@ -85,7 +85,7 @@ public class DesignValidator(BrickCatalog bricks, NodeRequests nodes)
 
         var pins = new Dictionary<string, CheckedPin>(StringComparer.Ordinal);
         foreach (var x in samples)
-            pins[x.s.Alias] = new CheckedPin(x.s.Brick.Id, new BindingPin(x.s.Brick.Version, x.Answer.Contract));
+            pins[x.s.Alias] = new CheckedPin(x.s.Brick.Id, BindingPin.Of(x.s.Brick.Version, x.Answer.Contract));
         var check = new JobCheck(
             JobYaml.Serialize(rewritten),
             samples.ToDictionary(x => x.s.Alias, x => x.Answer.Arrow!, StringComparer.Ordinal),
@@ -113,7 +113,7 @@ public class DesignValidator(BrickCatalog bricks, NodeRequests nodes)
         }));
         var refused = checks.Where(x => !x.Answer.Accepted)
             .Select(x => $"'{x.s.Alias}': {x.s.Brick.Key} does not accept what reaches it:\n{x.Answer.Report}").ToList();
-        foreach (var s in sinks) pins[s.Alias] = new CheckedPin(s.Brick.Id, new BindingPin(s.Brick.Version, dryRun.Contracts[s.Alias]));
+        foreach (var s in sinks) pins[s.Alias] = new CheckedPin(s.Brick.Id, BindingPin.Of(s.Brick.Version, dryRun.Contracts[s.Alias]));
         return refused.Count == 0 ? new DesignCheck(true, null, pins) : new DesignCheck(false, string.Join("\n\n", refused));
     }
 

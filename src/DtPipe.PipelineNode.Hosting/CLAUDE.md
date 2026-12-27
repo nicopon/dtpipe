@@ -36,7 +36,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   the child of a run only on a host that enabled it. Any other host answers `0` and logs a warning that
   names the setting, with or without a run of the fragment in flight, and its handler stays bound.
   `[CI: PipelineNode.Tests FaultInjectionTests, Hosting.Tests FaultInjectionOptionTests] [local: the lab's tools/campaign.py F12, for the environment form]`
-- **A node reads its bricks for a library save's check, a studio's sample or a binding's verdict, never more.**
+- **A node reads its bricks for a library save's check, a studio's sample, an observation or a binding's verdict, never more.**
   `BrickHost.SampleAsync` reads a source brick it announced, with `output: arrow:-` and `--limit`,
   the bytes its fragment would send; a real bounded read, so `--dry-run`'s source-side guarantees do
   not apply. A source brick's preview is that sample (`PreviewSourceAsync`): its types come from
@@ -54,8 +54,15 @@ none. One node per process, which is one replica of its node's identity; a secon
   the target and writes nothing. The sample also saves the contract it produced, by the job key `contract-save` set to an absolute path
   in the run's own directory (the command-line flag is not read under `--job`; a relative path is read against the process's
   directory, which concurrent runs share). `CheckSourceAsync` is a binding's verdict on a source: that sample's contract against the
-  pinned one, by hash for `contract`, by `dtpipe contract diff --json` for `compatible`, read from the JSON and never from the exit
-  code (a command that fails exits as one that finds a break); a sample or a comparison that fails is `unread`, never `breaking`.
+  pinned one, by `dtpipe contract diff --json` in either mode, read from the JSON and never from the exit
+  code (a command that fails exits as one that finds a break); an equal hash spares the comparison, and another hash of the same structure is `same`.
+  A sample or a comparison that fails is `unread`, never `breaking`.
+  **An observation is a sample run** (`ObserveAsync`, `--dry-run 1`, never `--limit`): it is made again and again with nobody looking, so the
+  source-side refusal of the sample mode applies to it, and a brick refused so (`SampleModeRefusal`) is said apart from a source that fails,
+  whose whole message is sent (`ShownFailure.OfConsole`) since a person reads it in a health report.
+  A brick whose owner declares its schema (`schema-load`) is observed under it, as its runs read it: the node cannot tell a source
+  read under a schema from one held to it, and what the source gives beyond it is a refusal, sent as the source's failure. Never
+  hand an observation the contract a pipeline pinned: a text would then give back what it was told, and no drift would show.
   **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
   `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
   `ReadWorkers` (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`): the pool has no bound of its own and holds as many workers as reads
@@ -122,8 +129,18 @@ none. One node per process, which is one replica of its node's identity; a secon
   `[local: ArrowSourceTests, run on Windows]` `[unchecked: a real host reading the socket; a reader that leaves while the callback waits, which the next write finds]`
 - **`BrickRules` (`DtPipe.Coordinator.Contracts`) over `JobYaml` (`DtPipe.Jobs`) is the one
   reading of a branch**, shared with the coordinator, so a studio never calls something a brick
-  the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule.
+  the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule. A brick that reads may
+  declare the schema of its source (`schema-load`, `schema-load-mode`), a file of the node its version does not cover.
   `[unchecked: a declared brick that fails the structure rule]`
+- **A source brick may carry steps, each declarative by the word of the dtpipe that would run it, and no name of one is written in the
+  family.** `DtPipeCommand.TransformersAsync` asks that binary once at start, only when a brick carries steps, in a process of its own;
+  `BrickRules.DeclaredRefusal` judges each step by the answer (`TransformerTraits`). No answer, one that says nothing of a transformer,
+  or a type it does not know withholds the brick, never offers it: a list kept here would let a step through that a later dtpipe made
+  run code. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
+  reads no `${{param://…}}` and no `${{cursor://…}}`, since whoever starts a run would choose what the brick hides, and a sink carries
+  none. The rows, the sample, the preview and the contract of such a brick are those after its steps, because every read runs the
+  declared branch whole; `schema-load` describes the source before them. `[CI: Hosting.Tests BrickStepsTests; PipelineNode.Tests
+  BrickStepsRunTests]` `[unchecked: dtpipe node's own refusal at start]`
 - **A declaration is a YAML tree, read once where the host adds it; JSON is accepted, never carried.** `AddBrick` takes the
   branch as YAML text, a JSON object included, and reads it with `JobYaml.ParseBranch`, the one reader of a declaration;
   configuration (`AddBricks`) and `AddArrowSource` build the tree themselves, and `dtpipe node` hands the launcher its branches as
@@ -213,6 +230,17 @@ none. One node per process, which is one replica of its node's identity; a secon
   after `CursorValues` has judged it. A `LaunchRequest.Cursor` is judged by the same rule before the child starts and reaches it as
   `DTPIPE_CURSOR_OVERRIDE`; a refused value is a refused launch. The files are deleted with the run. A fragment written as a job (a
   runner's) is never armed. `[CI: Hosting.Tests FragmentCursorsTests]`
+- **A source brick is held to the contract a launch hands it by a file of the node's own, unless its owner or its run says otherwise.**
+  `FragmentContracts.Arm` writes each contract of `LaunchRequest.Contracts` in the run's directory and sets `schema-load` and
+  `schema-load-mode` on the branch the node composed: the brick's text and its version do not move. A brick that says its schema or its
+  types (`BrickRules.SaysItsSchema`), one that carries steps (its contract is the one after them, not its source's) and one whose
+  parameters a run gives another value than their defaults (an observation reads with those) are left as they are: the node alone holds
+  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch. The
+  child writes why it refused a source at `FragmentLaunch.SchemaRefusalPath`, beside the contracts; `ReplicaRuns` reads it before the
+  directory goes and sends it in `FragmentExit.SchemaRefusal`, cut to what a message of the channel holds. The host and its dtpipe may
+  be of two releases: `NodeAgent` asks the binary for the flag (`DtPipeCommand.KnowsFlagAsync`) before it announces
+  `launch-contracts`, and one that does not know it is given neither the keys nor the flag.
+  `[CI: Hosting.Tests FragmentContractsTests; PipelineNode.Tests ContractLaunchTests]` `[unchecked: a dtpipe of an earlier release]`
 - **A run's parameter values reach the data node's child alone, judged by the node's own declarations.** `BrickHost` announces each
   brick's declaration whole in `BrickInfo.Parameters`. `ReplicaRuns` judges `LaunchRequest.Parameters` against the declarations of the
   bricks it composed the job from (`FragmentParameters.Refusal`: a name no brick declares, a value its type refuses, each a refused

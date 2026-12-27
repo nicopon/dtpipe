@@ -62,7 +62,7 @@ public static partial class ShownFailure
             lines = lines[last..];
             lines[0] = Of(lines[0]);
         }
-        else if (lines[0].StartsWith("Error: ", StringComparison.Ordinal)) lines[0] = lines[0]["Error: ".Length..];
+        else if (lines[0].StartsWith("Error: ", StringComparison.Ordinal)) lines[0] = Of(lines[0]["Error: ".Length..]);
         return string.Join('\n', lines)
             .Replace("under --edges-only", "in a published job", StringComparison.Ordinal)
             .Replace("--edges-only", "a published job", StringComparison.Ordinal);

@@ -7,6 +7,14 @@ namespace DtPipe.Core.Abstractions;
 public interface IDataTransformerFactory : IDataFactory
 {
     /// <summary>
+    /// Whether this transformer's options say all it does: it evaluates no code, and reads nothing but the rows it receives and
+    /// its own options. <c>dtpipe providers --format json</c> publishes it, and a data node lets a source it offers carry a step
+    /// only on that word, so a transformer that takes a script, or a file its options name, answers <c>false</c>. No default:
+    /// a new transformer that said nothing would be taken for one of the two.
+    /// </summary>
+    bool IsDeclarative { get; }
+
+    /// <summary>
     /// Creates a transformer instance from specific configuration values.
     /// Example: config=[("--fake", "NAME:name.firstName"), ("--fake-locale", "fr")]
     /// This is used for the ordered pipeline where we group values by factory.

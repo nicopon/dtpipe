@@ -42,7 +42,9 @@ DtPipeNode__ServeBrickText=true \
 
 A node announces each brick's id, title, description, version, parameters and cursor, and the names
 of its variables, never their values. Rows leave it when a designer previews a brick or a check
-samples one, and the coordinator logs each preview under the designer's name.
+samples one, and the coordinator logs each preview under the designer's name. Where the brick
+carries steps, those rows are the ones its steps produce:
+[Bricks that hide what they read](../distributed.md#bricks-that-hide-what-they-read).
 
 A brick's text stays on its node unless the host sets `DtPipeNode__ServeBrickText=true`, as above.
 A designer then reads it with **Read from** in the brick's **YAML** tab on **Nodes**. The

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using DtPipe.Contracts;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Pipelines.Dag;
@@ -178,6 +179,25 @@ public static class PipelineValidator
 
         // 11. A step reads a branch once, whatever the branches in between.
         if (!cyclic) errors.AddRange(BranchesReadMoreThanOnce(dag));
+
+        // 12. A schema is declared for a source, so a branch with none of its own would run past it. A contract that stands in for
+        //     the source ('from-contract') is held to it as the source is.
+        foreach (var branch in dag.Branches)
+        {
+            if (!jobs.TryGetValue(branch.Alias, out var job)) continue;
+            if (DeclaredSchema.ModeRefusal(job.SchemaLoadMode) is { } mode)
+                errors.Add($"Branch '{branch.Alias}': {mode}");
+            else if (job.SchemaLoadMode is not null && DeclaredSchema.NameIn(job) is null)
+                errors.Add($"Branch '{branch.Alias}' sets {DeclaredSchema.ModeKey} and declares no schema: name one with {DeclaredSchema.Key}.");
+            if (string.IsNullOrEmpty(job.SchemaLoad)) continue;
+
+            var fedBy = branch.HasStreamTransformer || branch.StreamingAliases.Count > 0 ? "other branches"
+                : !string.IsNullOrEmpty(job.FromCheckpoint) ? "a checkpoint"
+                : null;
+            if (fedBy is not null)
+                errors.Add($"Branch '{branch.Alias}' declares {DeclaredSchema.Key} '{job.SchemaLoad}' and reads {fedBy}: a schema is declared "
+                         + "for a source, on the branch that reads it.");
+        }
 
         return errors;
     }

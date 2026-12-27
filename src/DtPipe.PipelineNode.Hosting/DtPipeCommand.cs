@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.Json;
+using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
 
 namespace DtPipe.PipelineNode.Hosting;
@@ -51,6 +53,55 @@ internal sealed class DtPipeCommand(
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
             return (null, e.Message);
+        }
+    }
+
+    /// <summary>
+    /// What the binary says of its transformers (<c>dtpipe providers --format json</c>), or why it says nothing: it does not start,
+    /// fails, or answers nothing that tells one that is declarative from one that is not. A process of its own answers, never a read
+    /// worker: a node asks before it serves any read.
+    /// </summary>
+    public async Task<TransformerTraits> TransformersAsync(CancellationToken ct)
+    {
+        DtPipeCommandResult result;
+        try { result = await RunChildAsync(["providers", "--format", "json"], ct, null, null, null); }
+        catch (Exception e) when (!ct.IsCancellationRequested) { return TransformerTraits.None(e.Message.TrimEnd('.')); }
+        if (!result.Succeeded) return TransformerTraits.None($"it exited with {result.ExitCode} and said '{result.Diagnostic}'");
+
+        var declarative = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            using var document = JsonDocument.Parse(result.Stdout);
+            foreach (var entry in document.RootElement.EnumerateArray())
+            {
+                if (entry.GetProperty("kind").GetString() == "transformer" && entry.GetProperty("name").GetString() is { } name
+                    && entry.TryGetProperty("declarative", out var said) && said.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                    declarative[name] = said.GetBoolean();
+            }
+        }
+        catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return TransformerTraits.None("'dtpipe providers' answered something else than its list");
+        }
+        return declarative.Count > 0
+            ? new TransformerTraits(declarative)
+            : TransformerTraits.None("'dtpipe providers' names none, so this dtpipe is older than the node that runs it");
+    }
+
+    /// <summary>
+    /// Whether the binary knows <paramref name="flag"/>, as its own completion says (<c>dtpipe [suggest]</c>); false when it says nothing. A
+    /// process of its own answers, never a read worker, which serves reads alone.
+    /// </summary>
+    public async Task<bool> KnowsFlagAsync(string flag, CancellationToken ct)
+    {
+        try
+        {
+            var result = await RunChildAsync(["[suggest]", "1", flag], ct, TimeSpan.FromSeconds(15), null, null);
+            return result.Succeeded && result.Stdout.Split('\n').Any(line => line.Trim() == flag);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            return false;
         }
     }
 

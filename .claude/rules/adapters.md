@@ -118,6 +118,23 @@ one the driver has already cut (`OracleReader`). Never add a case for an encodin
 reader: what one forgot failed or was cut there. `[CI: CanonicalFormTests, ReadConformanceTests, WriteConformanceTests]`
 `[local: validate_type_conformance.sh]` `[unchecked: a new reader of Arrow that bypasses it]`
 
+**A source publishes, once open, the schema of every batch it hands over, rows or none.** `Schema`, the fields of `Columns`
+and the schema of each batch are one, so a contract taken over an emptied source is the one taken over its rows. A column's
+nullability is what the source declares of its result, never what the values show. SQLite's driver describes the column of
+the table instead, which an outer join fills with nulls whatever it declares, so that reader publishes every column nullable.
+A glob publishes every column nullable too, at every depth, one file or many: its first file does not say what the next
+holds (`ConcatenatedStreamReader`, local files and object stores alike).
+An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
+reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
+`[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
+`[unchecked: a type read off the rows, which no row leaves unknown]`
+
+**A column of a query's result has a name, or the reader refuses it at open**, all of them in one message with their ranks and
+`AS` (`AdoColumnarReader`). Never make a name up for one, nor pass the empty one on: the contract then spells it one way with
+rows and another without, and a JSON object holds two keys alike. `Apache.Arrow.Ado`, which knows no query, keeps its own fallback.
+`[CI: SourceSchemaTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]` `[unchecked: a reader that builds
+its columns outside AdoColumnarReader]`
+
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back
 on an engine's own default: a scale narrower than the value's rounds it, in code 0.
@@ -232,6 +249,7 @@ Full patterns: `EXTENDING.md`.
 - A database writer extends `BaseSqlDataWriter`, whose `ConversionAsync` gives it the batches read as the target's columns
   (`TargetConversion`), never per-cell `ValueConverter.ConvertValue()`, and lists no pair of types itself. Its `ITypeMapper`
   answers a field with a native type and a native type with a field; it overrides `Holding` for what its engine alone does.
-- Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`.
+- Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`, and their options, `TextSourceOptions`, carry
+  the schema a branch declares (`IHasSchemaOverride`): the reader takes each type from it, at every depth it reads, and infers nothing.
 
 `[unchecked]` Help attributes are a contract for models: `src/DtPipe.Adapters/CLAUDE.md`.

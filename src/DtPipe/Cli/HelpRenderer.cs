@@ -61,6 +61,8 @@ public static class HelpRenderer
         WriteFlag(console, "--from-checkpoint <key>", "Resume this branch from a stored checkpoint");
         WriteFlag(console, "--contract-save <path>", "Write the schema this branch produces to a contract file");
         WriteFlag(console, "--from-contract <path>", "Take this branch's source schema from a contract, with no rows");
+        WriteFlag(console, "--schema-load <path>", "Declare the schema of this branch's source, from a contract or a .dtschema file");
+        WriteFlag(console, "--schema-load-mode <mode>", "How far the source may differ from it: compatible (default) or same");
         WriteFlag(console, "--strict-bindings", "Fail on an undeclared flag that consumes no value, or an unknown job-file option key");
         WriteFlag(console, "--version", "Print version and exit");
         console.WriteLine();

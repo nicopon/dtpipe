@@ -3,11 +3,10 @@ using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.Logging;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions.Dag;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Pipelines;
-using DtPipe.Configuration;
+using DtPipe.Contracts;
 using DtPipe.DryRun;
 
 namespace DtPipe.Engine;
@@ -16,41 +15,55 @@ namespace DtPipe.Engine;
 //    branch schema publication and dry-run inference advisory. ──────────────
 internal sealed partial class ExportRunState
 {
-    internal async Task LoadPersistedSchemaAsync(CancellationToken ct)
+    /// <summary>The schema the branch declares for its source, or null when it declares none.</summary>
+    private DeclaredSchema? _declaredSchema;
+
+    /// <summary>
+    /// Reads the schema the branch declares for its source, and gives it to a reader that can read under it. The branch key
+    /// says it for every source; a text reader's own options may hold it instead.
+    /// </summary>
+    private void LoadDeclaredSchema()
     {
-        var readerSchemaPersist = FindReaderOption<ISchemaPersistenceAware>();
-        var schemaLoadName = readerSchemaPersist?.SchemaLoad;
-        if (string.IsNullOrEmpty(schemaLoadName)) return;
+        var ofReader = FindReaderOption<ISchemaPersistenceAware>()?.SchemaLoad;
+        if (!string.IsNullOrEmpty(Options.SchemaLoad) && !string.IsNullOrEmpty(ofReader))
+            throw new InvalidOperationException(
+                $"'{BranchName}' declares the schema of its source twice, {DeclaredSchema.Key} '{Options.SchemaLoad}' on the branch and "
+                + $"'{ofReader}' in the options of its reader: keep the one on the branch.");
+        var name = string.IsNullOrEmpty(Options.SchemaLoad) ? ofReader : Options.SchemaLoad;
+        if (string.IsNullOrEmpty(name)) return;
 
-        var loadedSchema = SchemaStore.Load(schemaLoadName)
-            ?? throw new FileNotFoundException($"Schema file '{schemaLoadName}' could not be found.");
+        if (FindReaderOption<IHasColumnTypeHints>() is { } hints
+            && (!string.IsNullOrWhiteSpace(hints.ColumnTypes) ? "--column-types" : hints.AutoColumnTypes ? "--auto-column-types" : null) is { } types)
+            throw new InvalidOperationException(
+                $"'{BranchName}' declares the schema of its source with {DeclaredSchema.Key} '{name}' and gives its types again with "
+                + $"'{types}': the schema says every column's type, so keep one of the two.");
 
-        ExportService.InjectSchema(ReaderFactory, Registry, ArrowSchemaSerializer.SerializeCompact(loadedSchema));
+        _declaredSchema = DeclaredSchema.Load(name, Options.SchemaLoadMode);
+        ExportService.InjectSchema(ReaderFactory, Registry, ArrowSchemaSerializer.SerializeCompact(_declaredSchema.Schema));
     }
 
-    internal void SavePersistedSchema()
+    /// <summary>
+    /// Holds the source to the schema its branch declares: once for every source, on what its reader publishes once open, in a
+    /// sample as in a run, before its first row and before the writer is created.
+    /// </summary>
+    private void RequireDeclaredSchema()
     {
-        var readerSchemaPersist = FindReaderOption<ISchemaPersistenceAware>();
-        var schemaSaveName = readerSchemaPersist?.SchemaSave;
-        if (string.IsNullOrEmpty(schemaSaveName) || ReaderFactory is IStreamProcessorSource)
-            return;
+        var published = Reader.Schema is { FieldsList.Count: > 0 } schema ? schema : ArrowSchemaFactory.Create(Reader.Columns ?? []);
+        if (_declaredSchema?.Differences(published) is not { Count: > 0 } differences) return;
 
-        var schema = Reader.Schema;
-        if (schema is { FieldsList.Count: > 0 })
+        if (!string.IsNullOrEmpty(Options.SchemaRefusal))
         {
-            SchemaStore.Save(schemaSaveName, ProviderName, schema);
-            Logger.LogInformation("Schema saved: {Name}.dtschema ({Count} fields)", schemaSaveName, schema.FieldsList.Count);
+            // The refusal is what the run says, whether or not its file could be written.
+            try { SchemaRefusalFile.Write(Options.SchemaRefusal, BranchName, differences); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogWarning("The refusal of '{Branch}' could not be written to {File}: {Error}", BranchName, Options.SchemaRefusal, ex.Message);
+            }
         }
-        else if (Reader.Columns is { Count: > 0 })
-        {
-            var fields = Reader.Columns
-                .Select(c => ArrowTypeMapper.GetField(c.Name, c.ClrType, c.IsNullable))
-                .ToList();
-            var rowSchema = new Schema(fields, null);
-            SchemaStore.Save(schemaSaveName, ProviderName, rowSchema);
-            Logger.LogInformation("Schema saved: {Name}.dtschema ({Count} fields)", schemaSaveName, fields.Count);
-        }
+        throw new InvalidOperationException(_declaredSchema.Refusal(BranchName, ProviderName, differences));
     }
+
+    private string BranchName => Alias ?? "main";
 
     internal T? FindReaderOption<T>() where T : class
     {
@@ -96,7 +109,7 @@ internal sealed partial class ExportRunState
 
     internal async Task InferAdvisoryAsync(CancellationToken ct)
     {
-        if (Options.DryRunCount <= 0 || Reader is not IColumnTypeInferenceCapable inferCapable) return;
+        if (Options.DryRunCount <= 0 || _declaredSchema is not null || Reader is not IColumnTypeInferenceCapable inferCapable) return;
         try
         {
             var sampleCount = Math.Max(Options.DryRunCount, 100);

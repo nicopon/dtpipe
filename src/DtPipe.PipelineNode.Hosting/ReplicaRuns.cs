@@ -29,6 +29,9 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         public FragmentSpec Spec { get; } = spec;
         public string JobPath { get; } = jobPath;
 
+        /// <summary>The file the child writes its refusal of a source in, read before the run's directory goes; null when it was given none.</summary>
+        public string? SchemaRefusalPath { get; init; }
+
         /// <summary>The token the coordinator minted for the launch that started this child, returned in its report.</summary>
         public string LaunchToken { get; } = launchToken;
         public int CompletionStarted;
@@ -52,6 +55,9 @@ internal sealed class ReplicaRuns : IAsyncDisposable
 
     // A runner's: each child runs under --edges-only, in its run directory.
     private readonly bool _edgesOnly;
+
+    // The node's dtpipe holds a source to a schema it is handed and writes why it refused one: false leaves both out of a launch.
+    private readonly bool _launchContracts;
     private readonly FragmentStandbyPool? _standbyPool;
 
     // The bound on the runs held at once (0 for none), and the runs admitted under it: taken before the child starts and given back
@@ -72,9 +78,10 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         HubConnection channel, PipelineNode node, string name, string dtpipe, IReadOnlyDictionary<string, string> environment, string jobsDirectory,
         Func<FragmentSpec, (string? Yaml, string? Reason)> intake, Func<string, string, ILogger> loggerOf, ILogger logger, TimeSpan unwiredTimeout,
         bool faultInjection = false, string arrowCompression = "lz4", int? arrowCompressionLevel = null, int readChunkBytes = 262144,
-        bool edgesOnly = false, int maxRuns = 0, FragmentStandbyPool? standbyPool = null)
+        bool edgesOnly = false, int maxRuns = 0, FragmentStandbyPool? standbyPool = null, bool launchContracts = false)
     {
         _edgesOnly = edgesOnly;
+        _launchContracts = launchContracts;
         _maxRuns = maxRuns;
         _standbyPool = standbyPool;
         (_channel, _node, _name, _dtpipe, _environment, _jobsDirectory) = (channel, node, name, dtpipe, environment, jobsDirectory);
@@ -190,14 +197,20 @@ internal sealed class ReplicaRuns : IAsyncDisposable
             environment = new Dictionary<string, string>(environment, StringComparer.Ordinal) { [ParameterValues.Variable] = FragmentParameters.Text(parameters) };
         }
 
+        // Only a job this node composed from its bricks, by a dtpipe that takes it, is held to a contract.
+        var contracts = _launchContracts && spec.Units is not null ? request.Contracts : null;
+        if (contracts is not null && FragmentContracts.Refusal(contracts) is { } unknownRule) return new LaunchResult(false, unknownRule);
+
         var stem = SafeFileName($"{request.RunId}-{spec.Fragment}");
         var jobPath = Path.Combine(_jobsDirectory, stem + ".yaml");
+        var runDirectory = Path.Combine(_jobsDirectory, stem);
         IReadOnlyDictionary<string, string> cursorFiles = new Dictionary<string, string>();
         try
         {
             if (spec.Units is not null) (yaml, cursorFiles) = FragmentCursors.Arm(yaml, _jobsDirectory, stem);
+            IReadOnlyList<string> held = [];
+            if (contracts is not null) (yaml, held) = FragmentContracts.Arm(yaml, spec.Units!, contracts, request.Parameters, runDirectory);
             await File.WriteAllTextAsync(jobPath, yaml, new UTF8Encoding(false));
-            var runDirectory = Path.Combine(_jobsDirectory, stem);
             var cursorValue = request.Cursor?.Value;
             var paramValues = request.Parameters is { Count: > 0 } pv ? pv : null;
             var launch = new FragmentLaunch
@@ -210,6 +223,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 ReadChunkBytes = _readChunkBytes,
                 RunDirectory = runDirectory,
                 EdgesOnly = _edgesOnly,
+                SchemaRefusalPath = _launchContracts && spec.Units is not null ? FragmentContracts.RefusalPath(runDirectory) : null,
                 StartPrewarmed = _standbyPool is { } pool
                     ? args => pool.TryClaim(args, runDirectory, cursorValue, paramValues)
                     : null,
@@ -217,16 +231,20 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                     .Select(e => new EdgeBinding(e.Alias, e.Direction == FragmentEdgeDirection.Inbound ? EdgeDirection.Inbound : EdgeDirection.Outbound))
                     .ToList(),
             };
-            var entry = new Entry(node.Launch(launch, _loggerOf(request.RunId, spec.Fragment)), spec, jobPath, node, request.LaunchToken, cursorFiles);
+            var entry = new Entry(node.Launch(launch, _loggerOf(request.RunId, spec.Fragment)), spec, jobPath, node, request.LaunchToken, cursorFiles)
+            {
+                SchemaRefusalPath = launch.SchemaRefusalPath,
+            };
             if (!_runs.TryAdd(key, entry))
             {
                 await entry.Run.DisposeAsync();
                 return new LaunchResult(false, $"{spec.Fragment} already runs in {request.RunId}.");
             }
-            _logger.LogInformation("Running {Fragment} of {RunId} ({Edges}){Cursor}{Parameters}", spec.Fragment, request.RunId,
+            _logger.LogInformation("Running {Fragment} of {RunId} ({Edges}){Cursor}{Parameters}{Contracts}", spec.Fragment, request.RunId,
                 string.Join(", ", spec.Edges.Select(e => $"{e.Direction} {e.Alias}")),
                 request.Cursor is { } start ? $", its source starting from {start.Column} {start.Value}" : "",
-                request.Parameters is { Count: > 0 } given ? $", with {ParameterSets.Show(given)}" : "");
+                request.Parameters is { Count: > 0 } given ? $", with {ParameterSets.Show(given)}" : "",
+                held.Count > 0 ? $", holding {string.Join(", ", held)} to the contract observed last" : "");
             if (spec.Edges.Count == 0) StartCompletion(key, entry);
             else _ = AbandonIfUnwiredAsync(key, entry);
             return new LaunchResult(true);
@@ -236,6 +254,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
             _logger.LogError(ex, "Could not start {Fragment} of {RunId}", spec.Fragment, request.RunId);
             TryDelete(jobPath);
             foreach (var file in cursorFiles.Values) TryDelete(file);
+            try { Directory.Delete(runDirectory, recursive: true); } catch (Exception) { /* best-effort: gone with the child that did not start */ }
             return new LaunchResult(false, $"could not start dtpipe: {ex.Message}");
         }
     }
@@ -350,7 +369,8 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         {
             var outcome = await entry.Run.CompleteAsync();
             await ReportAsync(ExitOf(
-                key.RunId, key.Fragment, entry.LaunchToken, outcome, outcome.ExitCode == 0 ? FragmentCursors.Read(entry.CursorFiles, _logger) : null));
+                key.RunId, key.Fragment, entry.LaunchToken, outcome, outcome.ExitCode == 0 ? FragmentCursors.Read(entry.CursorFiles, _logger) : null,
+                outcome.ExitCode != 0 && entry.SchemaRefusalPath is { } refusal ? FragmentContracts.Read(refusal, _logger) : null));
         }
         catch (Exception ex)
         {
@@ -370,9 +390,10 @@ internal sealed class ReplicaRuns : IAsyncDisposable
     /// <see cref="TransferFailures"/>: no entry for an edge that failed with none, and never the message, which stays in the first fault.
     /// </summary>
     internal static FragmentExit ExitOf(
-        string runId, string fragment, string launchToken, FragmentOutcome outcome, IReadOnlyDictionary<string, CursorReport>? cursors) =>
+        string runId, string fragment, string launchToken, FragmentOutcome outcome, IReadOnlyDictionary<string, CursorReport>? cursors,
+        SchemaRefusal? schemaRefusal = null) =>
         new(runId, fragment, outcome.ExitCode, OriginWord(outcome.Origin), outcome.FirstFault, outcome.RowCounts, launchToken, cursors,
-            EndToEndKey.WordsOf(outcome.EdgeProtections), TransferFailureWords.WordsOf(outcome.EdgeFailures));
+            EndToEndKey.WordsOf(outcome.EdgeProtections), TransferFailureWords.WordsOf(outcome.EdgeFailures), schemaRefusal);
 
     /// <summary>The word a fault's origin travels as: <c>Remote</c> for a fault of the run's transfer, <c>Local</c> for any other and for a run with none.</summary>
     internal static string OriginWord(FaultOrigin? origin) => origin == FaultOrigin.Remote ? ExitOrigins.Remote : ExitOrigins.Local;

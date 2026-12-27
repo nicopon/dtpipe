@@ -10,11 +10,12 @@ namespace DtPipe.Coordinator;
 /// node today, which its replica's TransportR client must hold exactly. <paramref name="Cursor"/> is the value the fragment's source starts
 /// from, sent with its launch and no part of its version. <paramref name="Parameters"/> are the values of the parameters the fragment's
 /// bricks declare, by name, sent with its launch and no part of its version; null for a fragment that declares none, and always for a
-/// runner's.
+/// runner's. <paramref name="Contracts"/> are the contracts the fragment's source bricks are held to, by the key of their unit, sent with
+/// its launch to a replica that offers <see cref="NodeAnnouncement.LaunchContracts"/> alone and no part of its version.
 /// </summary>
 public sealed record RunFragment(
     FragmentSpec Spec, string? Node, IReadOnlyList<string>? Groups = null, CursorLaunch? Cursor = null,
-    IReadOnlyDictionary<string, string>? Parameters = null)
+    IReadOnlyDictionary<string, string>? Parameters = null, IReadOnlyDictionary<string, ContractLaunch>? Contracts = null)
 {
     public string Name => Spec.Fragment;
 }

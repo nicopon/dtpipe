@@ -252,7 +252,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   library save's check (`DesignValidator`): each source brick's node sends its first row as Arrow IPC
   (`SampleBrick`, written by the `arrow:-` writer its fragment uses, with the contract that read produced), a runner dry-runs the
   job as the runner will see it (`ValidateJob`), and each sink brick's node checks its target against the contract that
-  reaches it (`CheckSink`); a binding's verdict is the same two questions (`CheckSource`, `CheckSink`) asked against a pin. A branch that reaches a node's data without being its brick is refused
+  reaches it (`CheckSink`); what a bound brick produces now is read by its node too (`ObserveBrick`, `CheckSource`, `CheckSink`). A branch that reaches a node's data without being its brick is refused
   before anything runs. **The server runs no dtpipe**: a library save's check goes to a runner,
   and with none online it refuses. A node announces a
   variable's name, never its value. `[local: the lab's smoke.py bricks — a library save's check, a sink that refuses]`
@@ -306,21 +306,31 @@ holds what a host calls and what no domain owns. The rules below name classes, n
 - **A save may carry the bindings it knows.** `LibrarySave.Bindings` sets the
   bindings it names into the ones the library keeps, entry by entry, in the same commit as the job; an alias it does not name
   keeps its node, and none leaves the bindings as they were. **A save drops the bindings of an alias the new job has no branch for**
-  (`Bindings.Prune`, in `PipelineLibrary.SaveAsync` under the lock and before the check): kept, one would block every arming as `no-branch`. A binding is a node, a brick (its id on that node), a mode and,
-  for a mode other than `strict`, a pin. **An entry that names no mode keeps the mode the library holds** (`Bindings.Merge`): a
-  a publisher that names no mode must not turn a `tolerant` binding back into `strict`; `dtpipe studio` sends none. The modes are `strict`, `contract`, `compatible` and `tolerant`; a request for another is refused (400),
+  (`Bindings.Prune`, in `PipelineLibrary.SaveAsync` under the lock and before the check): kept, one would block every arming as `no-branch`. A binding is a node, a brick (its id on that node), a mode and
+  a pin. **An entry that names no mode keeps the mode the library holds** (`Bindings.Merge`, and `SaveBindingsAsync` for a bindings save): a
+  publisher that names no mode must not turn a `tolerant` binding back into `strict`; `dtpipe studio` sends none. **A binding the library
+  does not hold yet is born `compatible`, and that mode is written, never deduced.** `PipelineLibrary` writes `Bindings.NewMode` under its
+  lock, where it knows what it held: in a save, for an alias with no entry that the job did not already reference, and in the seeds that
+  begin an empty library. A binding read without a mode, or a reference read without an entry, is `strict` (`Bindings.ModeOf`): reading the
+  new default there would change the mode and the hash of an armed pipeline. The modes are `strict`, `contract`, `compatible` and `tolerant`; a request for another is refused (400),
   and **a pin a request brings is never read**: the check writes it. A reference names its node and its brick, so the binding of its alias holds the mode and the pin
   alone, and `BrickReferences.Expand` puts the node and the brick back, inside the library's lock, whatever the request names.
   `[CI: BindingTests, StudioRoutesTests, StudioPublishTests]`
-- **The library keeps a job and its bindings, no plan.** `pipelines/<id>/` holds `pipeline.yaml` and
-  `bindings.json`. `[CI: LibraryRemoteTests, BindingTests]` `[unchecked: that nothing else is written there]`
+- **The library keeps a job, its bindings and their contracts, no plan.** `pipelines/<id>/` holds `pipeline.yaml`,
+  `bindings.json` and `contracts/<alias>.json`, the contract of each pinned brick, exactly as `--contract-save` writes it, so
+  `dtpipe contract` reads it in place. The pin holds the brick's version and the contract's hash; the file goes in the commit of its pin
+  and leaves with it (`WriteContractsAsync`, at every write). An alias names a file because a check refuses one that may not
+  (`JobCheck.NamesAFile`). **`PipelineLibrary.ReadBindings` is the one place that finds a pin's contract**: in the file when the pin holds a
+  hash, inline in `bindings.json` when it holds the contract itself, a form that is read and never rewritten into a file until a check pins
+  the brick again. Everything else reads `BindingPin.Contract`, and an armed deployment keeps the text. A file that is missing, or whose hash
+  is not the pin's, is an absence, logged once by name. **A library of an older form is read, never migrated or refused.**
+  `[CI: LibraryRemoteTests, BindingTests, StudioRoutesTests, ArmedDeploymentTests (a library of each older form)]` `[unchecked: that nothing else is written there]`
 - **The binding decides where a brick branch runs, and a bound branch never runs on the runner.** `bindings.json` maps the
   alias of each branch that references a brick to `{mode, pin}`; every branch that is neither a reference nor bound goes
   to the runner, which is stateless and never named. `AutoPlacer.Plan` places a referenced alias on its node or refuses the
   plan, never anywhere else: a bound branch that references no brick is an error naming the alias, the node and the
   brick. `AutoPlacer.Check` is the one function that says why bindings do not hold: a node with no identity (`unknown-node`), a
-  node that does not offer the brick (`not-offered`), a mode that is none of the four (`unsupported-mode`), a binding
-  in another mode that no check pinned, or pinned without the contract its mode compares, and a strict reference no check pinned (`unchecked`), a
+  node that does not offer the brick (`not-offered`), a mode that is none of the four (`unsupported-mode`), a reference no check pinned, whatever its mode (`unchecked`), a
   referenced brick whose version is no longer the pinned one (`brick-changed`), a binding for a branch
   that references no brick or is not in the job (`not-a-brick`, `no-branch`), all blocking, and a node with no connected replica
   (`offline`), which is not. A binding in a mode other than `strict` is judged by its node and its brick's id alone: the brick's
@@ -334,39 +344,55 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   the bindings it was armed with, so new bindings change nothing that runs until it is armed again.
   The designer's check (`DesignValidator`) samples each brick on the node its reference names. **A check writes the pins**: each source's, from the sample its node read
   (the brick's version and the contract that read produced), each sink's, from the contract that reaches it in the runner's dry-run
-  (`Bindings.Pinned`, in the same commit as the job); a referenced brick, in every mode, gets the version it was checked at: a strict reference is `brick-changed`, and so blocks a launch, from the moment its
+  (`Bindings.Pinned`, in the same commit as the job); a referenced brick, in every mode, gets the version it was checked at and the contract the check saw: a strict reference is `brick-changed`, and so blocks a launch, from the moment its
   brick's version moves until a person saves the pipeline again and arms it again (an armed deployment keeps the pins it was armed
   with). **An arming writes the pin of a reference that has none** (`LibraryArming`, behind `POST /api/library/{id}/deploy`): it runs the same check, saves
   the pins of those aliases alone in a commit of its own, and arms the library as it is then; a pin that exists is never moved by an arming, so a
-  `brick-changed` waits for a save, and a pipeline with any other blocking problem is refused before the check runs. A contract the node did
-  not send leaves a `contract` or `compatible` binding unpinned, so `unchecked`, never pinned to something that passes.
+  `brick-changed` waits for a save, and a pipeline with any other blocking problem is refused before the check runs. **A pin without a contract
+  is an absence, never a block**: a contract the node did not send leaves the version alone, `AutoPlacer.Check` finds nothing wrong,
+  and health tells `contract-unpinned` (`info`). An arming completes such a pin when the brick is still at its version (and, for a pin that
+  holds a hash, with the contract of that hash alone); a check or a write that fails there is logged and the pipeline is armed as it is.
   `[CI: BindingTests, ArmedDeploymentTests (the arming), LaunchRoutesTests, StudioRoutesTests]`
-- **A brick that changed since its binding was checked is judged once per version, by the node that hosts it, and a verdict that
-  breaks refuses the run by name.** `BindingVerifier` gives, per non-strict binding of a launch: `unchanged` when the brick is at the
-  pin's version; `tolerated` for `tolerant` with no node asked; otherwise the node's answer: a source's `CheckSource` (its own sample
-  against the pinned contract, by hash in `contract`, by `dtpipe contract diff` in `compatible`: `same`, `compatible`, `breaking`),
-  a sink's `CheckSink` with the pinned contract (`accepted`, `breaking`; `contract` and `compatible` are one there). The server runs
-  no dtpipe. `RunQueue` asks after the plan is deployable, outside the ledger's lock, and refuses the run naming the alias, the
-  node, the brick, the mode and the node's report for `breaking` and for `unread` (the node could not tell: offline, too slow, a
-  version that does not know the request). A verdict is kept by pipeline, armed commit, alias, brick version and the binding's own
-  hash (a bindings save moves no commit but re-pins); `unread` is never kept; `StateOf` says known, in flight or absent without
-  asking a node. Limit: a `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin
-  moves only by a check a person triggers, never by a verdict. `[CI: ArmedDeploymentTests, BindingTests, Hosting.Tests BrickCheckTests]`
+- **A bound brick is judged by what it produces now, not by its text, and a contract that breaks its mode refuses the run by name.** A
+  brick's version stands still while its source moves, so `BindingVerifier` observes every brick pinned with a contract, at the pin's
+  version or not. An observation is the node's: for a source, the contract it produces now (`NodeRequests.ObserveBrickAsync`:
+  `ObserveBrick`, a sample run, or `SampleBrick` on a replica that does not name that capability), which is `same` when its hash is
+  the pinned one's; on another hash, `CheckSource` says how the two structures differ. A hash is a shortcut and never a verdict: two
+  releases write one structure under two hashes. For a sink, `CheckSink` with the pinned contract. The server runs no dtpipe. The node is asked
+  one question whatever the mode (`compatible`, the widest), and the mode judges the answer here: `strict` and `contract` refuse any change
+  of structure, `compatible` a change that breaks a consumer, `tolerant` nothing. **An observation belongs to (node, brick, version, pin)**, so the
+  pipelines that pin one contract share it. **Only a health read or a launch makes one, never the coordinator itself**: `Observe` starts
+  one in the background and waits for nothing, `VerdictAsync` waits for it, bounded. It counts for `Coordinator:Health:ContractMaxAge` (15
+  minutes). While the next one is made the last holds, so a status never flickers; when it fails the last still holds, until
+  `AgesUntilLost` (3) ages have passed over it, and then the brick is `unread` and refuses the run. A launch never refuses on a kept
+  observation: it makes a new one first, so a source put right runs at once. `RunQueue` asks after the plan is deployable, outside the
+  ledger's lock, and refuses the run naming the alias, the node, the brick, the mode and the node's report for `breaking` and `unread`
+  (`BindingVerifier.Refusal`, the health's wording too).
+  **An absent contract is no error**: a launch asks no node for a pin without one (`exact`, `unchanged`, `unpinned`) nor for a
+  `tolerant` binding (`unchanged`, `tolerated`), and a source that shows no column now, or whose brick a sample run refuses, is
+  `unwatched`, which lets the run through; a refused brick whose text changed is judged once for its version, by `CheckSource`. Limit: a
+  `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin moves only by a check a
+  person triggers, never by a verdict. **The run that starts on a verdict holds its source to what was observed for it**
+  (`BindingVerdict.Contract`, by `RunQueue.ContractsByFragment` under `Bindings.RuleOf`): what satisfies it satisfies the pin too, so
+  the pin is never what a run is held to, and it is in no journal and on no page. A fragment that fails by itself under one has its
+  bricks observed again before the next run (`BindingVerifier.Outdate`): without that, a source put right, or one that only grew, would
+  be refused on what it was for as long as the observation counts.
+  `[CI: ArmedDeploymentTests (Drift), BindingTests, Hosting.Tests BrickCheckTests]`
 - **Health is read, never acted on, and a read is kept.** `PipelineHealth` says whether each armed pipeline can be launched, from
   the job at its armed commit (`IJobSource`, never the library as it is now) and its armed bindings: `AutoPlacer.Check`, the plan
   `LaunchPlanner.ChooseAsync` makes (`Launch.Causes`: no runner, no admissible runner, an edge the matrix forbids, a fragment with
-  no eligible replica, an edge whose ends cannot join, anything else the planner refused) and the verdict of each binding in another mode. It asks no node and
-  writes nothing (`PlanForRunAsync` is the launch's, not its). A verdict `StateOf` does not know starts once, in the background,
-  on no request's token, and the pipeline is a `warning` until it ends (its end drops the kept read); a verdict the node could
-  not give is remembered here for `Coordinator:Health:MaxAge`, since the verifier keeps none, so a silent node is asked once per
-  age and not once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed beyond its
-  mode, a verdict that breaks or is unread, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
+  no eligible replica, an edge whose ends cannot join, anything else the planner refused) and what `BindingVerifier.Observe` knows of each
+  binding's brick. It waits for no node and writes nothing (`PlanForRunAsync` is the launch's, not its): a read that finds an
+  observation missing or old starts it in the background, on no request's token, and answers what is known; a node that fails is asked again
+  no sooner than `Coordinator:Health:MaxAge`, never once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed
+  under `strict`, `contract-drift` beyond the mode, `contract-unobserved` with nothing left that counts, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
   a failed arming, a read that failed, a pipeline not armed), `warning` (a node with a connected replica that cannot run the fragment while another
-  can, `ReplicasDisagree`, a verdict in flight, an arming under way) or `info`, which changes no status (a tolerant brick that
-  changed, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
+  can, `ReplicasDisagree`, `contract-unobserved` while an earlier observation counts, `verdict-pending` before the very first one, an arming under way) or `info`, which changes no status (whatever
+  a tolerant brick does, a change within the mode, a pin without a contract, a brick that is `contract-unwatched`, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
   nothing records how many are expected. One computation runs at a time, and its result is read again until the count of `nodes`,
-  `rights`, `library`, `deploy`, `deployments` and `cursors` events moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
-  with no event), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
+  `rights`, `library`, `deploy`, `deployments`, `cursors` and `health` events (the last published as an observation ends, which also makes the
+  pages read again) moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
+  with no event; `ContractMaxAge` when it is shorter), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
   eligible, since that state ends with a registration and nothing publishes it. `GET /health/pipelines[/{id}]` (a monitor) and `GET /api/health` (the pages) answer 200 whenever the caller is
   admitted, with the status in the body; an id that is not armed is `critical`, so that a disarming alerts. "Launchable" is a
   plan that holds and a replica that could run each fragment, not that the run will succeed: the replicas' `Check` and `CheckSink`
@@ -458,7 +484,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   judges a secret: `dtpipe node` refused at load a brick that holds one (`NodeBricks.SecretRefusal`), and a host of the library that
   enables the setting answers for its own bricks. The route is no part of `CoordinatorApi`. The coordinator composes a fragment from ids and versions it by the versions of its bricks
   (`FragmentJob.VersionOf`); the node composes the job from its own declarations and compares. A reference names its node and its
-  brick, so `bindings.json` keeps for it the mode and the pin only: `BrickReferences.Expand` puts the node and the brick back for
+  brick, so the library keeps for it the mode and the pin only: `BrickReferences.Expand` puts the node and the brick back for
   everything that reads a `Binding`, and `Strip` takes them out before a write. `BrickCatalog` keeps what it reads of each
   announced brick and reads a brick announced again anew; the node's name and whether it is online are read at every call, so a
   brick is offline as soon as its node has no connected replica, one in its grace period included. A branch that holds text is
@@ -587,7 +613,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   the reads of a node first come first served, and ends a wait with null when no replica is connected; the read's bound starts
   when `AskAsync` sends it, never while it waits, and the place goes back in a `finally`. A caller may bound the wait apart from the
   read (`wait`, past which the read is a `TimeoutException` and nothing is sent): `BindingVerifier`, which no request's token ends, waits
-  at most its node bound, so a check that finds no place is `unread`. The count is in memory: no store keeps it. `Disconnect` interrupts
+  the age an observation counts for, since a coordinator that starts asks for all of them at once. The count is in memory: no store keeps it. `Disconnect` interrupts
   the connections of every replica of an identity, and `PUT /api/rights/identities/{id}` does it when the
   name or the **groups** change, or when the identity goes from enabled to disabled: a replica's data plane
   client holds the groups it registered with, and until it registers again admission places no run on it; a
@@ -680,7 +706,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   A run that had started carries `RunView.SinkMayBePartial` (also in `/service/runs`), true: its fragments had been launched and a sink may hold part of
   what they wrote. It is a label only: nothing ranks resumption strategies or reruns the run, and a run that was only queued, or that ended any other way, has none.
   **A run says why in one line, and saying it changes nothing**: `RunView.Reason` is derived each time it is read from `Result` and `Refusal`
-  (the first line of the failing fragment's own error, the fragment that stopped answering, an edge or a receiver said in words, a refusal
+  (the first line of the failing fragment's own error, the fragment that stopped answering, an edge, a receiver or the columns of a source said in words, a refusal
   without the runner it was tried on), read from `RunResult.CauseKind` when the result has one and, for a result kept without it, guessed
   from the reports, in one function (`FailureLine`); never stored as a verdict and never an input to one: state, `Result` and `Refusal` are what the run reports, and a cancelled
   or successful run has no reason. The pages show it wherever a run is shown (`endNotes` in `core.js`), and count rows as
@@ -741,7 +767,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   table gives a word per end from `EdgeCount.ProducerProtection` and `ConsumerProtection`, through the table of words of `core.js`:
   null, and a run kept without the field, are unknown, never in clear and never sealed, and a word the table has no entry for shows
   as the server wrote it, escaped. Nothing is drawn from the two ends: the verdict is the run's cause. `RunResult.CauseKind` says how
-  a cause reads (`causeKindChip`, `causeLine`): an edge and a receiver that does not acknowledge are said as such, any other kind
+  a cause reads (`causeKindChip`, `causeLine`): an edge, a receiver that does not acknowledge and a source that is refused are said as such, any other kind
   and an absent one read as a fragment or a sentence, and no text is parsed to learn what a cause names. A refusal and a reason
   are the server's lines, shown whole. The health cause `protection-mismatch` reaches the pages by the health read alone
   (`pipeline-status.js`). `[local: ui_check.py]` `[unchecked: the pages, which no test plays in a browser]`
@@ -891,16 +917,18 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   reads again on `cursors`, `library` and `deployments`; the stream's opening tells `library` and `deployments` (not `cursors`), which
   reads the view again and covers a `cursors` missed while the stream was closed. `[unchecked: the page]` `[local: ui_check.py]`
   `[CI: CursorRunTests, CursorRoutesTests, CoordinatorContractTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
-- **A data node only reads and writes, and runs only its bricks, which it composes by id.**
+- **A data node runs only its bricks, which it composes by id, and the only steps it runs are those a source brick declares.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own
   declarations, so both hash the same bytes; a branch that is none of the node's bricks is a planner
   error naming why (`BrickRules`), never a job sent to run. Only planning by hand
   (`PlanMode.Manual`) sends a job as written, and only to a host that announces `raw-fragments`; the library
-  and `AutoPlacer` never do. `BrickRules.Processors` is the one list of processors, shared with `JobGraph`;
+  and `AutoPlacer` never do. A branch that carries `transformers` passes on a data node only as the very brick that declares them,
+  the host's gate included, so nothing the coordinator holds or sends adds, changes or removes a step there; it never sees one either,
+  since a brick is announced by its version. `BrickRules.Processors` is the one list of processors, shared with `JobGraph`;
   it must equal the `stream-processor` entries of `dtpipe providers --format json`. The replica decides again at
-  `Launch`, with the same function. `[CI: PipelineNode.Tests BrickRulesProcessorsTests] [local: the lab's smoke.py
-  bricks, sandbox]`
+  `Launch`, with the same function. `[CI: PipelineNode.Tests BrickRulesProcessorsTests; Hosting.Tests BrickStepsTests]
+  [local: the lab's smoke.py bricks, sandbox]`
 - **The parameters of a run are the union of what its bricks declare, computed once, by the planner.** A node announces each
   brick's declaration whole (`BrickInfo.Parameters`, enum values included; `BrickView.Parameters`), and `PlanBuilder.Build` joins them
   with `ParameterValues.Union` into `DistributionPlan.Parameters`, which `GET /api/library/{id}/plan` carries in `plan`: a page reads

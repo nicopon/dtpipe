@@ -209,14 +209,16 @@ export function protectionWord(level, keyId = null) {
   return known.keyed && keyId ? `${known.text} ${String(keyId).slice(0, 8)}…` : known.text;
 }
 
-// What a run's cause names, by the `causeKind` word the server gives it. An edge and a receiver are said as such; any other kind,
-// a kind this table has no entry for and a result with none read as a fragment or a sentence.
+// What a run's cause names, by the `causeKind` word the server gives it. An edge, a receiver and a source that is refused are said as
+// such; any other kind, a kind this table has no entry for and a result with none read as a fragment or a sentence. `named`: the
+// reason of that kind already names the cause.
 const CAUSE_KINDS = new Map([
-  ["edge", { word: "edge", hint: "An edge between two fragments failed end-to-end encryption." }],
-  ["mute-receiver", { word: "mute receiver", hint: "The cause is a receiver that stopped acknowledging what its sender sent." }],
+  ["edge", { word: "edge", hint: "An edge between two fragments failed end-to-end encryption.", named: true }],
+  ["mute-receiver", { word: "mute receiver", hint: "The cause is a receiver that stopped acknowledging what its sender sent.", named: true }],
+  ["contract-drift", { word: "contract drift", hint: "A source was refused before its first row: its columns are no longer the ones it is held to." }],
 ]);
 
-/** The word that says a run's cause is an edge or a receiver, as a chip and a space; nothing for any other cause. */
+/** The word that says a run's cause is an edge, a receiver or a source that is refused, as a chip and a space; nothing for any other cause. */
 export function causeKindChip(run) {
   const kind = CAUSE_KINDS.get(run?.result?.causeKind);
   return kind ? `<span class="chip" title="${esc(kind.hint)}">${esc(kind.word)}</span> ` : "";
@@ -233,8 +235,7 @@ export const ROWS_CROSSED_HINT = "Counted per edge: a row crossing two edges cou
 export function endNotes(run) {
   const r = run.result;
   const cause = run.reason ?? (r?.cause ? `${causeLine(run)}${r.causeIsUnresponsive ? " (unresponsive)" : ""}` : null);
-  // The reason of an edge or of a receiver names it already.
-  const where = run.reason && r?.cause && run.reason !== r.cause && !CAUSE_KINDS.has(r.causeKind) ? ` <span class="hint">(${esc(shortNode(r.cause))})</span>` : "";
+  const where = run.reason && r?.cause && run.reason !== r.cause && !CAUSE_KINDS.get(r.causeKind)?.named ? ` <span class="hint">(${esc(shortNode(r.cause))})</span>` : "";
   const started = run.plan != null && ["failed", "cancelled"].includes(run.state);
   return [
     run.refusal && run.refusal !== run.reason ? `<p class="mismatch">${esc(run.refusal)}</p>` : "",
@@ -686,6 +687,8 @@ function onEvent({ type, data, at, seq, boot, replay }) {
       addLog({ node: data.node, fragment: data.fragment, level: data.level, message: data.message, ...(typeof data.runId === "string" && data.runId ? { runId: data.runId } : {}), ...(at ? { at: new Date(at) } : {}), ...(replay === true && opened === 1 ? { backfill: true } : {}) });
       break;
     case "library": emit("library"); refreshHealth(); break;
+    // A node said what a brick produces now.
+    case "health": refreshHealth(); break;
     // A cursor was kept, set or reset: a view that lists them reads them again, and the health judges them.
     case "cursors": emit("cursors"); refreshHealth(); break;
     case "rights":

@@ -194,6 +194,7 @@ public sealed class FragmentRun : IAsyncDisposable
 
         var args = new List<string> { "--job", options.FragmentJobPath };
         if (options.EdgesOnly) args.Add(EdgesOnlyEnvironment.Flag);
+        if (options.SchemaRefusalPath is { } refusal) { args.Add(FragmentLaunch.SchemaRefusalFlag); args.Add(refusal); }
         if (bindInputPairs.Count > 0) { args.Add("--bind-input"); args.Add(string.Join(",", bindInputPairs)); }
         if (bindOutputPairs.Count > 0) { args.Add("--bind-output"); args.Add(string.Join(",", bindOutputPairs)); }
         // The codec applies to the fragment's 'arrow:-' boundaries: the ones bound above and the first

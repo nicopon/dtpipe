@@ -15,6 +15,7 @@ import { sequence, state } from "./state.js";
 const TRANSFORMERS = {
   fake: { hint: "mappings: column → faker path (name.lastName); options: locale, seed, seed-column, seed-row, skip-null", mapping: "column", value: "dataset.method" },
   null: { hint: "mappings: column → (empty): the column becomes null", mapping: "column", value: "" },
+  "not-null": { hint: "mappings: column → (empty): the run stops on the first null, and the contract says there is none", mapping: "column", value: "" },
   overwrite: { hint: "mappings: column → constant value", mapping: "column", value: "value" },
   mask: { hint: "mappings: column → pattern ('#' keeps a character, anything else replaces it)", mapping: "column", value: "###****" },
   format: { hint: "mappings: column → .NET composite format over other columns, \"{A} {B}\"", mapping: "column", value: "{A} {B}" },
@@ -1277,7 +1278,7 @@ function renderInspector() {
       el("h3", {}, step.kind === "source" ? "Its reader" : "Its output"),
       el("textarea", { id: "i-yaml", "aria-label": `${step.kind === "source" ? "Reader" : "Output"} of ${step.alias}, as YAML`, class: "mono", rows: "10", spellcheck: "false", value: step.yaml || "" }),
       el("p", { class: "hint" }, step.kind === "source"
-        ? "Input keys: bounds and sampling (limit, cursor, sampling-rate…), reader options."
+        ? "Input keys: bounds and sampling (limit, cursor, sampling-rate…), schema-load, reader options."
         : "Output keys: prefix, checkpoint, contract-save…, writer options.")];
   } else if (isEndpoint(step)) {
     body = [step.kind === "sink" ? inputsList(step) : null, brickView(step)];

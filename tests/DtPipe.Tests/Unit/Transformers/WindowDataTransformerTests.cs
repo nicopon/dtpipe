@@ -33,7 +33,7 @@ public class WindowDataTransformerTests : IDisposable
         var result = await transformer.InitializeAsync(columns);
 
         // Assert
-        result.Should().BeEquivalentTo(columns);
+        result.Should().BeEquivalentTo(columns.Select(c => c.Nullable()));
     }
 
     [Fact]

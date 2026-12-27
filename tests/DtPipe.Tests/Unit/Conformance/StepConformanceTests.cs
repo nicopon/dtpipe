@@ -38,22 +38,26 @@ public sealed class StepConformanceTests
 
     /// <summary>
     /// How each step of the catalogue leaves the column <c>v</c> alone, and how it rewrites it where it can. A step that
-    /// builds every row from a script's values rewrites every column, so it has no case that leaves one alone.
+    /// builds every row from a script's values rewrites every column, so it has no case that leaves one alone. A step
+    /// that can write a NULL into a <c>v</c> that holds none says how, once per way.
     /// </summary>
-    private sealed record Step(string[]? LeavesV, string[]? RewritesV);
+    private sealed record Step(string[]? LeavesV, string[]? RewritesV, params string[][] NullsV);
 
     private static readonly IReadOnlyDictionary<string, Step> Steps = new Dictionary<string, Step>
     {
         ["fake"] = new(["--fake", "o:random.number"], ["--fake", "v:lorem.word"]),
         ["filter"] = new(["--filter", "row.o > 0"], null),
-        ["format"] = new(["--format", "o:{o}"], ["--format", "v:{v}"]),
+        ["format"] = new(["--format", "o:{o}"], ["--format", "v:{v}"], ["--format", "v:{o}", "--format-skip-null"]),
         ["mask"] = new(["--mask", "o:#"], ["--mask", "v:#"]),
-        ["null"] = new(["--null", "o"], ["--null", "v"]),
+        ["null"] = new(["--null", "o"], ["--null", "v"], ["--null", "v"]),
+        ["not-null"] = new(["--not-null", "o"], ["--not-null", "v"]),
         ["overwrite"] = new(["--overwrite", "o:5"], ["--overwrite", "v:x"]),
         ["project"] = new(["--rename", "o:p"], ["--rename", "v:w"]),
-        ["compute"] = new(["--compute", "x:'k'"], ["--compute", "v:row.v"]),
-        ["expand"] = new(null, ["--expand", "[row]"]),
-        ["window"] = new(null, ["--window-count", "2", "--window-script", "rows"]),
+        ["compute"] = new(["--compute", "x:'k'"], ["--compute", "v:row.v"], ["--compute", "v:null"]),
+        ["expand"] = new(null, ["--expand", "[row]"],
+            ["--expand", "[{...row, v: null}]"], ["--expand", "row.l.map(x => ({...row, v: x}))"]),
+        ["window"] = new(null, ["--window-count", "2", "--window-script", "rows"],
+            ["--window-count", "2", "--window-script", "rows.map(r => ({...r, v: null}))"]),
     };
 
     // A template that reads another column, one before the step and one after: the step runs between two steps that write
@@ -89,6 +93,53 @@ public sealed class StepConformanceTests
         }
 
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>
+    /// A step that writes a NULL into a column its source declares never null announces it nullable, before any row: the
+    /// contract of a branch that read none is the one its rows would give, and neither promises a value that is missing.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Announces_The_Nullability_Of_What_It_Hands_On(string step)
+    {
+        var spec = Steps[step];
+        var failures = new List<string>();
+        foreach (var args in new[] { spec.RewritesV }.OfType<string[]>().Concat(spec.NullsV))
+        {
+            using var input = NeverNullBatch();
+            var (output, columns) = await RunAsync(input, args);
+            var cell = string.Join(" ", args);
+            foreach (var batch in output)
+            {
+                using (batch)
+                {
+                    failures.AddRange(Described(cell, columns, batch.Schema));
+                    for (var i = 0; i < batch.ColumnCount; i++)
+                        if (batch.Column(i).NullCount > 0 && !batch.Schema.GetFieldByIndex(i).IsNullable)
+                            failures.Add($"{cell}: column '{batch.Schema.GetFieldByIndex(i).Name}' holds a NULL and is declared never null");
+                    if (spec.NullsV.Contains(args) && batch.Column("v").NullCount == 0)
+                        failures.Add($"{cell}: wrote no NULL into 'v', so the case proves nothing");
+                }
+            }
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>A text <c>v</c> declared never null, beside a number and a list that each hold a NULL.</summary>
+    private static RecordBatch NeverNullBatch()
+    {
+        var o = new Int32Array.Builder().AppendNull().Append(2).Build();
+        var v = new StringArray.Builder().Append("a").Append("b").Build();
+        var lists = new ListArray.Builder(StringType.Default);
+        var items = (StringArray.Builder)lists.ValueBuilder;
+        for (var row = 0; row < 2; row++)
+        {
+            lists.Append();
+            items.Append("x").AppendNull();
+        }
+        var l = lists.Build();
+        return new RecordBatch(new Schema([new Field("o", Int32Type.Default, true), new Field("v", StringType.Default, false), new Field("l", l.Data.DataType, true)], null), [o, v, l], 2);
     }
 
     private static async Task<IReadOnlyList<string>> JudgeAsync(string cell, ArrowTypeCase typeCase, string[] stepArgs, bool betweenTemplates, bool leavesV)
@@ -134,8 +185,7 @@ public sealed class StepConformanceTests
         }
     }
 
-    // The columns the steps hand on against the batch they hand on: one field each, as the batch declares it, nullability
-    // aside, since a step whose script may return null declares its batches nullable and keeps the source's in the column.
+    // The columns the steps hand on against the batch they hand on: one field each, as the batch declares it.
     private static IEnumerable<string> Described(string cell, IReadOnlyList<PipeColumnInfo> columns, Schema schema)
     {
         if (columns.Count != schema.FieldsList.Count)
@@ -144,7 +194,7 @@ public sealed class StepConformanceTests
             yield break;
         }
         for (var i = 0; i < columns.Count; i++)
-            if (Describe(columns[i].Field, nullability: false) != Describe(schema.FieldsList[i], nullability: false))
+            if (Describe(columns[i].Field) != Describe(schema.FieldsList[i]))
                 yield return $"{cell}: column {i} is described {Describe(columns[i].Field)} and handed on as {Describe(schema.FieldsList[i])}";
     }
 
@@ -276,10 +326,10 @@ public sealed class StepConformanceTests
         return string.Join(" -> ", messages);
     }
 
-    private static string Describe(Field field, bool nullability = true)
+    private static string Describe(Field field)
     {
         var metadata = field.HasMetadata ? string.Join(",", field.Metadata.OrderBy(m => m.Key).Select(m => $"{m.Key}={m.Value}")) : "";
-        return $"{field.Name}:{Spell(field.DataType)}{(nullability && field.IsNullable ? "?" : "")}{{{metadata}}}";
+        return $"{field.Name}:{Spell(field.DataType)}{(field.IsNullable ? "?" : "")}{{{metadata}}}";
     }
 
     // The type in full: every parameter that changes how its buffers read, children included.

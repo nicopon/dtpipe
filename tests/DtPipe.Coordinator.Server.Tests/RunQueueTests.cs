@@ -1089,7 +1089,7 @@ public sealed class RunQueueTests : IDisposable
         var service = new DeploymentService(
             new DeploymentLedger(), _inventory, _link, admission, registry,
             new LaunchPlanner(new AutoPlacer(bricks, _inventory, planner, _rights), bricks, _inventory, admission, _rights),
-            new BindingVerifier(bricks, new NodeRequests(_inventory, null!)),
+            new BindingVerifier(bricks, new NodeRequests(_inventory, null!), _bus, _options),
             new DeploymentStore(MemoryDeploymentStore.At(_options.StateDir), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance),
             _jobs, _bus, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
         var deployment = new Deployment

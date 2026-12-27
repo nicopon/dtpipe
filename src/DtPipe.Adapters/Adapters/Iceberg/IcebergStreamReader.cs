@@ -99,7 +99,7 @@ public sealed class IcebergStreamReader : IStreamReader
     {
         var arrays = new IArrowArray[read.ColumnCount];
         for (var i = 0; i < arrays.Length; i++)
-            arrays[i] = ParquetArrays.Retyped(read.Column(i), Schema!.GetFieldByIndex(i).DataType);
+            arrays[i] = ArrowRetype.Retyped(read.Column(i), Schema!.GetFieldByIndex(i).DataType);
 
         var announced = new RecordBatch(Schema!, arrays, read.Length);
         try

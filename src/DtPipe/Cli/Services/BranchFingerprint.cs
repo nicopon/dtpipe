@@ -115,6 +115,12 @@ internal static class BranchFingerprint
         Part(sb, "input", ConnectionStringSanitizer.Redact(job.Input));
         Part(sb, "from-checkpoint", job.FromCheckpoint ?? "");
         Part(sb, "from-contract", job.FromContract ?? "");
+        // A text source is read under what its schema file says: a file that changed is a source read otherwise.
+        if (DtPipe.Contracts.DeclaredSchema.NameIn(job) is { Length: > 0 } declared)
+        {
+            Part(sb, "schema-load", WithFileContent("@" + (DtPipe.Contracts.DeclaredSchema.PathOf(declared) ?? declared)));
+            Part(sb, "schema-load-mode", job.SchemaLoadMode ?? "");
+        }
         Part(sb, "batch", job.BatchSize.ToString(CultureInfo.InvariantCulture));
         Part(sb, "bytes", job.MaxBatchBytes.ToString(CultureInfo.InvariantCulture));
         Part(sb, "limit", job.Limit.ToString(CultureInfo.InvariantCulture));

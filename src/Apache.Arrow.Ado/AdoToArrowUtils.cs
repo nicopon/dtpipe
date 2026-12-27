@@ -69,7 +69,7 @@ public static class AdoToArrowUtils
         {
             var col = columns[i];
             var logicalType = config.TypeResolver(col);
-            var isNullable = col.AllowDBNull ?? true;
+            var isNullable = config.NullabilityResolver(col);
             var name = string.IsNullOrEmpty(col.ColumnName) ? $"Column{i}" : col.ColumnName;
 
             IReadOnlyDictionary<string, string>? baseMetadata = logicalType.Metadata;

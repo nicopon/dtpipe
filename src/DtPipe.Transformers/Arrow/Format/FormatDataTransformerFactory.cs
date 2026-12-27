@@ -14,6 +14,8 @@ public class FormatDataTransformerFactory : TransformerFactoryBase<FormatOptions
 
 
     public override string Category => "Transformers";
+
+    public override bool IsDeclarative => true;
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Format.FormatOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(FormatOptions options)

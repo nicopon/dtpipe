@@ -31,12 +31,13 @@ public sealed partial class ArmedDeploymentTests
     }
 
     /// <summary>A verifier whose answer is held until a test lets it go, counting how often a node was asked.</summary>
-    private sealed class Held(BrickCatalog bricks, NodeRequests nodes, BindingVerdict verdict) : BindingVerifier(bricks, nodes)
+    private sealed class Held(BrickCatalog bricks, NodeRequests nodes, EventBus bus, CoordinatorServerOptions options, TimeProvider time, BindingVerdict verdict)
+        : BindingVerifier(bricks, nodes, bus, options, time)
     {
         public readonly TaskCompletionSource Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Count;
 
-        protected override async Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, string mode)
+        protected override async Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, BindingVerdict? last)
         {
             Interlocked.Increment(ref Count);
             await Gate.Task;
@@ -47,7 +48,7 @@ public sealed partial class ArmedDeploymentTests
     private Held HoldVerdict(BindingVerdict verdict)
     {
         Held? made = null;
-        _verifier = (bricks, nodes) => made = new Held(bricks, nodes, verdict);
+        _verifier = (bricks, nodes) => made = new Held(bricks, nodes, _bus, _options, _time, verdict);
         Restart();
         return made!;
     }
@@ -225,7 +226,7 @@ public sealed partial class ArmedDeploymentTests
         Assert.Equal(HealthStatus.Warning, second.Status);
         Assert.Equal(1, node.Count);
 
-        // The answer ends the read that said "in flight", though nothing the bus carries moved.
+        // The answer ends the read that said "in flight".
         node.Gate.SetResult();
         var done = await ViewWhenAsync(v => v.Causes.All(c => c.Code != HealthCauses.VerdictPending));
         Assert.Equal(HealthStatus.Ok, done.Status);
@@ -394,7 +395,7 @@ public sealed partial class ArmedDeploymentTests
         node.Gate.SetResult();
         var view = await ViewWhenAsync(v => v.Status == HealthStatus.Critical);
 
-        var cause = Cause(view, HealthCauses.VerdictBreaking);
+        var cause = Cause(view, HealthCauses.ContractDrift);
         Assert.Equal(("src", "n"), (cause.Alias, cause.Node));
         Assert.Contains("id: int64 → int32", cause.Message);
     }
@@ -410,7 +411,7 @@ public sealed partial class ArmedDeploymentTests
         _bus.Publish("nodes", new { });
         var again = await ViewAsync();
 
-        Assert.Equal(HealthSeverity.Critical, Cause(view, HealthCauses.VerdictUnread).Severity);
+        Assert.Equal(HealthSeverity.Critical, Cause(view, HealthCauses.ContractUnobserved).Severity);
         Assert.Equal(HealthStatus.Critical, again.Status);
         Assert.Equal(1, node.Count);
     }
@@ -448,6 +449,7 @@ public sealed partial class ArmedDeploymentTests
     [InlineData("deploy")]
     [InlineData("deployments")]
     [InlineData("cursors")]
+    [InlineData("health")]
     public async Task What_The_Server_Publishes_About_The_State_Ends_The_Kept_Read(string subject)
     {
         await ArmedHealthyAsync();

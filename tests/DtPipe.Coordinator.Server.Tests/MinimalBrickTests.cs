@@ -122,10 +122,11 @@ public sealed class MinimalBrickTests : IDisposable
         Assert.Equal("brick:node-a/mirror", JobYaml.Scalar(_catalog.BranchOf(_catalog.Find("node-a/mirror")!), JobKeys.Output));
         Assert.Equal(BindingCauses.Unchecked, Assert.Single(_placer.Check(SinkJob, new Dictionary<string, Binding> { ["customers"] = new("", null, null, new BindingPin(source.Version)) })).Cause);
 
-        // A strict binding keeps the version, never the contract the sink was judged against.
-        var pins = new Dictionary<string, CheckedPin> { ["mirror"] = new("mirror", new BindingPin(sink.Version, "{}")) };
+        // A strict binding keeps the version and the contract the sink was judged against.
+        var seen = BindingPin.Of(sink.Version, """{"hash":"0123456789abcdef"}""");
+        var pins = new Dictionary<string, CheckedPin> { ["mirror"] = new("mirror", seen) };
         var bindings = Bindings.Pinned(BrickReferences.Expand(SinkJob, new Dictionary<string, Binding>()), pins, new HashSet<string> { "mirror" });
-        Assert.Equal(new BindingPin(sink.Version), bindings["mirror"].Pin);
+        Assert.Equal(seen, bindings["mirror"].Pin);
         Assert.Empty(_placer.Check(SinkJob, new Dictionary<string, Binding> { ["customers"] = new("", null, null, new BindingPin(source.Version)), ["mirror"] = bindings["mirror"] }));
     }
 

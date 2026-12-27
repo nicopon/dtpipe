@@ -28,12 +28,16 @@ internal sealed class NodeAgent : BackgroundService
     private readonly IReadOnlyList<DatasetInfo> _datasets;
     private readonly IReadOnlyDictionary<string, string> _environment;
     private readonly BrickHost _bricks;
+    private readonly TransformerTraits? _transformers;
     private readonly DelegatedJobs _jobs;
     private readonly FragmentGate? _gate;
     private readonly DtPipeCommand _command;
     private readonly ReadWorkers? _readWorkers;
     private readonly FragmentStandbyPool? _standbyPool;
     private string? _dtpipeVersion;
+
+    // Asked of the dtpipe once, before the first announcement: whether it holds a source to a contract a launch hands it.
+    private bool _launchContracts;
     private readonly OidcTokenClient _tokens;
     // Resolved once, at start, like the client secret: a client made later takes the same key. The client and the announcement are
     // both made from it, so what the node says it applies is what its client applies.
@@ -101,6 +105,7 @@ internal sealed class NodeAgent : BackgroundService
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);
+        _transformers = definition.Transformers;
         _gate = definition.Gate;
         _command = dtpipe;
         _jobs = new DelegatedJobs(_options.Name, _policy == FragmentPolicy.AnyFragment, dtpipe);
@@ -144,6 +149,7 @@ internal sealed class NodeAgent : BackgroundService
         hub.On<string, int, BrickSample>(NodeChannel.SampleBrick, (id, rows) => _bricks.SampleAsync(id, rows));
         hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickPreview>(NodeChannel.PreviewBrickWithValues, (id, rows, values) => _bricks.PreviewAsync(id, rows, values));
         hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrickWithValues, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
+        hub.On<string, BrickObservation>(NodeChannel.ObserveBrick, id => _bricks.ObserveAsync(id));
         hub.On<string, string, string, SourceCheck>(NodeChannel.CheckSource, (id, contract, mode) => _bricks.CheckSourceAsync(id, contract, mode));
         hub.On<string, string, SinkCheck>(NodeChannel.CheckSink, (id, contract) => _bricks.CheckSinkAsync(id, contract));
         // Registered whatever the setting: a host that does not send a brick's text refuses the request by its name rather than leave it unanswered.
@@ -170,11 +176,14 @@ internal sealed class NodeAgent : BackgroundService
 
         // Schemas are inspected before the first announcement, so the coordinator never shows a
         // brick without the columns its node could read.
-        await _bricks.InspectAsync(ct);
+        await _bricks.InspectAsync(ct, _transformers);
         (_dtpipeVersion, var versionFailure) = await _command.VersionAsync(ct);
         if (_dtpipeVersion is null)
             _logger.LogWarning("{DtPipe} did not say its version, so the node announces none: {Why}", _dtpipePath, versionFailure);
         else _logger.LogInformation("Node {Name} runs dtpipe {Version} from {DtPipe}", _options.Name, _dtpipeVersion, _dtpipePath);
+        // The host and its dtpipe may be of two releases, and a branch that declares a schema is refused by one that does not know the key.
+        if (Role == NodeRole.Data && !(_launchContracts = await _command.KnowsFlagAsync(FragmentLaunch.SchemaRefusalFlag, ct)))
+            _logger.LogInformation("Node {Name}: its dtpipe does not hold a source to a contract a run hands it, so the node takes none", _options.Name);
 
         await ConnectAsync(hub, ct);
         _logger.LogInformation("Node {Name} ({Role}, {Bricks} brick(s), {Policy}) connected to {Url} as {ClientId}",
@@ -339,7 +348,7 @@ internal sealed class NodeAgent : BackgroundService
                 (runId, fragment) => _forwarder.For(_hostLoggers, _options.Name, fragment, runId).CreateLogger(typeof(FragmentRun).FullName!),
                 _logger, _options.UnwiredRunTimeout, _options.FaultInjection, _options.ArrowCompression, _options.ArrowCompressionLevel,
                 _options.ReadChunkBytes, edgesOnly: _policy == FragmentPolicy.AnyFragment, maxRuns: _options.MaxRuns,
-                standbyPool: _standbyPool);
+                standbyPool: _standbyPool, launchContracts: _launchContracts);
             runs.Bind();
             _runs = runs;
             _standbyPool?.WarmInBackground();
@@ -398,16 +407,19 @@ internal sealed class NodeAgent : BackgroundService
 
     private static readonly TimeSpan DataPlaneWatchInterval = TimeSpan.FromSeconds(3);
 
-    /// <summary>The requests this host answers that extend an older one, named in its announcement so that a coordinator asks them of it alone.</summary>
-    internal static readonly string[] ExtendedRequests = [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues];
+    /// <summary>The requests this host answers that a host of an earlier release does not know, named in its announcement so that a coordinator asks them of it alone.</summary>
+    internal static readonly string[] ExtendedRequests =
+        [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues, NodeChannel.ObserveBrick];
 
     /// <summary>
     /// What a host announces it offers: <see cref="NodeAnnouncement.RawFragments"/> when it registered a gate, the cursors of its bricks,
-    /// the requests that extend an older one, and <see cref="NodeAnnouncement.BrickTexts"/> only when its own configuration sends a brick's
-    /// text (<see cref="DtPipeNodeOptions.ServeBrickText"/>).
+    /// the requests that extend an older one, <see cref="NodeAnnouncement.LaunchContracts"/> when its dtpipe takes them, and
+    /// <see cref="NodeAnnouncement.BrickTexts"/> only when its own configuration sends a brick's text
+    /// (<see cref="DtPipeNodeOptions.ServeBrickText"/>).
     /// </summary>
-    internal static IReadOnlyList<string> CapabilitiesOf(DtPipeNodeOptions options, bool rawFragments) =>
+    internal static IReadOnlyList<string> CapabilitiesOf(DtPipeNodeOptions options, bool rawFragments, bool launchContracts = false) =>
         [.. rawFragments ? new[] { NodeAnnouncement.RawFragments } : [], NodeAnnouncement.BrickCursors, .. ExtendedRequests,
+            .. launchContracts ? new[] { NodeAnnouncement.LaunchContracts } : [],
             .. options.ServeBrickText ? new[] { NodeAnnouncement.BrickTexts } : []];
 
     private async Task AnnounceAsync()
@@ -418,7 +430,7 @@ internal sealed class NodeAgent : BackgroundService
         {
             await _hub!.InvokeAsync(NodeChannel.Announce,
                 new NodeAnnouncement(_options.Name, _options.Description, _datasets, Role, _bricks.Bricks,
-                    Capabilities: CapabilitiesOf(_options, rawFragments: _gate is not null),
+                    Capabilities: CapabilitiesOf(_options, rawFragments: _gate is not null, launchContracts: _launchContracts),
                     DtpipeVersion: _dtpipeVersion, InstanceId: _instanceId, Origin: $"{Environment.MachineName}:{Environment.ProcessId}",
                     DataPlaneClientId: _node?.ClientId, DataPlaneProtection: _endToEnd.Protection, KeyId: _endToEnd.KeyId), bounded.Token);
         }

@@ -28,6 +28,8 @@ public class ComputeDataTransformerFactory : TransformerFactoryBase<ComputeOptio
 
     public override string Category => "Transformers";
 
+    public override bool IsDeclarative => false;
+
     public override IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)
     {
         var mappings = new List<string>();

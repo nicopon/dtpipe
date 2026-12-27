@@ -255,14 +255,15 @@ def library_page(browser):
     if armed_here:
         SESSION.call(f"/api/library/{probe}/deploy", {})
     try:
-        armed = {h["id"]: h["status"] for h in SESSION.call("/api/health")["pipelines"]}
         chips = ("Object.fromEntries([...document.querySelectorAll('.lib-item')]"
                  ".map(r => [r.querySelector('.lib-title .mono').textContent, r.querySelector('[data-health]')?.dataset.health ?? null]))")
         browser.js("location.hash = '#/library'")
         shown = {}
         for _ in range(60):
+            # A status moves when the nodes have said what the bricks produce, and the page follows.
+            armed = {h["id"]: h["status"] for h in SESSION.call("/api/health")["pipelines"]}
             shown = browser.js(chips) or {}
-            if probe in armed and shown.get(probe) == armed[probe]:
+            if probe in armed and shown and all(status == armed.get(i) for i, status in shown.items()):
                 break
             time.sleep(0.5)
         wrong += [f"{i} health chip {shown.get(i)!r}, health {armed.get(i)!r}" for i in shown if shown[i] != armed.get(i)]

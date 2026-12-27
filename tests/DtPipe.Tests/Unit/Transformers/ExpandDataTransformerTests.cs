@@ -19,7 +19,7 @@ public class ExpandDataTransformerTests
     }
 
     [Fact]
-    public async Task InitializeAsync_ShouldNotModifyColumns()
+    public async Task InitializeAsync_ChangesNothingButTheNullabilityOfItsColumns()
     {
         // Arrange
         var options = new ExpandOptions { Expand = new[] { "return [row];" } };
@@ -30,7 +30,7 @@ public class ExpandDataTransformerTests
         var result = await transformer.InitializeAsync(columns);
 
         // Assert
-        Assert.Equal(columns, result);
+        Assert.Equal(columns.Select(c => c.Nullable()), result);
     }
 
     [Fact]

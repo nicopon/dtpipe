@@ -71,11 +71,7 @@ public sealed class MySqlReader : AdoColumnarReader
                      .Where(x => x.c.DataType == typeof(Guid))
                      .Select(x => x.i));
 
-        Config = new AdoToArrowConfigBuilder()
-            .SetTypeResolver(DeclaredTypeResolver)
-            .SetTargetBatchSize(BatchSize)
-            .SetMaxBatchBytes(MaxBatchBytes)
-            .Build();
+        Config = DeclaredConversion();
 
         _consumerFactory = (arrowType, colIdx) =>
             guidColumnIndexes.Contains(colIdx)

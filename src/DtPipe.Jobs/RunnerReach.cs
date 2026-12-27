@@ -20,7 +20,7 @@ public static class RunnerReach
 
     /// <summary>What a branch keeps on the host's disk beside its reader and writer, as the job file names it.</summary>
     public static readonly IReadOnlyList<string> Places =
-        ["checkpoint", "from-checkpoint", "contract-save", "from-contract", "metrics-path", "cursor", "state"];
+        ["checkpoint", "from-checkpoint", "contract-save", "from-contract", "schema-load", "metrics-path", "cursor", "state"];
 
     /// <summary>Whether <paramref name="branch"/> runs a DuckDB init script, which reaches what its edges do not.</summary>
     public static bool RunsInitScript(YamlMappingNode branch) =>

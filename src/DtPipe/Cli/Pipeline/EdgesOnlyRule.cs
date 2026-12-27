@@ -62,6 +62,6 @@ public static class EdgesOnlyRule
     // What a branch keeps on the host's disk beside its reader and writer.
     private static (string Key, string? Value)[] Places(JobDefinition job) =>
     [
-        ("checkpoint", job.Checkpoint), ("from-checkpoint", job.FromCheckpoint), ("from-contract", job.FromContract), ("metrics-path", job.MetricsPath), ("cursor", job.Cursor), ("state", job.State),
+        ("checkpoint", job.Checkpoint), ("from-checkpoint", job.FromCheckpoint), ("from-contract", job.FromContract), ("schema-load", job.SchemaLoad), ("metrics-path", job.MetricsPath), ("cursor", job.Cursor), ("state", job.State),
     ];
 }

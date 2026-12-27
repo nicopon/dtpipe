@@ -28,8 +28,8 @@ internal static class LibraryEndpoints
             var bound = BrickReferences.Expand(request.Yaml, Bindings.Merge(held, request.Bindings));
             var (refused, check) = await CheckedAsync(validator, request.Yaml, bound, ct);
             if (refused is not null) return refused;
-            // The entries to write: those the request names, those the check re-pinned, which have a mode other than strict, and the
-            // referenced bricks, which every mode pins at a version.
+            // The entries to write: those the request names, those in a mode other than strict, and the referenced bricks, which the
+            // check pinned in every mode. A mode still absent is the library's to write: it knows, under its lock, which binding is new.
             var pinned = Bindings.Pinned(bound, check!.Pins, referenced);
             var written = pinned.Where(b => request.Bindings?.ContainsKey(b.Key) == true || !Bindings.IsStrict(b.Value) || referenced.Contains(b.Key))
                 .ToDictionary(b => b.Key, b => b.Value, StringComparer.Ordinal);
@@ -115,8 +115,8 @@ internal static class LibraryEndpoints
                 launch.Ok, launch.Ok ? null : launch.Refusal,
                 [.. (launch.EdgeProtections ?? []).Select(e => new EdgeProtectionView(e.ProducerFragment, e.ConsumerFragment, e.Protection, e.Refusal))]));
         });
-        // Arms the pipeline at the commit the library holds, with the bindings it holds. A reference no check has pinned is checked and
-        // pinned first, in a commit of its own (LibraryArming). The plan a launch would make now must hold and every node must answer
+        // Arms the pipeline at the commit the library holds, with the bindings it holds. A reference no check has pinned, or whose pin
+        // lacks its contract, is checked and pinned first, in a commit of its own (LibraryArming). The plan a launch would make now must hold and every node must answer
         // for its fragments; a refused arming is not kept.
         designer.MapPost("/library/{id}/deploy", async (string id, HttpContext http, PipelineLibrary library, LibraryArming arming, CancellationToken ct) =>
         {

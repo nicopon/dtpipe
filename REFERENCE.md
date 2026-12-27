@@ -250,7 +250,10 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 
 > `dtpipe providers` lists what the binary carries, as a table on stderr. `dtpipe providers --format
 > json` writes the same inventory to stdout for a script: one object per component with `name`,
-> `kind` (`reader`, `writer` or `stream-processor`), `stdio` and `category`.
+> `kind` (`reader`, `writer`, `stream-processor` or `transformer`), `stdio` and `category`. A
+> `transformer` also has `declarative`: `true` when its options say all it does, `false` when it
+> runs code or reads a file. A source brick may carry only the first
+> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)).
 
 > For Stdin/Stdout: use `-` as the connection string (`csv:-`) or the bare provider name (`csv` =
 > `csv:-`).
@@ -302,8 +305,6 @@ strings:
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
-| `--schema-save` | `people.dtschema` | Save the schema a text reader discovered, to reuse it with `--schema-load` |
-| `--schema-load` | `people.dtschema` | Take the column types from a saved schema instead of inferring them |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -355,6 +356,7 @@ sits in, wherever it falls among the step's flags.
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
 | `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text: a date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
 | `--null` | `"ColName"` | Force a column to NULL |
+| `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
@@ -632,6 +634,14 @@ The pg reader cannot read these 2 columns, and nothing was read:
 Write each expression in the query where the column is selected.
 ```
 
+**A column of a query has a name, or the reader refuses it when it opens.** SQL Server names no
+expression and MySQL no empty text, so `SELECT COUNT(*) FROM orders` stops there on SQL Server;
+write `SELECT COUNT(*) AS total FROM orders`. The message gives the rank of every such column:
+
+```
+The query gives no name to columns 1, 3 of its result, and nothing was read. Name each one in the query with AS, for example: SELECT COUNT(*) AS total.
+```
+
 **Each type travels in one form, whichever encoding its source uses.** A source that holds Arrow or
 Parquet (`duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`) may write one type several ways; its
 reader brings the column, at any depth, to the form every step and every writer knows:
@@ -771,6 +781,8 @@ dtpipe -i "exports/part-?.jsonl" -o "pg:Host=…" --table events
 - **The schema is the first file's, types included.** A later file with different columns, or the
   same columns read as other types, stops the run and names it, rather than dropping, misaligning
   or reinterpreting them. For a text format, `--column-types` fixes the types of every file.
+- **Every column is nullable**, whatever the files declare and even when only one matches: the first
+  file cannot say what the next one holds. `--not-null "id"` declares a column never null again.
 - **Matching nothing is an error**, not an empty read.
 - **The wildcard stays in the file name.** A pattern spanning directories is not supported; object
   storage supports one (`s3://bucket/dt=*/part-*.parquet`, `az://container/dt=*/part-*.parquet`).
@@ -866,6 +878,8 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--from-checkpoint` | `<key>` | Resume this branch from a stored checkpoint instead of its input |
 | `--contract-save` | `orders.json` | Write the schema this branch produces to a contract file — see [Contracts](#the-schema-a-pipeline-produces-is-a-contract) |
 | `--from-contract` | `orders.json` | Take this branch's source schema from a contract, with no rows — see [Contracts](#the-schema-a-pipeline-produces-is-a-contract) |
+| `--schema-load` | `orders-source.json` | Declare the schema of this branch's source, whatever the source: the run is refused before its first row when the source gives another — see [Declaring the schema of a source](#declaring-the-schema-of-a-source) |
+| `--schema-load-mode` | `same` | How far the source may differ from `--schema-load`: `compatible` (default) or `same` |
 
 **Beside `--job`**, a command line gives no branch: `-i`, `-o`, `--from`, `--alias`, a transformer
 or a provider option is refused, naming the flag, since the file holds the branches and the flag
@@ -873,9 +887,10 @@ would change nothing. The flags that apply to every branch of the loaded job are
 `--batch-size`, `--max-batch-bytes`, `--sampling-rate`, `--sampling-seed`, `--prefix`, `--cursor`,
 `--state`, `--metrics-path`, `--dry-run`, `--session`, `--bind-compression`,
 `--bind-compression-level` and `--edges-only`; `--checkpoint`, `--from-checkpoint`,
-`--contract-save` and `--from-contract` are keys of the file, not overrides. The flags of the whole
-command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cursor-from`,
-`--bind-input`, `--bind-output`) are given beside it as anywhere.
+`--contract-save`, `--from-contract`, `--schema-load` and `--schema-load-mode` are keys of the file,
+not overrides. The flags of the whole command line (`--no-stats`, `--log`, `--strict-bindings`,
+`--export-job`, `--cursor-from`, `--bind-input`, `--bind-output`, `--schema-refusal`) are given
+beside it as anywhere.
 
 ---
 
@@ -939,6 +954,7 @@ command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cur
 | `--bind-compression none\|lz4\|zstd` | Compress the Arrow IPC stream of every `arrow:-` output |
 | `--bind-compression-level N` | Level of that codec; needs `--bind-compression`. Default: the codec's own |
 | `--edges-only` | Refuse every reader and writer that is not an `arrow:-` edge, and run `--sql` without external access |
+| `--schema-refusal FILE` | When a source is refused for its `schema-load`, write how it differs to `FILE` |
 
 A fragment keeps the boundary its text names — a branch whose input or output is exactly
 `arrow:-` — and a single shell pipe wires a two-process chain without either flag. Beyond one
@@ -966,20 +982,24 @@ nothing is given on the reading side. The two flags never enter a job's text. An
 a level that is not an integer is refused before the run starts. The `arrow` writer's `compression`
 option takes the same three values and is refused at build time when it holds anything else.
 
+`--schema-refusal` is for the program that starts the run. The error stays the same, and the file
+says it as JSON: the `branch` and its `differences`, a `column` and a `detail` each, never a value.
+No file is written when no source is refused.
+
 `--edges-only` is what a pipeline node gives a runner's fragment, whose host the fragments of every
 run share. The job's text may name `arrow:-` as an input or an output and nothing else; a location
 bound by `--bind-input` or `--bind-output` must be `-`, `pipe://<name>` or a file of the working
 directory named bare, which may also hold a branch's `contract-save`. A branch that sets
-`checkpoint`, `from-checkpoint`, `from-contract`, `metrics-path`, `cursor` or `state` is refused
-too, each by its branch, before any row moves. Transformers and processors stay: `--sql` reads the
-branches it names in `--from` and `--ref` and nothing else, with DuckDB's `enable_external_access`
-off, its threads and memory taken from the process's limits (a container's, not the host's), and
-its configuration locked, so a file, `ATTACH`, an extension or a `SET` is refused, and
-`--duck-init` is refused outright. An `@file` value (a `--compute`, `--filter` or `--expand` script
-read from a file) and a `${{cursor://<file>}}` are refused as well, and so is a `${{NAME}}` that is
-not a value the launch gives: the step reads no file, no variable and no keyring entry of its host.
-DuckDB spills to a dedicated temporary directory under the run directory (cleaned up on exit),
-and its `memory_limit` is divided by the node's `MaxRuns` (`DTPIPE_MAX_RUNS`).
+`checkpoint`, `from-checkpoint`, `from-contract`, `schema-load`, `metrics-path`, `cursor` or `state`
+is refused too, each by its branch, before any row moves. Transformers and processors stay: `--sql`
+reads the branches it names in `--from` and `--ref` and nothing else, with DuckDB's
+`enable_external_access` off, its threads and memory taken from the process's limits (a container's,
+not the host's), and its configuration locked, so a file, `ATTACH`, an extension or a `SET` is
+refused, and `--duck-init` is refused outright. An `@file` value (a `--compute`, `--filter` or
+`--expand` script read from a file) and a `${{cursor://<file>}}` are refused as well, and so is a
+`${{NAME}}` that is not a value the launch gives: the step reads no file, no variable and no keyring
+entry of its host. DuckDB spills to a dedicated temporary directory under the run directory (cleaned
+up on exit), and its `memory_limit` is divided by the node's `MaxRuns` (`DTPIPE_MAX_RUNS`).
 
 #### Implicit branch-split rules
 
@@ -1118,6 +1138,7 @@ branch-name:
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
 | `null` | `mappings: {col: ~}` | Value is ignored |
+| `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
 | `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
@@ -1697,7 +1718,7 @@ dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders
 | Field | Meaning |
 |:---|:---|
 | `hash` | SHA-256 of the canonical schema. An unchanged pipeline keeps it |
-| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none, in which case nested types are missing |
+| `schemaSource` | `batch` when taken from real rows; `columns` when the run produced none: the schema the branch announced, which is the one its rows would give. A column a step may write a null into (`--null`, `--compute`, `--expand`, `--window-script`, `--format-skip-null`) is nullable in both, until [`--not-null`](#data-transformations) says otherwise |
 | `enforcement` | What a sample run could guarantee about not writing to its source; empty for a real run |
 | `producer`, `branchAlias` | The build that captured it, and the branch it describes |
 
@@ -1738,9 +1759,49 @@ Exit `0` when the new contract still satisfies a consumer the old one satisfied,
 | A timestamp's time zone changed or dropped | **breaks** |
 | Extension metadata dropped (`arrow.uuid` → raw binary) | **breaks** |
 | Column order | indifferent |
+| A field inside a `struct`, a list or a map | by the rules above, at any depth |
+
+A nested field is named by its path: `address.city` for a field of a `struct`, `tags[]` for the
+element of a list, `labels[key]` and `labels[value]` for a map, `orders[].amount` when they nest.
+The name a file gives a list's element is not compared.
 
 A decimal with no declared width is written as `decimal128:38:18` with the field metadata
 `Apache.Arrow.Serialization:decimal-width = undeclared`.
+
+#### Declaring the schema of a source
+
+`--schema-load <file>` (`schema-load` in a job file) says what a branch expects of its source,
+before any step. Capture it with a command that has no step, then name it on the run:
+
+```bash
+dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders" \
+       -o null: --dry-run 100 --contract-save contracts/orders-source.json
+
+dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders" \
+       --schema-load contracts/orders-source.json --mask email -o parquet:orders.parquet
+```
+
+When the source gives another schema, the run and a `--dry-run` alike exit `1` before the first row
+and before the target is touched, naming each column. A value is never converted to fit.
+
+| `--schema-load-mode` | Accepts |
+|:---|:---|
+| `compatible` (default) | The changes the table above calls compatible |
+| `same` | No change, the order of the columns aside |
+
+The file is a contract. A `.dtschema` file is read as well, by its path or by its name under
+`.dtpipe/schemas/`.
+
+- **CSV, JSONL and XML are read under the schema**, which replaces inference: each column takes its
+  declared type, and a missing value in one declared `nullable: false` stops the run, naming the
+  record. A type no text is read in (a binary, a 16-bit integer) is refused.
+- **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
+  is refused only when it is declared `nullable: false`. JSONL refuses a key the schema does not
+  name; XML does not read an element it does not name. A field inside a `struct` or a list is not
+  held to `nullable: false`: a schema that declares one so is refused.
+- `--column-types` and `--auto-column-types` give the types again and are refused beside it.
+- It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
+  refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.
 
 ### Sessions
 
@@ -1951,6 +2012,7 @@ in environment variables or `@path` files.
 | `RightsSeed` / `LibrarySeed` | Initial rights JSON file / folder of `.yaml` (and `.bindings.json`) seeds for a new store |
 | `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
+| `Health__ContractMaxAge` | How long the schema a brick was last seen to produce counts, before a health read or a launch reads the brick again. A brick that can no longer be read is a warning, and refuses its launches past three times this age. Default: 15 min |
 | `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
 | `Health__MonitorRunsPerMinute` | Requests to `/health/runs` and `/health/runs/{id}` that one monitor identity is admitted per minute; the next one is refused 429 with `Retry-After`. Whole number from 1 to 6000, otherwise the start stops. Default: `30` |
 | `Nodes__ReadsPerReplica` | Brick reads (previews, samples, binding checks) the coordinator has in flight on one replica of a node; the others wait their turn at the coordinator, and a read's time limit starts when it is sent. Whole number from 1 to 64, otherwise the start stops. Keep it no higher than the node's `MaxBrickReads`. Default: `2` |
@@ -2006,22 +2068,28 @@ A **brick** is a read or a write the node's owner declared on the node's own dat
 it by reference: `input: brick:<node>/<brick>` reads a source, `output: brick:<node>/<brick>` with
 `from` writes a sink. `<id>.bindings.json`, beside its YAML in the library, keeps for each reference
 a mode (`strict`, `contract`, `compatible` or `tolerant`) that says how far the brick may change
-after it was checked, and the pin a check wrote. Arming a pipeline whose reference no check has
-pinned runs the check and writes the pin.
+after it was checked, and the pin a check wrote: the brick's version and the hash of its schema
+contract, whose file is `contracts/<alias>.json`. A save, or a seed that begins a library, writes
+`compatible` for a new reference that names no mode. Arming a pipeline whose reference no check has
+pinned, or whose pin has no contract, runs the check and writes the pin.
 
 #### A node from the CLI (`dtpipe node`)
 
 `dtpipe node` is a data node whose bricks are branches of the [pipeline grammar](#dag-syntax): a
 branch that only reads (`-i`) is a source, one that only writes (`-o`) is a sink, and its `--alias`
 is the brick's id. A command line holds any number of sources, or one sink; `--job FILE` holds both.
-A branch that reads another, transforms, or reads and writes is refused: that work belongs on a
-runner. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and `${{param://name}}` stay in the
-brick's text and are resolved only when the fragment runs. A brick declares its `parameters:` in its
-branch of a `--job` file (see [Parameters of a branch](#parameters-of-a-branch)), each with a
-default: a brick whose parameter has none is not offered. The node announces the declarations, an
-`enum`'s values included, to the coordinator, and gives its child the values of a launch as
-`DTPIPE_PARAMETERS`, a JSON object of name to value. A runner takes no value. `dtpipe node --runner`
-hosts no data and runs any fragment.
+A branch that reads another, or reads and writes, is refused: that work belongs on a runner. A
+source may carry the transformers `dtpipe providers --format json` calls `declarative`, which run on
+the node before any row leaves it ([an
+example](docs/distributed.md#bricks-that-hide-what-they-read)). The start is refused, naming the
+brick and the step, for any other transformer, for a `${{param://…}}` or a `${{cursor://…}}` in a
+step, and for a sink that carries one. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
+`${{param://name}}` stay in the brick's text and are resolved only when the fragment runs. A brick
+declares its `parameters:` in its branch of a `--job` file (see [Parameters of a
+branch](#parameters-of-a-branch)), each with a default: a brick whose parameter has none is not
+offered. The node announces the declarations, an `enum`'s values included, to the coordinator, and
+gives its child the values of a launch as `DTPIPE_PARAMETERS`, a JSON object of name to value. A
+runner takes no value. `dtpipe node --runner` hosts no data and runs any fragment.
 
 | Option | Description |
 |---|---|
@@ -2162,9 +2230,30 @@ may do.
 A service sends a bearer token from the provider's client-credentials flow; a person's token never
 reaches `/service`, and a service's never reaches `/api`.
 
+`/health/pipelines` answers what is known and waits for no node: a read that finds what a brick
+produces older than `Health__ContractMaxAge` starts another in the background, which the next read
+shows. Nothing else watches a brick, so poll at least that often. After the coordinator starts, the
+first read answers `warning` with `verdict-pending`.
+
+Each pipeline has a `status` (`ok`, `warning`, `critical`), the worst `severity` among its `causes`;
+an `info` cause changes no status. A cause has a `code`, a `message` and, when it is about one, an
+`alias`, a `node` or a `fragment`:
+
+| `code` | `severity` | Says |
+|:---|:---|:---|
+| `not-armed`, `deployment-failed`, `job-unreadable`, `check-failed` | `critical` | The pipeline is not deployed, its deployment failed, its job cannot be read, or its health cannot |
+| `unchecked`, `not-offered`, `not-a-brick`, `no-branch`, `unsupported-mode`, `offline` | `critical` | A reference is not checked yet, names no brick or branch there is, asks for a mode there is not, or its node is offline |
+| `no-runner`, `no-admissible-runner`, `no-eligible-replica`, `flow-rejected`, `protection-mismatch`, `plan-refused` | `critical` | No plan can run now: no host can take a fragment, the flow matrix forbids an edge, its two ends seal differently, or the message says why |
+| `cursor` | `critical` | A kept cursor refuses the run |
+| `brick-changed` | `critical`, `info` | The brick's declaration changed since the check: the run is refused in mode `strict`, told in the others |
+| `contract-drift`, `contract-unobserved`, `contract-unwatched`, `contract-unpinned` | by case | What the node read of the brick's schema: [Bricks and their versions](./docs/distributed.md#bricks-and-their-versions) |
+| `deploying`, `verdict-pending`, `replica-degraded`, `replicas-disagree` | `warning` | A deployment or a first reading is under way, some replicas of a node cannot run a fragment, or they offer different bricks |
+| `library-newer`, `library-removed`, `last-run` | `info` | The library holds another version, or none; how the last run ended |
+
 A run read on `/health/runs` carries its id, its pipeline and plan, its `state`, `queuedAt`,
 `startedAt` (none while queued) and `finishedAt`, the `reason` and `refusal` of a run that did not
-succeed, and `sinkMayBePartial`. A run that is over also carries what each fragment reported (exit
+succeed, and `sinkMayBePartial`. The `reason` of a run stopped by a source that moved names its
+columns. A run that is over also carries what each fragment reported (exit
 code, `local` or `remote` for where its fault began, rows counted per edge alias and `firstFault`,
 cut to 1000 characters) and the rows sent and received on each edge with the protection each end
 applied. A run in flight carries its plan and no count. The plan names the runner, each fragment at

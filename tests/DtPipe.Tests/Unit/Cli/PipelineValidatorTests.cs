@@ -59,6 +59,26 @@ public class PipelineValidatorTests
         Assert.Contains("'one', 'two'", error);
     }
 
+    /// <summary>A schema declared where nothing holds a source to it would be ignored, and the run exit 0 without the check.</summary>
+    [Theory]
+    [InlineData("c.json", "strict", null, "'compatible'")]
+    [InlineData(null, "same", null, "declares no schema")]
+    [InlineData("c.json", null, "orders", "reads other branches")]
+    public void ASchemaDeclaredThatNothingWouldHold_IsRejected(string? schema, string? mode, string? from, string expected)
+    {
+        var dag = new JobDagDefinition
+        {
+            Branches = [new BranchDefinition { Alias = "orders" }, new BranchDefinition { Alias = "b", StreamingAliases = from is null ? [] : [from] }]
+        };
+        var jobs = new Dictionary<string, JobDefinition>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["orders"] = new() { Input = "a.csv", Output = from is null ? "null:" : null },
+            ["b"] = new() { Input = from is null ? "b.csv" : null, From = from, Output = "null:", SchemaLoad = schema, SchemaLoadMode = mode }
+        };
+
+        Assert.Contains(expected, Assert.Single(PipelineValidator.Validate(dag, jobs, [])));
+    }
+
     /// <summary>
     /// A ref has no consumer but a processor. Without one the referenced branch was read in full
     /// and thrown away, and the run reported success over a result missing its columns — the shape

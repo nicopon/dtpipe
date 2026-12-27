@@ -2,7 +2,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Apache.Arrow;
-using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
@@ -52,7 +51,8 @@ public sealed class SqliteReader : AdoColumnarReader
 
         Reader = await ExecuteStatementAsync(System.Data.CommandBehavior.Default, ct);
 
-        // SQLite is dynamically typed — use GetFieldType(i) directly, assume all nullable
+        // SQLite is dynamically typed — use GetFieldType(i) directly. Every column is nullable: the driver describes the
+        // column of the table, and an outer join gives nulls in one it reports NOT NULL.
         var clrTypes = new Type[Reader.FieldCount];
         for (int i = 0; i < clrTypes.Length; i++)
             clrTypes[i] = Reader.GetFieldType(i);
@@ -73,11 +73,7 @@ public sealed class SqliteReader : AdoColumnarReader
         Schema = ArrowSchemaFactory.Create(Columns);
 
         // SQLite CLR types: long, double, string, byte[] — no special consumers needed
-        Config = new AdoToArrowConfigBuilder()
-            .SetTypeResolver(DeclaredTypeResolver)
-            .SetTargetBatchSize(BatchSize)
-            .SetMaxBatchBytes(MaxBatchBytes)
-            .Build();
+        Config = DeclaredConversion();
     }
 
     /// <summary>Rows the probe reads at most to find the first value of a column the driver typed as a blob.</summary>

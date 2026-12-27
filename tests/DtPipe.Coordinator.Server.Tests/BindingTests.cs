@@ -241,12 +241,12 @@ public sealed class BindingTests : IDisposable
     }
 
     [Fact]
-    public void A_Pin_Without_The_Contract_Its_Mode_Compares_Is_Unchecked_But_A_Tolerant_One_Needs_None()
+    public void A_Pin_Without_A_Contract_Blocks_In_No_Mode()
     {
         Announce("node-a", SourceBrick());
 
-        Assert.Equal(BindingCauses.Unchecked, Assert.Single(Check(Job, new() { ["customers"] = new Binding("", null, "compatible", new BindingPin("v")) })).Cause);
-        Assert.Empty(Check(Job, new() { ["customers"] = new Binding("", null, "tolerant", new BindingPin("v")) }));
+        foreach (var mode in BindingModes.All)
+            Assert.Empty(Check(Job, new() { ["customers"] = new Binding("", null, mode, new BindingPin(Version)) }));
     }
 
     [Fact]
@@ -353,14 +353,54 @@ public sealed class BindingTests : IDisposable
     {
         var library = Library();
         await library.SaveAsync("p", Job, "create", Ct,
-            bindings: new Dictionary<string, Binding> { ["customers"] = new Binding("", null, "tolerant", new BindingPin("v")), ["sink"] = new Binding("node-z", "sink") });
+            bindings: new Dictionary<string, Binding>
+            {
+                ["customers"] = new Binding("", null, "tolerant", BindingPin.Of("v", ContractText)),
+                ["sink"] = new Binding("node-z", "sink", Pin: BindingPin.Of("v", ContractText)),
+            });
+        var contracts = Path.Combine(_dir, "library", "pipelines", "p", "contracts");
+        Assert.Equal(["customers.json", "sink.json"], Directory.GetFiles(contracts).Select(Path.GetFileName).Order());
 
         await library.SaveAsync("p", Job.Replace("sink:", "renamed:"), "rename", Ct);
+
+        Assert.Equal(["customers.json"], Directory.GetFiles(contracts).Select(Path.GetFileName));
 
         var bindings = (await library.GetAsync("p", Ct))!.Bindings;
         Assert.Equal(["customers"], bindings.Keys);
         Assert.Equal("tolerant", bindings["customers"].Mode);
         Assert.DoesNotContain("sink", await File.ReadAllTextAsync(Path.Combine(_dir, "library", "pipelines", "p", "bindings.json"), Ct));
+    }
+
+    private const string ContractText = """{"version":1,"hash":"0123456789abcdef","schema":{"fields":[]}}""";
+
+    [Fact]
+    public async Task A_Pin_Whose_Contract_File_Is_Gone_Is_Read_As_One_Without_A_Contract_And_A_Save_Writes_It_Again()
+    {
+        var library = Library();
+        var pinned = new Dictionary<string, Binding> { ["customers"] = new Binding("", null, "compatible", BindingPin.Of("v", ContractText)) };
+        await library.SaveAsync("p", Job, "create", Ct, bindings: pinned);
+        var file = Path.Combine(_dir, "library", "pipelines", "p", "contracts", "customers.json");
+        File.Delete(file);
+
+        Assert.Equal(new BindingPin("v", null, "0123456789abcdef"), (await library.GetAsync("p", Ct))!.Bindings["customers"].Pin);
+
+        await library.SaveAsync("p", Job, "again", Ct, bindings: pinned);
+        Assert.Equal(ContractText, await File.ReadAllTextAsync(file, Ct));
+    }
+
+    [Fact]
+    public async Task A_New_Binding_Is_Born_Compatible_And_One_The_Library_Holds_Keeps_Its_Mode()
+    {
+        var library = Library();
+        await library.SaveAsync("p", Job, "create", Ct);
+        Assert.Equal("compatible", (await library.GetAsync("p", Ct))!.Bindings["customers"].Mode);
+
+        // What a library may hold of a reference: no entry at all, which reads as strict.
+        File.Delete(Path.Combine(_dir, "library", "pipelines", "p", "bindings.json"));
+        await library.SaveAsync("p", Job + "other:\n  input: brick:node-a/customers\n", "edit", Ct, bindings: Held(null, new BindingPin("v")));
+
+        var bindings = (await library.GetAsync("p", Ct))!.Bindings;
+        Assert.Equal(("strict", "compatible"), (Bindings.ModeOf(bindings["customers"]), bindings["other"].Mode));
     }
 
     [Fact]

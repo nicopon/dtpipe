@@ -2,7 +2,6 @@ using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
-using DtPipe.Core.Models;
 
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Helpers;
@@ -57,13 +56,26 @@ internal static class XmlTypeInferrer
         }
     }
 
-    /// <summary>The same for the columns of a schema, whose decimals read at the width it declares.</summary>
-    internal static void AddColumnParsers(Dictionary<string, XmlTypedColumn> parsers, IEnumerable<PipeColumnInfo> columns)
+    /// <summary>
+    /// The same for the fields of a schema at every depth, whose decimals read at the width it declares: a field of a struct has
+    /// its dot path, and the elements of a list the path of the list, since a repeated element has one.
+    /// </summary>
+    internal static void AddColumnParsers(Dictionary<string, XmlTypedColumn> parsers, IEnumerable<Field> fields, string under = "")
     {
-        foreach (var column in columns)
+        foreach (var field in fields)
         {
-            if (!parsers.ContainsKey(column.Name) && TypedTextCell.ParserOf(column.ClrType, DecimalWidth.Of(column.Precision, column.Scale)) is { } parser)
-                parsers[column.Name] = new XmlTypedColumn(parser, column.ClrType, null);
+            var path = under + field.Name;
+            var cell = field;
+            while (cell.DataType is ListType list) cell = list.ValueField;
+            if (cell.DataType is StructType structure)
+            {
+                AddColumnParsers(parsers, structure.Fields, path + ".");
+                continue;
+            }
+
+            var type = ArrowTypeMapper.GetClrTypeFromField(cell);
+            if (!parsers.ContainsKey(path) && TypedTextCell.ParserOf(type, DecimalWidth.Of(cell)) is { } parser)
+                parsers[path] = new XmlTypedColumn(parser, type, null);
         }
     }
     internal static string? InferTypeHint(List<string> samples)

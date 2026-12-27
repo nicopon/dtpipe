@@ -14,6 +14,8 @@ public class ProjectDataTransformerFactory : TransformerFactoryBase<ProjectOptio
 
 
     public override string Category => "Transformers";
+
+    public override bool IsDeclarative => true;
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Project.ProjectOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(ProjectOptions options)

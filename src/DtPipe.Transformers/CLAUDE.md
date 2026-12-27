@@ -3,6 +3,10 @@
 Each transformer lives in its own subdirectory (`Row/Expand/`, `Arrow/Filter/`…) with a matching
 sub-namespace.
 
+- **A factory answers `IsDeclarative` for itself**: `true` only when its options say all the step does, so it evaluates no code and
+  reads nothing but the rows it receives. A data node runs a brick's step on that word alone, beside data the coordinator never sees,
+  so a step that gains a script or a file changes its answer in the same commit. `[CI: ProvidersCommandTests — a factory handed the
+  JavaScript engine or the file resolver]` `[unchecked: a factory that reaches code or a file another way]`
 - **A columnar transformer that returns a new `RecordBatch` reusing any input column must wrap that
   column in `ArrowOwnership.RetainArray(...)`.** The segment runner disposes the input after the
   chain; without the retain the output points at freed buffers. Returning the *same* reference is
@@ -51,6 +55,11 @@ sub-namespace.
   or extension, and every step returns from `InitializeAsync` the `PipeColumnInfo` it received for
   such a column, so the columns it hands on describe the batches that follow it. A column the step writes
   takes a new `PipeColumnInfo` (`Rewritten`) whose field describes what it writes; a column a script
-  writes keeps no width the source declared (`ProducedValue.WrittenField`). Its nullability stays the
-  source's, and the batches declare it nullable when a script may return null.
+  writes keeps no width the source declared (`ProducedValue.Written`). `[CI: StepConformanceTests]`
+- **A step that may write a null into a column announces it nullable**, from `InitializeAsync` and in its batches alike
+  (`PipeColumnInfo.Nullable`), so a contract says the same over no row as over many, and never promises a value a step
+  removed. A script may return null, whatever it reads: each column it can write is nullable, which for `--expand` and
+  `--window-script` is every column of the row. Never read a script to spare a column: a rewrite that changes nothing of
+  its result would change the contract. `--not-null` is how an author says a column holds none, and it is held to it on
+  every batch.
   `[CI: StepConformanceTests]`

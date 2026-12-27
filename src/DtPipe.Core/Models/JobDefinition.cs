@@ -31,6 +31,12 @@ public record JobDefinition
     /// <summary>Read this branch's schema from a contract instead of a source (--from-contract).</summary>
     public string? FromContract { get; init; }
 
+    /// <summary>The schema this branch declares for its source, a contract or a <c>.dtschema</c> file (--schema-load).</summary>
+    public string? SchemaLoad { get; init; }
+
+    /// <summary>How far the source may differ from <see cref="SchemaLoad"/> (--schema-load-mode); null for the default.</summary>
+    public string? SchemaLoadMode { get; init; }
+
     /// <summary>Session the checkpoints belong to (--session); null lets the precedence chain decide.</summary>
     public string? Session { get; init; }
     public string? MetricsPath { get; init; }

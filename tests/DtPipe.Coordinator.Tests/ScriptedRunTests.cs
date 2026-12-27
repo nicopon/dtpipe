@@ -106,14 +106,16 @@ public class ScriptedRunTests
         public RunOrchestrator Orchestrator { get; }
 
         /// <summary>One replica per node, its TransportR client registered like a node's.</summary>
-        public async Task<Harness> WithNodesAsync(params string[] nodes)
+        public Task<Harness> WithNodesAsync(params string[] nodes) => WithNodesAsync(nodes, _ => null);
+
+        public async Task<Harness> WithNodesAsync(string[] nodes, Func<string, string[]?> capabilitiesOf)
         {
             foreach (var node in nodes)
             {
                 var client = Guid.NewGuid();
                 await _state.SaveClientAsync(new ClientRegistration(client, "data-" + node, ["test"], null, null, DateTime.UtcNow, Subject: node));
                 var announcement = new NodeAnnouncement(
-                    node, "", [], NodeRole.Runner, [], InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
+                    node, "", [], NodeRole.Runner, [], capabilitiesOf(node), InstanceId: Guid.NewGuid(), DataPlaneClientId: client);
                 Link.Replicas[node] = _registry.Announce("connection-" + node, node, announcement, ["test"], () => { });
             }
             return this;
@@ -182,6 +184,31 @@ public class ScriptedRunTests
 
         Assert.Equal(new Dictionary<string, string> { ["region"] = "EU" }, harness.Link.Launches.Single(l => l.Spec.Fragment == "p").Parameters);
         Assert.Null(harness.Link.Launches.Single(l => l.Spec.Fragment == "c").Parameters);
+        cancel.Cancel();
+        await run.WaitAsync(Wait);
+    }
+
+    /// <summary>
+    /// The contracts of a fragment go to a replica that says it takes them, and one that does not say so is launched as an earlier coordinator
+    /// would: with no contract, and no refusal.
+    /// </summary>
+    [Fact]
+    public async Task AFragmentsContracts_AreSentToAReplicaThatTakesThem_AndToNoOther()
+    {
+        var harness = await new Harness().WithNodesAsync(["p", "c"], node => node == "p" ? [NodeAnnouncement.LaunchContracts] : null);
+        harness.Link.OnCancel = fragment =>
+        {
+            _ = Task.Run(() => harness.Link.ExitAsync(fragment, 1, "Remote"));
+            return Task.FromResult(true);
+        };
+        var contracts = new Dictionary<string, ContractLaunch> { ["x"] = new("{}", ContractRules.Compatible) };
+        var pair = Harness.Pair();
+        using var cancel = new CancellationTokenSource();
+        var run = harness.Orchestrator.RunAsync(pair with { Fragments = [.. pair.Fragments.Select(f => f with { Contracts = contracts })] }, cancel.Token);
+        await harness.UntilAsync(() => harness.Link.Launches.Count == 2, "both fragments to be launched");
+
+        Assert.Equal(contracts, harness.Link.Launches.Single(l => l.Spec.Fragment == "p").Contracts);
+        Assert.Null(harness.Link.Launches.Single(l => l.Spec.Fragment == "c").Contracts);
         cancel.Cancel();
         await run.WaitAsync(Wait);
     }

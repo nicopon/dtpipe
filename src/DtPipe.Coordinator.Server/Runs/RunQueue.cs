@@ -1,8 +1,10 @@
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Coordinator.Server.Runs;
 
@@ -338,6 +340,7 @@ internal sealed class RunQueue
         RunPlan journaled;
         IReadOnlyList<RunFragment> fragments;
         IReadOnlyDictionary<string, string> values;
+        IReadOnlyDictionary<string, Binding> bindings;
         try
         {
             if (deployment is null) throw new ConflictException($"'{pipelineId}' is no longer deployed.");
@@ -350,7 +353,7 @@ internal sealed class RunQueue
             {
                 deployment.Gate.Release();
             }
-            var (launch, bindings, verdicts) = await _deployments.PlanForRunAsync(deployment, ticket.Cancel.Token);
+            (var launch, bindings, var verdicts) = await _deployments.PlanForRunAsync(deployment, ticket.Cancel.Token);
             if (!launch.Ok) throw new ConflictException(launch.Refusal);
             plan = launch.Plan;
             var roles = new Dictionary<string, NodeRole>(StringComparer.Ordinal);
@@ -377,9 +380,11 @@ internal sealed class RunQueue
                 Fragments = [.. journaled.Fragments.Select(f => ofFragment.TryGetValue(f.Name, out var ran) ? f with { Parameters = ran } : f)],
             };
             var starts = _cursors.Launches(pipelineId, plan, values);
+            var contracts = ContractsByFragment(plan, bindings, verdicts);
             fragments = _deployments.RunFragmentsOf(plan)
                 .Select(f => starts.TryGetValue(f.Name, out var cursor) ? f with { Cursor = cursor } : f)
-                .Select(f => ofFragment.TryGetValue(f.Name, out var given) ? f with { Parameters = given } : f).ToList();
+                .Select(f => ofFragment.TryGetValue(f.Name, out var given) ? f with { Parameters = given } : f)
+                .Select(f => contracts.TryGetValue(f.Name, out var held) ? f with { Contracts = held } : f).ToList();
         }
         catch (Exception ex)
         {
@@ -407,6 +412,10 @@ internal sealed class RunQueue
         {
             var result = await _orchestrator.RunAsync(spec, ticket.Cancel.Token);
             final = view with { State = StateOf(result.Outcome), Result = result, Description = result.Describe() };
+            // A fragment that failed by itself while held to what was observed: its source may have moved since, so it is observed again.
+            _deployments.Outdate(fragments
+                .Where(f => f.Contracts is not null && result.Reports.GetValueOrDefault(f.Name) is { Origin: FaultOrigin.Local })
+                .SelectMany(f => f.Contracts!.Keys).Select(alias => bindings[alias]));
             // Kept at the verdict of the whole run, before the run leaves the ledger: the next run of the pipeline reads it.
             if (result.Outcome == RunOutcome.Succeeded && _cursors.Commit(spec.RunId, pipelineId, plan, result, values) is { Count: > 0 } kept)
             {
@@ -445,6 +454,25 @@ internal sealed class RunQueue
             f => f.Name,
             f => (IReadOnlyDictionary<string, string>)f.ParameterNames!.ToDictionary(n => n, n => values[n], StringComparer.Ordinal),
             StringComparer.Ordinal);
+
+    /// <summary>
+    /// What each fragment's launch holds its source bricks to, by fragment and by alias: the contract the verdict of the binding was given on
+    /// (<see cref="BindingVerdict.Contract"/>), under the rule of its mode. A fragment with none is not in it.
+    /// </summary>
+    private static Dictionary<string, IReadOnlyDictionary<string, ContractLaunch>> ContractsByFragment(
+        DistributionPlan plan, IReadOnlyDictionary<string, Binding> bindings, IReadOnlyDictionary<string, BindingVerdict> verdicts)
+    {
+        var byFragment = new Dictionary<string, IReadOnlyDictionary<string, ContractLaunch>>(StringComparer.Ordinal);
+        foreach (var fragment in plan.Fragments)
+        {
+            var held = new Dictionary<string, ContractLaunch>(StringComparer.Ordinal);
+            foreach (var unit in (fragment.Composition ?? []).Where(u => u.Kind is FragmentUnitKind.Source or FragmentUnitKind.SourceSend))
+                if (verdicts.GetValueOrDefault(unit.Key)?.Contract is { } contract && Bindings.RuleOf(bindings[unit.Key]) is { } rule)
+                    held[unit.Key] = new ContractLaunch(contract, rule);
+            if (held.Count > 0) byFragment[fragment.Name] = held;
+        }
+        return byFragment;
+    }
 
     private static RunState StateOf(RunOutcome outcome) => outcome switch
     {

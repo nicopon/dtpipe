@@ -33,7 +33,7 @@ internal abstract class CsvColumn
             : clrType == typeof(int) ? new Int(rows)
             : clrType == typeof(double) ? new Double(rows)
             : clrType == typeof(bool) ? new Bool()
-            : clrType == typeof(decimal) && field.DataType is Decimal128Type decimalType ? new Decimal(decimalType)
+            : clrType == typeof(decimal) && field.DataType is Decimal128Type decimalType ? new Decimal(decimalType, DecimalWidth.Of(field))
             : clrType == typeof(DateTime) && field.DataType is TimestampType timestampType ? new Timestamp(timestampType)
             : new Parsed(parser, field);
 
@@ -117,13 +117,13 @@ internal abstract class CsvColumn
         public override IArrowArray Build() => _builder.Build();
     }
 
-    private sealed class Decimal(Decimal128Type type) : CsvColumn
+    private sealed class Decimal(Decimal128Type type, DecimalWidth width) : CsvColumn
     {
         private readonly Decimal128Array.Builder _builder = new(type);
 
         public override bool Append(string text)
         {
-            if (!TextNumber.TryReadDecimal(text, out var value) || !DecimalWidth.Undeclared.TryRead(value, out var read)) return false;
+            if (!TextNumber.TryReadDecimal(text, out var value) || !width.TryRead(value, out var read)) return false;
             _builder.Append(DecimalWidth.ForBuilder(read, type.Scale));
             return true;
         }

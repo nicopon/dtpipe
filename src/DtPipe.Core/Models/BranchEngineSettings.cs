@@ -31,6 +31,12 @@ public sealed record BranchEngineSettings(
     string? ContractSave = null,
     string? FromContract = null)
 {
+    /// <summary>The schema this branch declares for its source (--schema-load).</summary>
+    public string? SchemaLoad { get; init; }
+
+    /// <summary>How far the source may differ from it (--schema-load-mode).</summary>
+    public string? SchemaLoadMode { get; init; }
+
     public static BranchEngineSettings Default { get; }
         = new(Limit: 0, BatchSize: PipelineOptions.DefaultBatchSize, MaxBatchBytes: 0, SamplingRate: 1.0, SamplingSeed: null,
               DryRunCount: 0, NoStats: false, MetricsPath: null, Prefix: null,
@@ -54,5 +60,7 @@ public sealed record BranchEngineSettings(
         FromCheckpoint = FromCheckpoint ?? job.FromCheckpoint,
         ContractSave = ContractSave ?? job.ContractSave,
         FromContract = FromContract ?? job.FromContract,
+        SchemaLoad = SchemaLoad ?? job.SchemaLoad,
+        SchemaLoadMode = SchemaLoadMode ?? job.SchemaLoadMode,
     };
 }

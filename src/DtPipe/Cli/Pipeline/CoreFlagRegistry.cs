@@ -54,10 +54,15 @@ public static class CoreFlagRegistry
         // What a pipeline node gives a runner's child: it reads and writes its edges and nothing else.
         registry.Register(new FlagDef("--edges-only", new string[] { }, FlagArity.Boolean, FlagScope.Global, "Refuse every reader and writer that is not an 'arrow:-' edge, and run the SQL processor without external access", FlagStage.All));
 
+        // Where a pipeline node reads why its child refused a source: columns, never the text of an error.
+        registry.Register(new FlagDef("--schema-refusal", new string[] { }, FlagArity.Scalar, FlagScope.Global, "Write to this file, as JSON, how a source differs from its --schema-load when the run is refused for it", FlagStage.All));
+
         // Materialisation. Per-branch, and neither splits a branch: only -i and --from do.
         registry.Register(new FlagDef("--checkpoint", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Materialise this branch's output in the session store", FlagStage.All));
         registry.Register(new FlagDef("--contract-save", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Write the schema this branch produces to a contract file", FlagStage.All));
         registry.Register(new FlagDef("--from-contract", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Take this branch's source schema from a contract, with no rows", FlagStage.All));
+        registry.Register(new FlagDef("--schema-load", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Declare the schema of this branch's source, from a contract or a .dtschema file", FlagStage.All));
+        registry.Register(new FlagDef("--schema-load-mode", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "How far the source may differ from --schema-load (compatible, same)", FlagStage.All));
         registry.Register(new FlagDef("--from-checkpoint", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Resume this branch from a stored checkpoint", FlagStage.All));
     }
 }

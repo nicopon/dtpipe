@@ -1,0 +1,81 @@
+using System.Text.Json;
+using DtPipe.Coordinator.Contracts;
+using DtPipe.Jobs;
+using Microsoft.Extensions.Logging;
+
+namespace DtPipe.PipelineNode.Hosting;
+
+/// <summary>
+/// How a fragment's child holds a source brick to the contract its launch hands the node: a file of the run's own directory, named by the
+/// branch the node composed as the schema it declares. The brick's text and its version do not move, and the contract is data the child
+/// compares with, never a text it runs. What the child refuses comes back by a file too (<see cref="Read"/>).
+/// </summary>
+internal static class FragmentContracts
+{
+    // A refusal travels in one message of the node channel, whose size is bounded: a longer list closes the connection it is reported on.
+    private const int MaxDifferences = 100;
+    private const int MaxDetailLength = 500;
+
+    /// <summary>Why <paramref name="contracts"/> cannot be applied, or <c>null</c> when each names a rule this node knows.</summary>
+    public static string? Refusal(IReadOnlyDictionary<string, ContractLaunch> contracts) =>
+        contracts.FirstOrDefault(c => ContractRules.Known(c.Value.Rule) is null) is { Key: { } alias, Value: { } contract }
+            ? $"'{alias}' is held to a contract under the rule '{contract.Rule}', which this node does not know."
+            : null;
+
+    /// <summary>
+    /// <paramref name="yaml"/> with the contract of each source brick declared on its branch, and the branches held to one. A contract is left
+    /// aside where it does not describe what the branch reads: the owner said the schema or the types (<see cref="BrickRules.SaysItsSchema"/>),
+    /// the brick carries steps, after which the contract was taken, or the run gives one of its parameters another value than the default an
+    /// observation reads with.
+    /// </summary>
+    public static (string Yaml, IReadOnlyList<string> Held) Arm(
+        string yaml, IReadOnlyList<FragmentUnit> units, IReadOnlyDictionary<string, ContractLaunch> contracts,
+        IReadOnlyDictionary<string, string>? parameters, string directory)
+    {
+        var job = JobYaml.Parse(yaml);
+        var sources = units.Where(u => u.Kind is FragmentUnitKind.Source or FragmentUnitKind.SourceSend).Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
+        var held = new List<string>();
+        foreach (var (alias, branch) in JobYaml.Branches(job))
+        {
+            if (!sources.Contains(alias) || !contracts.TryGetValue(alias, out var contract)) continue;
+            if (BrickRules.SaysItsSchema(branch) || BrickRules.HasSteps(branch)) continue;
+            if (ParameterValues.Read(alias, branch).Declarations.Any(d => parameters?.GetValueOrDefault(d.Name) is { } given && given != d.Default)) continue;
+
+            Directory.CreateDirectory(directory);
+            var path = Path.GetFullPath(Path.Combine(directory, $"{alias}.contract.json"));
+            File.WriteAllText(path, contract.Contract);
+            JobYaml.Set(branch, "schema-load", path);
+            JobYaml.Set(branch, "schema-load-mode", contract.Rule);
+            held.Add(alias);
+        }
+        return held.Count == 0 ? (yaml, held) : (JobYaml.Serialize(job), held);
+    }
+
+    /// <summary>The file of <paramref name="directory"/> a child writes its refusal of a source in.</summary>
+    public static string RefusalPath(string directory) => Path.GetFullPath(Path.Combine(directory, "schema-refusal.json"));
+
+    /// <summary>
+    /// Why the child refused a source, or <c>null</c> when it wrote nothing, which is any other end; and nothing, with a warning, for a file
+    /// that cannot be read. A list too long for the message ends with how many columns it leaves out.
+    /// </summary>
+    public static SchemaRefusal? Read(string path, ILogger logger)
+    {
+        try
+        {
+            if (!File.Exists(path)) return null;
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            var differences = document.RootElement.GetProperty("differences").EnumerateArray()
+                .Select(d => new SchemaDifference(d.GetProperty("column").GetString() ?? "", Cut(d.GetProperty("detail").GetString() ?? ""))).ToList();
+            if (differences.Count > MaxDifferences)
+                differences = [.. differences.Take(MaxDifferences), new SchemaDifference("…", $"{differences.Count - MaxDifferences} more")];
+            return new SchemaRefusal(document.RootElement.GetProperty("branch").GetString() ?? "", differences);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            logger.LogWarning("The refusal of a source could not be read: {Error}", ex.Message);
+            return null;
+        }
+    }
+
+    private static string Cut(string text) => text.Length <= MaxDetailLength ? text : string.Concat(text.AsSpan(0, MaxDetailLength), "…");
+}

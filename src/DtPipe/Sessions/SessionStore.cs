@@ -16,8 +16,8 @@ public sealed class SessionMetadata
 }
 
 /// <summary>
-/// The on-disk store for one session's artefacts, under the .dtpipe/ convention SchemaStore
-/// already established — the same directory, extended, not a second one beside it.
+/// The on-disk store for one session's artefacts, under the .dtpipe/ directory a schema named to --schema-load
+/// is looked up in too.
 ///
 /// Layout:
 /// <code>

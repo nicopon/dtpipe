@@ -71,12 +71,18 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   schema only migrates forward. `[local: lab.sh stack up, twice; smoke.py library]` `[unchecked: the audiences]`
 - **`monitor-1` is the lab's supervisor**: a client of `idp-clients.json` and an identity of kind `monitor` in
   `rights-seed.json`, which reads `/health` and nothing else. A stack keeps its rights (in its store) across restarts, so
-  `smoke.py bricks` adds the identity through `POST /api/rights/identities` when the rights predate the seed.
+  `smoke.py` adds the identity through `POST /api/rights/identities` when the rights predate the seed.
   It arms `customers-mirror` for the check and undeploys it. `[local: smoke.py bricks - health, ui_check.py]`
 - **`launcher-1` is the lab's scheduler**: a client of `idp-clients.json` and an identity of kind `launcher` in
   `rights-seed.json` that lists `customers-mirror`, which starts its runs through `POST /service/runs` and reads them, and nothing
   else. `smoke.py bricks` creates the identity, or completes its list, when the rights predate the seed; it launches twice with one
   key and expects one run. `[local: smoke.py bricks - a service launches a run]`
+- **A drift case changes its source in place, in a table of its own.** `smoke.py drift` makes `smoke_probe` in node-1's `crm.sqlite` and
+  `probe.jsonl` beside it, which the bricks `probe-table`, `probe-protected` and `probe-events` read, publishes `smoke-drift` over one of
+  them into `node-4/drift-probe`, and drops the table, the file, the pipeline and the target whether the case passes or fails. Never
+  replace the database's file under a running node: its resident read worker keeps the SQLite file it opened. Every column carries a mark
+  of its case, so each pin is new to the coordinator and nothing observed by an earlier play answers for it. Only a pipeline of
+  the library is observed and held, so no case goes through `/api/deploy`. `[local: smoke.py drift]`
 - **The host the rights do not know is launched by one module.** `tools/enroll_host.py` (`UnknownHost`) starts it, as a process of the
   node host on the local lab and a throwaway container of the stack's node image on the stack, for `smoke.py rights` (enrollment, on both) and
   `ui_check.py` (the local lab's "Waiting for approval" card, whose proposed name and description are HTML and must show as text). `forget` takes it

@@ -233,7 +233,7 @@ public sealed class StudioRoutesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
 
         var doc = await _host.Services.GetRequiredService<PipelineLibrary>().GetAsync("orders", Ct);
-        Assert.Equal(new Binding("n1", "orders", "strict", new BindingPin(version)), doc!.Bindings["a"]);
+        Assert.Equal(new Binding("n1", "orders", "compatible", new BindingPin(version)), doc!.Bindings["a"]);
         Assert.Empty(doc.BindingProblems);
     }
 
@@ -257,7 +257,7 @@ public sealed class StudioRoutesTests : IDisposable
     }
 
     private static DesignCheck Pinned(string version, string? contract) =>
-        new(true, null, new Dictionary<string, CheckedPin> { ["a"] = new CheckedPin("orders", new BindingPin(version, contract)) });
+        new(true, null, new Dictionary<string, CheckedPin> { ["a"] = new CheckedPin("orders", BindingPin.Of(version, contract)) });
 
     private async Task<HttpStatusCode> Put(Binding binding)
     {
@@ -276,18 +276,18 @@ public sealed class StudioRoutesTests : IDisposable
     public async Task A_Pin_Is_Written_By_The_Check_Never_By_The_Request()
     {
         Announce();
-        _verdict = Pinned("v1", "{\"hash\":\"checked\"}");
+        _verdict = Pinned("v1", Contract);
 
         Assert.Equal(HttpStatusCode.OK, await Put(new Binding("n1", "orders", "contract", new BindingPin("forged", "{\"hash\":\"forged\"}"))));
 
         var held = await HeldAsync();
-        Assert.Equal(new Binding("n1", "orders", "contract", new BindingPin("v1", "{\"hash\":\"checked\"}")), held);
+        Assert.Equal(new Binding("n1", "orders", "contract", BindingPin.Of("v1", Contract)), held);
         // The check judged the binding without the pin the request brought.
         Assert.Null(_host.CheckedBindings!["a"].Pin);
     }
 
     [Fact]
-    public async Task A_Binding_The_Check_Gave_No_Contract_Stays_Unpinned_And_So_Unchecked()
+    public async Task A_Binding_The_Check_Gave_No_Contract_Is_Pinned_At_Its_Version_And_Blocks_Nothing()
     {
         Announce();
         _verdict = Pinned("v1", null);
@@ -295,20 +295,28 @@ public sealed class StudioRoutesTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, await Put(new Binding("n1", "orders", "compatible")));
 
         var doc = (await _host.Services.GetRequiredService<PipelineLibrary>().GetAsync("orders", Ct))!;
-        Assert.Null(doc.Bindings["a"].Pin);
-        Assert.Equal(BindingCauses.Unchecked, Assert.Single(doc.BindingProblems).Cause);
+        Assert.Equal(new BindingPin("v1"), doc.Bindings["a"].Pin);
+        Assert.Empty(doc.BindingProblems);
     }
 
     [Fact]
-    public async Task A_Strict_Reference_Is_Pinned_At_The_Version_The_Check_Saw_And_Never_At_Its_Contract()
+    public async Task A_Strict_Publication_Writes_The_Contract_Beside_The_Job_And_Its_Hash_In_The_Pin_In_One_Commit()
     {
         Announce();
-        _verdict = Pinned("v1", "{}");
+        _verdict = Pinned("v1", Contract);
 
         Assert.Equal(HttpStatusCode.OK, await Put(new Binding("n1", "orders", "strict", new BindingPin("forged"))));
 
-        Assert.Equal(new BindingPin("v1"), (await HeldAsync()).Pin);
+        var library = _host.Services.GetRequiredService<PipelineLibrary>();
+        Assert.Equal(("strict", new BindingPin("v1", Contract, "0123456789abcdef")), ((await HeldAsync()).Mode, (await HeldAsync()).Pin));
+        var diff = (await library.AtAsync("orders", Assert.Single(await library.HistoryAsync("orders", Ct)).Hash, Ct)).Diff;
+        Assert.Contains("+++ b/pipelines/orders/contracts/a.json", diff);
+        Assert.Contains("+" + Contract, diff);
+        Assert.Contains("+      \"hash\": \"0123456789abcdef\"", diff);
+        Assert.DoesNotContain("\"contract\"", diff);
     }
+
+    private const string Contract = """{"version":1,"hash":"0123456789abcdef","schema":{"fields":[]}}""";
 
     [Fact]
     public async Task A_Save_That_Names_No_Mode_Keeps_The_One_The_Library_Holds_And_Pins_It_Again()
@@ -323,7 +331,6 @@ public sealed class StudioRoutesTests : IDisposable
 
         var held = await HeldAsync();
         Assert.Equal(("tolerant", "orders", "v2"), (held.Mode, held.Brick, held.Pin!.Version));
-        Assert.Null(held.Pin.Contract);
     }
 
     [Fact]
@@ -332,14 +339,14 @@ public sealed class StudioRoutesTests : IDisposable
         Announce();
         _verdict = Pinned("v1", "{}");
         Assert.Equal(HttpStatusCode.OK, await Put(new Binding("n1", "orders", "contract")));
-        _verdict = Pinned("v2", "{\"hash\":\"later\"}");
+        _verdict = Pinned("v2", Contract);
 
         // The new text names no binding: the one kept is still checked, so it is pinned again.
         using var request = new HttpRequestMessage(HttpMethod.Put, CoordinatorApi.Library("orders")) { Content = JsonContent.Create(new LibrarySave(Orders, "again")) };
         using var response = await As(CoordinatorHost.Designer).SendAsync(request, Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
-        Assert.Equal(new BindingPin("v2", "{\"hash\":\"later\"}"), (await HeldAsync()).Pin);
+        Assert.Equal(BindingPin.Of("v2", Contract), (await HeldAsync()).Pin);
     }
 
     [Fact]
@@ -355,7 +362,7 @@ public sealed class StudioRoutesTests : IDisposable
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
         Assert.Equal("'a': n1/orders does not accept what reaches it", (await refused.Content.ReadFromJsonAsync<LibraryRefused>(Ct))!.Report);
-        Assert.Equal(new Binding("n1", "orders"), (await library.GetAsync("orders", Ct))!.Bindings["a"]);
+        Assert.Equal(new Binding("n1", "orders", "compatible"), (await library.GetAsync("orders", Ct))!.Bindings["a"]);
         Assert.Equal(Orders, _checked);
 
         _verdict = new DesignCheck(true, null);

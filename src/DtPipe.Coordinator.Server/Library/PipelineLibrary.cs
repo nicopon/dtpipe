@@ -50,8 +50,9 @@ public sealed class PreconditionFailedException(string message, string? commit) 
 /// <summary>
 /// The pipelines people keep, in a git repository of their own under <c>library/</c> in the state directory, driven
 /// through the <c>git</c> command line. One directory per pipeline: <c>pipeline.yaml</c> (the
-/// logical job, runnable whole) and <c>bindings.json</c> (the node and brick of each brick branch, see <see cref="Bindings"/>).
-/// Every save is a commit.
+/// logical job, runnable whole), <c>bindings.json</c> (the mode and the pin of each brick branch, see <see cref="Bindings"/>) and
+/// <c>contracts/&lt;alias&gt;.json</c> (the contract a pin names by its hash, as <c>--contract-save</c> writes it, so dtpipe reads it
+/// where it is). Every save is a commit.
 /// The repository starts from the job files under <c>library-seed/</c>, each with the <c>.bindings.json</c> beside it, if any.
 /// With a <see cref="LibraryRemoteSettings"/> the remote is the authority: the library is read from it when it opens, every write
 /// first aligns the library on it and ends with a push, and a write whose push fails is undone, on disk and in history, so the
@@ -76,6 +77,8 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
     private readonly bool _mayBegin;
     private readonly ILogger? _log;
     private readonly SemaphoreSlim _lock = new(1, 1);
+    // The contracts already told missing, so a health read does not repeat it; under the lock, as every read of the bindings is.
+    private readonly HashSet<string> _lost = new(StringComparer.Ordinal);
     private volatile bool _ready;
 
     private readonly Func<string, IReadOnlyDictionary<string, Binding>, IReadOnlyList<BindingProblem>> _bindingProblems;
@@ -144,7 +147,8 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
     /// Writes the job and commits
     /// it. A <paramref name="precondition"/> is checked under the library's lock, so no other save
     /// slips between the check and the write. The <paramref name="bindings"/> are set into the ones the library keeps, entry by
-    /// entry, in the same commit (an entry with no mode keeps the library's); null leaves them as they are. Every binding the save does not carry a brick for has it
+    /// entry, in the same commit (an entry with no mode keeps the library's, and a binding the library does not hold yet is born in
+    /// <see cref="Bindings.NewMode"/>); null leaves them as they are. The contracts the pins name follow in that commit. Every binding the save does not carry a brick for has it
     /// resolved from the job it now holds, under the same lock, so a binding never keeps the brick of a text that was edited.
     /// </summary>
     public async Task<SaveOutcome> SaveAsync(string id, string yaml, string message, CancellationToken ct,
@@ -174,12 +178,15 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         var resolved = new Dictionary<string, Binding>(BrickReferences.Expand(yaml, merged), StringComparer.Ordinal);
         foreach (var (alias, old) in kept)
             if (resolved.TryGetValue(alias, out var binding) && binding.Brick is null) resolved[alias] = binding with { Brick = old.Brick };
+        // A reference the job already made is held, with an entry or without: it keeps the mode it is read in.
+        var held = kept.Keys.Concat(before is null ? [] : BrickReferences.In(before).Keys).ToHashSet(StringComparer.Ordinal);
         // What is kept holds no node or brick for a referenced alias: the job says them.
-        var stored = BrickReferences.Strip(yaml, resolved);
+        var stored = BrickReferences.Strip(yaml, WithNewModes(resolved, held));
         if (Bindings.Serialize(stored) != Bindings.Serialize(kept) && (stored.Count > 0 || kept.Count > 0))
         {
             await WriteBindingsAsync(dir, stored, NoCancel);
         }
+        await WriteContractsAsync(id, stored, NoCancel);
         await CommitAsync($"pipelines/{id}", Message(message, $"Save {id}"), NoCancel);
         return new SaveOutcome(await JobCommitAsync(id, NoCancel), before != yaml, BrickReferences.Expand(yaml, stored));
     }, ct);
@@ -192,7 +199,7 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
     /// <summary>
     /// Replaces the bindings of the pipeline's job and commits them, each lacking brick resolved from the job as the library holds it.
     /// What they name is kept as given, a node that is absent included: it is listed as a problem of the pipeline, not refused, so a
-    /// binding can be written before its node exists.
+    /// binding can be written before its node exists. An entry that names no mode keeps the library's.
     /// </summary>
     public async Task<BindingsSaved> SaveBindingsAsync(string id, IReadOnlyDictionary<string, Binding> bindings, string message, CancellationToken ct) => await Written(id, async () =>
     {
@@ -200,15 +207,44 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         var yamlPath = Path.Combine(dir, "pipeline.yaml");
         if (!File.Exists(yamlPath)) throw new ConflictException($"'{id}' is not in the library.");
         var yaml = await File.ReadAllTextAsync(yamlPath, NoCancel);
-        await WriteBindingsAsync(dir, BrickReferences.Strip(yaml, BrickReferences.Expand(yaml, bindings)), NoCancel);
+        var kept = ReadBindings(id);
+        var stored = BrickReferences.Strip(yaml, BrickReferences.Expand(yaml, bindings)
+            .ToDictionary(b => b.Key, b => b.Value with { Mode = b.Value.Mode ?? kept.GetValueOrDefault(b.Key)?.Mode }, StringComparer.Ordinal));
+        await WriteBindingsAsync(dir, stored, NoCancel);
+        await WriteContractsAsync(id, stored, NoCancel);
         return new BindingsSaved(await CommitAsync($"pipelines/{id}", Message(message, $"Bind {id}"), NoCancel));
     }, ct);
+
+    /// <summary><paramref name="bindings"/> with <see cref="Bindings.NewMode"/> written into each that names no mode and that the library does not hold yet.</summary>
+    private static Dictionary<string, Binding> WithNewModes(IReadOnlyDictionary<string, Binding> bindings, IReadOnlySet<string> held) =>
+        bindings.ToDictionary(
+            b => b.Key, b => b.Value.Mode is null && !held.Contains(b.Key) ? b.Value with { Mode = Bindings.NewMode } : b.Value, StringComparer.Ordinal);
 
     private static async Task WriteBindingsAsync(string dir, IReadOnlyDictionary<string, Binding> bindings, CancellationToken ct)
     {
         var path = Path.Combine(dir, BindingsFile);
         if (bindings.Count == 0) File.Delete(path);
         else await File.WriteAllTextAsync(path, Bindings.Serialize(bindings), ct);
+    }
+
+    /// <summary>
+    /// Leaves in <c>contracts/</c> the contracts the pins of <paramref name="bindings"/> name, and nothing else. A file that already holds
+    /// the pinned hash stays as it is. What goes is removed before anything is written: where file names ignore case, a renamed alias
+    /// would otherwise lose the file it just got.
+    /// </summary>
+    private async Task WriteContractsAsync(string id, IReadOnlyDictionary<string, Binding> bindings, CancellationToken ct)
+    {
+        var dir = Path.Combine(PipelineDir(id), ContractsDirectory);
+        var named = bindings.Where(b => b.Value.Pin?.Hash is not null).Select(b => $"{b.Key}.json").ToHashSet(StringComparer.Ordinal);
+        foreach (var file in Directory.Exists(dir) ? Directory.GetFiles(dir) : [])
+            if (!named.Contains(Path.GetFileName(file))) File.Delete(file);
+        foreach (var (alias, binding) in bindings)
+        {
+            if (binding.Pin is not { Hash: { } hash, Contract: { } contract } || ContractPath(id, alias) is not { } path) continue;
+            if (ContractIn(path, hash) is not null) continue;
+            Directory.CreateDirectory(dir);
+            await File.WriteAllTextAsync(path, contract, ct);
+        }
     }
 
     public async Task DeleteAsync(string id, CancellationToken ct) => await Written(id, async () =>
@@ -254,17 +290,49 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
         await GetAsync(id, ct) is { } doc ? new LibraryHead(doc.Commit, Sha(doc.Yaml), Bindings.Sha(doc.Bindings)) : null;
 
     private const string BindingsFile = "bindings.json";
+    private const string ContractsDirectory = "contracts";
 
+    /// <summary>
+    /// The bindings kept for a pipeline, each pin with its contract: the one place that finds it, in <c>contracts/</c> for a pin that
+    /// holds a hash, inline for one that holds the contract itself. Everything else reads <see cref="BindingPin.Contract"/>.
+    /// </summary>
     private IReadOnlyDictionary<string, Binding> ReadBindings(string id)
     {
         var path = Path.Combine(PipelineDir(id), BindingsFile);
         if (!File.Exists(path)) return new Dictionary<string, Binding>();
         try
         {
-            return JsonSerializer.Deserialize<Dictionary<string, Binding>>(File.ReadAllText(path), Json) ?? new Dictionary<string, Binding>();
+            var bindings = JsonSerializer.Deserialize<Dictionary<string, Binding>>(File.ReadAllText(path), Json) ?? new Dictionary<string, Binding>();
+            foreach (var (alias, binding) in bindings)
+                if (binding?.Pin is { Hash: { } hash } pin)
+                    bindings[alias] = binding with { Pin = pin with { Contract = ReadContract(id, alias, hash) } };
+            return bindings;
         }
         catch (JsonException) { return new Dictionary<string, Binding>(); }
     }
+
+    /// <summary>
+    /// The contract a pin names by <paramref name="hash"/>. A file that is absent, or that holds another contract (part of a change made in
+    /// git by hand), is an absence, told once in the log: the pipeline runs as one whose brick no contract watches.
+    /// </summary>
+    private string? ReadContract(string id, string alias, string hash)
+    {
+        var contract = ContractPath(id, alias) is { } path ? ContractIn(path, hash) : null;
+        var name = $"pipelines/{id}/{ContractsDirectory}/{alias}.json";
+        if (contract is not null) _lost.Remove(name);
+        else if (_lost.Add(name))
+            _log?.LogWarning("The library's {File} is missing or is not the contract {Hash} its pin names: nothing watches that brick's schema until '{Pipeline}' is published again.",
+                name, hash, id);
+        return contract;
+    }
+
+    /// <summary>The text of a contract file when it states <paramref name="hash"/>, else null.</summary>
+    private static string? ContractIn(string path, string hash) =>
+        File.Exists(path) && File.ReadAllText(path) is var text && BindingPin.HashOf(text) == hash ? text : null;
+
+    /// <summary>Where the contract of an alias is kept; null for an alias that may not name a file, which no check pins.</summary>
+    private string? ContractPath(string id, string alias) =>
+        JobCheck.NamesAFile(alias) ? Path.Combine(PipelineDir(id), ContractsDirectory, $"{alias}.json") : null;
 
     private async Task<IReadOnlyList<LibraryCommit>> HistoryCoreAsync(string id, int limit, CancellationToken ct)
     {
@@ -368,11 +436,17 @@ public sealed partial class PipelineLibrary : IJobSource, ILibraryHeads
             var seeds = _seedDir is not null && Directory.Exists(_seedDir) ? Directory.GetFiles(_seedDir, "*.yaml") : [];
             foreach (var seed in seeds)
             {
-                var dir = PipelineDir(Path.GetFileNameWithoutExtension(seed));
+                var id = Path.GetFileNameWithoutExtension(seed);
+                var dir = PipelineDir(id);
                 Directory.CreateDirectory(dir);
                 File.Copy(seed, Path.Combine(dir, "pipeline.yaml"));
                 var bindings = Path.ChangeExtension(seed, ".bindings.json");
                 if (File.Exists(bindings)) File.Copy(bindings, Path.Combine(dir, BindingsFile));
+                // A seed is a new pipeline: a reference it gives no mode is born in the new one, as a save's is.
+                var yaml = await File.ReadAllTextAsync(seed, ct);
+                var expanded = BrickReferences.Expand(yaml, ReadBindings(id));
+                if (expanded.Values.Any(b => b.Mode is null))
+                    await WriteBindingsAsync(dir, BrickReferences.Strip(yaml, WithNewModes(expanded, new HashSet<string>())), ct);
             }
             // The first commit is always there, so a write has a commit to go back to.
             if (seeds.Length > 0) await CommitAsync("pipelines", $"Start the library from {Path.GetFileName(_seedDir)}/", ct);

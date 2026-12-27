@@ -163,6 +163,7 @@ const MODES = [
   ["compatible", "Brick may change if consumers still work"],
   ["tolerant", "Brick may change freely"],
 ];
+// A binding the library holds without a mode is strict: the default of a new binding is written there when it is born.
 const draftOf = (bindings) => Object.fromEntries(Object.entries(bindings || {}).map(([alias, b]) => [alias, { node: b.node, mode: b.mode || "strict" }]));
 const sorted = (o) => JSON.stringify(Object.entries(o).filter(([, v]) => v?.node).map(([a, v]) => [a, v.node, v.mode]).sort(([a], [b]) => (a < b ? -1 : 1)));
 const bindingsDirty = () => sorted(draft) !== sorted(draftOf(doc.bindings));
@@ -205,8 +206,8 @@ function onChange(e) {
   const alias = e.target?.dataset?.modeAlias;
   if (alias === undefined || !offers[alias]) return;
   const mode = e.target.value;
-  if (mode === "strict" && !doc.bindings?.[alias]) delete draft[alias];
-  else draft[alias] = { node: offers[alias][0], mode };
+  // Every choice is written, strict too: a binding sent without its mode takes the one the coordinator gives.
+  draft[alias] = { node: offers[alias][0], mode };
   render();
 }
 

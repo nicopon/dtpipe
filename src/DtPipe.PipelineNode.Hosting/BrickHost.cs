@@ -99,15 +99,18 @@ internal sealed class BrickHost(
 
     /// <summary>
     /// Reads the declarations. A source's schema is not read here: it needs the database, and the coordinator asks for it
-    /// when a person looks at the brick (<see cref="PreviewAsync"/>), so a node that starts reads no data.
+    /// when a person looks at the brick (<see cref="PreviewAsync"/>), so a node that starts reads no data. When a brick carries
+    /// steps, the dtpipe that would run them is asked once which of its transformers are declarative, unless
+    /// <paramref name="traits"/> already says it.
     /// </summary>
-    public Task InspectAsync(CancellationToken ct)
+    public async Task InspectAsync(CancellationToken ct, TransformerTraits? traits = null)
     {
+        if (traits is null && declared.Any(b => BrickRules.HasSteps(b.Branch))) traits = await dtpipe.TransformersAsync(ct);
         var offered = new List<Offered>();
         foreach (var brick in declared)
         {
             // A brick this node would refuse to run must not be offered: the designer would place it here.
-            if (BrickRules.DeclaredRefusal(brick.Id, brick.Branch) is { } refusal)
+            if (BrickRules.DeclaredRefusal(brick.Id, brick.Branch, traits) is { } refusal)
             {
                 logger.LogWarning("Brick {Brick} is not offered: {Reason}", brick.Id, refusal);
                 continue;
@@ -123,7 +126,6 @@ internal sealed class BrickHost(
         _offered = offered;
         Bricks = offered.Select(o => o.Announced).ToList();
         Forms = offered.Select(o => BrickRules.Declared(o.Declaration.Kind, o.Declaration.Branch)).ToList();
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -253,10 +255,40 @@ internal sealed class BrickHost(
     }
 
     /// <summary>
+    /// The contract a source brick produces now, by a sample run of its own branch (<c>--dry-run 1</c>): the source-side guarantees
+    /// of the sample mode apply, since an observation is read again and again with nobody looking. A brick that mode refuses is not
+    /// read, and said so apart from a source that fails; a source that shows no column has no contract, which is no error.
+    /// </summary>
+    public Task<BrickObservation> ObserveAsync(string id) =>
+        GateAsync(deadline => ObserveCoreAsync(id, deadline), error => new BrickObservation(null, error));
+
+    private async Task<BrickObservation> ObserveCoreAsync(string id, DateTimeOffset deadline)
+    {
+        var brick = _offered.FirstOrDefault(o => o.Announced.Id == id && o.Announced.Kind == BrickKind.Source)?.Declaration;
+        if (brick is null) return new BrickObservation(null, $"{node} offers no source brick '{id}'.");
+        try
+        {
+            var (result, contract) = await RunBranchAsync(brick, JobKeys.Output, new Dictionary<string, string>(),
+                job => ["--job", job, "--dry-run", "1", "--no-stats"], deadline, saveContract: true);
+            if (result.Succeeded) return new BrickObservation(contract, null);
+            // The whole cause: a person reads it in a health report, where the last lines of a wrapped message would lack its subject.
+            var cause = ShownFailure.OfConsole(result.Stderr) is { Length: > 0 } shown ? shown : result.Diagnostic;
+            return cause.Contains(SampleModeRefusal.Text, StringComparison.Ordinal)
+                ? new BrickObservation(null, null, cause)
+                : new BrickObservation(null, cause);
+        }
+        catch (Exception ex)
+        {
+            return new BrickObservation(null, ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Whether a source brick still produces what a binding was checked against: its sample is read as <see cref="SampleAsync"/>
-    /// reads it, and the contract it produces is judged against <paramref name="pinnedContract"/>. <c>contract</c> accepts the
-    /// same schema (the hash); <c>compatible</c> also a different one that still satisfies the pinned one's consumers
-    /// (<c>dtpipe contract diff</c>). A sample or a comparison that fails is <see cref="SourceVerdicts.Unread"/>, never a verdict.
+    /// reads it, and the contract it produces is judged against <paramref name="pinnedContract"/> by its structure
+    /// (<c>dtpipe contract diff</c>), an equal hash sparing the comparison. <c>contract</c> accepts the same structure;
+    /// <c>compatible</c> also a different one that still satisfies the pinned one's consumers. A sample or a comparison that fails is
+    /// <see cref="SourceVerdicts.Unread"/>, never a verdict.
     /// </summary>
     public Task<SourceCheck> CheckSourceAsync(string id, string pinnedContract, string mode) =>
         GateAsync(deadline => CheckSourceCoreAsync(id, pinnedContract, mode, deadline), error => new SourceCheck(SourceVerdicts.Unread, error));
@@ -270,19 +302,16 @@ internal sealed class BrickHost(
             var sample = await SampleCoreAsync(id, 1, null, deadline);
             if (sample.Arrow is null) return new SourceCheck(SourceVerdicts.Unread, sample.Error ?? $"{node} sent no sample of '{id}'.");
             if (sample.Contract is null) return new SourceCheck(SourceVerdicts.Unread, $"{node} captured no contract of '{id}'.");
-            var (pinned, now) = (HashOf(pinnedContract), HashOf(sample.Contract));
+            var (pinned, now) = (BindingPin.HashOf(pinnedContract), BindingPin.HashOf(sample.Contract));
             if (pinned is null || now is null) return new SourceCheck(SourceVerdicts.Unread, "A contract has no hash.");
             if (pinned == now) return new SourceCheck(SourceVerdicts.Same, "");
 
             var (compatible, report) = await DiffAsync(pinnedContract, sample.Contract, deadline);
+            if (compatible is null) return new SourceCheck(SourceVerdicts.Unread, report);
+            if (compatible.Value && report.Length == 0) return new SourceCheck(SourceVerdicts.Same, "");
             if (mode == BindingModes.Contract)
-                return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).{(report.Length > 0 ? "\n" + report : "")}");
-            return compatible switch
-            {
-                true => new SourceCheck(SourceVerdicts.Compatible, report),
-                false => new SourceCheck(SourceVerdicts.Breaking, report),
-                null => new SourceCheck(SourceVerdicts.Unread, report),
-            };
+                return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).\n{report}".TrimEnd());
+            return new SourceCheck(compatible.Value ? SourceVerdicts.Compatible : SourceVerdicts.Breaking, report);
         }
         catch (Exception ex)
         {
@@ -290,24 +319,13 @@ internal sealed class BrickHost(
         }
     }
 
-    private static string? HashOf(string contract)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(contract);
-            var hash = document.RootElement.TryGetProperty("hash", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-            return hash is { Length: >= 12 } ? hash : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    /// <summary>What to do when a column announced as nullable never holds a null: a step says so, the brick's own or one of the pipeline's.</summary>
+    private const string NotNullRemedy = " (a column that never holds one is declared with a not-null step, in the brick or in the pipeline)";
 
     /// <summary>
     /// <c>dtpipe contract diff --json</c>: whether <paramref name="now"/> still satisfies the consumers of <paramref name="pinned"/>
-    /// and the changes that say why, or <c>null</c> when dtpipe answered nothing readable. Its exit code is not read: a command that
-    /// fails exits as one that finds a break.
+    /// and the changes that say why, none when the two have one structure, or <c>null</c> when dtpipe answered nothing readable. Its
+    /// exit code is not read: a command that fails exits as one that finds a break.
     /// </summary>
     private async Task<(bool? Compatible, string Report)> DiffAsync(string pinned, string now, DateTimeOffset deadline)
     {
@@ -329,7 +347,8 @@ internal sealed class BrickHost(
                 var breaking = changes.Where(c => c.TryGetProperty("breaking", out var b) && b.ValueKind == JsonValueKind.True).ToList();
                 var shown = breaking.Count > 0 ? breaking : changes;
                 var report = string.Join('\n', shown.Select(c =>
-                    $"{(c.TryGetProperty("column", out var column) ? column.GetString() : "?")}: {(c.TryGetProperty("detail", out var detail) ? detail.GetString() : "changed")}"));
+                    $"{(c.TryGetProperty("column", out var column) ? column.GetString() : "?")}: {(c.TryGetProperty("detail", out var detail) ? detail.GetString() : "changed")}"
+                    + (c.TryGetProperty("kind", out var kind) && kind.GetString() == "NullabilityRelaxed" ? NotNullRemedy : "")));
                 return (compatible.GetBoolean(), report);
             }
             catch (JsonException)

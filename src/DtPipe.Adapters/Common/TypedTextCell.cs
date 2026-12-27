@@ -145,4 +145,27 @@ internal static class TypedTextCell
         => ColumnValueRefusedException.Unfit(
             fault, schema, $"{source} record {firstRecord + (fault.Record ?? 1) - 1}",
             "Correct the value, or declare the column 'string', which keeps its text.");
+
+    /// <summary>The refusal of a record that gives no value for <paramref name="field"/>, which the declared schema says is never null.</summary>
+    internal static ColumnValueRefusedException Missing(string where, Field field)
+        => new(where, field.Name, $"declared {ArrowTypeMap.Spell(field.DataType)}, never null", "has no value",
+            "Correct the record, or declare the column nullable in the schema.");
+
+    /// <summary>
+    /// Stops the run on a batch that holds a null in a column its schema declares never null, which no Arrow builder refuses:
+    /// a writer and a saved contract would both take the promise as kept.
+    /// </summary>
+    internal static void RefuseNulls(RecordBatch batch, string source, long firstRecord)
+    {
+        for (var i = 0; i < batch.ColumnCount; i++)
+        {
+            var field = batch.Schema.GetFieldByIndex(i);
+            var cells = batch.Column(i);
+            if (field.IsNullable || cells.NullCount == 0) continue;
+
+            var row = Enumerable.Range(0, cells.Length).First(cells.IsNull);
+            batch.Dispose();
+            throw Missing($"{source} record {firstRecord + row}", field);
+        }
+    }
 }

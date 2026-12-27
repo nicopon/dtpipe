@@ -65,5 +65,12 @@ public sealed record PipelineOptions : IOptionSet
     // Contract — set from JobDefinition by LinearPipelineService
     public string? ContractSave { get; init; }
     public string? FromContract { get; init; }
+
+    // Declared schema of the source — set from JobDefinition by LinearPipelineService
+    public string? SchemaLoad { get; init; }
+    public string? SchemaLoadMode { get; init; }
+
+    /// <summary>Where a refusal of that schema is also written as columns, for the program that started the run. Set from the command line, never from a job.</summary>
+    public string? SchemaRefusal { get; init; }
     public string? Session { get; init; }
 }

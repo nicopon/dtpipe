@@ -9,14 +9,25 @@ namespace DtPipe.Coordinator.Contracts;
 public sealed record BrickForm(BrickKind Kind, string Canonical);
 
 /// <summary>
+/// What the dtpipe of a node says of its transformers: whether each, by name, is declarative, that is, whether its options say all it
+/// does, or in <see cref="Unsaid"/> why it said nothing. No name is known here: the answer is dtpipe's own (<c>dtpipe providers</c>).
+/// </summary>
+public sealed record TransformerTraits(IReadOnlyDictionary<string, bool> Declarative, string? Unsaid = null)
+{
+    /// <summary>No answer, and why.</summary>
+    public static TransformerTraits None(string why) => new(new Dictionary<string, bool>(), why);
+}
+
+/// <summary>
 /// What a branch has to be for a data node to run it. The coordinator uses the same reading to refuse a branch that is no
 /// brick and the node host uses it to refuse anything else, so the designer can
 /// never call something a brick that the node then declines.
 /// <para>
-/// Two layers. <b>Structure</b>, always: a data node only reads and writes, so a branch carries no
-/// transformer, no processor and reads at most one other branch; everything between belongs on a
-/// runner. <b>Bricks</b>, unless the host registered a fragment gate that waives it: the branch is also one of the node's own
-/// bricks as its owner declared them, or a bare arrow edge.
+/// Two layers. <b>Structure</b>, always: a data node reads and writes, so a branch carries no processor and reads at most one other
+/// branch; everything between belongs on a runner. The one exception is a source that hides or shapes what it hands over: its owner
+/// may declare steps on it, each of them declarative, and only the branch that is that very brick carries them. <b>Bricks</b>,
+/// unless the host registered a fragment gate that waives it: the branch is also one of the node's own bricks as its owner declared
+/// them, or a bare arrow edge.
 /// </para>
 /// </summary>
 public static class BrickRules
@@ -29,17 +40,23 @@ public static class BrickRules
     /// </summary>
     public static readonly IReadOnlyList<string> Processors = ["sql", "merge"];
 
-    private const string RunnerHint = "a data node only reads and writes, and everything between belongs on a runner";
+    private const string RunnerHint = "a data node only reads and writes, as its bricks do, and everything between belongs on a runner";
 
     // What a branch that only reads or writes may carry: where it reads and writes, and the engine
-    // settings that bound how many rows or bytes move (an exported job writes them on every branch). A key
-    // that computes (transformers, ref) or touches the node's disk (checkpoint, state, a log or metrics path)
-    // is not on the list, so a key dtpipe adds later is refused until someone decides. The one exception
-    // is a sink's cursor column (CursorKey): the file that keeps it is the node's own, never the brick's.
+    // settings that bound how many rows or bytes move (an exported job writes them on every branch), and the
+    // schema its owner declares for what it reads, a file the node reads as it reads the source. A key
+    // that computes (ref) or writes to the node's disk (checkpoint, state, a log or metrics path)
+    // is not on the list, so a key dtpipe adds later is refused until someone decides. Two exceptions, each judged apart:
+    // a sink's cursor column (CursorKey), whose file is the node's own, never the brick's, and the steps of a source
+    // (transformers), which StepsRefusal judges when it is declared and a fragment carries as that brick alone.
     // The parameters a branch declares are read and judged by ParameterValues, which DeclaredRefusal applies.
     private static readonly HashSet<string> IoKeys = new(
-        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed"],
+        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed", SchemaKey, "schema-load-mode"],
         StringComparer.Ordinal);
+    private const string SchemaKey = "schema-load";
+
+    // The other options a reader takes the types of its columns from: beside them a schema is refused.
+    private static readonly string[] SchemaOptions = [SchemaKey, "column-types", "auto-column-types"];
     private static readonly YamlScalarNode FromKey = new(JobKeys.From);
 
     /// <summary>The column a sink brick tracks the highest value of; the node adds the file that keeps it.</summary>
@@ -76,39 +93,102 @@ public static class BrickRules
     /// may. With <paramref name="requireBricks"/> the branch must also be one of those bricks, the bare
     /// inbound end of an edge (<c>input: arrow:-</c>), or a relay of another branch of the fragment onto
     /// an edge; without it, any reader or writer passes. Anything else can reach the node's own data or
-    /// environment in a way its owner never declared.
+    /// environment in a way its owner never declared. A branch that carries steps is one of those bricks in either case: a step
+    /// is the owner's word on the data, never what a job adds to it on the node.
     /// </summary>
     public static string? Refusal(
         string alias, YamlMappingNode branch, IReadOnlySet<string> fragmentAliases, IReadOnlyList<BrickForm> bricks,
         bool requireBricks)
     {
-        var keys = branch.Children.Keys.OfType<YamlScalarNode>().Select(k => k.Value ?? "").ToHashSet(StringComparer.Ordinal);
+        var form = FormOf(branch);
+        var isBrick = bricks.Any(b => b.Kind == form.Kind && b.Canonical == form.Canonical);
+        if (StructureRefusal(alias, branch, mayCarrySteps: isBrick) is { } structure) return structure;
+        if (!requireBricks || isBrick) return null;
 
-        if (keys.Contains(CursorKey) && keys.Contains(JobKeys.Input))
-            return $"'{alias}' reads a source and sets a cursor: a cursor is the column a sink tracks, and a source is filtered by ${{{{cursor://|default}}}}.";
-        if (CursorTokenRefusal(alias, branch) is { } token) return token;
-
-        var extra = keys.Where(k => !IoKeys.Contains(k) && k != CursorKey).Order(StringComparer.Ordinal).ToList();
-        if (extra.Count > 0) return $"'{alias}' does more than read or write ({string.Join(", ", extra)}): {RunnerHint}.";
-
-        var processor = JobYaml.Mapping(branch, JobKeys.ProviderOptions)?.Children.Keys.OfType<YamlScalarNode>()
-            .Select(k => k.Value ?? "").FirstOrDefault(Processors.Contains);
-        if (processor is not null) return $"'{alias}' runs the {processor} processor: {RunnerHint}.";
-
-        if (JobYaml.Aliases(branch, JobKeys.From).Count > 1) return $"'{alias}' reads several branches at once: {RunnerHint}.";
-
-        if (!requireBricks) return null;
-
+        var keys = KeysOf(branch);
         if (keys.SetEquals([JobKeys.Input]) && JobYaml.Scalar(branch, JobKeys.Input) == ArrowEndpoint) return null;
 
         if (keys.SetEquals([JobKeys.From, JobKeys.Output]) && JobYaml.Scalar(branch, JobKeys.Output) == ArrowEndpoint
             && JobYaml.Aliases(branch, JobKeys.From) is [var source] && source != alias && fragmentAliases.Contains(source))
             return null;
 
-        var form = FormOf(branch);
-        if (bricks.Any(b => b.Kind == form.Kind && b.Canonical == form.Canonical)) return null;
-
         return $"'{alias}' is not one of this node's bricks as its owner declared them, nor a bare arrow edge.";
+    }
+
+    private static HashSet<string> KeysOf(YamlMappingNode branch) =>
+        branch.Children.Keys.OfType<YamlScalarNode>().Select(k => k.Value ?? "").ToHashSet(StringComparer.Ordinal);
+
+    // The first layer: what a branch does, whoever wrote it. mayCarrySteps leaves its transformers to the caller.
+    private static string? StructureRefusal(string alias, YamlMappingNode branch, bool mayCarrySteps)
+    {
+        var keys = KeysOf(branch);
+
+        if (keys.Contains(CursorKey) && keys.Contains(JobKeys.Input))
+            return $"'{alias}' reads a source and sets a cursor: a cursor is the column a sink tracks, and a source is filtered by ${{{{cursor://|default}}}}.";
+        if (keys.Contains(SchemaKey) && !keys.Contains(JobKeys.Input))
+            return $"'{alias}' sets {SchemaKey} and reads no source: a schema is declared for what a brick reads.";
+        if (CursorTokenRefusal(alias, branch) is { } token) return token;
+
+        var extra = keys.Where(k => !IoKeys.Contains(k) && k != CursorKey && !(mayCarrySteps && k == JobKeys.Transformers)).Order(StringComparer.Ordinal).ToList();
+        if (extra.Count > 0) return $"'{alias}' does more than read or write ({string.Join(", ", extra)}): {RunnerHint}.";
+
+        var processor = JobYaml.Mapping(branch, JobKeys.ProviderOptions)?.Children.Keys.OfType<YamlScalarNode>()
+            .Select(k => k.Value ?? "").FirstOrDefault(Processors.Contains);
+        if (processor is not null) return $"'{alias}' runs the {processor} processor: {RunnerHint}.";
+
+        return JobYaml.Aliases(branch, JobKeys.From).Count > 1 ? $"'{alias}' reads several branches at once: {RunnerHint}." : null;
+    }
+
+    /// <summary>Whether a branch carries steps: what its declaration is then judged on is the word of the dtpipe that would run them.</summary>
+    public static bool HasSteps(YamlMappingNode branch) => JobYaml.Has(branch, JobKeys.Transformers);
+
+    /// <summary>
+    /// Whether the owner of a branch said the schema or the types of what it reads, on the branch or in the options of its reader, in any
+    /// spelling dtpipe reads an option's key in: nothing else says them then.
+    /// </summary>
+    public static bool SaysItsSchema(YamlMappingNode branch) =>
+        new[] { branch }.Concat(JobYaml.Mapping(branch, JobKeys.ProviderOptions)?.Children.Values.OfType<YamlMappingNode>() ?? [])
+            .SelectMany(options => options.Children.Keys.OfType<YamlScalarNode>())
+            .Any(key => SchemaOptions.Any(option => Bare(option) == Bare(key.Value ?? "")));
+
+    private static string Bare(string key) => key.Replace("-", "").Replace("_", "").ToLowerInvariant();
+
+    /// <summary>
+    /// Why the brick <paramref name="id"/> may not carry the steps its <paramref name="branch"/> holds, or <c>null</c> when it may: a
+    /// source alone does, each step is declarative by the word of the dtpipe that would run it, which <paramref name="traits"/> is,
+    /// and none reads a value that arrives with a run, which would let whoever starts it change what the brick hides.
+    /// </summary>
+    private static string? StepsRefusal(string id, YamlMappingNode branch, TransformerTraits? traits)
+    {
+        if (!JobYaml.Has(branch, JobKeys.Input) || JobYaml.Has(branch, JobKeys.Output) || JobYaml.Has(branch, JobKeys.From))
+            return $"'{id}' writes and carries steps: among bricks only a source may, so put them in the pipeline.";
+
+        var steps = branch[JobKeys.Transformers];
+        if (steps is not YamlSequenceNode list || list.Children.Any(s => s is not YamlMappingNode))
+            return $"'{id}' sets {JobKeys.Transformers} to something that is no list of steps: write one '- type: …' for each.";
+
+        foreach (var token in VariableTokens.Of(JobYaml.Serialize(new YamlMappingNode { { id, steps } })))
+        {
+            var what = token.Expression.StartsWith(ParameterValues.Scheme, StringComparison.OrdinalIgnoreCase)
+                ? $"parameter '{token.Expression[ParameterValues.Scheme.Length..]}'"
+                : token.Expression.StartsWith(CursorScheme, StringComparison.OrdinalIgnoreCase) ? "cursor" : null;
+            if (what is not null)
+                return $"'{id}' reads the {what} in its steps: a value that arrives with a run may choose the rows a brick reads, never what its steps hide, so write the value itself.";
+        }
+
+        if (traits is not { Unsaid: null })
+            return $"'{id}' carries steps, and the dtpipe this node runs does not say which of its transformers are declarative: {traits?.Unsaid ?? "it was not asked"}.";
+        foreach (var step in list.Children.Cast<YamlMappingNode>())
+        {
+            if (JobYaml.Scalar(step, "type") is not { Length: > 0 } type)
+                return $"'{id}' carries a step that names no type.";
+            var known = traits.Declarative.Where(t => string.Equals(t.Key, type, StringComparison.OrdinalIgnoreCase)).Select(t => t.Value).ToList();
+            if (known.Count == 0)
+                return $"'{id}' carries the {type} step, and the dtpipe this node runs does not know it, or does not say whether it is declarative.";
+            if (known.Contains(false))
+                return $"'{id}' carries the {type} step, which is not declarative (it runs code, or reads more than the rows it receives): put it in the pipeline, where a runner runs it.";
+        }
+        return null;
     }
 
     private const string CursorScheme = "cursor://";
@@ -159,12 +239,15 @@ public static class BrickRules
     /// <summary>
     /// Why a node must not offer the brick <paramref name="id"/> declared as <paramref name="branch"/>, or
     /// <c>null</c> when it may: a brick is something the node itself would run, so it obeys the structure
-    /// rule too, and is announced only if it does. Its parameters obey <see cref="ParameterValues.Read"/>, and each has a
+    /// rule too, and is announced only if it does. The steps of a source are judged by <paramref name="traits"/>, what the dtpipe
+    /// that would run them says of its transformers, asked for when <see cref="HasSteps"/> says the branch carries some: without
+    /// it, a brick that does is refused. Its parameters obey <see cref="ParameterValues.Read"/>, and each has a
     /// default: a brick is checked with its defaults, at registration and at arming, never with a run's values.
     /// </summary>
-    public static string? DeclaredRefusal(string id, YamlMappingNode branch)
+    public static string? DeclaredRefusal(string id, YamlMappingNode branch, TransformerTraits? traits = null)
     {
-        if (Refusal(id, branch, new HashSet<string>(StringComparer.Ordinal) { id }, [], requireBricks: false) is { } structure) return structure;
+        if (StructureRefusal(id, branch, mayCarrySteps: true) is { } structure) return structure;
+        if (HasSteps(branch) && StepsRefusal(id, branch, traits) is { } steps) return steps;
         var (declarations, refusal) = ParameterValues.Read(id, branch);
         if (refusal is not null) return refusal;
         return declarations.FirstOrDefault(d => d.Default is null) is { } missing

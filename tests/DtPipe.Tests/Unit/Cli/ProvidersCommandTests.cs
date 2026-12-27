@@ -1,6 +1,9 @@
 using System.Text.Json;
 using DtPipe.Cli.Commands;
+using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Expressions;
+using DtPipe.Transformers.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -40,7 +43,8 @@ public class ProvidersCommandTests
         var entries = JsonDocument.Parse(stdout).RootElement.EnumerateArray().ToList();
         var expected = sp.GetServices<IStreamReaderFactory>().Count()
             + sp.GetServices<IDataWriterFactory>().Count()
-            + sp.GetServices<IStreamTransformerFactory>().Count();
+            + sp.GetServices<IStreamTransformerFactory>().Count()
+            + sp.GetServices<IDataTransformerFactory>().Count();
         Assert.Equal(expected, entries.Count);
 
         foreach (var reader in sp.GetServices<IStreamReaderFactory>())
@@ -49,6 +53,32 @@ public class ProvidersCommandTests
             Assert.Contains(entries, e => e.GetProperty("name").GetString() == writer.ComponentName && e.GetProperty("kind").GetString() == "writer");
         foreach (var processor in sp.GetServices<IStreamTransformerFactory>())
             Assert.Contains(entries, e => e.GetProperty("name").GetString() == processor.ComponentName && e.GetProperty("kind").GetString() == "stream-processor");
+        // Only a transformer says whether it is declarative.
+        Assert.All(entries, e => Assert.Equal(e.GetProperty("kind").GetString() == "transformer", e.TryGetProperty("declarative", out _)));
+    }
+
+    /// <summary>
+    /// A data node lets a brick carry a step on this word alone, so a transformer handed what runs a script, or what reads a file its
+    /// options name, never gives it: the rule reads the constructors, and a new transformer falls under it without being listed.
+    /// </summary>
+    [Fact]
+    public async Task Json_Calls_No_Transformer_Declarative_That_Runs_A_Script_Or_Reads_A_File()
+    {
+        var (stdout, _) = await RunAsync(Services(), "--format", "json");
+        var published = JsonDocument.Parse(stdout).RootElement.EnumerateArray()
+            .Where(e => e.GetProperty("kind").GetString() == "transformer")
+            .ToDictionary(e => e.GetProperty("name").GetString()!, e => e.GetProperty("declarative").GetBoolean());
+
+        var transformers = ComponentCatalog.Discover(typeof(JsEngineProvider).Assembly).Transformers;
+        Assert.Equal(transformers.Select(t => t.ComponentName).Order(), published.Keys.Order());
+        var handedCode = transformers
+            .Where(t => t.ImplementationType.GetConstructors().SelectMany(c => c.GetParameters())
+                .Any(p => typeof(IJsEngineProvider).IsAssignableFrom(p.ParameterType) || p.ParameterType == typeof(IStringContentResolver)))
+            .Select(t => t.ComponentName).ToList();
+
+        Assert.NotEmpty(handedCode);
+        Assert.All(handedCode, name => Assert.False(published[name], name));
+        Assert.Contains(true, published.Values);
     }
 
     [Fact]

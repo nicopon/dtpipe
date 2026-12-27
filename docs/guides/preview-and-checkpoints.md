@@ -106,6 +106,35 @@ dtpipe contract check --job consumer.yaml --contract contracts/people.json
 It exits `0` if the consumer's target accepts that schema, `1` if not. Run it in both CIs, and a
 schema change fails in the pull request that made it. `dtpipe contract show` prints a contract.
 
+### Refuse a source that changed
+
+A contract taken with no step describes the source. Name it with `--schema-load`, and a run stops
+before its first row when the source no longer gives that schema:
+
+```bash
+dtpipe -i people.csv -o null: --dry-run 100 --contract-save contracts/people-source.json
+
+dtpipe -i people.csv --schema-load contracts/people-source.json \
+  -o duck:analytics.duckdb --table people
+```
+
+This works for every source, and the message names the column. An added or a widened column passes;
+`--schema-load-mode same` refuses those too. In a job file, the keys are `schema-load` and
+`schema-load-mode`.
+
+### Columns that are never null
+
+A script may return a null, so a column `--compute`, `--expand` or `--window-script` writes is `nullable: true`, as is every
+column of a CSV or a JSONL. Say which ones never are, last:
+
+```bash
+dtpipe -i people.csv --compute "domain:row.email.split('@')[1]" --not-null "email,domain" \
+  -o duck:analytics.duckdb --table people --contract-save contracts/people.json
+```
+
+The contract then says `nullable: false`, and the run stops on the first null, naming the column and the record.
+An empty text is not a null: an empty cell of a CSV's text column passes, and `--filter "row.email !== ''"` drops its row.
+
 Pitfalls:
 
 - A contract fixes columns and types only. Rules the receiving application enforces in its own

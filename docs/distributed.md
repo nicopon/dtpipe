@@ -87,17 +87,106 @@ The rules in full: [REFERENCE.md](../REFERENCE.md#rights-and-identities).
 
 A brick's version is the hash of its declaration on the node. A check pins the version of each
 brick a pipeline uses: publishing from the studio runs one, and so does a first Deploy. The mode of
-each reference, chosen on the pipeline's library page, says what a later change does:
+each reference, chosen on the pipeline's library page, says what a later change does. A new
+reference is `compatible`; one the library already holds keeps its mode.
 
-| Mode | When the brick changed since its pin |
-|:---|:---|
-| `strict` (default) | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy |
-| `contract` | The run goes ahead if the node finds the brick's schema unchanged |
-| `compatible` | The run goes ahead if the node finds the change compatible: a widened column passes, a changed type does not |
-| `tolerant` | The run goes ahead and no node is asked |
+| Mode | When the brick's declaration changed | When the schema it produces changed |
+|:---|:---|:---|
+| `strict` | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy | The run is refused |
+| `contract` | The schema decides | The run is refused |
+| `compatible` (default) | The schema decides | The run goes ahead if the change is compatible: a widened column passes, a changed type does not |
+| `tolerant` | The run goes ahead | The run goes ahead, and the pipeline's health tells the change |
 
-For a sink, `contract` and `compatible` are one check: the run goes ahead if the brick still
-accepts what the pipeline sends.
+The library keeps, with the version, the schema [contract](guides/preview-and-checkpoints.md) each
+brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`. `dtpipe contract show`
+and `dtpipe contract diff` read these files. A brick pinned without one, by an older coordinator or
+because its source had no column, runs as before, and its health says `contract-unpinned`: publish
+the pipeline, or deploy it again.
+
+For a sink, the modes but `tolerant` are one check: the run goes ahead if the brick still accepts
+what the pipeline sends.
+
+A source brick may also declare the schema of what it reads, with `schema-load` and
+`schema-load-mode` in its text: see
+[Refuse a source that changed](guides/preview-and-checkpoints.md#refuse-a-source-that-changed). Its
+node then refuses to read a source that gives another, on every run and every check. The file is
+one of the node's, and a relative path starts at the node's working directory. Upgrade the
+coordinator and the node before a brick uses these keys: an earlier version refuses the brick.
+
+### When a source moves under its brick
+
+A table can lose a column while its brick keeps its declaration. Each launch, and each read of an
+armed pipeline's health, compares what its bricks produce now with the pinned schemas. Nothing else
+watches a brick. What a node read counts for 15 minutes (`Health__ContractMaxAge`).
+
+| Health says | Meaning | What to do |
+|:---|:---|:---|
+| `contract-drift`, critical | The schema changed beyond the mode, and launches are refused. The message names the column | Put the source right. If the change is meant, publish the pipeline again, then Deploy |
+| `contract-unobserved`, warning | The brick could not be read again. Launches rely on the last reading | Read the message, which is the source's |
+| `contract-unobserved`, critical | No reading for three times that age, or none at all: launches are refused | The same |
+| `contract-unwatched`, info | This brick cannot be watched: its query could modify data, or its source shows no column | Nothing. Runs go ahead |
+
+### When a source moves just before a run
+
+```text
+The source of 'orders' no longer has the schema it is held to: 'city' dropped by the producer.
+```
+
+A run hands each source brick the schema its node read last, and the brick is held to it under the
+mode of its reference. A source that moved since fails the run with the cause `contract-drift`,
+before its first row and before the target is touched. The next launch reads the brick again.
+
+- A JSONL file that gains a key fails one run, and the log of its node names the key. The next run
+  passes if the mode accepts the change.
+- These bricks are handed nothing: a `tolerant` one, one that carries steps, one that declares its
+  schema or its types, and one that runs with a value other than its parameter's default.
+- A node or a `dtpipe` that predates this runs its bricks as before.
+
+## Bricks that hide what they read
+
+The owner of a table decides what leaves it, by the steps a source brick carries. On the node `crm`:
+
+```yaml
+customers:
+  input: "pg:Host=db;Database=crm"
+  provider-options:
+    pg:
+      query: SELECT * FROM customers
+  transformers:
+    - type: fake
+      mappings: { name: name.fullName }
+      options: { seed-column: id }
+    - type: null
+      mappings: { email: ~ }
+    - type: project
+      options: { project: "id,name,email,city" }
+```
+
+The steps run on `crm`, before any row leaves it. A run, a preview and a check all show the rows
+after them, and the schema a pipeline is checked against is the one they produce.
+
+A brick carries only steps that run no code. This lists them; `compute`, `filter` and the others
+go in the pipeline, where a runner runs them:
+
+```bash
+dtpipe providers --format json | jq -r '.[] | select(.declarative) | .name'
+```
+
+Keeping `id` and replacing `name` is **pseudonymization, not anonymization**: whoever holds the
+table finds the person again from `id`. Drop or empty each column that names someone, and see
+[the limits](guides/anonymization.md#limits).
+
+- Preview the brick from **Nodes** after you declare it. `mask` and `null` leave alone a column the
+  rows do not have, so a misspelled name hides nothing.
+- End with `project`: a column added to the table later stays on the node, and a listed column that
+  is gone stops the run.
+- A mask covers as many characters as its pattern has, 15 when the pattern is empty, and the rest
+  of a longer value leaves in clear. `null` and `overwrite` hide a value of any length.
+- `schema-load` still describes the table, before the steps.
+- A step takes no `${{param://name}}`: whoever starts a run would choose what is hidden.
+- Only a source carries steps. A brick that writes one is refused.
+- `dtpipe node` refuses at start a brick whose steps it may not run, and a .NET host logs it and
+  offers the others. Both ask the `dtpipe` they run, so upgrade it with the node.
 
 ## Bricks that take a value at launch
 

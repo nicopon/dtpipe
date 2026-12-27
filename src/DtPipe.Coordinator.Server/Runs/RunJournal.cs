@@ -16,36 +16,41 @@ public sealed record RunPlanFragment(string Name, string Node, string Version, I
 
 /// <summary>
 /// A binding as a run met it: the brick it names and that brick's version then, the mode it is held to and what that mode found
-/// (<see cref="BindingVerdicts.Exact"/> for <see cref="BindingModes.Strict"/>: the branch's text is the brick's; the others are
-/// <see cref="BindingVerifier"/>'s).
+/// (<see cref="BindingVerifier"/>).
 /// </summary>
 public sealed record RunPlanBinding(string Alias, string Node, string Brick, string BrickVersion, string Mode, string Verdict);
 
 /// <summary>Verdicts of a binding's mode, as <see cref="RunPlanBinding.Verdict"/>.</summary>
 public static class BindingVerdicts
 {
-    /// <summary>The branch's canonical form equals the brick's: nothing can have changed (<see cref="BindingModes.Strict"/>).</summary>
+    /// <summary>The brick's text is the one a <see cref="BindingModes.Strict"/> binding was checked at, and its pin holds no contract to watch: no node was asked.</summary>
     public const string Exact = "exact";
 
-    /// <summary>The brick is at the version its binding was checked at.</summary>
+    /// <summary>The brick is at the version its binding was checked at, and its contract was not judged: no node was asked.</summary>
     public const string Unchanged = "unchanged";
 
     /// <summary>The brick changed and its binding is <see cref="BindingModes.Tolerant"/>: no node was asked.</summary>
     public const string Tolerated = "tolerated";
 
-    /// <summary>A source changed and still produces the schema it was pinned with.</summary>
+    /// <summary>A source produces the schema it was pinned with.</summary>
     public const string Same = "same";
 
-    /// <summary>A source changed and what it produces still satisfies the consumers of the pinned schema.</summary>
+    /// <summary>What a source produces is no longer the pinned schema and still satisfies its consumers.</summary>
     public const string Compatible = "compatible";
 
-    /// <summary>A sink changed and its target still accepts the pinned contract.</summary>
+    /// <summary>A sink's target accepts the pinned contract.</summary>
     public const string Accepted = "accepted";
 
-    /// <summary>The brick changed beyond what its mode accepts: the run is refused.</summary>
+    /// <summary>The brick changed and its pin holds no contract to judge it by: no node was asked, and the run goes ahead.</summary>
+    public const string Unpinned = "unpinned";
+
+    /// <summary>The brick's contract cannot be observed by its nature, so nothing says whether it moved: the run goes ahead.</summary>
+    public const string Unwatched = "unwatched";
+
+    /// <summary>The brick's contract changed beyond what its mode accepts: the run is refused.</summary>
     public const string Breaking = "breaking";
 
-    /// <summary>The node could not tell, so the run is refused; it says nothing about the brick and is not kept.</summary>
+    /// <summary>The node could not tell and nothing it said before still counts, so the run is refused; it says nothing about the brick.</summary>
     public const string Unread = "unread";
 }
 
@@ -93,9 +98,9 @@ public sealed record RunView(
 
     /// <summary>
     /// The one line of a failed run's reason. A result that says what its cause names (<see cref="RunResult.CauseKind"/>) is read by
-    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a message is itself. A result that says nothing of
-    /// it (kept before the field, or written by an older coordinator) is read as a fragment is, by guessing from the reports: the
-    /// cause's own report when it names a fragment that reported, else the cause itself.
+    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a source that is refused which columns differ, a
+    /// message is itself. A result that says nothing of it (kept before the field, or written by an older coordinator) is read as a
+    /// fragment is, by guessing from the reports: the cause's own report when it names a fragment that reported, else the cause itself.
     /// </summary>
     private static string? FailureLine(RunResult result, string cause)
     {
@@ -105,6 +110,10 @@ public sealed record RunView(
                 return $"The ends of {cause} are set differently for end-to-end encryption, or its stream was altered on its way.";
             case CauseKinds.MuteReceiver:
                 return $"{cause} stopped acknowledging what it was sent.";
+            case CauseKinds.ContractDrift when result.Reports.GetValueOrDefault(cause)?.SchemaRefusal is { } refusal:
+                return $"The source of '{refusal.Brick}' no longer has the schema it is held to: "
+                    + string.Join("; ", refusal.Differences.Take(MaxColumnsNamed).Select(d => $"'{d.Column}' {d.Detail}"))
+                    + (refusal.Differences.Count > MaxColumnsNamed ? $"; and {refusal.Differences.Count - MaxColumnsNamed} more." : ".");
             case CauseKinds.Message:
                 return cause;
         }
@@ -112,6 +121,9 @@ public sealed record RunView(
             return FirstLine(report.FirstFault);
         return result.CauseIsUnresponsive ? $"{cause} stopped answering." : cause;
     }
+
+    // A line a person reads: the report of the run holds every column.
+    private const int MaxColumnsNamed = 5;
 
     private static string? RefusalLine(string? refusal)
     {

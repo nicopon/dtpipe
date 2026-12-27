@@ -15,6 +15,8 @@ public class MaskDataTransformerFactory : TransformerFactoryBase<MaskOptions>
 
 
     public override string Category => "Transformers";
+
+    public override bool IsDeclarative => true;
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Mask.MaskOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(MaskOptions options)

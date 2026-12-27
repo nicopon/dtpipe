@@ -100,7 +100,7 @@ A sink or a decorator in front of a writer is an `IDataWriter` too, so the sampl
 **A consumer reads a batch by its schema, so every batch the engine hands on describes its arrays.**
 A step that leaves a column alone hands on its field, one that writes a column gives it the field of
 what it wrote, and a channel announces, before any row, the fields of the columns its writer is told:
-`PipeColumnInfo` carries the field its batches carry, nullability aside. `DeclaredTypeGuard` (Core,
+`PipeColumnInfo` carries the field its batches carry, nullability included. `DeclaredTypeGuard` (Core,
 `Infrastructure/Readers/`) refuses a field that does not describe its array (layout, unit, a zone or
 none, decimal scale, width), naming the column and what handed it over: at the source, after each
 columnar step, and at the entry of a SQL step, where `ReadsAlike` then judges the cells against the
@@ -117,6 +117,18 @@ branch both come from, and the run never ends. An alias given twice has one chan
 empty, in code 0. Never let such a shape through because it passes on a few rows: they fit in the channels.
 `[CI: PipelineValidatorTests, validate_dag.sh]` `[unchecked: two steps that each load first what the other streams; two
 branches of one source that a distributed plan runs on two nodes]`
+
+## A source is held to the schema its branch declares
+
+**One comparison, of what the reader publishes once open with what `schema-load` declares, before the first row and before the
+writer exists**, in a sample as in a run (`ExportRunState.RequireDeclaredSchema`, `DeclaredSchema` over `ContractDiff`). It
+describes the source, before any step: never compare it with what the branch delivers, which a contract says. A difference is
+refused by its column, never converted, and no provider has a case of its own. A reader that types its source itself reads
+under the schema (`IHasSchemaOverride`), publishes as it reads them the columns it cannot give as declared, for the comparison to
+name, and refuses a null in a column declared never null, which no Arrow builder does. The schema of a glob is nullable at every
+depth, so a declaration of it is too. A program that needs the refusal asks for it as columns (`--schema-refusal`,
+`SchemaRefusalFile`) and never parses the error. What a retired option did is refused by name on both surfaces (`RetiredOptions`).
+`[CI: DeclaredSchemaTests, PipelineValidatorTests, PipelineLexerTests, JobFileParserTests; PipelineNode.Tests ContractLaunchTests]`
 
 ## A file a branch writes is its own
 

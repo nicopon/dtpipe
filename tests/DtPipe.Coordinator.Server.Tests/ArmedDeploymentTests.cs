@@ -53,9 +53,18 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         /// <summary>What the sinks of each run report of their cursors, by alias; nothing when null.</summary>
         public IReadOnlyDictionary<string, CursorReport>? Cursors { get; set; }
 
+        /// <summary>The fragment that refuses its source in each run; none when null.</summary>
+        public string? Refuses { get; set; }
+
         public Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct = default)
         {
             Specs.Enqueue(spec);
+            if (Refuses is { } refusing)
+                return Task.FromResult(new RunResult(RunOutcome.Failed, refusing, [], new Dictionary<string, FragmentExitReport>
+                {
+                    [refusing] = new(refusing, 1, FaultOrigin.Local, "child dtpipe exited 1", new Dictionary<string, long>(),
+                        SchemaRefusal: new SchemaRefusal("src", [new SchemaDifference("city", "was in the contract, is gone")])),
+                }, [], CauseKind: CauseKinds.ContractDrift));
             var reports = Cursors is null
                 ? new Dictionary<string, FragmentExitReport>()
                 : new Dictionary<string, FragmentExitReport> { ["sink"] = new("sink", 0, null, null, new Dictionary<string, long>(), Cursors) };
@@ -79,6 +88,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
     private FailingDeploymentStore _store = null!;
     private int _connections;
     private Func<BrickCatalog, NodeRequests, BindingVerifier>? _verifier;
+    private Microsoft.AspNetCore.SignalR.IHubContext<NodeChannelHub>? _hub;
     private EventBus _bus = new();
     private PipelineHealth _health = null!;
     private readonly FakeHeads _heads = new();
@@ -137,9 +147,9 @@ public sealed partial class ArmedDeploymentTests : IDisposable
             (b, requests) =>
             {
                 bricks = b;
-                return verifier = _verifier?.Invoke(b, requests) ?? new BindingVerifier(b, requests);
+                return verifier = _verifier?.Invoke(b, requests) ?? new BindingVerifier(b, requests, _bus, _options, _time);
             },
-            _store);
+            _store, hub: _hub);
         _health = new PipelineHealth(
             deployments, _jobs, _heads, new AutoPlacer(bricks!, inventory, null!, rights), verifier!, bricks!, inventory, journal, _bus, _options,
             NullLogger<PipelineHealth>.Instance, _time);
@@ -157,13 +167,13 @@ public sealed partial class ArmedDeploymentTests : IDisposable
 
     /// <summary>A new replica of <paramref name="name"/>, announcing <paramref name="protection"/> of its data plane; its connection.</summary>
     private async Task<string> NodeAsync(
-        string name, string group, NodeRole role, BrickInfo? brick = null, string? protection = null, string? keyId = null)
+        string name, string group, NodeRole role, BrickInfo? brick = null, string? protection = null, string? keyId = null, string[]? capabilities = null)
     {
         var client = Guid.NewGuid();
         var subject = "node-" + name;
         await _state.SaveClientAsync(new ClientRegistration(client, "data-" + name, [group], null, null, DateTime.UtcNow, Subject: subject));
         var announcement = new NodeAnnouncement(
-            name, "", [], role, role == NodeRole.Data ? [brick ?? Brick()] : [],
+            name, "", [], role, role == NodeRole.Data ? [brick ?? Brick()] : [], capabilities,
             InstanceId: Guid.NewGuid(), DataPlaneClientId: client, DataPlaneProtection: protection, KeyId: keyId);
         var connection = $"c-{name}-{Interlocked.Increment(ref _connections)}";
         _registry.Announce(connection, subject, announcement, [group], () => { });
@@ -226,7 +236,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
             new AutoPlacer(new BrickCatalog(_inventory), _inventory, null!, _rights).Check);
         await library.SaveAsync("p", Job, "create", CancellationToken.None);
         var validator = new StubValidator(
-            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", new BindingPin(version)) }), _ => checks++);
+            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", BindingPin.Of(version, ContractText)) }), _ => checks++);
         var arming = new LibraryArming(library, validator, _deployments, _bus);
         var unpinned = (await library.GetAsync("p", CancellationToken.None))!;
         Assert.Equal(BindingCauses.Unchecked, Assert.Single(unpinned.BindingProblems).Cause);
@@ -235,7 +245,7 @@ public sealed partial class ArmedDeploymentTests : IDisposable
 
         var held = (await library.GetAsync("p", CancellationToken.None))!;
         Assert.Empty(held.BindingProblems);
-        Assert.Equal(version, held.Bindings["src"].Pin!.Version);
+        Assert.Equal(BindingPin.Of(version, ContractText), held.Bindings["src"].Pin);
         Assert.Equal(held.Bindings, armed.Bindings);
         Assert.Equal(armed, _deployments.ArmedOf("p"));
         Assert.Equal(1, checks);
@@ -243,6 +253,67 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         await arming.ArmAsync(held, "ann@x.test", CancellationToken.None);
 
         Assert.Equal(1, checks);
+    }
+
+    private const string ContractText = """{"version":1,"hash":"0123456789abcdef","schema":{"fields":[]}}""";
+
+    /// <summary>
+    /// A library holds bindings in every form it ever wrote: a strict pin without a contract, a contract inline in <c>bindings.json</c>, no mode.
+    /// Each is read in the mode and the hash it had, armed and run whether or not the check can answer; the check that answers gives its
+    /// contract to the pin that has none and leaves the inline one as it is.
+    /// </summary>
+    [Theory]
+    [InlineData("""{ "src": { "mode": "strict", "pin": { "version": "<v>" } } }""", "strict", false)]
+    [InlineData("""{ "src": { "mode": "compatible", "pin": { "version": "<v>", "contract": <c> } } }""", "compatible", true)]
+    [InlineData("""{ "src": { "pin": { "version": "<v>" } } }""", "strict", false)]
+    public async Task A_Library_Of_An_Older_Form_Loads_Arms_And_Runs_In_The_Same_Mode_And_Hash(string kept, string mode, bool inline)
+    {
+        // The brick still produces what the inline contract says.
+        _hub = new ObservedNode { Produces = ContractText };
+        Restart();
+        var written = System.Text.Json.JsonSerializer.Serialize(ContractText);
+        await NodeAsync("n", "crm", NodeRole.Data);
+        await NodeAsync("r1", "crm", NodeRole.Runner);
+        var version = Brick().Version;
+        var options = new CoordinatorServerOptions
+        {
+            StateDir = Path.Combine(_dir, "library-state"), Authority = "http://idp", Audience = "test", UiClientId = "ui", UiClientSecret = "secret",
+        };
+        PipelineLibrary Open() => new(options, new AutoPlacer(new BrickCatalog(_inventory), _inventory, null!, _rights).Check);
+        await Open().SaveAsync("p", Job, "create", CancellationToken.None);
+        var root = Path.Combine(options.StateDir, "library");
+        var bindings = Path.Combine(root, "pipelines", "p", "bindings.json");
+        await File.WriteAllTextAsync(bindings, kept.Replace("<v>", version).Replace("<c>", written), TestContext.Current.CancellationToken);
+        using (var git = System.Diagnostics.Process.Start("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-qam", "as it was"]))
+            await git.WaitForExitAsync(TestContext.Current.CancellationToken);
+        var asItWas = await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken);
+        var contract = inline ? $",\n      \"contract\": {written}" : "";
+        var hash = PipelineLibrary.Sha(
+            $"{{\n  \"src\": {{\n    \"node\": \"n\",\n    \"brick\": \"src\",\n    \"mode\": \"{mode}\",\n    \"pin\": {{\n      \"version\": \"{version}\"{contract}\n    }}\n  }}\n}}");
+
+        var library = Open();
+        var doc = (await library.GetAsync("p", CancellationToken.None))!;
+        _jobs.Jobs[("p", doc.Commit!)] = Job;
+
+        Assert.Empty(doc.BindingProblems);
+        Assert.Equal((mode, hash), (Bindings.ModeOf(doc.Bindings["src"]), Bindings.Sha(doc.Bindings)));
+
+        // The check cannot answer: the pipeline is armed and runs as it did, and health says what nothing watches.
+        var silent = new LibraryArming(library, new StubValidator(_ => new DesignCheck(false, "No runner is online."), _ => { }), _deployments, _bus);
+        Assert.Equal(hash, (await silent.ArmAsync(doc, "ann@x.test", CancellationToken.None)).BindingsSha);
+        var run = _deployments.Enqueue("p");
+        await RanAsync(run);
+        Assert.Equal(RunState.Succeeded, Journaled(run.RunId).State);
+        Assert.Equal(asItWas, await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken));
+        var unpinned = (await ViewAsync()).Causes.Where(c => c.Code == HealthCauses.ContractUnpinned).Select(c => (c.Alias, c.Severity));
+        Assert.Equal(inline ? [] : [("src", HealthSeverity.Info)], unpinned);
+
+        var answering = new LibraryArming(library, new StubValidator(
+            _ => new DesignCheck(true, null, new Dictionary<string, CheckedPin> { ["src"] = new("src", BindingPin.Of(version, ContractText)) }), _ => { }), _deployments, _bus);
+        var armed = await answering.ArmAsync(doc, "ann@x.test", CancellationToken.None);
+        Assert.Equal(mode, Bindings.ModeOf(armed.Bindings["src"]));
+        Assert.Equal(inline ? new BindingPin(version, ContractText) : BindingPin.Of(version, ContractText), armed.Bindings["src"].Pin);
+        if (inline) Assert.Equal(asItWas, await File.ReadAllTextAsync(bindings, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -447,11 +518,12 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         "p", Commit, PipelineLibrary.Sha(Job), null, new Dictionary<string, Binding> { ["src"] = binding }, DateTimeOffset.UtcNow, "ann@x.test");
 
     /// <summary>A verifier that answers a node's question itself and counts how often it was asked.</summary>
-    private sealed class Asked(BrickCatalog bricks, NodeRequests nodes, Func<BindingVerdict> answer) : BindingVerifier(bricks, nodes)
+    private sealed class Asked(BrickCatalog bricks, NodeRequests nodes, EventBus bus, CoordinatorServerOptions options, TimeProvider time, Func<BindingVerdict> answer)
+        : BindingVerifier(bricks, nodes, bus, options, time)
     {
         public int Count;
 
-        protected override Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, string mode)
+        protected override Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, BindingVerdict? last)
         {
             Interlocked.Increment(ref Count);
             return Task.FromResult(answer());
@@ -461,18 +533,20 @@ public sealed partial class ArmedDeploymentTests : IDisposable
     private Asked UseVerifier(Func<BindingVerdict> answer)
     {
         Asked? made = null;
-        _verifier = (bricks, nodes) => made = new Asked(bricks, nodes, answer);
+        _verifier = (bricks, nodes) => made = new Asked(bricks, nodes, _bus, _options, _time, answer);
         Restart();
         return made!;
     }
 
-    [Fact]
-    public async Task A_Tolerant_Binding_Whose_Brick_Changed_Runs_And_Asks_No_Node()
+    [Theory]
+    [InlineData("tolerant", BindingVerdicts.Tolerated)]
+    [InlineData("compatible", BindingVerdicts.Unpinned)]
+    public async Task A_Tolerant_Binding_Or_One_Without_A_Contract_Whose_Brick_Changed_Runs_And_Asks_No_Node(string mode, string verdict)
     {
         // The default verifier reaches a node through a hub that does not exist: any question would refuse the run.
         await NodeAsync("n", "crm", NodeRole.Data, Changed());
         await NodeAsync("r1", "crm", NodeRole.Runner);
-        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "tolerant", new BindingPin("an-older-version"))), Job, CancellationToken.None);
+        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", mode, new BindingPin("an-older-version"))), Job, CancellationToken.None);
 
         var run = _deployments.Enqueue("p");
         await RanAsync(run);
@@ -480,18 +554,18 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         var done = Journaled(run.RunId);
         Assert.Equal(RunState.Succeeded, done.State);
         var binding = Assert.Single(done.Plan!.Bindings);
-        Assert.Equal(("tolerant", BindingVerdicts.Tolerated, VersionOf(Changed())), (binding.Mode, binding.Verdict, binding.BrickVersion));
+        Assert.Equal((mode, verdict, VersionOf(Changed())), (binding.Mode, binding.Verdict, binding.BrickVersion));
         // The fragment is the brick as it is now, not the text the job holds.
         var fragment = Assert.Single(_runs.Specs.Single().Fragments, f => f.Name == "p@n");
         Assert.Equal("src", Assert.Single(fragment.Spec.Units!, u => u.Key == "src").Brick);
     }
 
     [Fact]
-    public async Task A_Brick_At_The_Version_Its_Binding_Was_Checked_At_Is_Unchanged()
+    public async Task A_Brick_At_The_Version_Its_Binding_Was_Checked_At_Is_Unchanged_When_Its_Pin_Holds_No_Contract()
     {
         await NodeAsync("n", "crm", NodeRole.Data);
         await NodeAsync("r1", "crm", NodeRole.Runner);
-        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "contract", new BindingPin(VersionOf(Brick()), "{}"))), Job, CancellationToken.None);
+        await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "contract", new BindingPin(VersionOf(Brick())))), Job, CancellationToken.None);
 
         var run = _deployments.Enqueue("p");
         await RanAsync(run);
@@ -506,25 +580,26 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         await NodeAsync("r1", "crm", NodeRole.Runner);
 
         var none = await _deployments.PlanLaunchAsync("p", Job, new Dictionary<string, Binding> { ["src"] = new Binding("n", "src", "tolerant") }, CancellationToken.None);
-        var noContract = await _deployments.PlanLaunchAsync("p", Job, new Dictionary<string, Binding> { ["src"] = new Binding("n", "src", "compatible", new BindingPin("v")) }, CancellationToken.None);
 
         Assert.False(none.Ok);
         Assert.Contains("'src'", none.Refusal);
         Assert.Contains("no check has pinned it", none.Refusal);
-        Assert.False(noContract.Ok);
         await Assert.ThrowsAsync<ConflictException>(() => _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "contract")), Job, CancellationToken.None));
     }
 
     [Fact]
-    public async Task A_Breaking_Verdict_Refuses_The_Run_Naming_The_Binding_And_Is_Kept_For_The_Version()
+    public async Task A_Breaking_Verdict_Refuses_The_Run_Naming_The_Binding_And_A_Source_Put_Right_Runs_At_Once()
     {
-        var node = UseVerifier(() => new BindingVerdict(BindingVerdicts.Breaking, "id: int64 → int32"));
+        var answer = new BindingVerdict(BindingVerdicts.Breaking, "id: int64 → int32");
+        var node = UseVerifier(() => answer);
         await NodeAsync("n", "crm", NodeRole.Data, Changed());
         await NodeAsync("r1", "crm", NodeRole.Runner);
         await _deployments.ArmAsync(ArmedWith(new Binding("n", "src", "contract", new BindingPin("an-older-version", "{}"))), Job, CancellationToken.None);
 
         var first = _deployments.Enqueue("p");
         await RanAsync(first);
+        Assert.Empty(_runs.Specs);
+        answer = new BindingVerdict(BindingVerdicts.Same);
         var second = _deployments.Enqueue("p");
         await RanAsync(second);
 
@@ -532,10 +607,9 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         Assert.Equal(RunState.Refused, refused.State);
         Assert.Contains("'src' is bound to brick 'src' on n in mode 'contract'", refused.Refusal);
         Assert.Contains("id: int64 → int32", refused.Refusal);
-        Assert.Empty(_runs.Specs);
-        // One brick version, one verdict: the second run does not ask again.
-        Assert.Equal(RunState.Refused, Journaled(second.RunId).State);
-        Assert.Equal(1, node.Count);
+        // No run is refused on what was read before it: the second one asks again, however recent the first answer is.
+        Assert.Equal(RunState.Succeeded, Journaled(second.RunId).State);
+        Assert.Equal(2, node.Count);
     }
 
     [Fact]
@@ -599,26 +673,6 @@ public sealed partial class ArmedDeploymentTests : IDisposable
         Restart();
 
         Assert.Equal(armed.Bindings, _deployments.ArmedOf("p")!.Bindings);
-    }
-
-    [Fact]
-    public async Task A_Verdict_Is_Absent_Until_Asked_Then_Known_Without_Asking_A_Node_Again()
-    {
-        var node = UseVerifier(() => new BindingVerdict(BindingVerdicts.Compatible));
-        await NodeAsync("n", "crm", NodeRole.Data, Changed());
-        await NodeAsync("r1", "crm", NodeRole.Runner);
-        var binding = new Binding("n", "src", "compatible", new BindingPin("an-older-version", "{}"));
-        await _deployments.ArmAsync(ArmedWith(binding), Job, CancellationToken.None);
-        Assert.Equal(VerdictState.Absent, node.StateOf("p", Commit, "src", binding));
-
-        var run = _deployments.Enqueue("p");
-        await RanAsync(run);
-
-        Assert.Equal(VerdictState.Known, node.StateOf("p", Commit, "src", binding));
-        Assert.Equal(1, node.Count);
-        // A strict binding, a brick at its pin and a tolerant one need no node: known at once.
-        Assert.Equal(VerdictState.Known, node.StateOf("p", Commit, "src", new Binding("n", "src", "strict")));
-        Assert.Equal(VerdictState.Known, node.StateOf("p", Commit, "src", binding with { Mode = "tolerant" }));
     }
 
     [Fact]

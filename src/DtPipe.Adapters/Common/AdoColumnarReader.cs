@@ -58,6 +58,7 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     /// Executes <see cref="Statement"/> through <see cref="Command"/> on the open connection, bounded form
     /// first (<see cref="BoundedStatement"/>), and records the text the source accepted.
     /// </summary>
+    /// <exception cref="InvalidOperationException">The result has a column with no name.</exception>
     protected async Task<DbDataReader> ExecuteStatementAsync(CommandBehavior behavior, CancellationToken ct, Func<Task>? afterRefusal = null)
     {
         var (reader, text) = await InterruptibleCall.RunAsync(Interrupt, () => BoundedStatement.RunAsync(Statement, sql =>
@@ -66,7 +67,21 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
             return Command.ExecuteReaderAsync(behavior, ct);
         }, BoundedStatement.IsRefusal, ct, afterRefusal), ct);
         AcceptedStatement = text;
+        Reader = reader;
+        RequireNames(reader);
         return reader;
+    }
+
+    // A target, a step and a contract know a column by its name, and none is made up here: the author would meet it nowhere
+    // in the query, and it would move with the column's rank.
+    private static void RequireNames(DbDataReader reader)
+    {
+        var unnamed = Enumerable.Range(0, reader.FieldCount).Where(i => string.IsNullOrEmpty(reader.GetName(i))).Select(i => i + 1).ToList();
+        if (unnamed.Count == 0) return;
+
+        throw new InvalidOperationException(
+            $"The query gives no name to column{(unnamed.Count == 1 ? "" : "s")} {string.Join(", ", unnamed)} of its result, and nothing was read. " +
+            "Name each one in the query with AS, for example: SELECT COUNT(*) AS total.");
     }
 
     /// <summary>
@@ -77,13 +92,28 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     /// </summary>
     protected Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> DeclaredTypeResolver => col =>
     {
-        var declared = col.ColumnOrdinal is int i && Columns is { } columns && i >= 0 && i < columns.Count
-            ? columns[i]
-            : null;
+        var declared = Published(col);
         var clrType = declared?.ClrType ?? col.DataType ?? typeof(string);
         clrType = Nullable.GetUnderlyingType(clrType) ?? clrType;
         return ArrowTypeMapper.GetLogicalType(clrType, declared?.Precision, declared?.Scale);
     };
+
+    /// <summary>
+    /// The conversion every ADO reader hands its rows to, built once <see cref="Columns"/> is set: a column has the type and
+    /// the nullability the reader published, so a batch carries the schema a source with no row has. Never leave either
+    /// to the driver's own column schema: the contract of a source then depends on its rows.
+    /// </summary>
+    protected AdoToArrowConfig DeclaredConversion()
+        => new AdoToArrowConfigBuilder()
+            .SetTypeResolver(DeclaredTypeResolver)
+            .SetNullabilityResolver(col => Published(col)?.IsNullable ?? true)
+            .SetTargetBatchSize(BatchSize)
+            .SetMaxBatchBytes(MaxBatchBytes)
+            .Build();
+
+    /// <summary>The column of <see cref="Columns"/> the driver describes as <paramref name="col"/>, matched by ordinal.</summary>
+    private PipeColumnInfo? Published(DbColumn col)
+        => col.ColumnOrdinal is int i && Columns is { } columns && i >= 0 && i < columns.Count ? columns[i] : null;
 
     public virtual async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)

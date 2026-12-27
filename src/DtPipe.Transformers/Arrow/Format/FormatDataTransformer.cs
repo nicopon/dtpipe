@@ -123,6 +123,15 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             newColumns.Add(new PipeColumnInfo(name, typeof(string), true));
         }
 
+        // Under --format-skip-null a template whose every placeholder may read a null may write one. In the generation
+        // order, so a column another template writes already says whether it may be null.
+        foreach (var idx in _generationOrder)
+        {
+            var read = _processors[idx].ReferencedIndices;
+            if (_skipNull && read.Length > 0 && read.All(i => newColumns[i].IsNullable))
+                newColumns[idx] = newColumns[idx].Nullable();
+        }
+
         _writtenFields = new Field?[totalCount];
         foreach (var idx in targetIndices)
             _writtenFields[idx] = ArrowTypeMapper.GetField(newColumns[idx].Name, typeof(string), newColumns[idx].IsNullable);

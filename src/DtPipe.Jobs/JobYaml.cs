@@ -127,7 +127,7 @@ public static class JobYaml
     }
 
     public static IReadOnlyList<YamlMappingNode> Transformers(YamlMappingNode branch) =>
-        branch.Children.TryGetValue(new YamlScalarNode("transformers"), out var node) && node is YamlSequenceNode seq
+        branch.Children.TryGetValue(new YamlScalarNode(JobKeys.Transformers), out var node) && node is YamlSequenceNode seq
             ? seq.Children.OfType<YamlMappingNode>().ToList()
             : [];
 

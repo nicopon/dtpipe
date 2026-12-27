@@ -64,6 +64,10 @@ public static class NodeChannel
     public const string SampleBrickWithValues = nameof(SampleBrickWithValues);
     public const string CheckSink = nameof(CheckSink);
 
+    // Coordinator -> node host, answered: the contract a source brick produces now (id), read by a sample run of its own branch.
+    // Asked only of a host that names it among its capabilities; SampleBrick carries the contract for the others.
+    public const string ObserveBrick = nameof(ObserveBrick);
+
     // Coordinator -> node host, answered: whether a source brick still produces what a binding was checked against. The
     // node reads its sample as SampleBrick does and judges the contract it produces against the pinned one.
     public const string CheckSource = nameof(CheckSource);
@@ -96,8 +100,8 @@ public enum NodeRole { Data, Runner }
 /// coordinator names the node from its rights, and a host its rights do not know only waits for
 /// approval. <see cref="Capabilities"/> are what the host offers: <see cref="RawFragments"/> when its own
 /// configuration lets it run a fragment that is no brick, <see cref="BrickTexts"/> when it lets a brick's text leave the node,
-/// <see cref="BrickCursors"/>, and the name of each request it answers that extends an older one
-/// (<see cref="NodeChannel"/>), which a host of an earlier release does not name. Admission reads
+/// <see cref="BrickCursors"/>, <see cref="LaunchContracts"/> when its dtpipe holds a source to a schema it is handed, and the name of
+/// each request it answers that extends an older one (<see cref="NodeChannel"/>), which a host of an earlier release does not name. Admission reads
 /// <see cref="RawFragments"/> to tell the replicas that can run a fragment from the others. The coordinator shows them
 /// and never sets them; the host enforces what it offers.
 /// <see cref="DtpipeVersion"/> is what the host's dtpipe binary says of itself (<c>--version</c>), null
@@ -132,6 +136,12 @@ public sealed record NodeAnnouncement(
     /// (<see cref="NodeChannel.ReadBrickText"/>). A host that does not name it, by its configuration or its release, is asked nothing.
     /// </summary>
     public const string BrickTexts = "brick-texts";
+
+    /// <summary>
+    /// The capability of a data node that holds a source brick to the contract a launch hands it (<see cref="LaunchRequest.Contracts"/>).
+    /// A host that does not name it, by its release or by that of its dtpipe, is handed none and runs the brick as it reads now.
+    /// </summary>
+    public const string LaunchContracts = "launch-contracts";
 
     public bool Offers(string capability) => Capabilities?.Contains(capability, StringComparer.Ordinal) == true;
 }
@@ -253,13 +263,20 @@ public sealed record BrickText(string? Text, string? Error);
 /// </summary>
 public sealed record BrickSample(byte[]? Arrow, string? Error, string? Contract = null);
 
+/// <summary>
+/// What <c>ObserveBrick</c> answers: <see cref="Contract"/>, the schema contract the source brick produces now (the JSON of
+/// <c>contract-save</c>), or <see cref="Error"/>, why the node could not read it. Neither is given for a source that shows no column
+/// now, which is no error, nor for a brick a sample run refuses, whose contract is not watched: <see cref="Refused"/> says why.
+/// </summary>
+public sealed record BrickObservation(string? Contract, string? Error, string? Refused = null);
+
 /// <summary>What <c>CheckSource</c> answers: <see cref="SourceVerdicts"/> (<c>same</c>, <c>compatible</c>, <c>breaking</c> or <c>unread</c>) and dtpipe's report.</summary>
 public sealed record SourceCheck(string Verdict, string Report);
 
 /// <summary>The verdicts a node gives a source brick against its pinned contract.</summary>
 public static class SourceVerdicts
 {
-    /// <summary>The contract it produces now hashes as the pinned one.</summary>
+    /// <summary>What it produces now has the structure of the pinned contract; two hashes of one structure differ when two releases wrote them.</summary>
     public const string Same = "same";
 
     /// <summary>It differs, and still satisfies the consumers of the pinned one (<c>dtpipe contract diff</c>).</summary>
@@ -273,7 +290,15 @@ public static class SourceVerdicts
 }
 
 /// <summary>What <c>CheckSink</c> answers: whether the sink brick's target accepts a contract, and dtpipe's report.</summary>
-public sealed record SinkCheck(bool Accepted, string Report);
+public sealed record SinkCheck(bool Accepted, string Report)
+{
+    /// <summary>
+    /// Whether the answer is about the target: accepted, or refused by a finding (<c>error:</c>) of <c>dtpipe contract check</c>. A check
+    /// that did not run (a node with no place for it, a command that failed) says nothing of the target.
+    /// </summary>
+    [JsonIgnore]
+    public bool Judged => Accepted || Report.Split('\n').Any(l => l.StartsWith("error:", StringComparison.Ordinal));
+}
 
 /// <summary>
 /// What <c>ValidateJob</c> asks of a runner: dry-run <see cref="Job"/> over one row per source, each source
@@ -285,6 +310,13 @@ public sealed record JobCheck(string Job, IReadOnlyDictionary<string, byte[]> Sa
     public static string SampleFile(string alias) => alias + ".arrows";
 
     public static string ContractFile(string alias) => alias + ".contract.json";
+
+    /// <summary>
+    /// Whether <paramref name="alias"/> may name a file: a letter first, then letters, digits, <c>_</c> or <c>-</c>. A check
+    /// refuses any other, so an alias it pinned is always one.
+    /// </summary>
+    public static bool NamesAFile(string alias) =>
+        alias.Length > 0 && char.IsAsciiLetter(alias[0]) && alias.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');
 }
 
 /// <summary>What <c>ValidateJob</c> answers: whether dtpipe accepts the job, its report when it does not, and each sink's contract by alias.</summary>
@@ -341,10 +373,32 @@ public sealed record FragmentSpec(
 /// this child from the report of an earlier one that held the same run id, fragment and replica. It is no secret.
 /// <see cref="Parameters"/> are the values of the parameters the fragment's bricks declare, by name: only those names, and only for a
 /// data node's fragment, never a runner's. The node judges each against its own declarations and gives them to the child alone; they
-/// are no part of the fragment's version.
+/// are no part of the fragment's version. <see cref="Contracts"/> are, by the key of its unit, what a source brick is held to in this run:
+/// sent only to a replica that offers <see cref="NodeAnnouncement.LaunchContracts"/>, and no part of the fragment's version either.
 /// </summary>
 public sealed record LaunchRequest(
-    string RunId, FragmentSpec Spec, string LaunchToken, CursorLaunch? Cursor = null, IReadOnlyDictionary<string, string>? Parameters = null);
+    string RunId, FragmentSpec Spec, string LaunchToken, CursorLaunch? Cursor = null, IReadOnlyDictionary<string, string>? Parameters = null,
+    IReadOnlyDictionary<string, ContractLaunch>? Contracts = null);
+
+/// <summary>
+/// The schema a source brick is held to in one run: <see cref="Contract"/>, the last one its own node observed (the JSON of
+/// <c>contract-save</c>), never the one a binding pins, and <see cref="Rule"/>, a word of <see cref="ContractRules"/>. It is data the
+/// node gives its child to compare with, never a text it runs, and the node leaves it aside for a brick whose owner says otherwise.
+/// </summary>
+public sealed record ContractLaunch(string Contract, string Rule);
+
+/// <summary>The words of <see cref="ContractLaunch.Rule"/>: how far a source may differ from the contract it is held to.</summary>
+public static class ContractRules
+{
+    /// <summary>No difference, the order of the columns aside.</summary>
+    public const string Same = "same";
+
+    /// <summary>A difference that breaks no consumer of the contract.</summary>
+    public const string Compatible = "compatible";
+
+    /// <summary><paramref name="word"/> when it is one of this class's words, otherwise null.</summary>
+    public static string? Known(string? word) => word is Same or Compatible ? word : null;
+}
 
 /// <summary>
 /// The value a pipeline's kept cursor has when a run starts, for the fragment that holds the source it filters: the node gives it to
@@ -374,12 +428,24 @@ public sealed record FragmentCheck(bool Ok, string? Reason = null);
 /// the level that seals nothing. Untrusted text, read through <see cref="DataPlaneProtections.Known"/>. <see cref="EdgeFailures"/> holds, by
 /// edge alias, the category the replica's client gave the failure of that edge's transfer (a word of <see cref="TransferFailures"/>, never a
 /// message): an edge whose transfer did not fail, or failed with no category, has no entry, and a host that predates the field sends none.
-/// Untrusted text, read through <see cref="TransferFailures.Known"/>.
+/// Untrusted text, read through <see cref="TransferFailures.Known"/>. <see cref="SchemaRefusal"/> is why the child refused a source before its
+/// first row, when it did: null for any other end, and from a host that predates the field.
 /// </summary>
 public sealed record FragmentExit(
     string RunId, string Fragment, int ExitCode, string Origin, string? FirstFault, IReadOnlyDictionary<string, long> RowCounts,
     string? LaunchToken = null, IReadOnlyDictionary<string, CursorReport>? Cursors = null,
-    IReadOnlyDictionary<string, string>? EdgeProtections = null, IReadOnlyDictionary<string, string>? EdgeFailures = null);
+    IReadOnlyDictionary<string, string>? EdgeProtections = null, IReadOnlyDictionary<string, string>? EdgeFailures = null,
+    SchemaRefusal? SchemaRefusal = null);
+
+/// <summary>
+/// A source refused because it no longer has the schema it is held to, one its launch handed (<see cref="LaunchRequest.Contracts"/>) or one
+/// its owner declared: the key of the unit that reads it, and what differs, column by column. Names and types, never a value; the node
+/// reads it from the file its child wrote, never from the text of an error.
+/// </summary>
+public sealed record SchemaRefusal(string Brick, IReadOnlyList<SchemaDifference> Differences);
+
+/// <summary>One column of a <see cref="SchemaRefusal"/>, and what became of it in one line that names both sides.</summary>
+public sealed record SchemaDifference(string Column, string Detail);
 
 /// <summary>
 /// The words <see cref="FragmentExit.EdgeFailures"/> carries: the categories TransportR gives a failed transfer, each as the end that saw

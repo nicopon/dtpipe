@@ -128,14 +128,19 @@ public sealed class NodeCommand : Command
                     tokens.InsertRange(0, ["--job", jobFile]);
 
                 string yaml;
-                try { yaml = CommandLineJob.Export(serviceProvider, tokens); }
+                string? lost;
+                try
+                {
+                    yaml = CommandLineJob.Export(serviceProvider, tokens);
+                    lost = jobFile is null ? null : NodeBricks.LostStepRefusal(await File.ReadAllTextAsync(jobFile, ct));
+                }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     Console.Error.WriteLine($"[ERROR] {ex.Message}");
                     return 1;
                 }
 
-                var (read, refusal) = NodeBricks.Read(yaml);
+                var (read, refusal) = lost is null ? NodeBricks.Read(yaml) : ([], lost);
                 if (refusal is not null)
                 {
                     Console.Error.WriteLine($"[ERROR] {refusal}");

@@ -3,7 +3,9 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DtPipe.Cli.Expressions;
+using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Security;
 using DtPipe.Cli.Studio;
@@ -281,6 +283,22 @@ public sealed class StudioServerTests : IAsyncLifetime
             foreach (var sink in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "style=", "\"style\"", "eval(", "new Function" })
                 Assert.False(code.Contains(sink, StringComparison.Ordinal), $"{name} uses {sink}");
         }
+    }
+
+    /// <summary>
+    /// The page lists the steps it offers with the shape each takes in YAML. A step of the catalogue it does not list
+    /// cannot be added on a card, and nothing else says so.
+    /// </summary>
+    [Fact]
+    public void The_page_offers_every_step_of_the_catalogue()
+    {
+        using var reader = new StreamReader(typeof(StudioServer).Assembly.GetManifestResourceStream("studio/designer.js")!);
+        var list = Regex.Match(reader.ReadToEnd(), @"const TRANSFORMERS = \{\n(.*?)\n\};", RegexOptions.Singleline).Groups[1].Value;
+        var offered = Regex.Matches(list, @"^  ""?([\w-]+)""?: \{", RegexOptions.Multiline).Select(m => m.Groups[1].Value);
+
+        var steps = ComponentCatalog.Discover(typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly).Transformers.Select(s => s.ComponentName);
+
+        Assert.Equal(steps.Order(StringComparer.Ordinal), offered.Order(StringComparer.Ordinal));
     }
 
     /// <summary>

@@ -14,6 +14,7 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
 {
     private readonly HashSet<string> _nullColumns;
     private int[]? _targetIndices;
+    private IReadOnlyList<PipeColumnInfo> _outputColumns = [];
 
     public NullDataTransformer(DtPipe.Transformers.Arrow.Null.NullOptions options)
     {
@@ -39,14 +40,16 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
         }
 
         _targetIndices = indices.Count > 0 ? indices.ToArray() : null;
-        return columns;
+        _outputColumns = columns.Select((column, i) => indices.Contains(i) ? column.Nullable() : column).ToList();
+        return _outputColumns;
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
         if (_targetIndices == null) return new ValueTask<RecordBatch?>(batch);
 
-        var arrays = new IArrowArray[batch.Schema.FieldsList.Count];
+        var fields = batch.Schema.FieldsList.ToArray();
+        var arrays = new IArrowArray[fields.Length];
         for (int i = 0; i < arrays.Length; i++)
         {
             // Aliased columns reused in the output batch — retain so the segment runner can
@@ -57,12 +60,12 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
 
         foreach (var idx in _targetIndices)
         {
-            var field = batch.Schema.FieldsList[idx];
+            fields[idx] = _outputColumns[idx].Field;
             arrays[idx].Dispose();
-            arrays[idx] = CreateNullArray(field, batch.Length);
+            arrays[idx] = CreateNullArray(fields[idx], batch.Length);
         }
 
-        return new ValueTask<RecordBatch?>(new RecordBatch(batch.Schema, arrays, batch.Length));
+        return new ValueTask<RecordBatch?>(new RecordBatch(new Schema(fields, batch.Schema.Metadata), arrays, batch.Length));
     }
 
     private static IArrowArray CreateNullArray(Field field, int length)

@@ -22,11 +22,8 @@ public sealed class ContractTee
     /// Yields every batch of <paramref name="source"/> unchanged, capturing the first one's schema.
     /// </summary>
     /// <remarks>
-    /// The schema is taken from the batch rather than from the column list on purpose: a columnar
-    /// reader publishes the real thing — <c>StructType</c>, <c>ListType</c>, the extension metadata
-    /// that makes a <c>FixedSizeBinary(16)</c> a <c>Guid</c> — where a schema derived from
-    /// <c>PipeColumnInfo</c> is flat. A contract built on the flat one would promise a shape the
-    /// pipeline does not produce.
+    /// The schema is taken from the batch, which is what the writer receives. The columns the branch
+    /// announces say the same, nullability, nested types and extension metadata included.
     /// </remarks>
     public async IAsyncEnumerable<RecordBatch> TeeAsync(
         IAsyncEnumerable<RecordBatch> source,

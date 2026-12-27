@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace DtPipe.Jobs.Coordinator;
@@ -140,17 +141,38 @@ public static class BindingModes
 }
 
 /// <summary>
-/// What a check of a non-strict binding saw of its brick: <see cref="Version"/> is the brick's version then and
-/// <see cref="Contract"/> the schema contract (JSON of <c>contract-save</c>) its source produced, or its sink was handed. Only a
-/// check writes it; a pin a request carries is replaced by the check's.
+/// What a check saw of a brick, whatever its binding's mode: <see cref="Version"/> is the brick's version then,
+/// <see cref="Contract"/> the schema contract (JSON of <c>contract-save</c>) its source produced, or its sink was handed, and
+/// <see cref="Hash"/> the hash that contract states. A source without a column has no contract, and neither has a pin whose contract
+/// is not found. Only a check writes a pin; the one a request carries is replaced by the check's.
 /// </summary>
-public sealed record BindingPin(string Version, string? Contract = null);
+public sealed record BindingPin(string Version, string? Contract = null, string? Hash = null)
+{
+    /// <summary>The pin of a brick read at <paramref name="version"/>, with the contract that read produced; a text that states no hash is no contract.</summary>
+    public static BindingPin Of(string version, string? contract) =>
+        contract is not null && HashOf(contract) is { } hash ? new BindingPin(version, contract, hash) : new BindingPin(version);
+
+    /// <summary>The hash <paramref name="contract"/> states, or null when it is not a contract.</summary>
+    public static string? HashOf(string contract)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(contract);
+            return document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("hash", out var value)
+                && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 12 } hash ? hash : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
 
 /// <summary>
 /// How a brick branch of a pipeline is bound: <see cref="Node"/> is the node it runs on, <see cref="Brick"/> the id of the
 /// brick it is on that node (the coordinator resolves it from the job's text when a save leaves it out), <see cref="Mode"/>
 /// how the binding is held to it (<see cref="BindingModes.Strict"/> when absent, and a save that names none keeps the one the
-/// library holds) and <see cref="Pin"/>, written by the check for a mode other than strict.
+/// library holds, <see cref="BindingModes.Compatible"/> for a binding it does not hold yet) and <see cref="Pin"/>, written by the check.
 /// </summary>
 public sealed record Binding(string Node, string? Brick = null, string? Mode = null, BindingPin? Pin = null);
 

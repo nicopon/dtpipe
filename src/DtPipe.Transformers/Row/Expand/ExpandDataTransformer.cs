@@ -26,7 +26,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
     private string[]? _columnNames;
     private IReadOnlyList<PipeColumnInfo>? _outputColumns;
-    private HashSet<int>? _retypedInputIndices;
     private int _inputColumnCount;
     private ExpandStage[] _stages = [];
     private JsAstAnalyzer.ExpandUnnestPlan? _unnestPlan;
@@ -79,7 +78,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             if (idx >= 0)
             {
                 // The script writes the retyped column's values: no width the source declared describes them.
-                updatedColumns[idx] = updatedColumns[idx].Rewritten(ProducedValue.WrittenField(updatedColumns[idx], type, updatedColumns[idx].IsNullable));
+                updatedColumns[idx] = ProducedValue.Written(updatedColumns[idx], type);
                 if (idx < _inputColumnCount) retypedInputIndices.Add(idx);
             }
             else
@@ -92,8 +91,6 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         // input batch's columns, so a declared column has to sit past the last source column.
         _columnNames = updatedColumns.Select(c => c.Name).ToArray();
         _rows.SetColumns(_columnNames);
-        _outputColumns = updatedColumns;
-        _retypedInputIndices = retypedInputIndices;
         _stages = stages;
 
         _unnestPlan = stages.Length == 1
@@ -108,15 +105,17 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (_unnestPlan != null && Enumerable.Range(_inputColumnCount, updatedColumns.Count - _inputColumnCount).Any(idx => idx != _unnestPlan.TargetColumnIndex))
             _unnestPlan = null;
 
+        // A script may write a null into any column. The unnest announces the same: what a branch announces never depends on
+        // whether its script has the form the fast path reads.
+        for (int i = 0; i < _inputColumnCount; i++)
+            updatedColumns[i] = updatedColumns[i].Nullable();
+        _outputColumns = updatedColumns;
+
         UsesNativeFastPath = _unnestPlan != null;
         _engineCache.AddOrUpdate(engine, CreateState(engine, initialFunctions));
 
         return updatedColumns;
     }
-
-    // A column a script writes is declared nullable in the batches, since a script may return null.
-    private static Field NullableField(Field field)
-        => field.IsNullable ? field : new Field(field.Name, field.DataType, nullable: true, field.HasMetadata ? field.Metadata : null);
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
@@ -126,22 +125,11 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         if (batch.Length == 0)
             return new ValueTask<RecordBatch?>(result: null);
 
-        int outColCount = _outputColumns.Count;
-        var outFields = new Field[outColCount];
-
-        for (int c = 0; c < _inputColumnCount; c++)
-        {
-            if (_retypedInputIndices!.Contains(c))
-            {
-                outFields[c] = NullableField(_outputColumns[c].Field);
-            }
-            else
-            {
-                outFields[c] = batch.Schema.GetFieldByIndex(c);
-            }
-        }
-        for (int c = _inputColumnCount; c < outColCount; c++)
-            outFields[c] = NullableField(_outputColumns[c].Field);
+        var outFields = _outputColumns.Select(c => c.Field).ToArray();
+        // The unnest hands on the arrays of the columns it does not fill, so they keep the types they came in.
+        for (int c = 0; _unnestPlan is not null && c < _inputColumnCount; c++)
+            if (c != _unnestPlan.TargetColumnIndex)
+                outFields[c] = PipeColumnInfo.WithNullability(batch.Schema.GetFieldByIndex(c), true);
 
         // Structural columnar unnest when the column is a non-null ListArray whose element field is
         // exactly the target output field.

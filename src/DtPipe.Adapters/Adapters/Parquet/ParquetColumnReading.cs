@@ -81,7 +81,7 @@ internal sealed class ParquetColumnReading
                 }
                 break;
             case How.Retyped:
-                try { read = ParquetArrays.Retyped(array, Announced.DataType); }
+                try { read = ArrowRetype.Retyped(array, Announced.DataType); }
                 catch
                 {
                     array.Dispose();
@@ -166,14 +166,14 @@ internal sealed class ParquetColumnReading
                 if (string.IsNullOrEmpty(moments.Timezone)) return new TimestampType(moments.Unit, (string?)null);
                 return moments.Timezone == "UTC" ? type : new TimestampType(moments.Unit, "UTC");
             case MapType:
-                return ParquetArrays.With(type, Announce);
+                return ArrowRetype.With(type, Announce);
             case ListType list:
                 {
                     var element = Rename(Announce(list.ValueField), "item");
                     return ReferenceEquals(element, list.ValueField) ? type : new ListType(element);
                 }
             default:
-                return ParquetArrays.With(type, Announce);
+                return ArrowRetype.With(type, Announce);
         }
     }
 

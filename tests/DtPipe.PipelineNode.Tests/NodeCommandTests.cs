@@ -125,6 +125,7 @@ public sealed class NodeCommandTests
             Assert.True(replica.Announcement.Offers(NodeChannel.PreviewBrickWithValues));
             Assert.True(replica.Announcement.Offers(NodeChannel.SampleBrickWithValues));
             Assert.True(replica.Announcement.Offers(NodeAnnouncement.BrickCursors));
+            Assert.True(replica.Announcement.Offers(NodeAnnouncement.LaunchContracts));
             // A host whose configuration says nothing keeps its bricks' text: it names no capability, and refuses the request by its name.
             Assert.False(replica.Announcement.Offers(NodeAnnouncement.BrickTexts));
 

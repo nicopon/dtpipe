@@ -22,12 +22,13 @@ public sealed record RunSpec(string RunId, IReadOnlyList<RunFragment> Fragments,
 /// <see cref="DataPlaneProtections"/> its replica's client reported for that edge's transfer; null when it reported none, and an edge
 /// with no entry is unknown, never the level that seals nothing. <see cref="EdgeFailures"/> is, by edge alias, the word of
 /// <see cref="TransferFailures"/> its replica's client gave the failure of that edge's transfer; null when it reported none, and an edge
-/// with no entry failed with no category, or not at all, or on a host that predates the field.
+/// with no entry failed with no category, or not at all, or on a host that predates the field. <see cref="SchemaRefusal"/> is the source its
+/// child refused before the first row, as the replica reported it; null when it refused none.
 /// </summary>
 public sealed record FragmentExitReport(
     string Fragment, int ExitCode, FaultOrigin? Origin, string? FirstFault, IReadOnlyDictionary<string, long> RowCounts,
     IReadOnlyDictionary<string, CursorReport>? Cursors = null, IReadOnlyDictionary<string, string>? EdgeProtections = null,
-    IReadOnlyDictionary<string, string>? EdgeFailures = null);
+    IReadOnlyDictionary<string, string>? EdgeFailures = null, SchemaRefusal? SchemaRefusal = null);
 
 /// <summary>
 /// <see cref="Cancelled"/> mirrors the product's own 130 convention (root <c>CLAUDE.md</c>'s exit
@@ -105,6 +106,12 @@ public static class CauseKinds
 
     /// <summary>A fragment, by its name, that received on an edge whose sender had no acknowledgement from it within its timeout.</summary>
     public const string MuteReceiver = "mute-receiver";
+
+    /// <summary>
+    /// A fragment, by its name, one of whose sources no longer has the schema it is held to: refused before its first row, and before its
+    /// target was touched. Its report says the brick and the columns (<see cref="FragmentExitReport.SchemaRefusal"/>).
+    /// </summary>
+    public const string ContractDrift = "contract-drift";
 }
 
 /// <summary>The replica a fragment ran on: the start of its instance id, and where it says it runs (untrusted text).</summary>
@@ -257,7 +264,7 @@ public sealed class RunOrchestrator : IRunOrchestrator
         FaultOrigin? parsedOrigin = exit.ExitCode == 0 ? null : exit.Origin == ExitOrigins.Remote ? FaultOrigin.Remote : FaultOrigin.Local;
         tcs.TrySetResult(new FragmentExitReport(
             exit.Fragment, exit.ExitCode, parsedOrigin, exit.FirstFault, exit.RowCounts, exit.Cursors, ProtectionsReported(exit.EdgeProtections),
-            FailuresReported(exit.EdgeFailures)));
+            FailuresReported(exit.EdgeFailures), exit.ExitCode == 0 ? null : exit.SchemaRefusal));
 
         // A fragment whose transfer failed under it is not the cause of anything yet: its peers owe the
         // run their own report, within RemoteFailureGrace.
@@ -378,6 +385,9 @@ public sealed class RunOrchestrator : IRunOrchestrator
     /// every failed fragment its consequence; failing that, the receiver of the first edge whose sender had no acknowledgement in
     /// time. They outrank nothing else: a fragment's own fault, a silence, a wiring failure and a cancellation are judged
     /// before them, and reports that carry no category give the verdict the rule gives without them.
+    ///
+    /// A cause whose report says it refused a source (<see cref="FragmentExitReport.SchemaRefusal"/>) is named by that word: the refusal
+    /// changes what the cause is called, never which fragment it is.
     /// </summary>
     internal static RunResult DetermineOutcome(
         IReadOnlyDictionary<string, FragmentExitReport> reports,
@@ -456,6 +466,7 @@ public sealed class RunOrchestrator : IRunOrchestrator
 
         var faultCause = localFault ?? organicFaults[0];
         var faultConsequences = organicFaults.Where(r => r.Fragment != faultCause.Fragment).Select(r => r.Fragment).ToList();
-        return new RunResult(RunOutcome.Failed, faultCause.Fragment, faultConsequences, reports, edgeCounts, CauseKind: CauseKinds.Fragment);
+        return new RunResult(RunOutcome.Failed, faultCause.Fragment, faultConsequences, reports, edgeCounts,
+            CauseKind: faultCause.SchemaRefusal is null ? CauseKinds.Fragment : CauseKinds.ContractDrift);
     }
 }

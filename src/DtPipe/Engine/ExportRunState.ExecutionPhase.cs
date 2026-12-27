@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Pipelines;
+using DtPipe.Jobs;
 using DtPipe.Services;
 
 namespace DtPipe.Engine;
@@ -245,7 +246,7 @@ internal sealed partial class ExportRunState
 
         if (!SafetyVerdict.Allowed)
             throw new InvalidOperationException(
-                "Sample mode refuses this pipeline: its source could modify data, and neutralising the writer " +
+                SampleModeRefusal.Text + ": its source could modify data, and neutralising the writer " +
                 "does not prevent that. " + string.Join(" ", SafetyVerdict.Violations));
     }
 
@@ -492,10 +493,9 @@ internal sealed partial class ExportRunState
     /// one that did — and the consumer checking it has no way to tell the two apart.
     ///
     /// <para>
-    /// A run that yielded no batch at all still gets a contract, derived from the column list and
-    /// marked <c>columns</c>. That schema is FLAT — a struct or a list the reader really publishes
-    /// is not in it — so the two sources must stay distinguishable in the file rather than being
-    /// quietly equivalent.
+    /// A run that yielded no batch at all still gets a contract, of the columns the branch announced
+    /// and marked <c>columns</c>. Each column carries its field, nullability and nested types included,
+    /// so it is the contract its rows would give.
     /// </para>
     ///
     /// <para>

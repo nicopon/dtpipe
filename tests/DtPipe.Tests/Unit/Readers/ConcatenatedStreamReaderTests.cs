@@ -259,15 +259,110 @@ public class ConcatenatedStreamReaderTests : IDisposable
             .Should().Contain($"'part-2' reads column 'v' as {laterName} but 'part-1' reads it as {firstName}");
     }
 
-    [Fact]
-    public async Task Columnar_files_differing_only_in_nullability_are_read_together()
+    /// <summary>A reader that hands over the batch <paramref name="build"/> gives, and frees it as its consumer disposes it.</summary>
+    private sealed class OneBatchReader(Func<RecordBatch> build) : IStreamReader
     {
-        var act = () => ReadAllAsync(new Dictionary<string, Schema>
-        {
-            ["part-1"] = SchemaOf(Int64Type.Default, nullable: true),
-            ["part-2"] = SchemaOf(Int64Type.Default, nullable: false),
-        });
+        private RecordBatch? _batch;
 
-        await act.Should().NotThrowAsync();
+        public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
+        public Schema? Schema { get; private set; }
+
+        public Task OpenAsync(CancellationToken ct = default)
+        {
+            _batch = build();
+            Schema = _batch.Schema;
+            Columns = ArrowSchemaFactory.ToPipeColumns(Schema);
+            return Task.CompletedTask;
+        }
+
+        public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+        {
+            await Task.CompletedTask;
+            yield return _batch!;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// One row of a number, a struct, a list and a map, its cells declared never null at every depth, or nullable and null
+    /// at the deepest level.
+    /// </summary>
+    private static RecordBatch Nested(bool nullable)
+    {
+        Field Cell(string name, IArrowType type) => new(name, type, nullable);
+        var map = new MapType(new Field("key", StringType.Default, nullable: false), Cell("value", Int32Type.Default), keySorted: false);
+        var schema = new Schema(
+        [
+            Cell("id", Int64Type.Default),
+            Cell("s", new StructType([Cell("a", new ListType(Cell("item", Int32Type.Default)))])),
+            Cell("m", map),
+        ], null);
+
+        static Int32Array Int(int? value) => new Int32Array.Builder().Append(value).Build();
+        int? deepest = nullable ? null : 7;
+        var list = new ListArray(((StructType)schema.GetFieldByIndex(1).DataType).Fields[0].DataType, 1, Offsets(), Int(deepest), ArrowBuffer.Empty);
+        return new RecordBatch(schema,
+        [
+            new Int64Array.Builder().Append(nullable ? null : 1L).Build(),
+            new StructArray(schema.GetFieldByIndex(1).DataType, 1, [list], ArrowBuffer.Empty),
+            new MapArray(map, 1, Offsets(),
+                new StructArray(map.KeyValueType, 1, [new StringArray.Builder().Append("k").Build(), Int(deepest)], ArrowBuffer.Empty), ArrowBuffer.Empty),
+        ], 1);
+
+        static ArrowBuffer Offsets() => new ArrowBuffer.Builder<int>().Append(0).Append(1).Build();
+    }
+
+    [Fact]
+    public async Task Every_column_of_a_glob_is_nullable_at_every_depth_whatever_its_first_file_says()
+    {
+        var nullable = ArrowSchemaSerializer.SerializeCompact(Nested(nullable: true).Schema);
+
+        await using (var one = new ConcatenatedStreamReader(["part-1"], _ => new OneBatchReader(() => Nested(nullable: false))))
+        {
+            await one.OpenAsync();
+            ArrowSchemaSerializer.SerializeCompact(one.Schema!).Should().Be(nullable);
+        }
+
+        await using var reader = new ConcatenatedStreamReader(["part-1", "part-2"], name => new OneBatchReader(() => Nested(nullable: name == "part-2")));
+        await reader.OpenAsync();
+        ArrowSchemaSerializer.SerializeCompact(reader.Schema!).Should().Be(nullable);
+        ArrowSchemaSerializer.SerializeCompact(ArrowSchemaFactory.Create(reader.Columns!)).Should().Be(nullable);
+
+        var cells = new List<string>();
+        await foreach (var batch in reader.ReadRecordBatchesAsync())
+        {
+            using (batch)
+            {
+                ArrowSchemaSerializer.SerializeCompact(batch.Schema).Should().Be(nullable);
+                for (var i = 0; i < batch.ColumnCount; i++)
+                    ArrowSchemaSerializer.SerializeCompact(new Schema([new Field("c", batch.Column(i).Data.DataType, true)], null))
+                        .Should().Be(ArrowSchemaSerializer.SerializeCompact(new Schema([new Field("c", batch.Schema.GetFieldByIndex(i).DataType, true)], null)));
+
+                var list = (ListArray)((StructArray)batch.Column(1)).Fields[0];
+                var values = (Int32Array)((MapArray)batch.Column(2)).Values;
+                cells.Add($"{((Int64Array)batch.Column(0)).GetValue(0)} {((Int32Array)list.Values).GetValue(0)} {values.GetValue(0)}");
+            }
+        }
+        cells.Should().Equal("1 7 7", "  ");
+    }
+
+    [Fact]
+    public async Task A_batch_of_a_glob_keeps_the_buffers_its_file_gave()
+    {
+        Int64Array? given = null;
+        await using var reader = new ConcatenatedStreamReader(["part-1"], _ => new OneBatchReader(() =>
+        {
+            var batch = Nested(nullable: false);
+            given = (Int64Array)ArrowOwnership.RetainArray(batch.Column(0));
+            return batch;
+        }));
+        await reader.OpenAsync();
+        await foreach (var batch in reader.ReadRecordBatchesAsync())
+        {
+            using (batch)
+                ((Int64Array)batch.Column(0)).Values.Overlaps(given!.Values).Should().BeTrue();
+        }
     }
 }

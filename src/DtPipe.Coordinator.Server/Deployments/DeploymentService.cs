@@ -207,8 +207,8 @@ internal sealed class DeploymentService
     /// <summary>
     /// The plan a launch of <paramref name="deployment"/> runs: the fixed plan, or, for an armed deployment, the one computed now
     /// from its job and its bindings at the armed commit. <c>Bindings</c> are those the plan was made under and <c>Verdicts</c> what
-    /// each non-strict one found of its brick (<see cref="BindingVerifier"/>): a plan that is deployable is refused, naming the binding,
-    /// when one of them is breaking or could not be read.
+    /// each found of its brick (<see cref="BindingVerifier"/>): a plan that is deployable is refused, naming the binding, when one of
+    /// them is breaking or could not be read.
     /// </summary>
     public async Task<(Launch Launch, IReadOnlyDictionary<string, Binding> Bindings, IReadOnlyDictionary<string, BindingVerdict> Verdicts)> PlanForRunAsync(
         Deployment deployment, CancellationToken ct)
@@ -220,20 +220,20 @@ internal sealed class DeploymentService
         var launch = await _planner.ChooseAsync(armed.PipelineId, job, armed.Bindings, ct);
         if (!launch.Ok) return (launch, armed.Bindings, none);
 
-        var held = armed.Bindings.Where(b => !Bindings.IsStrict(b.Value)).ToList();
-        var found = await Task.WhenAll(held.Select(async b => (b.Key, Verdict: await _verifier.VerdictAsync(armed.PipelineId, armed.Commit, b.Key, b.Value, ct))));
+        var found = await Task.WhenAll(armed.Bindings.Select(async b => (b.Key, Verdict: await _verifier.VerdictAsync(b.Value, ct))));
         var verdicts = found.ToDictionary(f => f.Key, f => f.Verdict, StringComparer.Ordinal);
-        var refusals = held.Where(b => verdicts[b.Key].Blocking).Select(b => Refusal(b.Key, b.Value, verdicts[b.Key])).ToList();
+        var refusals = armed.Bindings.Where(b => verdicts[b.Key].Blocking).Select(b => BindingVerifier.Refusal(b.Key, b.Value, verdicts[b.Key])).ToList();
         if (refusals.Count > 0) return (launch with { Plan = launch.Plan with { Errors = [.. launch.Plan.Errors, .. refusals] } }, armed.Bindings, verdicts);
 
         deployment.Plan = launch.Plan;
         return (launch, armed.Bindings, verdicts);
     }
 
-    /// <summary>Why a run is refused for a binding: the alias, what it is bound to, its mode, and what the mode found.</summary>
-    private static string Refusal(string alias, Binding binding, BindingVerdict verdict) => verdict.Verdict == BindingVerdicts.Unread
-        ? $"'{alias}' is bound to brick '{binding.Brick}' on {binding.Node} in mode '{Bindings.ModeOf(binding)}', and its brick could not be checked: {verdict.Report}".TrimEnd()
-        : $"'{alias}' is bound to brick '{binding.Brick}' on {binding.Node} in mode '{Bindings.ModeOf(binding)}', and its brick changed beyond it: {verdict.Report}".TrimEnd();
+    /// <summary>A run held to what <paramref name="bindings"/> were observed to produce failed on it: their bricks are observed again (<see cref="BindingVerifier.Outdate"/>).</summary>
+    public void Outdate(IEnumerable<Binding> bindings)
+    {
+        foreach (var binding in bindings) _verifier.Outdate(binding);
+    }
 
     /// <summary>The nodes a run of <paramref name="deployment"/> holds, runners excepted: those its bindings name, or its fixed plan's.</summary>
     public IReadOnlySet<string> HeldNodes(Deployment deployment, IReadOnlyDictionary<string, NodeRole> roles) =>
