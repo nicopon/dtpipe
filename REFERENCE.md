@@ -302,7 +302,6 @@ strings:
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
-| `--schema-save` | `people.dtschema` | Save the schema a text reader discovered, to reuse it with `--schema-load` |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |

@@ -126,7 +126,8 @@ describes the source, before any step: never compare it with what the branch del
 refused by its column, never converted, and no provider has a case of its own. A reader that types its source itself reads
 under the schema (`IHasSchemaOverride`), publishes as it reads them the columns it cannot give as declared, for the comparison to
 name, and refuses a null in a column declared never null, which no Arrow builder does. The schema of a glob is nullable at every
-depth, so a declaration of it is too. `[CI: DeclaredSchemaTests, PipelineValidatorTests]`
+depth, so a declaration of it is too. What a retired option did is refused by name on both surfaces (`RetiredOptions`).
+`[CI: DeclaredSchemaTests, PipelineValidatorTests, PipelineLexerTests, JobFileParserTests]`
 
 ## A file a branch writes is its own
 

@@ -21,9 +21,6 @@ public abstract class TextSourceOptions : ISchemaPersistenceAware, IHasSchemaOve
     [ComponentOption("--max-sample", Description = "Rows sampled to infer schema or column types (0 = no inference). Default is the reader's own — see its usage notes")]
     public int MaxSample { get; set; } = 0;
 
-    [ComponentOption("--schema-save", Description = "Save discovered schema to a .dtschema file after open")]
-    public string? SchemaSave { get; set; }
-
     /// <summary>
     /// The schema declared for the source, as a provider-options block names it. Not a flag here: <c>--schema-load</c> is the
     /// branch's, for every source.

@@ -85,6 +85,8 @@ public static partial class JobFileParser
             // Read before anything is deserialized: a declaration is judged as written, and each token is held to a parameter its
             // own branch declares, so the union of the branches resolves every token as its own branch would.
             var branches = Branches(content);
+            foreach (var (alias, branch) in branches)
+                if (DtPipe.Cli.Pipeline.RetiredOptions.KeyRefusal(alias, branch) is { } retired) throw new InvalidOperationException(retired);
             var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
             using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;

@@ -9,6 +9,17 @@ namespace DtPipe.Tests.Unit.Configuration;
 
 public class JobFileParserTests
 {
+    /// <summary>A key nothing reads any more is refused with what replaces it, never skipped: the job would run and not save.</summary>
+    [Theory]
+    [InlineData("  provider-options:\n    csv-reader:\n      schema-save: people\n")]
+    [InlineData("  schema-save: people\n")]
+    public void A_Retired_Key_Is_Refused_By_Name(string lines)
+    {
+        var read = () => JobFileParser.ParseContent("people:\n  input: csv:a.csv\n  output: csv:b.csv\n" + lines);
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*'people'*schema-save*does not exist any more*--contract-save*");
+    }
+
     [Fact]
     public void Parse_ShouldSucceed_WhenQueryIsMissing()
     {

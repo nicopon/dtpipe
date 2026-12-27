@@ -6,7 +6,6 @@ using Apache.Arrow;
 using DtPipe.Core.Abstractions.Dag;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Pipelines;
-using DtPipe.Configuration;
 using DtPipe.Contracts;
 using DtPipe.DryRun;
 
@@ -55,30 +54,6 @@ internal sealed partial class ExportRunState
     }
 
     private string BranchName => Alias ?? "main";
-
-    internal void SavePersistedSchema()
-    {
-        var readerSchemaPersist = FindReaderOption<ISchemaPersistenceAware>();
-        var schemaSaveName = readerSchemaPersist?.SchemaSave;
-        if (string.IsNullOrEmpty(schemaSaveName) || ReaderFactory is IStreamProcessorSource)
-            return;
-
-        var schema = Reader.Schema;
-        if (schema is { FieldsList.Count: > 0 })
-        {
-            SchemaStore.Save(schemaSaveName, ProviderName, schema);
-            Logger.LogInformation("Schema saved: {Name}.dtschema ({Count} fields)", schemaSaveName, schema.FieldsList.Count);
-        }
-        else if (Reader.Columns is { Count: > 0 })
-        {
-            var fields = Reader.Columns
-                .Select(c => ArrowTypeMapper.GetField(c.Name, c.ClrType, c.IsNullable))
-                .ToList();
-            var rowSchema = new Schema(fields, null);
-            SchemaStore.Save(schemaSaveName, ProviderName, rowSchema);
-            Logger.LogInformation("Schema saved: {Name}.dtschema ({Count} fields)", schemaSaveName, fields.Count);
-        }
-    }
 
     internal T? FindReaderOption<T>() where T : class
     {
