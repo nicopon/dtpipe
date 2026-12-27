@@ -1,3 +1,4 @@
+using DtPipe.Core.Infrastructure.Arrow;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Apache.Arrow;
@@ -34,7 +35,7 @@ internal static class ParquetInt96
     private static Field Moments(Field field, Queue<bool> leaves)
     {
         var type = field.DataType is NestedType
-            ? ParquetArrays.With(field.DataType, child => Moments(child, leaves))
+            ? ArrowRetype.With(field.DataType, child => Moments(child, leaves))
             : leaves.Dequeue() && field.DataType is FixedSizeBinaryType { ByteWidth: Width }
                 ? new TimestampType(TimeUnit.Microsecond, (string?)null)
                 : field.DataType;
@@ -49,7 +50,7 @@ internal static class ParquetInt96
     public static IArrowArray Read(IArrowArray array, Field announced)
     {
         var replaced = new List<ArrowBuffer>();
-        var read = ArrowArrayFactory.BuildArray(ParquetArrays.Retyped(array.Data, announced.DataType, (cells, type) =>
+        var read = ArrowArrayFactory.BuildArray(ArrowRetype.Retyped(array.Data, announced.DataType, (cells, type) =>
         {
             if (cells.DataType is not FixedSizeBinaryType || type is not TimestampType) return cells.Buffers;
             replaced.Add(cells.Buffers[1]);

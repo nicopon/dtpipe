@@ -122,10 +122,12 @@ reader: what one forgot failed or was cut there. `[CI: CanonicalFormTests, ReadC
 and the schema of each batch are one, so a contract taken over an emptied source is the one taken over its rows. A column's
 nullability is what the source declares of its result, never what the values show. SQLite's driver describes the column of
 the table instead, which an outer join fills with nulls whatever it declares, so that reader publishes every column nullable.
+A glob publishes every column nullable too, at every depth, one file or many: its first file does not say what the next
+holds (`ConcatenatedStreamReader`, local files and object stores alike).
 An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
 reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
-`[CI: SourceSchemaTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]` `[unchecked: a column a server's
-result leaves unnamed; the files of a glob that differ by nullability; a type read off the rows, which no row leaves unknown]`
+`[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
+`[unchecked: a column a server's result leaves unnamed; a type read off the rows, which no row leaves unknown]`
 
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back

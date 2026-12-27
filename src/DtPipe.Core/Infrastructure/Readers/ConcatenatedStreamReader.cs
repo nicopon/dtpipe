@@ -1,6 +1,8 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 
 namespace DtPipe.Core.Infrastructure.Readers;
@@ -14,10 +16,13 @@ namespace DtPipe.Core.Infrastructure.Readers;
 /// known up front or resolved by an async source when the reader opens, which is when object
 /// storage can list them.
 ///
-/// One reader is open at a time. The schema is the first location's, and a later location that
-/// does not match it fails the run naming the location. Reading on with a mismatched schema would
+/// One reader is open at a time. The names and types are the first location's, and a later location that
+/// does not match them fails the run naming the location. Reading on with a mismatched schema would
 /// drop or misalign columns silently, which a glob makes easy to do by accident — one stale file
 /// among fourteen.
+///
+/// Every column is nullable, at every depth, one location or many: the first cannot say what a later one
+/// holds. Never publish what the first declares: the nulls of the next arrive in a column announced as never null.
 /// </remarks>
 public class ConcatenatedStreamReader : IStreamReader
 {
@@ -44,7 +49,9 @@ public class ConcatenatedStreamReader : IStreamReader
 
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
 
-    /// <summary>The first location's Arrow schema, which every later location must match.</summary>
+    /// <summary>
+    /// The schema of every batch: the first location's, whose names and types every later one must match, each cell nullable.
+    /// </summary>
     public Schema? Schema { get; private set; }
 
     private IStreamReader Current => _current ?? throw new InvalidOperationException("Call OpenAsync first.");
@@ -56,8 +63,8 @@ public class ConcatenatedStreamReader : IStreamReader
             throw new FileNotFoundException("The glob matches no location.");
 
         await AdvanceAsync(ct).ConfigureAwait(false);
-        Columns = Current.Columns;
-        Schema = Current.Schema;
+        Columns = Current.Columns?.Select(column => column.Rewritten(Nullable(column.Field))).ToList();
+        Schema = Current.Schema is { } first ? new Schema(first.FieldsList.Select(Nullable), first.Metadata) : null;
     }
 
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
@@ -66,10 +73,36 @@ public class ConcatenatedStreamReader : IStreamReader
         while (true)
         {
             await foreach (var batch in Current.ReadRecordBatchesAsync(ct).ConfigureAwait(false))
-                yield return batch;
+                yield return Published(batch);
 
             if (!await MoveToNextAsync(ct).ConfigureAwait(false)) yield break;
         }
+    }
+
+    /// <summary><paramref name="batch"/> under <see cref="Schema"/>, over the same buffers. It takes the batch.</summary>
+    private RecordBatch Published(RecordBatch batch)
+    {
+        if (Schema is null || ReferenceEquals(batch.Schema, Schema)) return batch;
+
+        using (batch)
+        {
+            var columns = new IArrowArray[batch.ColumnCount];
+            for (var i = 0; i < columns.Length; i++)
+            {
+                columns[i] = ArrowOwnership.RetainArray(batch.Column(i));
+                if (Schema.GetFieldByIndex(i).DataType is NestedType type) columns[i] = ArrowRetype.Retyped(columns[i], type);
+            }
+            return new RecordBatch(Schema, columns, batch.Length);
+        }
+    }
+
+    // The key of a map is never null, in every map.
+    private static Field Nullable(Field field)
+    {
+        var type = field.DataType is MapType map
+            ? new MapType(map.KeyField, Nullable(map.ValueField), map.KeySorted)
+            : ArrowRetype.With(field.DataType, Nullable);
+        return new Field(field.Name, type, nullable: true, field.HasMetadata ? field.Metadata : null);
     }
 
     /// <summary>

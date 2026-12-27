@@ -772,6 +772,8 @@ dtpipe -i "exports/part-?.jsonl" -o "pg:Host=…" --table events
 - **The schema is the first file's, types included.** A later file with different columns, or the
   same columns read as other types, stops the run and names it, rather than dropping, misaligning
   or reinterpreting them. For a text format, `--column-types` fixes the types of every file.
+- **Every column is nullable**, whatever the files declare and even when only one matches: the first
+  file cannot say what the next one holds. `--not-null "id"` declares a column never null again.
 - **Matching nothing is an error**, not an empty read.
 - **The wildcard stays in the file name.** A pattern spanning directories is not supported; object
   storage supports one (`s3://bucket/dt=*/part-*.parquet`, `az://container/dt=*/part-*.parquet`).

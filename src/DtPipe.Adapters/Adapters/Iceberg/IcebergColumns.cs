@@ -53,7 +53,7 @@ internal static class IcebergColumns
     /// alone, at any depth: a server numbers the fields of a table it creates itself.
     /// </summary>
     public static A.IArrowType WithoutIds(A.IArrowType type)
-        => ParquetArrays.With(type, field => new Field(field.Name, WithoutIds(field.DataType), field.IsNullable));
+        => ArrowRetype.With(type, field => new Field(field.Name, WithoutIds(field.DataType), field.IsNullable));
 
     // What the type holds, at any depth, that dtpipe has no reading of. A geometry's bytes would lose its reference system.
     private static string? Unreadable(Ice.IcebergType type) => type switch
@@ -265,5 +265,5 @@ internal sealed class IcebergColumnWriting
     /// </summary>
     /// <exception cref="Apache.Arrow.Serialization.ArrowValueException">A cell does not fit the column. It names the column.</exception>
     public IArrowArray Write(IArrowArray array, List<IDisposable> built)
-        => ParquetArrays.Retyped(_writing.Write(array, built), _type);
+        => ArrowRetype.Retyped(_writing.Write(array, built), _type);
 }
