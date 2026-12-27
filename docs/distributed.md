@@ -126,6 +126,52 @@ watches a brick. What a node read counts for 15 minutes (`Health__ContractMaxAge
 | `contract-unobserved`, critical | No reading for three times that age, or none at all: launches are refused | The same |
 | `contract-unwatched`, info | This brick cannot be watched: its query could modify data, or its source shows no column | Nothing. Runs go ahead |
 
+## Bricks that hide what they read
+
+The owner of a table decides what leaves it, by the steps a source brick carries. On the node `crm`:
+
+```yaml
+customers:
+  input: "pg:Host=db;Database=crm"
+  provider-options:
+    pg:
+      query: SELECT * FROM customers
+  transformers:
+    - type: fake
+      mappings: { name: name.fullName }
+      options: { seed-column: id }
+    - type: mask
+      mappings: { email: "" }
+    - type: project
+      options: { project: "id,name,email,city" }
+```
+
+The steps run on `crm`, before any row leaves it. A run, a preview and a check all show the rows
+after them, and the schema a pipeline is checked against is the one they produce.
+
+A brick carries only steps that run no code. This lists them; `compute`, `filter` and the others
+go in the pipeline, where a runner runs them:
+
+```bash
+dtpipe providers --format json | jq -r '.[] | select(.declarative) | .name'
+```
+
+Keeping `id` and replacing `name` is **pseudonymization, not anonymization**: whoever holds the
+table finds the person again from `id`. Drop or mask each column that names someone, and see
+[the limits](guides/anonymization.md#limits).
+
+- Preview the brick from **Nodes** after you declare it. `mask` and `null` leave alone a column the
+  rows do not have, so a misspelled name hides nothing.
+- End with `project`: a column added to the table later stays on the node, and a listed column that
+  is gone stops the run.
+- A mask covers as many characters as its pattern has, and the rest of a longer value leaves in
+  clear. An empty pattern covers the whole value.
+- `schema-load` still describes the table, before the steps.
+- A step takes no `${{param://name}}`: whoever starts a run would choose what is hidden.
+- Only a source carries steps. A brick that writes one is refused.
+- `dtpipe node` refuses at start a brick whose steps it may not run, and a .NET host logs it and
+  offers the others. Both ask the `dtpipe` they run, so upgrade it with the node.
+
 ## Bricks that take a value at launch
 
 A brick declares the values a run may choose, and its text cites them. On the node `shop`:

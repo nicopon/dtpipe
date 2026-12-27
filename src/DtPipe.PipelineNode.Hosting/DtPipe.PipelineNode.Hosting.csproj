@@ -18,6 +18,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="DtPipe.PipelineNode.Hosting.Tests" />
     <InternalsVisibleTo Include="DtPipe.PipelineNode.Tests" />
+    <InternalsVisibleTo Include="DtPipe.PipelineNode.Launcher" />
   </ItemGroup>
 
   <ItemGroup>

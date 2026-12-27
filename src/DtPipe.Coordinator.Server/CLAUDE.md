@@ -912,16 +912,18 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   reads again on `cursors`, `library` and `deployments`; the stream's opening tells `library` and `deployments` (not `cursors`), which
   reads the view again and covers a `cursors` missed while the stream was closed. `[unchecked: the page]` `[local: ui_check.py]`
   `[CI: CursorRunTests, CursorRoutesTests, CoordinatorContractTests, RunQueueTests, ArmedDeploymentTests, SqlStoreTests, RouteTableTests]` `[unchecked: a store write that times out and is applied]`
-- **A data node only reads and writes, and runs only its bricks, which it composes by id.**
+- **A data node runs only its bricks, which it composes by id, and the only steps it runs are those a source brick declares.**
   `PlanBuilder` gives a data node's fragment as `FragmentUnit`s and composes the job with
   `FragmentJob` (`DtPipe.Coordinator.Contracts`), the function the node calls again on its own
   declarations, so both hash the same bytes; a branch that is none of the node's bricks is a planner
   error naming why (`BrickRules`), never a job sent to run. Only planning by hand
   (`PlanMode.Manual`) sends a job as written, and only to a host that announces `raw-fragments`; the library
-  and `AutoPlacer` never do. `BrickRules.Processors` is the one list of processors, shared with `JobGraph`;
+  and `AutoPlacer` never do. A branch that carries `transformers` passes on a data node only as the very brick that declares them,
+  the host's gate included, so nothing the coordinator holds or sends adds, changes or removes a step there; it never sees one either,
+  since a brick is announced by its version. `BrickRules.Processors` is the one list of processors, shared with `JobGraph`;
   it must equal the `stream-processor` entries of `dtpipe providers --format json`. The replica decides again at
-  `Launch`, with the same function. `[CI: PipelineNode.Tests BrickRulesProcessorsTests] [local: the lab's smoke.py
-  bricks, sandbox]`
+  `Launch`, with the same function. `[CI: PipelineNode.Tests BrickRulesProcessorsTests; Hosting.Tests BrickStepsTests]
+  [local: the lab's smoke.py bricks, sandbox]`
 - **The parameters of a run are the union of what its bricks declare, computed once, by the planner.** A node announces each
   brick's declaration whole (`BrickInfo.Parameters`, enum values included; `BrickView.Parameters`), and `PlanBuilder.Build` joins them
   with `ParameterValues.Union` into `DistributionPlan.Parameters`, which `GET /api/library/{id}/plan` carries in `plan`: a page reads

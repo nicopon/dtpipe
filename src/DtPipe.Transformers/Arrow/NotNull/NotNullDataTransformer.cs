@@ -40,7 +40,7 @@ public sealed class NotNullDataTransformer(NotNullOptions options) : BaseColumna
                 throw new ColumnValueRefusedException(
                     $"Record {_received + Enumerable.Range(0, column.Length).First(column.IsNull) + 1} of the rows --not-null reads",
                     fields[i].Name, ColumnValueRefusedException.TypeOf(fields[i]), "holds a null, which --not-null refuses",
-                    "Correct it at the source, fill it with --compute or drop its row with --filter before this step, or take the column out of --not-null.");
+                    "Correct it at the source or in the query that reads it, or take the column out of --not-null. A pipeline may also fill it with --compute, or drop its row with --filter, before this step.");
             fields[i] = PipeColumnInfo.WithNullability(fields[i], false);
         }
         _received += batch.Length;

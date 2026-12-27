@@ -147,8 +147,8 @@ public sealed class BrickCheckTests : IDisposable
 
         Assert.Equal(SourceVerdicts.Breaking, verdict.Verdict);
         Assert.StartsWith("n: was never null, may now be null", verdict.Report);
-        // A brick carries no step, so the remedy is one of the pipeline.
-        Assert.Contains("--not-null in a step of the pipeline", verdict.Report);
+        // The brick's author and the pipeline's can each declare it.
+        Assert.Contains("a not-null step, in the brick or in the pipeline", verdict.Report);
     }
 
     [Fact]

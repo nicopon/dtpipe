@@ -208,7 +208,7 @@ dtpipe -i sqlite:shop.db \
 diff witness.csv report.csv && echo identical
 ```
 
-The count ran on `runner-1`, not on `shop`: a node only reads and writes its own data
+The count ran on `runner-1`, not on `shop`: a data node runs its bricks and nothing else
 ([how a run happens](../distributed.md#how-a-run-happens)).
 
 ## 7. Start the run from a script (optional)

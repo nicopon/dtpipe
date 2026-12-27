@@ -33,6 +33,9 @@ internal sealed class NodeDefinition
     public List<NodeVariable> Variables { get; } = [];
     public FragmentPolicy? Policy { get; set; }
     public FragmentGate? Gate { get; set; }
+
+    /// <summary>What the node's dtpipe says of its transformers, when whoever built the node has asked it; null leaves the node to ask.</summary>
+    public TransformerTraits? Transformers { get; set; }
 }
 
 /// <summary>Adds bricks and variables to the node <see cref="DtPipeNodeServiceCollectionExtensions.AddDtPipeNode(IServiceCollection, IConfiguration)"/> registered.</summary>
@@ -120,6 +123,13 @@ public sealed class DtPipeNodeBuilder
     public DtPipeNodeBuilder WithFragmentGate(FragmentGate gate)
     {
         _definition.Gate = gate;
+        return this;
+    }
+
+    /// <summary>What the node's dtpipe says of its transformers, which the node then does not ask again.</summary>
+    internal DtPipeNodeBuilder WithTransformers(TransformerTraits? traits)
+    {
+        _definition.Transformers = traits;
         return this;
     }
 

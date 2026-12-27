@@ -31,6 +31,21 @@ internal static class NodeBricks
         return bricks.Count == 0 ? ([], "a node offers at least one brick: declare a branch (-i/-o with --alias) or give --job.") : (bricks, null);
     }
 
+    /// <summary>
+    /// Why a job file declares a step no brick would carry, or <c>null</c>: the reader of a job file leaves out a step that names no
+    /// type and only warns, so the brick would hand over what that step was written to hide. Judged on the file as written, the only
+    /// place the step still stands.
+    /// </summary>
+    public static string? LostStepRefusal(string jobFile)
+    {
+        foreach (var (alias, branch) in JobYaml.Branches(JobYaml.Parse(jobFile)))
+        {
+            if (JobYaml.Transformers(branch).Any(step => JobYaml.Scalar(step, "type") is not { Length: > 0 }))
+                return $"Branch '{alias}' holds a step that names no type, so it would be left out of the brick: write '- type: …' and its settings beside it.";
+        }
+        return null;
+    }
+
     // A brick reads or writes, never both: the node's job is composed from its own declarations, and anything between a
     // read and a write belongs on a runner. The alias is the brick's id, so a branch without one has none.
     private static string? Shape(string alias, YamlMappingNode branch)

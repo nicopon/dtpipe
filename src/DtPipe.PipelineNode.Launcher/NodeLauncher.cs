@@ -51,14 +51,6 @@ public static class NodeLauncher
     {
         // Started before anything reaches the network, so the trace holds the first token request and the first proxy challenge.
         using var trace = NetTrace.FromEnvironment();
-        foreach (var brick in bricks)
-        {
-            if (BrickRules.DeclaredRefusal(brick.Id, JobYaml.ParseBranch(brick.Yaml)) is { } refusal)
-            {
-                Console.Error.WriteLine($"[ERROR] Brick '{brick.Id}': {refusal}");
-                return 1;
-            }
-        }
 
         // No command-line provider: the host reads its environment and what is set below, so a flag cannot reach a setting
         // that `dtpipe node` does not name.
@@ -80,6 +72,25 @@ public static class NodeLauncher
         Set($"{EncryptionSection}:PreSharedKey", settings.EndToEndKey);
         builder.Configuration.AddInMemoryCollection(overrides);
 
+        // The dtpipe the host will run says which steps a brick may carry: asked here, once, so that a brick the node would not offer
+        // stops the command, and handed to the host.
+        var branches = bricks.Select(b => (b.Id, Branch: JobYaml.ParseBranch(b.Yaml))).ToList();
+        TransformerTraits? transformers = null;
+        if (branches.Any(b => BrickRules.HasSteps(b.Branch)))
+        {
+            var dtpipe = DtPipeLocation.Resolve(builder.Configuration["DtPipeNode:DtPipe"] ?? settings.DtPipe);
+            try { transformers = await new DtPipeCommand(dtpipe, Environment.CurrentDirectory, new Dictionary<string, string>()).TransformersAsync(ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return 130; }
+        }
+        foreach (var (id, branch) in branches)
+        {
+            if (BrickRules.DeclaredRefusal(id, branch, transformers) is { } refusal)
+            {
+                Console.Error.WriteLine($"[ERROR] Brick '{id}': {refusal}");
+                return 1;
+            }
+        }
+
         // The mode and the key are read from the configuration the host will see, so the flags and the environment agree. The
         // host refuses a key without a mode too, in the words of its settings; this names the flags.
         var sealedEndToEnd = bool.TryParse(builder.Configuration[$"{EncryptionSection}:Enabled"], out var enabled) && enabled;
@@ -100,6 +111,7 @@ public static class NodeLauncher
         var node = builder.Services.AddDtPipeNode(builder.Configuration.GetSection("DtPipeNode"));
         foreach (var brick in bricks)
             node.AddBrick(brick.Id, brick.IsSource ? BrickKind.Source : BrickKind.Sink, brick.Id, brick.Yaml);
+        node.WithTransformers(transformers);
         if (settings.Runner) node.RunAnyFragment();
 
         using var host = builder.Build();

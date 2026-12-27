@@ -132,6 +132,15 @@ none. One node per process, which is one replica of its node's identity; a secon
   the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule. A brick that reads may
   declare the schema of its source (`schema-load`, `schema-load-mode`), a file of the node its version does not cover.
   `[unchecked: a declared brick that fails the structure rule]`
+- **A source brick may carry steps, each declarative by the word of the dtpipe that would run it, and no name of one is written in the
+  family.** `DtPipeCommand.TransformersAsync` asks that binary once at start, only when a brick carries steps, in a process of its own;
+  `BrickRules.DeclaredRefusal` judges each step by the answer (`TransformerTraits`). No answer, one that says nothing of a transformer,
+  or a type it does not know withholds the brick, never offers it: a list kept here would let a step through that a later dtpipe made
+  run code. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
+  reads no `${{param://…}}` and no `${{cursor://…}}`, since whoever starts a run would choose what the brick hides, and a sink carries
+  none. The rows, the sample, the preview and the contract of such a brick are those after its steps, because every read runs the
+  declared branch whole; `schema-load` describes the source before them. `[CI: Hosting.Tests BrickStepsTests; PipelineNode.Tests
+  BrickStepsRunTests]` `[unchecked: dtpipe node's own refusal at start]`
 - **A declaration is a YAML tree, read once where the host adds it; JSON is accepted, never carried.** `AddBrick` takes the
   branch as YAML text, a JSON object included, and reads it with `JobYaml.ParseBranch`, the one reader of a declaration;
   configuration (`AddBricks`) and `AddArrowSource` build the tree themselves, and `dtpipe node` hands the launcher its branches as

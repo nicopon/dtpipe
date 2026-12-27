@@ -99,15 +99,18 @@ internal sealed class BrickHost(
 
     /// <summary>
     /// Reads the declarations. A source's schema is not read here: it needs the database, and the coordinator asks for it
-    /// when a person looks at the brick (<see cref="PreviewAsync"/>), so a node that starts reads no data.
+    /// when a person looks at the brick (<see cref="PreviewAsync"/>), so a node that starts reads no data. When a brick carries
+    /// steps, the dtpipe that would run them is asked once which of its transformers are declarative, unless
+    /// <paramref name="traits"/> already says it.
     /// </summary>
-    public Task InspectAsync(CancellationToken ct)
+    public async Task InspectAsync(CancellationToken ct, TransformerTraits? traits = null)
     {
+        if (traits is null && declared.Any(b => BrickRules.HasSteps(b.Branch))) traits = await dtpipe.TransformersAsync(ct);
         var offered = new List<Offered>();
         foreach (var brick in declared)
         {
             // A brick this node would refuse to run must not be offered: the designer would place it here.
-            if (BrickRules.DeclaredRefusal(brick.Id, brick.Branch) is { } refusal)
+            if (BrickRules.DeclaredRefusal(brick.Id, brick.Branch, traits) is { } refusal)
             {
                 logger.LogWarning("Brick {Brick} is not offered: {Reason}", brick.Id, refusal);
                 continue;
@@ -123,7 +126,6 @@ internal sealed class BrickHost(
         _offered = offered;
         Bricks = offered.Select(o => o.Announced).ToList();
         Forms = offered.Select(o => BrickRules.Declared(o.Declaration.Kind, o.Declaration.Branch)).ToList();
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -317,8 +319,8 @@ internal sealed class BrickHost(
         }
     }
 
-    /// <summary>What the pipeline's author does when a column announced as nullable never holds a null: a brick carries no step.</summary>
-    private const string NotNullRemedy = " (a column that never holds one is declared with --not-null in a step of the pipeline)";
+    /// <summary>What to do when a column announced as nullable never holds a null: a step says so, the brick's own or one of the pipeline's.</summary>
+    private const string NotNullRemedy = " (a column that never holds one is declared with a not-null step, in the brick or in the pipeline)";
 
     /// <summary>
     /// <c>dtpipe contract diff --json</c>: whether <paramref name="now"/> still satisfies the consumers of <paramref name="pinned"/>

@@ -2072,14 +2072,18 @@ pinned, or whose pin has no contract, runs the check and writes the pin.
 `dtpipe node` is a data node whose bricks are branches of the [pipeline grammar](#dag-syntax): a
 branch that only reads (`-i`) is a source, one that only writes (`-o`) is a sink, and its `--alias`
 is the brick's id. A command line holds any number of sources, or one sink; `--job FILE` holds both.
-A branch that reads another, transforms, or reads and writes is refused: that work belongs on a
-runner. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and `${{param://name}}` stay in the
-brick's text and are resolved only when the fragment runs. A brick declares its `parameters:` in its
-branch of a `--job` file (see [Parameters of a branch](#parameters-of-a-branch)), each with a
-default: a brick whose parameter has none is not offered. The node announces the declarations, an
-`enum`'s values included, to the coordinator, and gives its child the values of a launch as
-`DTPIPE_PARAMETERS`, a JSON object of name to value. A runner takes no value. `dtpipe node --runner`
-hosts no data and runs any fragment.
+A branch that reads another, or reads and writes, is refused: that work belongs on a runner. A
+source may carry the transformers `dtpipe providers --format json` calls `declarative`, which run on
+the node before any row leaves it ([an
+example](docs/distributed.md#bricks-that-hide-what-they-read)). The start is refused, naming the
+brick and the step, for any other transformer, for a `${{param://…}}` or a `${{cursor://…}}` in a
+step, and for a sink that carries one. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
+`${{param://name}}` stay in the brick's text and are resolved only when the fragment runs. A brick
+declares its `parameters:` in its branch of a `--job` file (see [Parameters of a
+branch](#parameters-of-a-branch)), each with a default: a brick whose parameter has none is not
+offered. The node announces the declarations, an `enum`'s values included, to the coordinator, and
+gives its child the values of a launch as `DTPIPE_PARAMETERS`, a JSON object of name to value. A
+runner takes no value. `dtpipe node --runner` hosts no data and runs any fragment.
 
 | Option | Description |
 |---|---|

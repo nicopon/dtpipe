@@ -28,6 +28,7 @@ internal sealed class NodeAgent : BackgroundService
     private readonly IReadOnlyList<DatasetInfo> _datasets;
     private readonly IReadOnlyDictionary<string, string> _environment;
     private readonly BrickHost _bricks;
+    private readonly TransformerTraits? _transformers;
     private readonly DelegatedJobs _jobs;
     private readonly FragmentGate? _gate;
     private readonly DtPipeCommand _command;
@@ -101,6 +102,7 @@ internal sealed class NodeAgent : BackgroundService
             : null;
         var reads = _readWorkers is null ? dtpipe : new DtPipeCommand(_dtpipePath, _stateDir, _environment, _readWorkers);
         _bricks = new BrickHost(_options.Name, definition.Bricks, reads, _logger, _options.ServeBrickText, _options.MaxBrickReads);
+        _transformers = definition.Transformers;
         _gate = definition.Gate;
         _command = dtpipe;
         _jobs = new DelegatedJobs(_options.Name, _policy == FragmentPolicy.AnyFragment, dtpipe);
@@ -171,7 +173,7 @@ internal sealed class NodeAgent : BackgroundService
 
         // Schemas are inspected before the first announcement, so the coordinator never shows a
         // brick without the columns its node could read.
-        await _bricks.InspectAsync(ct);
+        await _bricks.InspectAsync(ct, _transformers);
         (_dtpipeVersion, var versionFailure) = await _command.VersionAsync(ct);
         if (_dtpipeVersion is null)
             _logger.LogWarning("{DtPipe} did not say its version, so the node announces none: {Why}", _dtpipePath, versionFailure);
