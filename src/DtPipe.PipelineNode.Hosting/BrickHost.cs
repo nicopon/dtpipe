@@ -254,9 +254,10 @@ internal sealed class BrickHost(
 
     /// <summary>
     /// Whether a source brick still produces what a binding was checked against: its sample is read as <see cref="SampleAsync"/>
-    /// reads it, and the contract it produces is judged against <paramref name="pinnedContract"/>. <c>contract</c> accepts the
-    /// same schema (the hash); <c>compatible</c> also a different one that still satisfies the pinned one's consumers
-    /// (<c>dtpipe contract diff</c>). A sample or a comparison that fails is <see cref="SourceVerdicts.Unread"/>, never a verdict.
+    /// reads it, and the contract it produces is judged against <paramref name="pinnedContract"/> by its structure
+    /// (<c>dtpipe contract diff</c>), an equal hash sparing the comparison. <c>contract</c> accepts the same structure;
+    /// <c>compatible</c> also a different one that still satisfies the pinned one's consumers. A sample or a comparison that fails is
+    /// <see cref="SourceVerdicts.Unread"/>, never a verdict.
     /// </summary>
     public Task<SourceCheck> CheckSourceAsync(string id, string pinnedContract, string mode) =>
         GateAsync(deadline => CheckSourceCoreAsync(id, pinnedContract, mode, deadline), error => new SourceCheck(SourceVerdicts.Unread, error));
@@ -275,14 +276,11 @@ internal sealed class BrickHost(
             if (pinned == now) return new SourceCheck(SourceVerdicts.Same, "");
 
             var (compatible, report) = await DiffAsync(pinnedContract, sample.Contract, deadline);
+            if (compatible is null) return new SourceCheck(SourceVerdicts.Unread, report);
+            if (compatible.Value && report.Length == 0) return new SourceCheck(SourceVerdicts.Same, "");
             if (mode == BindingModes.Contract)
-                return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).{(report.Length > 0 ? "\n" + report : "")}");
-            return compatible switch
-            {
-                true => new SourceCheck(SourceVerdicts.Compatible, report),
-                false => new SourceCheck(SourceVerdicts.Breaking, report),
-                null => new SourceCheck(SourceVerdicts.Unread, report),
-            };
+                return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).\n{report}".TrimEnd());
+            return new SourceCheck(compatible.Value ? SourceVerdicts.Compatible : SourceVerdicts.Breaking, report);
         }
         catch (Exception ex)
         {
@@ -292,8 +290,8 @@ internal sealed class BrickHost(
 
     /// <summary>
     /// <c>dtpipe contract diff --json</c>: whether <paramref name="now"/> still satisfies the consumers of <paramref name="pinned"/>
-    /// and the changes that say why, or <c>null</c> when dtpipe answered nothing readable. Its exit code is not read: a command that
-    /// fails exits as one that finds a break.
+    /// and the changes that say why, none when the two have one structure, or <c>null</c> when dtpipe answered nothing readable. Its
+    /// exit code is not read: a command that fails exits as one that finds a break.
     /// </summary>
     private async Task<(bool? Compatible, string Report)> DiffAsync(string pinned, string now, DateTimeOffset deadline)
     {

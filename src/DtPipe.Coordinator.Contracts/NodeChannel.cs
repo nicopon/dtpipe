@@ -259,7 +259,7 @@ public sealed record SourceCheck(string Verdict, string Report);
 /// <summary>The verdicts a node gives a source brick against its pinned contract.</summary>
 public static class SourceVerdicts
 {
-    /// <summary>The contract it produces now hashes as the pinned one.</summary>
+    /// <summary>What it produces now has the structure of the pinned contract; two hashes of one structure differ when two releases wrote them.</summary>
     public const string Same = "same";
 
     /// <summary>It differs, and still satisfies the consumers of the pinned one (<c>dtpipe contract diff</c>).</summary>

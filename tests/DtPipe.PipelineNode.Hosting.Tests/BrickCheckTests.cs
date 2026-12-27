@@ -9,7 +9,7 @@ namespace DtPipe.PipelineNode.Hosting.Tests;
 
 /// <summary>
 /// A source brick is checked against the contract a binding pinned: the node reads its sample as a sample is read, keeps the contract
-/// it produces, and judges it by hash (<c>contract</c>) or by <c>dtpipe contract diff</c> (<c>compatible</c>). The binary here answers
+/// it produces, and judges it by the structure <c>dtpipe contract diff</c> compares, an equal hash sparing it. The binary here answers
 /// by its arguments; its diff stands for dtpipe's own rule, which the engine's tests hold.
 /// </summary>
 public sealed class BrickCheckTests : IDisposable
@@ -46,6 +46,8 @@ public sealed class BrickCheckTests : IDisposable
               contract)
                 if grep -q '"string"' "$5"; then
                   echo '{"oldHash":"a","newHash":"c","compatible":false,"changes":[{"column":"n","kind":"TypeChanged","breaking":true,"detail":"int32 → string"}]}'; exit 1
+                elif grep -q '"int32"' "$5"; then
+                  echo '{"oldHash":"a","newHash":"d","compatible":true,"changes":[]}'
                 elif [ -f "$here/diff.broken" ]; then
                   echo "Unhandled exception: boom" >&2; exit 1
                 else
@@ -105,6 +107,18 @@ public sealed class BrickCheckTests : IDisposable
         Assert.Contains("no longer the pinned one", strict.Report);
         Assert.Equal(SourceVerdicts.Compatible, lenient.Verdict);
         Assert.Contains("int32 → int64", lenient.Report);
+    }
+
+    [Fact]
+    public async Task The_Pinned_Structure_Under_Another_Hash_Is_The_Same_In_Either_Mode()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var host = await HostAsync(Contract("dddddddddddddddddddddddd", "int32"));
+
+        Assert.Equal((SourceVerdicts.Same, ""), Of(await host.CheckSourceAsync("orders", Pinned, "contract")));
+        Assert.Equal((SourceVerdicts.Same, ""), Of(await host.CheckSourceAsync("orders", Pinned, "compatible")));
+
+        static (string, string) Of(SourceCheck check) => (check.Verdict, check.Report);
     }
 
     [Fact]

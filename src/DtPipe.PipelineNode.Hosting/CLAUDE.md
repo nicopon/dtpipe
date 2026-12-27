@@ -54,8 +54,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   the target and writes nothing. The sample also saves the contract it produced, by the job key `contract-save` set to an absolute path
   in the run's own directory (the command-line flag is not read under `--job`; a relative path is read against the process's
   directory, which concurrent runs share). `CheckSourceAsync` is a binding's verdict on a source: that sample's contract against the
-  pinned one, by hash for `contract`, by `dtpipe contract diff --json` for `compatible`, read from the JSON and never from the exit
-  code (a command that fails exits as one that finds a break); a sample or a comparison that fails is `unread`, never `breaking`.
+  pinned one, by `dtpipe contract diff --json` in either mode, read from the JSON and never from the exit
+  code (a command that fails exits as one that finds a break); an equal hash spares the comparison, and another hash of the same structure is `same`.
+  A sample or a comparison that fails is `unread`, never `breaking`.
   **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
   `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
   `ReadWorkers` (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`): the pool has no bound of its own and holds as many workers as reads
