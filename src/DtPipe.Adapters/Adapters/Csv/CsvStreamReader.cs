@@ -1,4 +1,5 @@
 using System.Globalization;
+using Apache.Arrow.Types;
 using CsvHelper;
 using CsvHelper.Configuration;
 using DtPipe.Adapters.Common;
@@ -6,10 +7,12 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Field = Apache.Arrow.Field;
 
 namespace DtPipe.Adapters.Csv;
 
@@ -110,6 +113,13 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(_options.Schema))
+        {
+            var declared = CanonicalForm.Of(ArrowSchemaSerializer.Deserialize(_options.Schema)).FieldsList;
+            Publish(_headers.Select(header => FieldOf(header, declared)));
+            return;
+        }
+
         // Build column parsers from --column-types option (or auto-inferred types)
         var typeOverrides = ParseColumnTypesOption(_options.ColumnTypes);
 
@@ -139,15 +149,34 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             }
         }
 
-        _columnParsers = BuildColumnParsers(_headers, typeOverrides);
-
         // Derive column schema: use declared type when available, otherwise string
-        Columns = _headers.Select((h, i) =>
-        {
-            var clrType = typeOverrides.TryGetValue(h, out var t) ? t : typeof(string);
-            return new PipeColumnInfo(h, clrType, true);
-        }).ToList();
+        Publish(_headers.Select(header =>
+            new PipeColumnInfo(header, typeOverrides.TryGetValue(header, out var type) ? type : typeof(string), true).Field));
+    }
+
+    /// <summary>Publishes <paramref name="fields"/>, one per header, each read by the parser of its type.</summary>
+    private void Publish(IEnumerable<Field> fields)
+    {
+        Columns = fields.Select(field => new PipeColumnInfo(field)).ToList();
+        _columnParsers = Columns.Select(column => BuildParser(column.ClrType)).ToArray();
         Schema = ArrowSchemaFactory.Create(Columns);
+    }
+
+    /// <summary>
+    /// The field of the column <paramref name="header"/> names under a declared schema, whatever its case, the exact spelling
+    /// first. A column the schema does not have, or declares of a type no cell is read in, is text: the engine compares what
+    /// is published with what was declared.
+    /// </summary>
+    private static Field FieldOf(string header, IReadOnlyList<Field> declared)
+    {
+        var field = declared.FirstOrDefault(f => f.Name == header)
+            ?? declared.FirstOrDefault(f => string.Equals(f.Name, header, StringComparison.OrdinalIgnoreCase));
+        if (field is null) return new Field(header, StringType.Default, true);
+
+        var column = new PipeColumnInfo(field).Renamed(header);
+        return column.Field.DataType is StringType || BuildParser(column.ClrType) is not null
+            ? column.Field
+            : new Field(header, StringType.Default, true);
     }
 
     private StreamReader Decoded(Stream stream, int bufferSize = -1, bool leaveOpen = false) =>
@@ -217,6 +246,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             var raw = _csvReader!.GetField(i);
             if (raw is null || (raw.Length == 0 && _columnParsers![i] is not null))
             {
+                if (!Columns![i].IsNullable)
+                    throw TypedTextCell.Missing($"CSV line {_csvReader.Parser.RawRow}", Columns[i].Field);
                 columns[i].AppendNull();
                 continue;
             }
@@ -333,22 +364,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private static Type? ResolveHintToClrType(string hint) => DtPipe.Core.Helpers.TypeHelper.ParseTypeHint(hint);
 
     /// <summary>
-    /// Builds per-column parser functions. A null parser keeps the cell as text; any other one reads
-    /// a non-empty cell under <see cref="TypedTextCell"/>'s rule.
-    /// </summary>
-    private static Func<string, object?>?[] BuildColumnParsers(string[] headers, Dictionary<string, Type> overrides)
-    {
-        var parsers = new Func<string, object?>?[headers.Length];
-        for (int i = 0; i < headers.Length; i++)
-        {
-            parsers[i] = overrides.TryGetValue(headers[i], out var t) ? BuildParser(t) : null;
-        }
-        return parsers;
-    }
-
-    /// <summary>
-    /// <see cref="TypedTextCell.ParserOf"/>, but for the two types CSV spells its own way: a uuid also reads in base64, and
-    /// <c>yes</c> and <c>no</c> read in lower case only.
+    /// The parser of a non-empty cell, null for a column kept as text: <see cref="TypedTextCell.ParserOf"/>, but for the two
+    /// types CSV spells its own way: a uuid also reads in base64, and <c>yes</c> and <c>no</c> read in lower case only.
     /// </summary>
     private static Func<string, object?>? BuildParser(Type clrType)
     {

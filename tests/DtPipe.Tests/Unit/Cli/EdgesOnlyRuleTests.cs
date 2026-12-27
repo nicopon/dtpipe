@@ -49,6 +49,7 @@ public class EdgesOnlyRuleTests
     [InlineData("checkpoint")]
     [InlineData("from-checkpoint")]
     [InlineData("from-contract")]
+    [InlineData("schema-load")]
     [InlineData("metrics-path")]
     [InlineData("cursor")]
     [InlineData("state")]
@@ -59,6 +60,7 @@ public class EdgesOnlyRuleTests
             "checkpoint" => new JobDefinition { Checkpoint = "x" },
             "from-checkpoint" => new JobDefinition { FromCheckpoint = "x" },
             "from-contract" => new JobDefinition { FromContract = "x" },
+            "schema-load" => new JobDefinition { SchemaLoad = "x" },
             "metrics-path" => new JobDefinition { MetricsPath = "x" },
             "cursor" => new JobDefinition { Cursor = "x" },
             _ => new JobDefinition { State = "x" },

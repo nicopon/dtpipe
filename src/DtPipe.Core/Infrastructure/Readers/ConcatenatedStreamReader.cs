@@ -63,8 +63,8 @@ public class ConcatenatedStreamReader : IStreamReader
             throw new FileNotFoundException("The glob matches no location.");
 
         await AdvanceAsync(ct).ConfigureAwait(false);
-        Columns = Current.Columns?.Select(column => column.Rewritten(Nullable(column.Field))).ToList();
-        Schema = Current.Schema is { } first ? new Schema(first.FieldsList.Select(Nullable), first.Metadata) : null;
+        Columns = Current.Columns?.Select(column => column.Rewritten(ArrowRetype.Nullable(column.Field))).ToList();
+        Schema = Current.Schema is { } first ? new Schema(first.FieldsList.Select(ArrowRetype.Nullable), first.Metadata) : null;
     }
 
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
@@ -94,15 +94,6 @@ public class ConcatenatedStreamReader : IStreamReader
             }
             return new RecordBatch(Schema, columns, batch.Length);
         }
-    }
-
-    // The key of a map is never null, in every map.
-    private static Field Nullable(Field field)
-    {
-        var type = field.DataType is MapType map
-            ? new MapType(map.KeyField, Nullable(map.ValueField), map.KeySorted)
-            : ArrowRetype.With(field.DataType, Nullable);
-        return new Field(field.Name, type, nullable: true, field.HasMetadata ? field.Metadata : null);
     }
 
     /// <summary>

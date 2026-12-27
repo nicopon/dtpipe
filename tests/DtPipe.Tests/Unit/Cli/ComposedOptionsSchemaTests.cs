@@ -33,16 +33,18 @@ public class ComposedOptionsSchemaTests
     }
 
     [Fact]
-    public void InjectSchema_SetsTheColumnTypesOfTheFormatOfTheRoute()
+    public void InjectSchema_GivesTheSchemaToTheFormatOfTheRoute()
     {
         var (factory, registry) = AzureReader("az://c/in.csv");
         var schema = new Apache.Arrow.Schema.Builder()
             .Field(f => f.Name("Id").DataType(Int32Type.Default))
             .Build();
 
-        ExportService.InjectSchema(factory, registry, ArrowSchemaSerializer.SerializeCompact(schema));
+        var json = ArrowSchemaSerializer.SerializeCompact(schema);
 
-        Assert.Equal("Id:int32", registry.Get<CsvReaderOptions>().ColumnTypes);
+        ExportService.InjectSchema(factory, registry, json);
+
+        Assert.Equal(json, registry.Get<CsvReaderOptions>().Schema);
     }
 
     [Fact]
@@ -50,7 +52,6 @@ public class ComposedOptionsSchemaTests
     {
         var (factory, registry) = AzureReader("az://c/in.csv");
         var csv = registry.Get<CsvReaderOptions>();
-        csv.SchemaSave = "saved";
         csv.SchemaLoad = "loaded";
 
         var state = new ExportRunState(null!, new PipelineOptions(), "azure", "out.csv", [], factory,
@@ -59,8 +60,7 @@ public class ComposedOptionsSchemaTests
         var found = state.FindReaderOption<ISchemaPersistenceAware>();
 
         Assert.Same(csv, found);
-        Assert.Equal("saved", found!.SchemaSave);
-        Assert.Equal("loaded", found.SchemaLoad);
+        Assert.Equal("loaded", found!.SchemaLoad);
     }
 
     [Fact]

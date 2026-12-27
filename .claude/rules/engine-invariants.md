@@ -118,6 +118,16 @@ empty, in code 0. Never let such a shape through because it passes on a few rows
 `[CI: PipelineValidatorTests, validate_dag.sh]` `[unchecked: two steps that each load first what the other streams; two
 branches of one source that a distributed plan runs on two nodes]`
 
+## A source is held to the schema its branch declares
+
+**One comparison, of what the reader publishes once open with what `schema-load` declares, before the first row and before the
+writer exists**, in a sample as in a run (`ExportRunState.RequireDeclaredSchema`, `DeclaredSchema` over `ContractDiff`). It
+describes the source, before any step: never compare it with what the branch delivers, which a contract says. A difference is
+refused by its column, never converted, and no provider has a case of its own. A reader that types its source itself reads
+under the schema (`IHasSchemaOverride`), publishes as it reads them the columns it cannot give as declared, for the comparison to
+name, and refuses a null in a column declared never null, which no Arrow builder does. The schema of a glob is nullable at every
+depth, so a declaration of it is too. `[CI: DeclaredSchemaTests, PipelineValidatorTests]`
+
 ## A file a branch writes is its own
 
 **Two branches that would write one file are refused before the run** (`PipelineValidator`): they run at once and interleave

@@ -32,14 +32,16 @@ public static class BrickRules
     private const string RunnerHint = "a data node only reads and writes, and everything between belongs on a runner";
 
     // What a branch that only reads or writes may carry: where it reads and writes, and the engine
-    // settings that bound how many rows or bytes move (an exported job writes them on every branch). A key
-    // that computes (transformers, ref) or touches the node's disk (checkpoint, state, a log or metrics path)
+    // settings that bound how many rows or bytes move (an exported job writes them on every branch), and the
+    // schema its owner declares for what it reads, a file the node reads as it reads the source. A key
+    // that computes (transformers, ref) or writes to the node's disk (checkpoint, state, a log or metrics path)
     // is not on the list, so a key dtpipe adds later is refused until someone decides. The one exception
     // is a sink's cursor column (CursorKey): the file that keeps it is the node's own, never the brick's.
     // The parameters a branch declares are read and judged by ParameterValues, which DeclaredRefusal applies.
     private static readonly HashSet<string> IoKeys = new(
-        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed"],
+        [JobKeys.Input, JobKeys.Output, JobKeys.From, JobKeys.ProviderOptions, JobKeys.Parameters, "batch-size", "max-batch-bytes", "limit", "sampling-rate", "sampling-seed", SchemaKey, "schema-load-mode"],
         StringComparer.Ordinal);
+    private const string SchemaKey = "schema-load";
     private static readonly YamlScalarNode FromKey = new(JobKeys.From);
 
     /// <summary>The column a sink brick tracks the highest value of; the node adds the file that keeps it.</summary>
@@ -86,6 +88,8 @@ public static class BrickRules
 
         if (keys.Contains(CursorKey) && keys.Contains(JobKeys.Input))
             return $"'{alias}' reads a source and sets a cursor: a cursor is the column a sink tracks, and a source is filtered by ${{{{cursor://|default}}}}.";
+        if (keys.Contains(SchemaKey) && !keys.Contains(JobKeys.Input))
+            return $"'{alias}' sets {SchemaKey} and reads no source: a schema is declared for what a brick reads.";
         if (CursorTokenRefusal(alias, branch) is { } token) return token;
 
         var extra = keys.Where(k => !IoKeys.Contains(k) && k != CursorKey).Order(StringComparer.Ordinal).ToList();

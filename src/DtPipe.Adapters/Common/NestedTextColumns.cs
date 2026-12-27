@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 
@@ -17,7 +18,13 @@ internal static class NestedTextColumns
             ? PipeColumnInfo.DeclaredText(field)
             : field;
 
-    /// <summary>The columns a schema given beside the text declares, each in the form its type is read in (<see cref="CanonicalForm"/>).</summary>
+    /// <summary>
+    /// The columns a schema given beside the text declares, each in the form its type is read in (<see cref="CanonicalForm"/>).
+    /// A cell below a column may be null whatever the schema says of it: the text is held to what a column promises
+    /// (<see cref="TypedTextCell.RefuseNulls"/>), not to what a field inside one does.
+    /// </summary>
     public static Schema Declared(Schema schema)
-        => new(CanonicalForm.Of(schema).FieldsList.Select(Declared).ToList(), schema.HasMetadata ? schema.Metadata : null);
+        => new(CanonicalForm.Of(schema).FieldsList
+            .Select(field => Declared(PipeColumnInfo.WithNullability(ArrowRetype.Nullable(field), field.IsNullable))).ToList(),
+            schema.HasMetadata ? schema.Metadata : null);
 }

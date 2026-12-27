@@ -65,5 +65,9 @@ public sealed record PipelineOptions : IOptionSet
     // Contract — set from JobDefinition by LinearPipelineService
     public string? ContractSave { get; init; }
     public string? FromContract { get; init; }
+
+    // Declared schema of the source — set from JobDefinition by LinearPipelineService
+    public string? SchemaLoad { get; init; }
+    public string? SchemaLoadMode { get; init; }
     public string? Session { get; init; }
 }

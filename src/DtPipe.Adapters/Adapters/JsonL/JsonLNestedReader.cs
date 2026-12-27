@@ -3,6 +3,7 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
+using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Adapters.JsonL;
 
@@ -59,15 +60,8 @@ internal sealed class JsonLNestedReader
             case ListType listType:
                 return new JsonLNestedReader(null, null, isStruct: false, holdsScalar: false, null, Of(listType.ValueField));
             default:
-                var clrType = column.DataType switch
-                {
-                    Int64Type => typeof(long),
-                    DoubleType => typeof(double),
-                    BooleanType => typeof(bool),
-                    Decimal128Type => typeof(decimal),
-                    _ => null
-                };
-                return clrType != null && JsonLTypedValue.BuildReader(clrType, DecimalWidth.Of(column)) is { } read
+                var clrType = ArrowTypeMapper.GetClrTypeFromField(column);
+                return JsonLTypedValue.BuildReader(clrType, DecimalWidth.Of(column)) is { } read
                     ? new JsonLNestedReader(clrType, read, isStruct: false, holdsScalar: false, null, null)
                     : null;
         }

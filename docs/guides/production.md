@@ -42,6 +42,7 @@ stream1:
 | `transformers` | The steps, in order, each with `mappings` and `options` |
 | `provider-options` | Options per component: `pg-reader`, `csv-writer`, `sql`… |
 | `cursor`, `state` | [Incremental loading](incremental.md) |
+| `schema-load`, `schema-load-mode` | [The schema expected of the source](preview-and-checkpoints.md#refuse-a-source-that-changed) |
 | `parameters` | The values a run may choose: [Parameters](parameters.md) |
 | `batch-size`, `limit`, `sampling-rate`, `metrics-path`, `prefix` | Engine controls |
 

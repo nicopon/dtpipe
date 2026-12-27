@@ -126,7 +126,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
         Schema = arrowSchema;
         Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
-        XmlTypeInferrer.AddColumnParsers(_columnParsers, Columns);
+        XmlTypeInferrer.AddColumnParsers(_columnParsers, arrowSchema.FieldsList);
         _logger.LogInformation("XmlStreamReader: Schema loaded from JSON ({Count} fields). Path: {Path}",
             arrowSchema.FieldsList.Count, _options.Path);
     }
@@ -419,6 +419,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         try
         {
             var serialized = await Apache.Arrow.Serialization.ArrowSerializer.SerializeAsync(batch, Schema!);
+            TypedTextCell.RefuseNulls(serialized, "XML", _recordsSerialized + 1);
             _recordsSerialized += batch.Count;
             return serialized;
         }

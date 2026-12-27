@@ -78,7 +78,9 @@ dtpipe -i orders.csv --auto-column-types --alias o --from o --sql "SELECT sum(am
 dtpipe -i orders.csv --column-types "amount:decimal,order_id:int32" --alias o …
 ```
 
-This applies to CSV, JSONL and XML. `--max-sample` sets how many rows inference reads.
+This applies to CSV, JSONL and XML. `--max-sample` sets how many rows inference reads. To read every
+file of a feed under one schema, declare it with `--schema-load`: see
+[Refuse a source that changed](../guides/preview-and-checkpoints.md#refuse-a-source-that-changed).
 
 - A number uses `.` as its decimal point and no thousands separator: `1,5` is refused.
 - A value that does not fit its type stops the run, naming the line and the column.

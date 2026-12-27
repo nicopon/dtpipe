@@ -60,6 +60,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   **An observation is a sample run** (`ObserveAsync`, `--dry-run 1`, never `--limit`): it is made again and again with nobody looking, so the
   source-side refusal of the sample mode applies to it, and a brick refused so (`SampleModeRefusal`) is said apart from a source that fails,
   whose whole message is sent (`ShownFailure.OfConsole`) since a person reads it in a health report.
+  A brick whose owner declares its schema (`schema-load`) is observed under it, as its runs read it: the node cannot tell a source
+  read under a schema from one held to it, and what the source gives beyond it is a refusal, sent as the source's failure. Never
+  hand an observation the contract a pipeline pinned: a text would then give back what it was told, and no drift would show.
   **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
   `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
   `ReadWorkers` (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`): the pool has no bound of its own and holds as many workers as reads
@@ -126,7 +129,8 @@ none. One node per process, which is one replica of its node's identity; a secon
   `[local: ArrowSourceTests, run on Windows]` `[unchecked: a real host reading the socket; a reader that leaves while the callback waits, which the next write finds]`
 - **`BrickRules` (`DtPipe.Coordinator.Contracts`) over `JobYaml` (`DtPipe.Jobs`) is the one
   reading of a branch**, shared with the coordinator, so a studio never calls something a brick
-  the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule.
+  the node then declines. `BrickHost` does not announce a declared brick that fails the structure rule. A brick that reads may
+  declare the schema of its source (`schema-load`, `schema-load-mode`), a file of the node its version does not cover.
   `[unchecked: a declared brick that fails the structure rule]`
 - **A declaration is a YAML tree, read once where the host adds it; JSON is accepted, never carried.** `AddBrick` takes the
   branch as YAML text, a JSON object included, and reads it with `JobYaml.ParseBranch`, the one reader of a declaration;

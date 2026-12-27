@@ -41,6 +41,15 @@ public static class ArrowRetype
         }
     }
 
+    /// <summary><paramref name="field"/> with every cell it holds, at any depth, declared nullable; the key of a map is never null, in every map.</summary>
+    public static Field Nullable(Field field)
+    {
+        var type = field.DataType is MapType map
+            ? new MapType(map.KeyField, Nullable(map.ValueField), map.KeySorted)
+            : With(field.DataType, Nullable);
+        return new Field(field.Name, type, nullable: true, field.HasMetadata ? field.Metadata : null);
+    }
+
     /// <summary>
     /// <paramref name="array"/> read as <paramref name="type"/>, its children included, over the same buffers: the layouts
     /// of the two types are the same. The result and <paramref name="array"/> share their handles, so only one of them is disposed.

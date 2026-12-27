@@ -1278,7 +1278,7 @@ function renderInspector() {
       el("h3", {}, step.kind === "source" ? "Its reader" : "Its output"),
       el("textarea", { id: "i-yaml", "aria-label": `${step.kind === "source" ? "Reader" : "Output"} of ${step.alias}, as YAML`, class: "mono", rows: "10", spellcheck: "false", value: step.yaml || "" }),
       el("p", { class: "hint" }, step.kind === "source"
-        ? "Input keys: bounds and sampling (limit, cursor, sampling-rate…), reader options."
+        ? "Input keys: bounds and sampling (limit, cursor, sampling-rate…), schema-load, reader options."
         : "Output keys: prefix, checkpoint, contract-save…, writer options.")];
   } else if (isEndpoint(step)) {
     body = [step.kind === "sink" ? inputsList(step) : null, brickView(step)];

@@ -54,6 +54,15 @@ public sealed class BrickFormTests
         Assert.NotEqual(Canonical("input: x\nnote: ~\n"), Canonical("""{"input": "x", "note": null}"""));
     }
 
+    [Fact]
+    public void A_Brick_That_Reads_May_Declare_The_Schema_Of_Its_Source_And_One_That_Writes_May_Not()
+    {
+        static string? Refusal(string branch) => BrickRules.DeclaredRefusal("b", JobYaml.ParseBranch(branch));
+
+        Assert.Null(Refusal("""{"input": "csv:a.csv", "schema-load": "a.json", "schema-load-mode": "same"}"""));
+        Assert.Contains("schema-load", Refusal("""{"output": "csv:a.csv", "schema-load": "a.json"}"""));
+    }
+
     [Theory]
     [InlineData("[1, 2]")]
     [InlineData("just text")]

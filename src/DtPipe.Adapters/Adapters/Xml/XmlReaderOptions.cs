@@ -11,7 +11,7 @@ namespace DtPipe.Adapters.Xml;
     examples: new[] {
         "main:\n  input: \"catalog.xml\"\n  provider-options:\n    xml:\n      path: \"//Product\"\n      auto-column-types: true\n  output: \"<adapter-prefix>:<target>\""
     })]
-public class XmlReaderOptions : NavigableSourceOptions, IOptionSet, IHasSchemaOverride
+public class XmlReaderOptions : NavigableSourceOptions, IOptionSet
 {
     public static string Prefix => XmlConstants.ProviderName;
     public static string DisplayName => "XML Reader";
@@ -23,9 +23,6 @@ public class XmlReaderOptions : NavigableSourceOptions, IOptionSet, IHasSchemaOv
     {
         MaxSample = DefaultMaxSample;
     }
-
-    /// <summary>Full Arrow schema JSON. Set by --export-job; consumed by --job. Not a CLI flag.</summary>
-    public string Schema { get; set; } = "";
 
     [Description("Namespace mappings in prefix=uri format (comma separated)")]
     public string? Namespaces { get; set; }

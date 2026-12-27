@@ -127,7 +127,7 @@ internal sealed partial class ExportRunState
     {
         // ── Preflight ──────────────────────────────────────────────────────
         Logger.LogDebug("[Preflight] starting export from {Provider} branch {Alias}", ProviderName, Alias ?? "(main)");
-        await LoadPersistedSchemaAsync(ct);
+        LoadDeclaredSchema();
 
         // A source is handed the run's bound, never a reader fed by another stage (EffectiveLimit). A sample rate
         // below one keeps a fraction of what is read, so a bounded read would leave fewer rows than the limit.
@@ -154,6 +154,7 @@ internal sealed partial class ExportRunState
                 throw new InvalidOperationException(hint, ex);
             }
 
+            RequireDeclaredSchema();
             await RunCoreAsync(ct);
         }
         catch (Exception ex)

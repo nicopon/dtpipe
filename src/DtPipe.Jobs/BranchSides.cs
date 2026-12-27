@@ -7,9 +7,9 @@ namespace DtPipe.Jobs;
 /// </summary>
 public static class BranchSides
 {
-    /// <summary>Keys that bound, resume or sample what the reader reads.</summary>
+    /// <summary>Keys that bound, resume or sample what the reader reads, or declare its schema.</summary>
     public static readonly IReadOnlySet<string> Read = new HashSet<string>(
-        ["cursor", "state", "limit", "sampling-rate", "sampling-seed", "from-checkpoint", "from-contract"], StringComparer.Ordinal);
+        ["cursor", "state", "limit", "sampling-rate", "sampling-seed", "from-checkpoint", "from-contract", "schema-load", "schema-load-mode"], StringComparer.Ordinal);
 
     /// <summary>Keys that govern what the writer writes.</summary>
     public static readonly IReadOnlySet<string> Write = new HashSet<string>(

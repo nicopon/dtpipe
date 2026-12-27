@@ -23,6 +23,7 @@ public static class JobFileWriter
     [
         nameof(JobDefinition.Input), nameof(JobDefinition.From), nameof(JobDefinition.Ref),
         nameof(JobDefinition.FromCheckpoint), nameof(JobDefinition.FromContract),
+        nameof(JobDefinition.SchemaLoad), nameof(JobDefinition.SchemaLoadMode),
         nameof(JobDefinition.Transformers),
         nameof(JobDefinition.Output), nameof(JobDefinition.Checkpoint),
         nameof(JobDefinition.ContractSave),

@@ -513,7 +513,9 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     {
         try
         {
-            return await Apache.Arrow.Serialization.ArrowSerializer.SerializeAsync(batch, Schema!);
+            var serialized = await Apache.Arrow.Serialization.ArrowSerializer.SerializeAsync(batch, Schema!);
+            TypedTextCell.RefuseNulls(serialized, "JSONL", firstRecord);
+            return serialized;
         }
         catch (Apache.Arrow.Serialization.ArrowValueException fault)
         {

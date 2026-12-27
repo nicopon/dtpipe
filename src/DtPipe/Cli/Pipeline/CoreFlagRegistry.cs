@@ -58,6 +58,8 @@ public static class CoreFlagRegistry
         registry.Register(new FlagDef("--checkpoint", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Materialise this branch's output in the session store", FlagStage.All));
         registry.Register(new FlagDef("--contract-save", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Write the schema this branch produces to a contract file", FlagStage.All));
         registry.Register(new FlagDef("--from-contract", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Take this branch's source schema from a contract, with no rows", FlagStage.All));
+        registry.Register(new FlagDef("--schema-load", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Declare the schema of this branch's source, from a contract or a .dtschema file", FlagStage.All));
+        registry.Register(new FlagDef("--schema-load-mode", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "How far the source may differ from --schema-load (compatible, same)", FlagStage.All));
         registry.Register(new FlagDef("--from-checkpoint", new string[] { }, FlagArity.Scalar, FlagScope.PerBranch, "Resume this branch from a stored checkpoint", FlagStage.All));
     }
 }

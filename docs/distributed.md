@@ -106,6 +106,13 @@ the pipeline, or deploy it again.
 For a sink, the modes but `tolerant` are one check: the run goes ahead if the brick still accepts
 what the pipeline sends.
 
+A source brick may also declare the schema of what it reads, with `schema-load` and
+`schema-load-mode` in its text: see
+[Refuse a source that changed](guides/preview-and-checkpoints.md#refuse-a-source-that-changed). Its
+node then refuses to read a source that gives another, on every run and every check. The file is
+one of the node's, and a relative path starts at the node's working directory. Upgrade the
+coordinator and the node before a brick uses these keys: an earlier version refuses the brick.
+
 ### When a source moves under its brick
 
 A table can lose a column while its brick keeps its declaration. Each launch, and each read of an

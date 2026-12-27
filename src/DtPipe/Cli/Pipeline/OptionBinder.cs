@@ -202,6 +202,9 @@ public static class OptionBinder
     private static string NormalizeKey(string key)
         => key.Replace("-", "").Replace("_", "").ToLowerInvariant();
 
+    /// <summary>Whether two spellings of a YAML key name one option, as <see cref="BindYaml"/> reads them.</summary>
+    internal static bool SameKey(string one, string other) => NormalizeKey(one) == NormalizeKey(other);
+
     /// <summary>
     /// Whether <paramref name="optionsType"/> declares a property this YAML key resolves to.
     /// </summary>

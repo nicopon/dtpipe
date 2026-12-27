@@ -73,8 +73,9 @@ public class ExportService
     }
 
     /// <summary>
-    /// Injects a compact Arrow schema JSON string into the reader's registered options via
-    /// <c>Schema</c> (preferred) or, for options that take column-type hints, as those hints.
+    /// Gives a compact Arrow schema JSON string to the options of a reader that can read under it
+    /// (<see cref="IHasSchemaOverride"/>). A reader that publishes what its source declares takes none, and the engine only
+    /// compares.
     /// </summary>
     internal static void InjectSchema(IStreamReaderFactory readerFactory, OptionsRegistry registry, string schemaJson)
     {
@@ -83,35 +84,11 @@ public class ExportService
         foreach (var optType in readerFactory.OptionTypesFor(inputConn))
         {
             var opts = registry.Get(optType);
+            if (opts is not IHasSchemaOverride schemaOverride || !string.IsNullOrEmpty(schemaOverride.Schema)) continue;
 
-            if (opts is IHasSchemaOverride schemaOverride && string.IsNullOrEmpty(schemaOverride.Schema))
-            {
-                schemaOverride.Schema = schemaJson;
-                registry.RegisterByType(optType, opts);
-                return;
-            }
-
-            // Flat, row-based readers (CSV): the scalar columns of the schema, as hints.
-            if (opts is IHasColumnTypeHints typed && string.IsNullOrEmpty(typed.ColumnTypes))
-            {
-                try
-                {
-                    var schema = ArrowSchemaSerializer.Deserialize(schemaJson);
-                    var hints = schema.FieldsList
-                        .Select(f => (f.Name, Hint: DtPipe.Core.Helpers.TypeHelper.HintFor(f)))
-                        .Where(x => !string.IsNullOrEmpty(x.Hint))
-                        .Select(x => $"{x.Name}:{x.Hint}");
-                    var columnTypes = string.Join(",", hints);
-                    if (!string.IsNullOrEmpty(columnTypes))
-                    {
-                        typed.ColumnTypes = columnTypes;
-                        registry.RegisterByType(optType, opts);
-                        return;
-                    }
-                }
-                catch { /* best-effort */ }
-            }
+            schemaOverride.Schema = schemaJson;
+            registry.RegisterByType(optType, opts);
+            return;
         }
     }
-
 }

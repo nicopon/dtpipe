@@ -303,7 +303,6 @@ strings:
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
 | `--schema-save` | `people.dtschema` | Save the schema a text reader discovered, to reuse it with `--schema-load` |
-| `--schema-load` | `people.dtschema` | Take the column types from a saved schema instead of inferring them |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -877,6 +876,8 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
 | `--from-checkpoint` | `<key>` | Resume this branch from a stored checkpoint instead of its input |
 | `--contract-save` | `orders.json` | Write the schema this branch produces to a contract file — see [Contracts](#the-schema-a-pipeline-produces-is-a-contract) |
 | `--from-contract` | `orders.json` | Take this branch's source schema from a contract, with no rows — see [Contracts](#the-schema-a-pipeline-produces-is-a-contract) |
+| `--schema-load` | `orders-source.json` | Declare the schema of this branch's source, whatever the source: the run is refused before its first row when the source gives another — see [Declaring the schema of a source](#declaring-the-schema-of-a-source) |
+| `--schema-load-mode` | `same` | How far the source may differ from `--schema-load`: `compatible` (default) or `same` |
 
 **Beside `--job`**, a command line gives no branch: `-i`, `-o`, `--from`, `--alias`, a transformer
 or a provider option is refused, naming the flag, since the file holds the branches and the flag
@@ -884,9 +885,9 @@ would change nothing. The flags that apply to every branch of the loaded job are
 `--batch-size`, `--max-batch-bytes`, `--sampling-rate`, `--sampling-seed`, `--prefix`, `--cursor`,
 `--state`, `--metrics-path`, `--dry-run`, `--session`, `--bind-compression`,
 `--bind-compression-level` and `--edges-only`; `--checkpoint`, `--from-checkpoint`,
-`--contract-save` and `--from-contract` are keys of the file, not overrides. The flags of the whole
-command line (`--no-stats`, `--log`, `--strict-bindings`, `--export-job`, `--cursor-from`,
-`--bind-input`, `--bind-output`) are given beside it as anywhere.
+`--contract-save`, `--from-contract`, `--schema-load` and `--schema-load-mode` are keys of the file,
+not overrides. The flags of the whole command line (`--no-stats`, `--log`, `--strict-bindings`,
+`--export-job`, `--cursor-from`, `--bind-input`, `--bind-output`) are given beside it as anywhere.
 
 ---
 
@@ -981,16 +982,16 @@ option takes the same three values and is refused at build time when it holds an
 run share. The job's text may name `arrow:-` as an input or an output and nothing else; a location
 bound by `--bind-input` or `--bind-output` must be `-`, `pipe://<name>` or a file of the working
 directory named bare, which may also hold a branch's `contract-save`. A branch that sets
-`checkpoint`, `from-checkpoint`, `from-contract`, `metrics-path`, `cursor` or `state` is refused
-too, each by its branch, before any row moves. Transformers and processors stay: `--sql` reads the
-branches it names in `--from` and `--ref` and nothing else, with DuckDB's `enable_external_access`
-off, its threads and memory taken from the process's limits (a container's, not the host's), and
-its configuration locked, so a file, `ATTACH`, an extension or a `SET` is refused, and
-`--duck-init` is refused outright. An `@file` value (a `--compute`, `--filter` or `--expand` script
-read from a file) and a `${{cursor://<file>}}` are refused as well, and so is a `${{NAME}}` that is
-not a value the launch gives: the step reads no file, no variable and no keyring entry of its host.
-DuckDB spills to a dedicated temporary directory under the run directory (cleaned up on exit),
-and its `memory_limit` is divided by the node's `MaxRuns` (`DTPIPE_MAX_RUNS`).
+`checkpoint`, `from-checkpoint`, `from-contract`, `schema-load`, `metrics-path`, `cursor` or `state`
+is refused too, each by its branch, before any row moves. Transformers and processors stay: `--sql`
+reads the branches it names in `--from` and `--ref` and nothing else, with DuckDB's
+`enable_external_access` off, its threads and memory taken from the process's limits (a container's,
+not the host's), and its configuration locked, so a file, `ATTACH`, an extension or a `SET` is
+refused, and `--duck-init` is refused outright. An `@file` value (a `--compute`, `--filter` or
+`--expand` script read from a file) and a `${{cursor://<file>}}` are refused as well, and so is a
+`${{NAME}}` that is not a value the launch gives: the step reads no file, no variable and no keyring
+entry of its host. DuckDB spills to a dedicated temporary directory under the run directory (cleaned
+up on exit), and its `memory_limit` is divided by the node's `MaxRuns` (`DTPIPE_MAX_RUNS`).
 
 #### Implicit branch-split rules
 
@@ -1758,6 +1759,41 @@ The name a file gives a list's element is not compared.
 
 A decimal with no declared width is written as `decimal128:38:18` with the field metadata
 `Apache.Arrow.Serialization:decimal-width = undeclared`.
+
+#### Declaring the schema of a source
+
+`--schema-load <file>` (`schema-load` in a job file) says what a branch expects of its source,
+before any step. Capture it with a command that has no step, then name it on the run:
+
+```bash
+dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders" \
+       -o null: --dry-run 100 --contract-save contracts/orders-source.json
+
+dtpipe -i pg:"Host=db;Database=app" --query "SELECT id, email, total FROM orders" \
+       --schema-load contracts/orders-source.json --mask email -o parquet:orders.parquet
+```
+
+When the source gives another schema, the run and a `--dry-run` alike exit `1` before the first row
+and before the target is touched, naming each column. A value is never converted to fit.
+
+| `--schema-load-mode` | Accepts |
+|:---|:---|
+| `compatible` (default) | The changes the table above calls compatible |
+| `same` | No change, the order of the columns aside |
+
+The file is a contract. A `.dtschema` file is read as well, by its path or by its name under
+`.dtpipe/schemas/`.
+
+- **CSV, JSONL and XML are read under the schema**, which replaces inference: each column takes its
+  declared type, and a missing value in one declared `nullable: false` stops the run, naming the
+  record. A type no text is read in (a binary, a 16-bit integer) is refused.
+- **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
+  is refused only when it is declared `nullable: false`. JSONL refuses a key the schema does not
+  name; XML does not read an element it does not name. A field inside a `struct` or a list is not
+  held to `nullable: false`: a schema that declares one so is refused.
+- `--column-types` and `--auto-column-types` give the types again and are refused beside it.
+- It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
+  refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.
 
 ### Sessions
 

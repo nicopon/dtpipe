@@ -216,6 +216,8 @@ public class LinearPipelineService
                 ?? BranchFingerprint.Of(job, context, System.Array.Empty<(string, string)>(), namesInputs: false),
             ContractSave = job.ContractSave,
             FromContract = job.FromContract,
+            SchemaLoad = job.SchemaLoad,
+            SchemaLoadMode = job.SchemaLoadMode,
             Session = job.Session
         };
         _optionsRegistry.Register(pipelineOptions);

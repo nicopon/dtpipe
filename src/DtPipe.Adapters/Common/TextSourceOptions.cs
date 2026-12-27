@@ -7,7 +7,7 @@ namespace DtPipe.Adapters.Common;
 /// Base options for text-based data sources (CSV, JSONL, XML).
 /// Declares shared CLI flags so each text adapter does not need to repeat them.
 /// </summary>
-public abstract class TextSourceOptions : ISchemaPersistenceAware
+public abstract class TextSourceOptions : ISchemaPersistenceAware, IHasSchemaOverride, IHasColumnTypeHints
 {
     [ComponentOption("--encoding", Description = "Character encoding (UTF-8, windows-1252…)")]
     public string Encoding { get; set; } = "UTF-8";
@@ -24,6 +24,12 @@ public abstract class TextSourceOptions : ISchemaPersistenceAware
     [ComponentOption("--schema-save", Description = "Save discovered schema to a .dtschema file after open")]
     public string? SchemaSave { get; set; }
 
-    [ComponentOption("--schema-load", Description = "Load column types from a .dtschema file, bypassing inference")]
+    /// <summary>
+    /// The schema declared for the source, as a provider-options block names it. Not a flag here: <c>--schema-load</c> is the
+    /// branch's, for every source.
+    /// </summary>
     public string? SchemaLoad { get; set; }
+
+    /// <summary>The full Arrow schema the text is read under, as JSON. Set by the engine or in a job file; not a flag.</summary>
+    public string Schema { get; set; } = "";
 }

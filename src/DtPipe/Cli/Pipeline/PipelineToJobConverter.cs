@@ -242,7 +242,12 @@ public static class PipelineToJobConverter
             Checkpoint: checkpoint,
             FromCheckpoint: fromCheckpoint,
             ContractSave: contractSave,
-            FromContract: fromContract);
+            FromContract: fromContract)
+        {
+            // The branch's own flags alone: a schema describes one source, so none is a default for the others.
+            SchemaLoad = GetString(branchFlags, "--" + DtPipe.Contracts.DeclaredSchema.Key),
+            SchemaLoadMode = GetString(branchFlags, "--" + DtPipe.Contracts.DeclaredSchema.ModeKey),
+        };
     }
 
 
