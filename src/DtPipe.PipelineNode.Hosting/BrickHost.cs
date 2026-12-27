@@ -317,8 +317,8 @@ internal sealed class BrickHost(
         }
     }
 
-    /// <summary>What a brick's owner does when a column announced as nullable never holds a null.</summary>
-    private const string NotNullRemedy = " (a column that never holds one is declared with --not-null in the brick)";
+    /// <summary>What the pipeline's author does when a column announced as nullable never holds a null: a brick carries no step.</summary>
+    private const string NotNullRemedy = " (a column that never holds one is declared with --not-null in a step of the pipeline)";
 
     /// <summary>
     /// <c>dtpipe contract diff --json</c>: whether <paramref name="now"/> still satisfies the consumers of <paramref name="pinned"/>
