@@ -14,8 +14,10 @@ namespace DtPipe.PipelineNode.Tests;
 
 /// <summary>
 /// The contract a run hands a data node for a source brick, from the coordinator to the real binary and back: the child holds its source
-/// to it, and what it refuses is the named cause of the run, column by column.
+/// to it, and what it refuses is the named cause of the run, column by column. Its reads give each child a bound, so it runs with the
+/// classes that time theirs.
 /// </summary>
+[Collection(ChildExitTimingCollection.Name)]
 public sealed class ContractLaunchTests : IDisposable
 {
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(60);
