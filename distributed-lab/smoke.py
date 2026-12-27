@@ -1125,8 +1125,13 @@ def bricks_pass():
 
         call(f"/api/library/{pid}/deploy", {})
         try:
-            code, report = read("/health/pipelines")
-            armed = next((p for p in report["pipelines"] if p["id"] == pid), None) if code == 200 else None
+            # The first read asks the nodes what the bricks produce, and answers a warning until they have said it.
+            for _ in range(60):
+                code, report = read("/health/pipelines")
+                armed = next((p for p in report["pipelines"] if p["id"] == pid), None) if code == 200 else None
+                if armed is None or not any(c["code"] == "verdict-pending" for c in armed["causes"]):
+                    break
+                time.sleep(1)
             if armed is None or armed["status"] != "ok":
                 raise RuntimeError(f"/health/pipelines {code}: {report if armed is None else (armed['status'], [c['code'] for c in armed['causes']])}")
             code_one, one = read(f"/health/pipelines/{pid}")

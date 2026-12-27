@@ -1,5 +1,6 @@
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Deployments;
+using DtPipe.Jobs;
 using Microsoft.AspNetCore.SignalR;
 
 namespace DtPipe.Coordinator.Server.Nodes;
@@ -87,6 +88,21 @@ public sealed class NodeRequests(
                     + "which reads a brick with its defaults only. Update the node, or read the brick without values.");
             return AskAsync<T>(node, replica, withValues, [id, rows, values], bound, ct);
         }, null, ct);
+
+    /// <summary>
+    /// The contract the source brick <paramref name="id"/> of <paramref name="node"/> produces now: <see cref="NodeChannel.ObserveBrick"/>
+    /// of a replica that names it among its capabilities, else the contract a one-row <see cref="NodeChannel.SampleBrick"/> carries, which
+    /// every host answers. Throws as <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken, TimeSpan?)"/> does.
+    /// </summary>
+    public Task<BrickObservation> ObserveBrickAsync(string node, string id, TimeSpan bound, TimeSpan wait) =>
+        ReadAsync(node, async replica =>
+        {
+            if (replica.Announcement.Offers(NodeChannel.ObserveBrick))
+                return await AskAsync<BrickObservation>(node, replica, NodeChannel.ObserveBrick, [id], bound, CancellationToken.None);
+            var sample = await AskAsync<BrickSample>(node, replica, NodeChannel.SampleBrick, [id, 1], bound, CancellationToken.None);
+            // Such a host sends the last lines of its child's console, frame and log lines included.
+            return new BrickObservation(sample.Contract, sample.Error is { } error && ShownFailure.OfConsole(error) is { Length: > 0 } shown ? shown : sample.Error);
+        }, wait, CancellationToken.None);
 
     /// <summary>
     /// The text of the brick <paramref name="id"/> as <paramref name="node"/> declared it, asked only of a replica that names

@@ -686,6 +686,8 @@ function onEvent({ type, data, at, seq, boot, replay }) {
       addLog({ node: data.node, fragment: data.fragment, level: data.level, message: data.message, ...(typeof data.runId === "string" && data.runId ? { runId: data.runId } : {}), ...(at ? { at: new Date(at) } : {}), ...(replay === true && opened === 1 ? { backfill: true } : {}) });
       break;
     case "library": emit("library"); refreshHealth(); break;
+    // A node said what a brick produces now.
+    case "health": refreshHealth(); break;
     // A cursor was kept, set or reset: a view that lists them reads them again, and the health judges them.
     case "cursors": emit("cursors"); refreshHealth(); break;
     case "rights":

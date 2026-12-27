@@ -252,7 +252,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   library save's check (`DesignValidator`): each source brick's node sends its first row as Arrow IPC
   (`SampleBrick`, written by the `arrow:-` writer its fragment uses, with the contract that read produced), a runner dry-runs the
   job as the runner will see it (`ValidateJob`), and each sink brick's node checks its target against the contract that
-  reaches it (`CheckSink`); a binding's verdict is the same two questions (`CheckSource`, `CheckSink`) asked against a pin. A branch that reaches a node's data without being its brick is refused
+  reaches it (`CheckSink`); what a bound brick produces now is read by its node too (`ObserveBrick`, `CheckSource`, `CheckSink`). A branch that reaches a node's data without being its brick is refused
   before anything runs. **The server runs no dtpipe**: a library save's check goes to a runner,
   and with none online it refuses. A node announces a
   variable's name, never its value. `[local: the lab's smoke.py bricks — a library save's check, a sink that refuses]`
@@ -353,32 +353,41 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   and health tells `contract-unpinned` (`info`). An arming completes such a pin when the brick is still at its version (and, for a pin that
   holds a hash, with the contract of that hash alone); a check or a write that fails there is logged and the pipeline is armed as it is.
   `[CI: BindingTests, ArmedDeploymentTests (the arming), LaunchRoutesTests, StudioRoutesTests]`
-- **A brick that changed since its binding was checked is judged once per version, by the node that hosts it, and a verdict that
-  breaks refuses the run by name.** `BindingVerifier` gives, per non-strict binding of a launch: `unchanged` when the brick is at the
-  pin's version; `tolerated` for `tolerant` and `unpinned` for a pin without a contract, with no node asked; otherwise the node's answer: a source's `CheckSource` (its own sample
-  against the pinned contract, by hash in `contract`, by `dtpipe contract diff` in `compatible`: `same`, `compatible`, `breaking`),
-  a sink's `CheckSink` with the pinned contract (`accepted`, `breaking`; `contract` and `compatible` are one there). The server runs
-  no dtpipe. `RunQueue` asks after the plan is deployable, outside the ledger's lock, and refuses the run naming the alias, the
-  node, the brick, the mode and the node's report for `breaking` and for `unread` (the node could not tell: offline, too slow, a
-  version that does not know the request). A verdict is kept by pipeline, armed commit, alias, brick version and the binding's own
-  hash (a bindings save moves no commit but re-pins); `unread` is never kept; `StateOf` says known, in flight or absent without
-  asking a node. Limit: a `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin
-  moves only by a check a person triggers, never by a verdict. `[CI: ArmedDeploymentTests, BindingTests, Hosting.Tests BrickCheckTests]`
+- **A bound brick is judged by what it produces now, not by its text, and a contract that breaks its mode refuses the run by name.** A
+  brick's version stands still while its source moves, so `BindingVerifier` observes every brick pinned with a contract, at the pin's
+  version or not. An observation is the node's: for a source, the contract it produces now (`NodeRequests.ObserveBrickAsync`:
+  `ObserveBrick`, a sample run, or `SampleBrick` on a replica that does not name that capability), which is `same` when its hash is
+  the pinned one's; on another hash, `CheckSource` says how the two structures differ. A hash is a shortcut and never a verdict: two
+  releases write one structure under two hashes. For a sink, `CheckSink` with the pinned contract. The server runs no dtpipe. The node is asked
+  one question whatever the mode (`compatible`, the widest), and the mode judges the answer here: `strict` and `contract` refuse any change
+  of structure, `compatible` a change that breaks a consumer, `tolerant` nothing. **An observation belongs to (node, brick, version, pin)**, so the
+  pipelines that pin one contract share it. **Only a health read or a launch makes one, never the coordinator itself**: `Observe` starts
+  one in the background and waits for nothing, `VerdictAsync` waits for it, bounded. It counts for `Coordinator:Health:ContractMaxAge` (15
+  minutes). While the next one is made the last holds, so a status never flickers; when it fails the last still holds, until
+  `AgesUntilLost` (3) ages have passed over it, and then the brick is `unread` and refuses the run. A launch never refuses on a kept
+  observation: it makes a new one first, so a source put right runs at once. `RunQueue` asks after the plan is deployable, outside the
+  ledger's lock, and refuses the run naming the alias, the node, the brick, the mode and the node's report for `breaking` and `unread`
+  (`BindingVerifier.Refusal`, the health's wording too).
+  **An absent contract is no error**: a launch asks no node for a pin without one (`exact`, `unchanged`, `unpinned`) nor for a
+  `tolerant` binding (`unchanged`, `tolerated`), and a source that shows no column now, or whose brick a sample run refuses, is
+  `unwatched`, which lets the run through; a refused brick whose text changed is judged once for its version, by `CheckSource`. Limit: a
+  `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin moves only by a check a
+  person triggers, never by a verdict. `[CI: ArmedDeploymentTests (Drift), BindingTests, Hosting.Tests BrickCheckTests]`
 - **Health is read, never acted on, and a read is kept.** `PipelineHealth` says whether each armed pipeline can be launched, from
   the job at its armed commit (`IJobSource`, never the library as it is now) and its armed bindings: `AutoPlacer.Check`, the plan
   `LaunchPlanner.ChooseAsync` makes (`Launch.Causes`: no runner, no admissible runner, an edge the matrix forbids, a fragment with
-  no eligible replica, an edge whose ends cannot join, anything else the planner refused) and the verdict of each binding in another mode. It asks no node and
-  writes nothing (`PlanForRunAsync` is the launch's, not its). A verdict `StateOf` does not know starts once, in the background,
-  on no request's token, and the pipeline is a `warning` until it ends (its end drops the kept read); a verdict the node could
-  not give is remembered here for `Coordinator:Health:MaxAge`, since the verifier keeps none, so a silent node is asked once per
-  age and not once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed beyond its
-  mode, a verdict that breaks or is unread, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
+  no eligible replica, an edge whose ends cannot join, anything else the planner refused) and what `BindingVerifier.Observe` knows of each
+  binding's brick. It waits for no node and writes nothing (`PlanForRunAsync` is the launch's, not its): a read that finds an
+  observation missing or old starts it in the background, on no request's token, and answers what is known; a node that fails is asked again
+  no sooner than `Coordinator:Health:MaxAge`, never once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed
+  under `strict`, `contract-drift` beyond the mode, `contract-unobserved` with nothing left that counts, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
   a failed arming, a read that failed, a pipeline not armed), `warning` (a node with a connected replica that cannot run the fragment while another
-  can, `ReplicasDisagree`, a verdict in flight, an arming under way) or `info`, which changes no status (a tolerant brick that
-  changed, a pin without a contract, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
+  can, `ReplicasDisagree`, `contract-unobserved` while an earlier observation counts, `verdict-pending` before the very first one, an arming under way) or `info`, which changes no status (whatever
+  a tolerant brick does, a change within the mode, a pin without a contract, a brick that is `contract-unwatched`, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
   nothing records how many are expected. One computation runs at a time, and its result is read again until the count of `nodes`,
-  `rights`, `library`, `deploy`, `deployments` and `cursors` events moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
-  with no event), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
+  `rights`, `library`, `deploy`, `deployments`, `cursors` and `health` events (the last published as an observation ends, which also makes the
+  pages read again) moves or it is `MaxAge` old (5 minutes: TransportR's registrations move
+  with no event; `ContractMaxAge` when it is shorter), and `PipelineHealth.Unsettled` (5 seconds) old when a fragment of its plan has a connected replica that is not
   eligible, since that state ends with a registration and nothing publishes it. `GET /health/pipelines[/{id}]` (a monitor) and `GET /api/health` (the pages) answer 200 whenever the caller is
   admitted, with the status in the body; an id that is not armed is `critical`, so that a disarming alerts. "Launchable" is a
   plan that holds and a replica that could run each fragment, not that the run will succeed: the replicas' `Check` and `CheckSink`
@@ -599,7 +608,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   the reads of a node first come first served, and ends a wait with null when no replica is connected; the read's bound starts
   when `AskAsync` sends it, never while it waits, and the place goes back in a `finally`. A caller may bound the wait apart from the
   read (`wait`, past which the read is a `TimeoutException` and nothing is sent): `BindingVerifier`, which no request's token ends, waits
-  at most its node bound, so a check that finds no place is `unread`. The count is in memory: no store keeps it. `Disconnect` interrupts
+  the age an observation counts for, since a coordinator that starts asks for all of them at once. The count is in memory: no store keeps it. `Disconnect` interrupts
   the connections of every replica of an identity, and `PUT /api/rights/identities/{id}` does it when the
   name or the **groups** change, or when the identity goes from enabled to disabled: a replica's data plane
   client holds the groups it registered with, and until it registers again admission places no run on it; a

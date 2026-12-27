@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
@@ -8,107 +7,214 @@ using DtPipe.Jobs.Coordinator;
 namespace DtPipe.Coordinator.Server.Library;
 
 /// <summary>
-/// What a binding's mode found when its brick was read against its pin. <see cref="Blocking"/>: the verdict that refuses a run,
-/// <see cref="BindingVerdicts.Breaking"/> or <see cref="BindingVerdicts.Unread"/> (the node could not tell, which is no verdict
-/// on the brick but never lets a run through).
+/// What a binding's mode found of its brick, a <see cref="BindingVerdicts"/> word and its report. <see cref="Blocking"/>: the verdict
+/// that refuses a run, <see cref="BindingVerdicts.Breaking"/> or <see cref="BindingVerdicts.Unread"/> (nothing recent says what the brick
+/// produces, which is no verdict on it but never lets a run through).
 /// </summary>
 public sealed record BindingVerdict(string Verdict, string Report = "")
 {
     public bool Blocking => Verdict is BindingVerdicts.Breaking or BindingVerdicts.Unread;
 }
 
-/// <summary>Whether a verdict is known, being computed, or neither, as <see cref="BindingVerifier.StateOf"/> says without asking a node.</summary>
-public enum VerdictState { Absent, InFlight, Known }
+/// <summary>
+/// What is known of a bound brick's contract without waiting for its node. <see cref="Verdict"/> is what the binding's mode finds of the
+/// last observation that could be read, made at <see cref="ReadAt"/>, and null when there is none that still counts;
+/// <see cref="Unread"/> says why the last attempt failed, and is null when it did not. Neither: the first one is being made.
+/// </summary>
+public sealed record BindingObservation(BindingVerdict? Verdict, DateTimeOffset ReadAt, string? Unread);
 
 /// <summary>
-/// The verdict of a binding whose brick may have changed since a check pinned it. A strict binding's is <see cref="BindingVerdicts.Exact"/>
-/// (its text is the brick: <see cref="AutoPlacer.Check"/> judged it). For another mode, a brick whose version is the pin's is
-/// <see cref="BindingVerdicts.Unchanged"/>; a changed one is <see cref="BindingVerdicts.Tolerated"/> in <c>tolerant</c> and
-/// <see cref="BindingVerdicts.Unpinned"/> when its pin holds no contract, with no node asked,
-/// and in <c>contract</c> or <c>compatible</c> is the answer of the node that hosts it: a source judges its own sample against the pinned contract
-/// (<c>CheckSource</c>), a sink its target against it (<c>CheckSink</c>). The server runs no dtpipe.
+/// The contracts of the bound bricks, as their nodes observe them. A brick pinned with a contract is observed whatever its version: its
+/// text may stand still while its source moves. A source's node reads the contract it produces now (<c>ObserveBrick</c>), which is
+/// the pinned one when their hashes agree, and otherwise says how the two differ (<c>CheckSource</c>); a sink's checks its target against
+/// the pinned contract (<c>CheckSink</c>). The server runs no dtpipe.
 /// <para>
-/// A definitive answer is kept by pipeline, commit, alias, brick version and the binding's own hash (a bindings save moves no commit but
-/// re-pins), so a brick is read once per version and not once per run; one lazy computation is shared by concurrent callers. An answer
-/// that is no verdict (<see cref="BindingVerdicts.Unread"/>: a node offline, a timeout, a node too old to know the request) is never kept.
+/// An observation belongs to the brick, its version and the pin, never to a pipeline: the pipelines that pin one contract share it, and
+/// each binding's mode judges it. It counts for <see cref="CoordinatorServerOptions.HealthContractMaxAge"/>. Only a health read
+/// (<see cref="Observe"/>, which starts one in the background and never waits) or a launch (<see cref="VerdictAsync"/>, which waits for it)
+/// makes one: nothing here asks a node of its own accord. While a new one is made, and when it fails, the last one that could be read
+/// holds, until <see cref="AgesUntilLost"/> ages have passed over it.
+/// </para>
+/// <para>
+/// A pin without a contract gives nothing to observe, and a tolerant binding refuses nothing: a launch asks no node for either.
 /// </para>
 /// </summary>
-public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes)
+public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus bus, CoordinatorServerOptions options, TimeProvider? time = null)
 {
-    /// <summary>How long a check waits for a place among a node's reads, and then how long the node has to answer it.</summary>
+    /// <summary>The event published when an observation ends: what the health says of the brick may have changed.</summary>
+    public const string Subject = "health";
+
+    /// <summary>How many ages an observation that cannot be renewed still counts for.</summary>
+    public const int AgesUntilLost = 3;
+
+    /// <summary>How long a node has to answer a question once it is sent.</summary>
     private static readonly TimeSpan NodeBound = TimeSpan.FromSeconds(40);
 
-    private readonly ConcurrentDictionary<(string Pipeline, string Commit, string Alias, string Version, string Binding), Lazy<Task<BindingVerdict>>> _kept = new();
+    /// <summary>How long a launch waits for an observation, its turn among the node's reads included.</summary>
+    private static readonly TimeSpan LaunchBound = TimeSpan.FromSeconds(80);
 
-    private static (string, string, string, string, string) KeyOf(string pipelineId, string commit, string alias, string version, Binding binding) =>
-        (pipelineId, commit, alias, version, Bindings.ShaOf(binding));
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private readonly TimeSpan _age = options.HealthContractMaxAge;
 
-    public virtual async Task<BindingVerdict> VerdictAsync(string pipelineId, string commit, string alias, Binding binding, CancellationToken ct)
+    // A node that fails is asked again no sooner than a health read is computed anew.
+    private readonly TimeSpan _retry = options.HealthMaxAge < options.HealthContractMaxAge ? options.HealthMaxAge : options.HealthContractMaxAge;
+
+    private readonly object _lock = new();
+    private readonly Dictionary<(string Node, string Brick, string Version, BindingPin Pin), Watch> _watches = new();
+    private readonly Dictionary<(string Node, string Brick, string Version), Task<BrickObservation>> _observing = new();
+
+    /// <summary>What was observed of one brick against one pin, before any mode judges it; guarded by the lock.</summary>
+    private sealed class Watch
+    {
+        public BindingVerdict? Found;
+        public DateTimeOffset ReadAt;
+        public string? Error;
+        public DateTimeOffset FailedAt;
+        public Task? Reading;
+    }
+
+    /// <summary>
+    /// What a launch is told of <paramref name="binding"/>. An observation that is recent lets it through as it stands; one that is
+    /// absent, old or would refuse the run is made again first, so that a source put right is not refused on what it was.
+    /// </summary>
+    public async Task<BindingVerdict> VerdictAsync(Binding binding, CancellationToken ct)
     {
         var mode = Bindings.ModeOf(binding);
-        if (mode == BindingModes.Strict) return new BindingVerdict(BindingVerdicts.Exact);
+        if (mode == BindingModes.Strict && binding.Pin?.Contract is null) return new BindingVerdict(BindingVerdicts.Exact);
         if (bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick)
             return new BindingVerdict(BindingVerdicts.Unread, $"{binding.Node} offers no brick '{binding.Brick}'.");
         if (binding.Pin is not { } pin)
             return new BindingVerdict(BindingVerdicts.Unread, "No check has pinned this binding.");
-        if (pin.Version == brick.Version) return new BindingVerdict(BindingVerdicts.Unchanged);
-        if (mode == BindingModes.Tolerant) return new BindingVerdict(BindingVerdicts.Tolerated);
-        if (pin.Contract is null) return new BindingVerdict(BindingVerdicts.Unpinned);
+        if (mode == BindingModes.Tolerant || pin.Contract is null)
+            return new BindingVerdict(
+                pin.Version == brick.Version ? BindingVerdicts.Unchanged : mode == BindingModes.Tolerant ? BindingVerdicts.Tolerated : BindingVerdicts.Unpinned);
 
-        var key = KeyOf(pipelineId, commit, alias, brick.Version, binding);
-        var computing = _kept.GetOrAdd(key, _ => new Lazy<Task<BindingVerdict>>(() => ComputeAsync(brick, pin, mode)));
-        var verdict = await computing.Value.WaitAsync(ct);
-        // A verdict that says nothing about the brick is asked again next time.
-        if (verdict.Verdict == BindingVerdicts.Unread) _kept.TryRemove(KeyValuePair.Create(key, computing));
-        return verdict;
+        Watch watch;
+        Task reading;
+        lock (_lock)
+        {
+            watch = WatchOf(brick, pin);
+            if (watch.Found is { } found && _time.GetUtcNow() - watch.ReadAt < _age && Under(mode, found) is { Blocking: false } verdict) return verdict;
+            reading = watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin), CancellationToken.None);
+        }
+        string? late = null;
+        try { await reading.WaitAsync(LaunchBound, _time, ct); }
+        catch (TimeoutException) { late = $"{brick.Node} did not answer within {LaunchBound.TotalSeconds:F0}s."; }
+        lock (_lock)
+        {
+            var error = late ?? watch.Error;
+            return watch.Found is { } found && (error is null || !Lost(watch)) ? Under(mode, found) : new BindingVerdict(BindingVerdicts.Unread, error ?? "");
+        }
     }
 
     /// <summary>
-    /// Whether the verdict of a binding at its brick's version is kept, being computed, or neither: what a health read needs without
-    /// asking a node. What needs no node (strict, an unchanged brick, tolerant, a pin without a contract) is <see cref="VerdictState.Known"/>.
+    /// What is known of the brick of <paramref name="binding"/>, or null when nothing observes it (a pin without a contract, a brick no
+    /// connected node offers). It waits for no node: an observation that is due starts in the background and publishes <see cref="Subject"/> when it ends.
     /// </summary>
-    public VerdictState StateOf(string pipelineId, string commit, string alias, Binding binding)
+    public BindingObservation? Observe(Binding binding)
     {
-        var mode = Bindings.ModeOf(binding);
-        if (mode == BindingModes.Strict) return VerdictState.Known;
-        if (bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick || binding.Pin is not { } pin) return VerdictState.Absent;
-        if (pin.Version == brick.Version || mode == BindingModes.Tolerant || pin.Contract is null) return VerdictState.Known;
-        return _kept.TryGetValue(KeyOf(pipelineId, commit, alias, brick.Version, binding), out var computing)
-            ? computing.IsValueCreated && computing.Value.IsCompletedSuccessfully ? VerdictState.Known : VerdictState.InFlight
-            : VerdictState.Absent;
+        if (binding.Pin is not { Contract: not null } pin || bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick) return null;
+        lock (_lock)
+        {
+            var watch = WatchOf(brick, pin);
+            var now = _time.GetUtcNow();
+            if ((watch.Found is null || now - watch.ReadAt >= _age) && (watch.Error is null || now - watch.FailedAt >= _retry))
+                watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin));
+            var counts = watch.Found is not null && (watch.Error is null || !Lost(watch));
+            return new BindingObservation(counts ? Under(Bindings.ModeOf(binding), watch.Found!) : null, watch.ReadAt, watch.Error);
+        }
     }
 
-    private async Task<BindingVerdict> ComputeAsync(BrickView brick, BindingPin pin, string mode)
+    /// <summary>Why <paramref name="binding"/> refuses a run, as a launch and the health both say it.</summary>
+    public static string Refusal(string alias, Binding binding, BindingVerdict verdict)
     {
+        var where = $"'{alias}' is bound to brick '{binding.Brick}' on {binding.Node} in mode '{Bindings.ModeOf(binding)}', and its ";
+        return (where + (verdict.Verdict == BindingVerdicts.Unread
+            ? $"brick could not be checked: {verdict.Report}"
+            : $"contract changed beyond it (if the change is meant, publish the pipeline again, then deploy it): {verdict.Report}")).TrimEnd();
+    }
+
+    private bool Lost(Watch watch) => _time.GetUtcNow() - watch.ReadAt >= _age * AgesUntilLost;
+
+    /// <summary>What <paramref name="mode"/> makes of what was found: a schema that changed and breaks no consumer passes <c>compatible</c>, and <c>tolerant</c>, alone.</summary>
+    private static BindingVerdict Under(string mode, BindingVerdict found) =>
+        found.Verdict == BindingVerdicts.Compatible && mode is BindingModes.Strict or BindingModes.Contract
+            ? found with { Verdict = BindingVerdicts.Breaking } : found;
+
+    private Watch WatchOf(BrickView brick, BindingPin pin)
+    {
+        var key = (brick.Node, brick.Id, brick.Version, pin);
+        if (!_watches.TryGetValue(key, out var watch)) _watches[key] = watch = new Watch();
+        return watch;
+    }
+
+    private async Task ReadAsync(Watch watch, BrickView brick, BindingPin pin)
+    {
+        var at = _time.GetUtcNow();
+        BindingVerdict found;
         try
         {
-            return await AskAsync(brick, pin, mode);
+            found = await AskAsync(brick, pin, watch.Found);
         }
         catch (Exception ex)
         {
-            // An offline node, no place for the read, a timeout, a node too old to know the request: none of them says what the brick is.
-            return new BindingVerdict(BindingVerdicts.Unread, ex is OperationCanceledException
+            // An offline node, no place for the read, a timeout: none of them says what the brick is.
+            found = new BindingVerdict(BindingVerdicts.Unread, ex is OperationCanceledException
                 ? $"{brick.Node} did not answer within {NodeBound.TotalSeconds:F0}s." : $"{brick.Node}: {ex.Message}");
         }
+        lock (_lock)
+        {
+            if (found.Verdict == BindingVerdicts.Unread) (watch.Error, watch.FailedAt) = (found.Report, _time.GetUtcNow());
+            else (watch.Found, watch.ReadAt, watch.Error) = (found, at, null);
+            watch.Reading = null;
+        }
+        bus.Publish(Subject, new { });
     }
 
-    /// <summary>The node's answer about <paramref name="brick"/> against <paramref name="pin"/>; a test replaces it.</summary>
-    protected virtual async Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, string mode)
+    /// <summary>
+    /// What the node says of <paramref name="brick"/> against <paramref name="pin"/>, whatever the mode; <paramref name="last"/> is what it
+    /// said the time before. A test replaces it.
+    /// </summary>
+    protected virtual async Task<BindingVerdict> AskAsync(BrickView brick, BindingPin pin, BindingVerdict? last)
     {
         if (brick.Kind == BrickKind.Sink)
         {
             var sink = await nodes.AskAsync<SinkCheck>(
-                brick.Node, NodeChannel.CheckSink, [brick.Id, pin.Contract], NodeBound, CancellationToken.None, wait: NodeBound);
-            return new BindingVerdict(sink.Accepted ? BindingVerdicts.Accepted : BindingVerdicts.Breaking, sink.Report);
+                brick.Node, NodeChannel.CheckSink, [brick.Id, pin.Contract], NodeBound, CancellationToken.None, wait: _age);
+            return new BindingVerdict(sink.Accepted ? BindingVerdicts.Accepted : sink.Judged ? BindingVerdicts.Breaking : BindingVerdicts.Unread, sink.Report);
         }
-        var source = await nodes.AskAsync<SourceCheck>(
-            brick.Node, NodeChannel.CheckSource, [brick.Id, pin.Contract, mode], NodeBound, CancellationToken.None, wait: NodeBound);
-        return new BindingVerdict(source.Verdict switch
+
+        var seen = await ObservedAsync(brick);
+        if (seen.Error is { } error) return new BindingVerdict(BindingVerdicts.Unread, error);
+        if (seen.Refused is { } refused)
+        {
+            if (pin.Version == brick.Version) return new BindingVerdict(BindingVerdicts.Unwatched, refused);
+            // A text that changed is judged once, by the sample a publication reads: what a sample run refuses is not read again and again.
+            if (last is not null) return last;
+        }
+        else if (seen.Contract is null) return new BindingVerdict(BindingVerdicts.Unwatched, "its source shows no column now.");
+        else if (BindingPin.HashOf(seen.Contract) is { } hash && hash == BindingPin.HashOf(pin.Contract!)) return new BindingVerdict(BindingVerdicts.Same);
+
+        // The question is the widest one, which every host answers by the structure of the two contracts: the modes judge the answer.
+        var check = await nodes.AskAsync<SourceCheck>(
+            brick.Node, NodeChannel.CheckSource, [brick.Id, pin.Contract, BindingModes.Compatible], NodeBound, CancellationToken.None, wait: _age);
+        return new BindingVerdict(check.Verdict switch
         {
             SourceVerdicts.Same => BindingVerdicts.Same,
-            SourceVerdicts.Compatible => BindingVerdicts.Compatible,
+            SourceVerdicts.Compatible => check.Report.Length == 0 ? BindingVerdicts.Same : BindingVerdicts.Compatible,
             SourceVerdicts.Breaking => BindingVerdicts.Breaking,
             _ => BindingVerdicts.Unread,
-        }, source.Report);
+        }, check.Report);
+    }
+
+    /// <summary>The contract the brick produces now, read once for the pins that ask for it at the same time.</summary>
+    private Task<BrickObservation> ObservedAsync(BrickView brick)
+    {
+        lock (_lock)
+        {
+            var key = (brick.Node, brick.Id, brick.Version);
+            if (_observing.TryGetValue(key, out var running) && !running.IsCompleted) return running;
+            return _observing[key] = nodes.ObserveBrickAsync(brick.Node, brick.Id, NodeBound, wait: _age);
+        }
     }
 }

@@ -90,12 +90,12 @@ brick a pipeline uses: publishing from the studio runs one, and so does a first 
 each reference, chosen on the pipeline's library page, says what a later change does. A new
 reference is `compatible`; one the library already holds keeps its mode.
 
-| Mode | When the brick changed since its pin |
-|:---|:---|
-| `strict` | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy |
-| `contract` | The run goes ahead if the node finds the brick's schema unchanged |
-| `compatible` (default) | The run goes ahead if the node finds the change compatible: a widened column passes, a changed type does not |
-| `tolerant` | The run goes ahead and no node is asked |
+| Mode | When the brick's declaration changed | When the schema it produces changed |
+|:---|:---|:---|
+| `strict` | The run is refused with `brick-changed` until a check pins the brick again: publish the pipeline from the studio, then Deploy | The run is refused |
+| `contract` | The schema decides | The run is refused |
+| `compatible` (default) | The schema decides | The run goes ahead if the change is compatible: a widened column passes, a changed type does not |
+| `tolerant` | The run goes ahead | The run goes ahead, and the pipeline's health tells the change |
 
 The library keeps, with the version, the schema [contract](guides/preview-and-checkpoints.md) each
 brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`. `dtpipe contract show`
@@ -103,8 +103,21 @@ and `dtpipe contract diff` read these files. A brick pinned without one, by an o
 because its source had no column, runs as before, and its health says `contract-unpinned`: publish
 the pipeline, or deploy it again.
 
-For a sink, `contract` and `compatible` are one check: the run goes ahead if the brick still
-accepts what the pipeline sends.
+For a sink, the modes but `tolerant` are one check: the run goes ahead if the brick still accepts
+what the pipeline sends.
+
+### When a source moves under its brick
+
+A table can lose a column while its brick keeps its declaration. Each launch, and each read of an
+armed pipeline's health, compares what its bricks produce now with the pinned schemas. Nothing else
+watches a brick. What a node read counts for 15 minutes (`Health__ContractMaxAge`).
+
+| Health says | Meaning | What to do |
+|:---|:---|:---|
+| `contract-drift`, critical | The schema changed beyond the mode, and launches are refused. The message names the column | Put the source right. If the change is meant, publish the pipeline again, then Deploy |
+| `contract-unobserved`, warning | The brick could not be read again. Launches rely on the last reading | Read the message, which is the source's |
+| `contract-unobserved`, critical | No reading for three times that age, or none at all: launches are refused | The same |
+| `contract-unwatched`, info | This brick cannot be watched: its query could modify data, or its source shows no column | Nothing. Runs go ahead |
 
 ## Bricks that take a value at launch
 

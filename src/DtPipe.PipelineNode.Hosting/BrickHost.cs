@@ -253,6 +253,35 @@ internal sealed class BrickHost(
     }
 
     /// <summary>
+    /// The contract a source brick produces now, by a sample run of its own branch (<c>--dry-run 1</c>): the source-side guarantees
+    /// of the sample mode apply, since an observation is read again and again with nobody looking. A brick that mode refuses is not
+    /// read, and said so apart from a source that fails; a source that shows no column has no contract, which is no error.
+    /// </summary>
+    public Task<BrickObservation> ObserveAsync(string id) =>
+        GateAsync(deadline => ObserveCoreAsync(id, deadline), error => new BrickObservation(null, error));
+
+    private async Task<BrickObservation> ObserveCoreAsync(string id, DateTimeOffset deadline)
+    {
+        var brick = _offered.FirstOrDefault(o => o.Announced.Id == id && o.Announced.Kind == BrickKind.Source)?.Declaration;
+        if (brick is null) return new BrickObservation(null, $"{node} offers no source brick '{id}'.");
+        try
+        {
+            var (result, contract) = await RunBranchAsync(brick, JobKeys.Output, new Dictionary<string, string>(),
+                job => ["--job", job, "--dry-run", "1", "--no-stats"], deadline, saveContract: true);
+            if (result.Succeeded) return new BrickObservation(contract, null);
+            // The whole cause: a person reads it in a health report, where the last lines of a wrapped message would lack its subject.
+            var cause = ShownFailure.OfConsole(result.Stderr) is { Length: > 0 } shown ? shown : result.Diagnostic;
+            return cause.Contains(SampleModeRefusal.Text, StringComparison.Ordinal)
+                ? new BrickObservation(null, null, cause)
+                : new BrickObservation(null, cause);
+        }
+        catch (Exception ex)
+        {
+            return new BrickObservation(null, ex.Message);
+        }
+    }
+
+    /// <summary>
     /// Whether a source brick still produces what a binding was checked against: its sample is read as <see cref="SampleAsync"/>
     /// reads it, and the contract it produces is judged against <paramref name="pinnedContract"/> by its structure
     /// (<c>dtpipe contract diff</c>), an equal hash sparing the comparison. <c>contract</c> accepts the same structure;
@@ -288,6 +317,9 @@ internal sealed class BrickHost(
         }
     }
 
+    /// <summary>What a brick's owner does when a column announced as nullable never holds a null.</summary>
+    private const string NotNullRemedy = " (a column that never holds one is declared with --not-null in the brick)";
+
     /// <summary>
     /// <c>dtpipe contract diff --json</c>: whether <paramref name="now"/> still satisfies the consumers of <paramref name="pinned"/>
     /// and the changes that say why, none when the two have one structure, or <c>null</c> when dtpipe answered nothing readable. Its
@@ -313,7 +345,8 @@ internal sealed class BrickHost(
                 var breaking = changes.Where(c => c.TryGetProperty("breaking", out var b) && b.ValueKind == JsonValueKind.True).ToList();
                 var shown = breaking.Count > 0 ? breaking : changes;
                 var report = string.Join('\n', shown.Select(c =>
-                    $"{(c.TryGetProperty("column", out var column) ? column.GetString() : "?")}: {(c.TryGetProperty("detail", out var detail) ? detail.GetString() : "changed")}"));
+                    $"{(c.TryGetProperty("column", out var column) ? column.GetString() : "?")}: {(c.TryGetProperty("detail", out var detail) ? detail.GetString() : "changed")}"
+                    + (c.TryGetProperty("kind", out var kind) && kind.GetString() == "NullabilityRelaxed" ? NotNullRemedy : "")));
                 return (compatible.GetBoolean(), report);
             }
             catch (JsonException)

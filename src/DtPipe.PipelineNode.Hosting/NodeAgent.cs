@@ -144,6 +144,7 @@ internal sealed class NodeAgent : BackgroundService
         hub.On<string, int, BrickSample>(NodeChannel.SampleBrick, (id, rows) => _bricks.SampleAsync(id, rows));
         hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickPreview>(NodeChannel.PreviewBrickWithValues, (id, rows, values) => _bricks.PreviewAsync(id, rows, values));
         hub.On<string, int, IReadOnlyDictionary<string, string>?, BrickSample>(NodeChannel.SampleBrickWithValues, (id, rows, values) => _bricks.SampleAsync(id, rows, values));
+        hub.On<string, BrickObservation>(NodeChannel.ObserveBrick, id => _bricks.ObserveAsync(id));
         hub.On<string, string, string, SourceCheck>(NodeChannel.CheckSource, (id, contract, mode) => _bricks.CheckSourceAsync(id, contract, mode));
         hub.On<string, string, SinkCheck>(NodeChannel.CheckSink, (id, contract) => _bricks.CheckSinkAsync(id, contract));
         // Registered whatever the setting: a host that does not send a brick's text refuses the request by its name rather than leave it unanswered.
@@ -398,8 +399,9 @@ internal sealed class NodeAgent : BackgroundService
 
     private static readonly TimeSpan DataPlaneWatchInterval = TimeSpan.FromSeconds(3);
 
-    /// <summary>The requests this host answers that extend an older one, named in its announcement so that a coordinator asks them of it alone.</summary>
-    internal static readonly string[] ExtendedRequests = [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues];
+    /// <summary>The requests this host answers that a host of an earlier release does not know, named in its announcement so that a coordinator asks them of it alone.</summary>
+    internal static readonly string[] ExtendedRequests =
+        [NodeChannel.PreviewBrickWithValues, NodeChannel.SampleBrickWithValues, NodeChannel.ObserveBrick];
 
     /// <summary>
     /// What a host announces it offers: <see cref="NodeAnnouncement.RawFragments"/> when it registered a gate, the cursors of its bricks,

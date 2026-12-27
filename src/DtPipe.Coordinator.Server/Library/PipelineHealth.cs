@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Nodes;
@@ -37,9 +36,18 @@ public static class HealthCauses
     public const string DeploymentFailed = "deployment-failed";
     public const string JobUnreadable = "job-unreadable";
     public const string CheckFailed = "check-failed";
-    public const string VerdictBreaking = "verdict-breaking";
-    public const string VerdictUnread = "verdict-unread";
+
+    /// <summary>The contract of a bound brick has not been read yet: its node is being asked.</summary>
     public const string VerdictPending = "verdict-pending";
+
+    /// <summary>What a bound brick produces, or what its target accepts, is no longer the pinned contract; critical when the binding's mode refuses the change.</summary>
+    public const string ContractDrift = "contract-drift";
+
+    /// <summary>The contract of a bound brick could not be read: a warning while an earlier reading still counts, critical past it.</summary>
+    public const string ContractUnobserved = "contract-unobserved";
+
+    /// <summary>A brick's contract cannot be observed by its nature (a sample run refuses it, or its source shows no column). Told, never a reason to refuse a launch.</summary>
+    public const string ContractUnwatched = "contract-unwatched";
     public const string BrickChanged = "brick-changed";
 
     /// <summary>A brick is pinned without a contract, so a change of its schema is not watched. Told, never a reason to refuse a launch.</summary>
@@ -84,15 +92,15 @@ public interface ILibraryHeads
 
 /// <summary>
 /// Whether each armed pipeline can be launched, read and never acted on: the coordinator stays passive, and a supervisor asks. A pipeline
-/// can be launched when the job at its armed commit has bindings that hold, no mode found its brick changed beyond the binding, and a
+/// can be launched when the job at its armed commit has bindings that hold, no brick's contract changed beyond its binding's mode, and a
 /// plan is made with a runner and a replica that could run each fragment, and no kept cursor refuses it (<c>CursorKeeper.Judge</c>). That is
 /// not that the run will succeed: the replicas' check and
 /// the sinks' check stay at arming and launching.
 /// <para>
-/// A computation asks no node: a verdict of a mode that needs one is read from <see cref="BindingVerifier"/> if it is known, and when it is
-/// not, the ask starts once in the background and the pipeline is a <c>warning</c> until it answers. A result is kept while nothing the
-/// server publishes about nodes, rights, the library or the deployments moves (and no background ask has ended), and for at most
-/// <see cref="CoordinatorServerOptions.HealthMaxAge"/>, since the state of TransportR's registrations moves without an event. A result
+/// A computation waits for no node: what a brick produces is what <see cref="BindingVerifier"/> last observed, and a read that finds an
+/// observation missing or old starts one in the background; before the very first one the pipeline is a <c>warning</c>. A result is kept while
+/// nothing the server publishes about nodes, rights, the library, the deployments or the observations moves, and for at most
+/// <see cref="CoordinatorServerOptions.HealthMaxAge"/>, or the age an observation counts for when it is shorter, since the state of TransportR's registrations moves without an event. A result
 /// that holds a replica connected and not eligible for a fragment of its plan is kept for <see cref="Unsettled"/> at most, the state
 /// being one a registration ends and no event says so. One computation runs at a time; a request that waited for it reads its result when it is still the state's.
 /// </para>
@@ -100,9 +108,7 @@ public interface ILibraryHeads
 public sealed class PipelineHealth
 {
     /// <summary>The events that say the state a health read depends on moved.</summary>
-    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deploy", "deployments", "cursors"];
-
-    private static readonly TimeSpan KnownBound = TimeSpan.FromSeconds(5);
+    public static readonly IReadOnlyList<string> Subjects = ["nodes", "rights", "library", "deploy", "deployments", "cursors", BindingVerifier.Subject];
 
     /// <summary>How long a read is kept while a connected replica cannot run a fragment: its client may register at any moment, with no event.</summary>
     public static readonly TimeSpan Unsettled = TimeSpan.FromSeconds(5);
@@ -123,28 +129,21 @@ public sealed class PipelineHealth
     private readonly SemaphoreSlim _computing = new(1, 1);
     private readonly object _lock = new();
     private (long Generation, DateTimeOffset At, HealthReport Report)? _kept;
-    private long _asked;
     private int _computed;
-
-    // A verdict the node could not give is no verdict on the brick, and the verifier keeps none: it is remembered here for the age
-    // a read is, so a node that stays silent is asked once per age and not once per read.
-    private readonly ConcurrentDictionary<AskKey, (BindingVerdict Verdict, DateTimeOffset At)> _unread = new();
-    private readonly ConcurrentDictionary<AskKey, byte> _asking = new();
-
-    private readonly record struct AskKey(string Pipeline, string Commit, string Alias, string Brick, string Binding);
 
     public PipelineHealth(
         DeploymentManager deployments, IJobSource jobs, ILibraryHeads library, AutoPlacer placer, BindingVerifier verifier, BrickCatalog bricks,
         NodeInventory inventory, RunJournal journal, EventBus bus, CoordinatorServerOptions options, ILogger<PipelineHealth> logger, TimeProvider? time = null)
     {
         (_deployments, _jobs, _library, _placer, _verifier, _bricks, _inventory, _journal, _bus, _maxAge, _logger, _time) =
-            (deployments, jobs, library, placer, verifier, bricks, inventory, journal, bus, options.HealthMaxAge, logger, time ?? TimeProvider.System);
+            (deployments, jobs, library, placer, verifier, bricks, inventory, journal, bus,
+                options.HealthMaxAge < options.HealthContractMaxAge ? options.HealthMaxAge : options.HealthContractMaxAge, logger, time ?? TimeProvider.System);
     }
 
     /// <summary>How many times the report was computed: a request answered from what is kept adds none.</summary>
     public int Computed => Volatile.Read(ref _computed);
 
-    private long Generation => _bus.CountOf(Subjects) + Interlocked.Read(ref _asked);
+    private long Generation => _bus.CountOf(Subjects);
 
     private bool TryKept(long generation, out HealthReport report)
     {
@@ -254,8 +253,8 @@ public sealed class PipelineHealth
         var unwell = problems.Select(p => p.Alias).ToHashSet(StringComparer.Ordinal);
         var offline = problems.Where(p => p.Cause == BindingCauses.Offline).Select(p => armed.Bindings[p.Alias].Node).ToHashSet(StringComparer.Ordinal);
 
-        foreach (var (alias, binding) in armed.Bindings.Where(b => !Bindings.IsStrict(b.Value) && !unwell.Contains(b.Key)).OrderBy(b => b.Key, StringComparer.Ordinal))
-            causes.AddRange(await VerdictCausesAsync(armed, alias, binding, ct));
+        foreach (var (alias, binding) in armed.Bindings.Where(b => !unwell.Contains(b.Key)).OrderBy(b => b.Key, StringComparer.Ordinal))
+            causes.AddRange(BrickCausesOf(alias, binding));
 
         foreach (var (alias, binding) in armed.Bindings.Where(b => b.Value.Pin is { Contract: null }).OrderBy(b => b.Key, StringComparer.Ordinal))
             causes.Add(new(HealthCauses.ContractUnpinned,
@@ -306,78 +305,37 @@ public sealed class PipelineHealth
 
     private static string Short(string commit) => commit[..Math.Min(8, commit.Length)];
 
-    /// <summary>What the mode of a binding that is not strict found of its brick: a verdict that is known, or the ask that starts now.</summary>
-    private async Task<IEnumerable<HealthCause>> VerdictCausesAsync(ArmedDeployment armed, string alias, Binding binding, CancellationToken ct)
+    /// <summary>What is known of the brick of a binding that holds: its text against the pin's, then its contract as its node last observed it.</summary>
+    private IEnumerable<HealthCause> BrickCausesOf(string alias, Binding binding)
     {
-        var id = armed.PipelineId;
         var where = $"'{alias}' is bound to brick '{binding.Brick}' on {binding.Node} in mode '{Bindings.ModeOf(binding)}'";
-        var key = new AskKey(id, armed.Commit, alias, _bricks.Find($"{binding.Node}/{binding.Brick}")?.Version ?? "", Bindings.ShaOf(binding));
-        BindingVerdict? verdict = null;
+        // Nothing of a tolerant binding weighs: it refuses no launch.
+        var tolerant = Bindings.ModeOf(binding) == BindingModes.Tolerant;
+        HealthCause Cause(string code, string message, string severity) =>
+            new(code, message.TrimEnd(), tolerant ? HealthSeverity.Info : severity, alias, binding.Node);
 
-        switch (_verifier.StateOf(id, armed.Commit, alias, binding))
+        if (binding.Pin is { } pin && _bricks.Find($"{binding.Node}/{binding.Brick}") is { } brick && brick.Version != pin.Version)
+            yield return Cause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check.", HealthSeverity.Info);
+
+        if (_verifier.Observe(binding) is not { } observed) yield break;
+        if (observed.Unread is { } error)
+            yield return observed.Verdict is null
+                ? Cause(HealthCauses.ContractUnobserved, BindingVerifier.Refusal(alias, binding, new BindingVerdict(BindingVerdicts.Unread, error)), HealthSeverity.Critical)
+                : Cause(HealthCauses.ContractUnobserved, $"{where}, and its contract could not be read again; what was read at {observed.ReadAt:u} still counts: {error}", HealthSeverity.Warning);
+        else if (observed.Verdict is null)
+            yield return Cause(HealthCauses.VerdictPending, $"{where}, and its contract has not been read yet: the node is being asked.", HealthSeverity.Warning);
+
+        switch (observed.Verdict)
         {
-            case VerdictState.Known:
-                verdict = await KnownAsync(id, armed.Commit, alias, binding, key, ct);
+            case { Verdict: BindingVerdicts.Breaking } broken:
+                yield return Cause(HealthCauses.ContractDrift, BindingVerifier.Refusal(alias, binding, broken), HealthSeverity.Critical);
                 break;
-            case VerdictState.Absent when _unread.TryGetValue(key, out var unread) && _time.GetUtcNow() - unread.At < _maxAge:
-                verdict = unread.Verdict;
+            case { Verdict: BindingVerdicts.Compatible } moved:
+                yield return Cause(HealthCauses.ContractDrift, $"{where}, and its contract changed within it: {moved.Report}", HealthSeverity.Info);
+                break;
+            case { Verdict: BindingVerdicts.Unwatched } unwatched:
+                yield return Cause(HealthCauses.ContractUnwatched, $"{where}, and a change of its schema is not watched: {unwatched.Report}", HealthSeverity.Info);
                 break;
         }
-        if (verdict is null)
-        {
-            if (_verifier.StateOf(id, armed.Commit, alias, binding) == VerdictState.Absent) Ask(id, armed.Commit, alias, binding, key);
-            return [new HealthCause(HealthCauses.VerdictPending, $"{where}, and its brick changed since the check: the node is being asked.", HealthSeverity.Warning, alias, binding.Node)];
-        }
-
-        return verdict.Verdict switch
-        {
-            BindingVerdicts.Breaking => [new HealthCause(HealthCauses.VerdictBreaking, $"{where}, and its brick changed beyond it: {verdict.Report}".TrimEnd(), HealthSeverity.Critical, alias, binding.Node)],
-            BindingVerdicts.Unread => [new HealthCause(HealthCauses.VerdictUnread, $"{where}, and its brick could not be checked: {verdict.Report}".TrimEnd(), HealthSeverity.Critical, alias, binding.Node)],
-            BindingVerdicts.Unchanged => [],
-            BindingVerdicts.Tolerated => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check; nothing verifies a tolerant binding.", HealthSeverity.Info, alias, binding.Node)],
-            BindingVerdicts.Unpinned => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check; its pin holds no contract to verify it by.", HealthSeverity.Info, alias, binding.Node)],
-            _ => [new HealthCause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check, within the mode: {verdict.Verdict}.", HealthSeverity.Info, alias, binding.Node)],
-        };
-    }
-
-    /// <summary>A verdict the verifier holds, or null when it has none after all (it was dropped between the question and the read).</summary>
-    private async Task<BindingVerdict?> KnownAsync(string id, string commit, string alias, Binding binding, AskKey key, CancellationToken ct)
-    {
-        using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        bound.CancelAfter(KnownBound);
-        try
-        {
-            var verdict = await _verifier.VerdictAsync(id, commit, alias, binding, bound.Token);
-            if (verdict.Verdict == BindingVerdicts.Unread) _unread[key] = (verdict, _time.GetUtcNow());
-            return verdict;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Asks the node about a binding once, in the background: its answer is kept by the verifier or, when it is none, here, and ends the cached read.</summary>
-    private void Ask(string id, string commit, string alias, Binding binding, AskKey key)
-    {
-        if (!_asking.TryAdd(key, 0)) return;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                var verdict = await _verifier.VerdictAsync(id, commit, alias, binding, CancellationToken.None);
-                if (verdict.Verdict == BindingVerdicts.Unread) _unread[key] = (verdict, _time.GetUtcNow());
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "The verdict of '{Alias}' in '{Pipeline}' could not be read", alias, id);
-            }
-            finally
-            {
-                _asking.TryRemove(key, out _);
-                // The read that said "in flight" is stale now, and no event says so.
-                Interlocked.Increment(ref _asked);
-            }
-        });
     }
 }

@@ -147,7 +147,7 @@ internal sealed class LaunchPlanner(AutoPlacer placer, BrickCatalog bricks, Node
 
     /// <summary>
     /// The binding and fragment versions of a plan that is about to run, as the run journals them. <paramref name="verdicts"/> are the
-    /// modes' findings by alias; a binding with none is strict, which found its text equal to the brick's.
+    /// modes' findings by alias; a binding with none is of a plan that no launch judged, whose text is the brick's.
     /// </summary>
     public RunPlan Describe(
         DistributionPlan plan, string? runner, IReadOnlyDictionary<string, Binding> bindings, IReadOnlyDictionary<string, BindingVerdict> verdicts) => new(

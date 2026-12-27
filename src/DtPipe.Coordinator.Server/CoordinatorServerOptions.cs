@@ -70,6 +70,13 @@ public sealed class CoordinatorServerOptions
     /// </summary>
     public TimeSpan HealthMaxAge { get; init; } = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// How long the observed contract of a bound brick is taken as what the brick produces (<c>Coordinator:Health:ContractMaxAge</c>, a
+    /// time span): past it, the next health read or launch reads the brick again, and past <see cref="BindingVerifier.AgesUntilLost"/>
+    /// of it without a read that succeeds the brick refuses a launch.
+    /// </summary>
+    public TimeSpan HealthContractMaxAge { get; init; } = TimeSpan.FromMinutes(15);
+
     /// <summary>What <see cref="RunsKeptPerPipeline"/> is when the setting is unset.</summary>
     public const int DefaultRunsKeptPerPipeline = 10;
 
@@ -399,6 +406,8 @@ public sealed class CoordinatorServerOptions
             SqliteDirectory = PathOf("Sqlite:Directory"),
             LibraryRemote = libraryRemote,
             HealthMaxAge = section.GetValue<TimeSpan?>("Health:MaxAge") is { } age && age > TimeSpan.Zero ? age : TimeSpan.FromMinutes(5),
+            HealthContractMaxAge = section.GetValue<TimeSpan?>("Health:ContractMaxAge") is { } contractAge && contractAge > TimeSpan.Zero
+                ? contractAge : TimeSpan.FromMinutes(15),
             RunsKeptPerPipeline = runsKept,
             MonitorRunsPerMinute = monitorRuns,
             ReadsPerReplica = readsPerReplica,

@@ -1968,6 +1968,7 @@ in environment variables or `@path` files.
 | `RightsSeed` / `LibrarySeed` | Initial rights JSON file / folder of `.yaml` (and `.bindings.json`) seeds for a new store |
 | `Identity__LabelClaims` | Token claims displayed on pending host approval cards |
 | `Health__MaxAge` | Maximum cache age for pipeline health checks. Default: 5 min |
+| `Health__ContractMaxAge` | How long the schema a brick was last seen to produce counts, before a health read or a launch reads the brick again. A brick that can no longer be read is a warning, and refuses its launches past three times this age. Default: 15 min |
 | `Health__RunsKeptPerPipeline` | Runs that are over kept in the history for each pipeline, in memory and in the store; runs of no pipeline share one bucket. Whole number from 1 to 1000, otherwise the start stops. Default: `10` |
 | `Health__MonitorRunsPerMinute` | Requests to `/health/runs` and `/health/runs/{id}` that one monitor identity is admitted per minute; the next one is refused 429 with `Retry-After`. Whole number from 1 to 6000, otherwise the start stops. Default: `30` |
 | `Nodes__ReadsPerReplica` | Brick reads (previews, samples, binding checks) the coordinator has in flight on one replica of a node; the others wait their turn at the coordinator, and a read's time limit starts when it is sent. Whole number from 1 to 64, otherwise the start stops. Keep it no higher than the node's `MaxBrickReads`. Default: `2` |
@@ -2180,6 +2181,11 @@ may do.
 
 A service sends a bearer token from the provider's client-credentials flow; a person's token never
 reaches `/service`, and a service's never reaches `/api`.
+
+`/health/pipelines` answers what is known and waits for no node: a read that finds what a brick
+produces older than `Health__ContractMaxAge` starts another in the background, which the next read
+shows. Nothing else watches a brick, so poll at least that often. After the coordinator starts, the
+first read answers `warning` with `verdict-pending`.
 
 A run read on `/health/runs` carries its id, its pipeline and plan, its `state`, `queuedAt`,
 `startedAt` (none while queued) and `finishedAt`, the `reason` and `refusal` of a run that did not

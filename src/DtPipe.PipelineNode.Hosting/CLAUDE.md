@@ -36,7 +36,7 @@ none. One node per process, which is one replica of its node's identity; a secon
   the child of a run only on a host that enabled it. Any other host answers `0` and logs a warning that
   names the setting, with or without a run of the fragment in flight, and its handler stays bound.
   `[CI: PipelineNode.Tests FaultInjectionTests, Hosting.Tests FaultInjectionOptionTests] [local: the lab's tools/campaign.py F12, for the environment form]`
-- **A node reads its bricks for a library save's check, a studio's sample or a binding's verdict, never more.**
+- **A node reads its bricks for a library save's check, a studio's sample, an observation or a binding's verdict, never more.**
   `BrickHost.SampleAsync` reads a source brick it announced, with `output: arrow:-` and `--limit`,
   the bytes its fragment would send; a real bounded read, so `--dry-run`'s source-side guarantees do
   not apply. A source brick's preview is that sample (`PreviewSourceAsync`): its types come from
@@ -57,6 +57,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   pinned one, by `dtpipe contract diff --json` in either mode, read from the JSON and never from the exit
   code (a command that fails exits as one that finds a break); an equal hash spares the comparison, and another hash of the same structure is `same`.
   A sample or a comparison that fails is `unread`, never `breaking`.
+  **An observation is a sample run** (`ObserveAsync`, `--dry-run 1`, never `--limit`): it is made again and again with nobody looking, so the
+  source-side refusal of the sample mode applies to it, and a brick refused so (`SampleModeRefusal`) is said apart from a source that fails,
+  whose whole message is sent (`ShownFailure.OfConsole`) since a person reads it in a health report.
   **The commands of a read run in resident workers**, never in a child each (`DtPipeNodeOptions.BrickReads`, `Worker` by default,
   `DtPipeNode__BrickReads=Children` for a child per command). `NodeAgent` gives `BrickHost` a `DtPipeCommand` that carries
   `ReadWorkers` (`dtpipe read-worker`, `src/DtPipe/CLAUDE.md`): the pool has no bound of its own and holds as many workers as reads

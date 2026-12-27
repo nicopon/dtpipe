@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Pipelines;
+using DtPipe.Jobs;
 using DtPipe.Services;
 
 namespace DtPipe.Engine;
@@ -245,7 +246,7 @@ internal sealed partial class ExportRunState
 
         if (!SafetyVerdict.Allowed)
             throw new InvalidOperationException(
-                "Sample mode refuses this pipeline: its source could modify data, and neutralising the writer " +
+                SampleModeRefusal.Text + ": its source could modify data, and neutralising the writer " +
                 "does not prevent that. " + string.Join(" ", SafetyVerdict.Violations));
     }
 

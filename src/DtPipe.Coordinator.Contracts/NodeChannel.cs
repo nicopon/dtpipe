@@ -64,6 +64,10 @@ public static class NodeChannel
     public const string SampleBrickWithValues = nameof(SampleBrickWithValues);
     public const string CheckSink = nameof(CheckSink);
 
+    // Coordinator -> node host, answered: the contract a source brick produces now (id), read by a sample run of its own branch.
+    // Asked only of a host that names it among its capabilities; SampleBrick carries the contract for the others.
+    public const string ObserveBrick = nameof(ObserveBrick);
+
     // Coordinator -> node host, answered: whether a source brick still produces what a binding was checked against. The
     // node reads its sample as SampleBrick does and judges the contract it produces against the pinned one.
     public const string CheckSource = nameof(CheckSource);
@@ -253,6 +257,13 @@ public sealed record BrickText(string? Text, string? Error);
 /// </summary>
 public sealed record BrickSample(byte[]? Arrow, string? Error, string? Contract = null);
 
+/// <summary>
+/// What <c>ObserveBrick</c> answers: <see cref="Contract"/>, the schema contract the source brick produces now (the JSON of
+/// <c>contract-save</c>), or <see cref="Error"/>, why the node could not read it. Neither is given for a source that shows no column
+/// now, which is no error, nor for a brick a sample run refuses, whose contract is not watched: <see cref="Refused"/> says why.
+/// </summary>
+public sealed record BrickObservation(string? Contract, string? Error, string? Refused = null);
+
 /// <summary>What <c>CheckSource</c> answers: <see cref="SourceVerdicts"/> (<c>same</c>, <c>compatible</c>, <c>breaking</c> or <c>unread</c>) and dtpipe's report.</summary>
 public sealed record SourceCheck(string Verdict, string Report);
 
@@ -273,7 +284,15 @@ public static class SourceVerdicts
 }
 
 /// <summary>What <c>CheckSink</c> answers: whether the sink brick's target accepts a contract, and dtpipe's report.</summary>
-public sealed record SinkCheck(bool Accepted, string Report);
+public sealed record SinkCheck(bool Accepted, string Report)
+{
+    /// <summary>
+    /// Whether the answer is about the target: accepted, or refused by a finding (<c>error:</c>) of <c>dtpipe contract check</c>. A check
+    /// that did not run (a node with no place for it, a command that failed) says nothing of the target.
+    /// </summary>
+    [JsonIgnore]
+    public bool Judged => Accepted || Report.Split('\n').Any(l => l.StartsWith("error:", StringComparison.Ordinal));
+}
 
 /// <summary>
 /// What <c>ValidateJob</c> asks of a runner: dry-run <see cref="Job"/> over one row per source, each source
