@@ -11,8 +11,9 @@ namespace DtPipe.PipelineNode.Tests;
 /// <summary>
 /// A source brick that hides its columns, through the real binary: a value its steps replace is in nothing that leaves the node, the rows of
 /// a run, a sample or a preview, and the contract a binding pins or an observation reads is the one its steps produce, while the schema
-/// the brick declares is judged on its source.
+/// the brick declares is judged on its source. Its reads give each child a bound, so it runs with the classes that time theirs.
 /// </summary>
+[Collection(ChildExitTimingCollection.Name)]
 public sealed class BrickStepsRunTests : IDisposable
 {
     private const string Email = "alice.martin@corp.test";
