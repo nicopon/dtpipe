@@ -2235,9 +2235,25 @@ produces older than `Health__ContractMaxAge` starts another in the background, w
 shows. Nothing else watches a brick, so poll at least that often. After the coordinator starts, the
 first read answers `warning` with `verdict-pending`.
 
+Each pipeline has a `status` (`ok`, `warning`, `critical`), the worst `severity` among its `causes`;
+an `info` cause changes no status. A cause has a `code`, a `message` and, when it is about one, an
+`alias`, a `node` or a `fragment`:
+
+| `code` | `severity` | Says |
+|:---|:---|:---|
+| `not-armed`, `deployment-failed`, `job-unreadable`, `check-failed` | `critical` | The pipeline is not deployed, its deployment failed, its job cannot be read, or its health cannot |
+| `unchecked`, `not-offered`, `not-a-brick`, `no-branch`, `unsupported-mode`, `offline` | `critical` | A reference is not checked yet, names no brick or branch there is, asks for a mode there is not, or its node is offline |
+| `no-runner`, `no-admissible-runner`, `no-eligible-replica`, `flow-rejected`, `protection-mismatch`, `plan-refused` | `critical` | No plan can run now: no host can take a fragment, the flow matrix forbids an edge, its two ends seal differently, or the message says why |
+| `cursor` | `critical` | A kept cursor refuses the run |
+| `brick-changed` | `critical`, `info` | The brick's declaration changed since the check: the run is refused in mode `strict`, told in the others |
+| `contract-drift`, `contract-unobserved`, `contract-unwatched`, `contract-unpinned` | by case | What the node read of the brick's schema: [Bricks and their versions](./docs/distributed.md#bricks-and-their-versions) |
+| `deploying`, `verdict-pending`, `replica-degraded`, `replicas-disagree` | `warning` | A deployment or a first reading is under way, some replicas of a node cannot run a fragment, or they offer different bricks |
+| `library-newer`, `library-removed`, `last-run` | `info` | The library holds another version, or none; how the last run ended |
+
 A run read on `/health/runs` carries its id, its pipeline and plan, its `state`, `queuedAt`,
 `startedAt` (none while queued) and `finishedAt`, the `reason` and `refusal` of a run that did not
-succeed, and `sinkMayBePartial`. A run that is over also carries what each fragment reported (exit
+succeed, and `sinkMayBePartial`. The `reason` of a run stopped by a source that moved names its
+columns. A run that is over also carries what each fragment reported (exit
 code, `local` or `remote` for where its fault began, rows counted per edge alias and `firstFault`,
 cut to 1000 characters) and the rows sent and received on each edge with the protection each end
 applied. A run in flight carries its plan and no count. The plan names the runner, each fragment at

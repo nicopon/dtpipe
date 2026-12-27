@@ -126,6 +126,22 @@ watches a brick. What a node read counts for 15 minutes (`Health__ContractMaxAge
 | `contract-unobserved`, critical | No reading for three times that age, or none at all: launches are refused | The same |
 | `contract-unwatched`, info | This brick cannot be watched: its query could modify data, or its source shows no column | Nothing. Runs go ahead |
 
+### When a source moves just before a run
+
+```text
+The source of 'orders' no longer has the schema it is held to: 'city' dropped by the producer.
+```
+
+A run hands each source brick the schema its node read last, and the brick is held to it under the
+mode of its reference. A source that moved since fails the run with the cause `contract-drift`,
+before its first row and before the target is touched. The next launch reads the brick again.
+
+- A JSONL file that gains a key fails one run, and the log of its node names the key. The next run
+  passes if the mode accepts the change.
+- These bricks are handed nothing: a `tolerant` one, one that carries steps, one that declares its
+  schema or its types, and one that runs with a value other than its parameter's default.
+- A node or a `dtpipe` that predates this runs its bricks as before.
+
 ## Bricks that hide what they read
 
 The owner of a table decides what leaves it, by the steps a source brick carries. On the node `crm`:
