@@ -70,12 +70,8 @@ public sealed class PassiveCoordinatorTests : IDisposable
         // looked for by its id: every identity carries a "runner" field, so the word alone is no sign of it.
         using (var rights = JsonDocument.Parse((string)_bed.Read("SELECT doc FROM rights")!))
             Assert.DoesNotContain(rights.RootElement.GetProperty("identities").EnumerateArray(), i => i.GetProperty("clientId").GetString() == "runner");
-        // The responder listens before the wait for the database logs its warning: the log is read once it holds it.
-        var logging = Stopwatch.StartNew();
-        while (!log.Entries.Any(e => e.Contains("passive")) && logging.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(50, Ct);
-        var logged = string.Join('\n', log.Entries);
-        Assert.Contains("passive", logged);
-        Assert.DoesNotContain(PasswordOf(provider), logged);
+        await IsPassiveAsync(log);
+        Assert.DoesNotContain(PasswordOf(provider), string.Join('\n', log.Entries));
 
         // Stopped while it waits, it takes nothing, and the active one serves on.
         passive.Lifetime.StopApplication();
@@ -127,6 +123,7 @@ public sealed class PassiveCoordinatorTests : IDisposable
         var starting = Task.Run(passive.MapCoordinatorServerAsync, Ct);
         using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         await AnswersAsync(http);
+        await IsPassiveAsync(log);
 
         await active.StopAsync(Ct);
         await active.DisposeAsync();
@@ -207,6 +204,15 @@ public sealed class PassiveCoordinatorTests : IDisposable
                 await Task.Delay(100, Ct);
             }
         }
+    }
+
+    // Until the coordinator says it found the database held. Its responder answers before its first try of the database, so an answer
+    // alone leaves that try in flight: an active one that leaves meanwhile gives it a free database, and no wait to come out of.
+    private static async Task IsPassiveAsync(CapturedLog log)
+    {
+        var waited = Stopwatch.StartNew();
+        while (!log.Entries.Any(e => e.Contains("this one is passive")) && waited.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(50, Ct);
+        Assert.Contains(log.Entries, e => e.Contains("this one is passive"));
     }
 
     private string PasswordOf(string provider) => provider == "postgresql"
