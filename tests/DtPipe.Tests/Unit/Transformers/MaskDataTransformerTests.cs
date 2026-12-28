@@ -78,6 +78,18 @@ public class MaskDataTransformerTests
         (await MaskedAsync(factory.CreateFromOptions(options!)!)).Should().Be(new string('*', Address.Length));
     }
 
+    [Fact]
+    public async Task A_Column_The_Input_Does_Not_Have_Is_Refused()
+    {
+        var transformer = new MaskDataTransformer(new MaskOptions { Mask = ["id:##", "EMIAL"] });
+        var columns = new List<PipeColumnInfo> { new("ID", typeof(int), false), new("EMAIL", typeof(string), true) };
+
+        var initialize = async () => await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+
+        (await initialize.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("--mask").And.Contain("'EMIAL'").And.NotContain("'id'").And.Contain("ID, EMAIL");
+    }
+
     private static async Task<object?> MaskedAsync(IDataTransformer step)
     {
         var columns = new List<PipeColumnInfo> { new("EMAIL", typeof(string), true) };

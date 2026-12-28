@@ -42,6 +42,26 @@ public class ExecuteYamlJobRealRunTests
         Assert.Contains("dtpipe-absent", error);
     }
 
+    /// <summary>A step that hides a column its source renamed stops the job, rows or none.</summary>
+    [Theory]
+    [InlineData("mask")]
+    [InlineData("null")]
+    public async Task A_Step_That_Hides_A_Column_The_Source_Lacks_Stops_The_Job_On_No_Row(string type)
+    {
+        var source = Path.Combine(Path.GetTempPath(), $"dtpipe-header-only-{Guid.NewGuid():N}.csv");
+        await File.WriteAllTextAsync(source, "id,mail\n", TestContext.Current.CancellationToken);
+        try
+        {
+            var yaml = $"main:\n  input: \"csv:{source}\"\n  output: \"null:\"\n  transformers:\n    - type: {type}\n      mappings: {{ email: \"\" }}\n";
+
+            using var doc = JsonDocument.Parse(await BuildTools().ExecuteYamlJob(yaml, apply: true));
+
+            Assert.False(doc.RootElement.GetProperty("success").GetBoolean());
+            Assert.Contains("'email'", doc.RootElement.GetProperty("error").GetString());
+        }
+        finally { File.Delete(source); }
+    }
+
     [Fact]
     public async Task A_Branch_That_Fails_Before_Its_Run_Is_Named_With_Its_Reason()
     {

@@ -354,8 +354,8 @@ sits in, wherever it falls among the step's flags.
 | `--skip-null` | | Skip fake generation when the source value is null. Also a `--compute` option: it binds to the step it follows |
 | `--mask-skip-null`, `--overwrite-skip-null` | | Leave a null value null instead of masking or overwriting it |
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
-| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text. Without a pattern (`--mask email`, `--mask "email:"`), every character is replaced by `*`. A pattern shorter than the value leaves the rest in clear: `Phone:###-****` hides nothing past the eighth character. A date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
-| `--null` | `"ColName"` | Force a column to NULL |
+| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text. Without a pattern (`--mask email`, `--mask "email:"`), every character is replaced by `*`. A pattern shorter than the value leaves the rest in clear: `Phone:###-****` hides nothing past the eighth character. A date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column. A column the incoming rows do not have is refused |
+| `--null` | `"ColName"` | Force a column to NULL. A column the incoming rows do not have is refused |
 | `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
@@ -1137,10 +1137,10 @@ branch-name:
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
-| `null` | `mappings: {col: ~}` | Value is ignored |
+| `null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
-| `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces, what is past the pattern stays in clear; an empty pattern covers the whole value |
+| `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces, what is past the pattern stays in clear; an empty pattern covers the whole value; a column the incoming rows do not have is refused |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
 | `compute` | `mappings: {col: expression}` | JS expression per column |
 | `filter` | `mappings: {expression: ~}` | JS boolean expression, carried by the key |

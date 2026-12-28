@@ -6,7 +6,7 @@ namespace DtPipe.Transformers.Arrow.Mask;
 
 [Description("Masks sensitive columns using custom character patterns.")]
 [ComponentHelp(
-    usageNotes: "In YAML, use the 'mappings' section where the key is the column name and the value is the mask pattern ('#' keeps the character, other characters are replaced). An empty value covers the whole text. A pattern shorter than the text leaves the rest of it in clear.",
+    usageNotes: "In YAML, use the 'mappings' section where the key is the column name and the value is the mask pattern ('#' keeps the character, other characters are replaced). An empty value covers the whole text. A pattern shorter than the text leaves the rest of it in clear. A column the input does not have stops the run, naming it.",
     examples: new[] {
         "transformers:\n  - type: mask\n    mappings:\n      phone: \"###-###-####\"\n      SSN: \"\""
     })]

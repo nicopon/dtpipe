@@ -176,8 +176,9 @@ Keeping `id` and replacing `name` is **pseudonymization, not anonymization**: wh
 table finds the person again from `id`. Drop or empty each column that names someone, and see
 [the limits](guides/anonymization.md#limits).
 
-- Preview the brick from **Nodes** after you declare it. `mask` and `null` leave alone a column the
-  rows do not have, so a misspelled name hides nothing.
+- Preview the brick from **Nodes** after you declare it. `mask` and `null` stop the run on a column
+  the rows do not have, naming it. `fake` and `overwrite` create it, and the real one leaves in
+  clear.
 - End with `project`: a column added to the table later stays on the node, and a listed column that
   is gone stops the run.
 - A mask covers as many characters as its pattern has, and the rest of a longer value leaves in

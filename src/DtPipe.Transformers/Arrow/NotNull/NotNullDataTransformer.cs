@@ -3,6 +3,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 
 namespace DtPipe.Transformers.Arrow.NotNull;
 
@@ -20,10 +21,7 @@ public sealed class NotNullDataTransformer(NotNullOptions options) : BaseColumna
     {
         // Every column of a name: a promise kept for the first alone would let the others through.
         _indices = [.. Enumerable.Range(0, columns.Count).Where(i => _names.Contains(columns[i].Name, StringComparer.OrdinalIgnoreCase))];
-        var missing = _names.Where(name => !columns.Any(c => c.Name.Equals(name, StringComparison.OrdinalIgnoreCase))).ToList();
-        if (missing.Count > 0)
-            throw new InvalidOperationException(
-                $"--not-null names a column its input does not have: {string.Join(", ", missing.Select(m => $"'{m}'"))}. It has: {string.Join(", ", columns.Select(c => c.Name))}.");
+        NamedColumns.RequireAll("--not-null", _names, columns);
 
         return new(columns.Select((column, i) => _indices.Contains(i) ? column.Rewritten(PipeColumnInfo.WithNullability(column.Field, false)) : column).ToList());
     }

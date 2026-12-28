@@ -4,6 +4,7 @@ using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using Apache.Arrow;
 
 namespace DtPipe.Transformers.Arrow.Mask;
@@ -54,10 +55,11 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             return columns;
         }
 
+        NamedColumns.RequireAll("--mask", _columnPatterns.Keys, columns);
+
         _indexPatterns = new Dictionary<int, string>();
 
         var outputColumns = new PipeColumnInfo[columns.Count];
-        bool anyMasked = false;
 
         for (var i = 0; i < columns.Count; i++)
         {
@@ -66,18 +68,11 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
                 _indexPatterns[i] = pattern;
                 // MaskArray always produces StringArray regardless of the original column type.
                 outputColumns[i] = columns[i].Rewritten(ArrowTypeMapper.GetField(columns[i].Name, typeof(string), columns[i].IsNullable));
-                anyMasked = true;
             }
             else
             {
                 outputColumns[i] = columns[i];
             }
-        }
-
-        if (!anyMasked)
-        {
-            _indexPatterns = null;
-            return columns;
         }
 
         return outputColumns;
