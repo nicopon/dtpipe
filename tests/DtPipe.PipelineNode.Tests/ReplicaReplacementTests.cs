@@ -12,8 +12,10 @@ namespace DtPipe.PipelineNode.Tests;
 /// processing the connection's close: a run placed in between must never pick it. The hub here delays every
 /// disconnect, standing in for a coordinator behind a slow network or a busy thread pool, so the window that a fast
 /// local hub closes by luck stays open.
-/// Bounds a child's timing but is not in <see cref="ChildExitTimingCollection"/>: serialising it costs more than the exposure, and a
-/// timing failure here is a finding, not noise.
+/// Bounds a child's timing but is not in <see cref="ChildExitTimingCollection"/>: serialising it costs more than the exposure. A run
+/// that fails shows its verdict, where <c>unresponsive</c> says that a replica did not answer its launch within
+/// <c>ReadyTimeout</c>: the start of its child was held back, as a class that stops a child holds back every start beside it, or
+/// the replica is lost.
 /// </summary>
 public class ReplicaReplacementTests
 {
@@ -93,7 +95,7 @@ public class ReplicaReplacementTests
 
         var result = await orchestrator.RunAsync(ChainSpec("run-after-replacement", replacement.Fragment, b.Fragment, c.Fragment)).WaitAsync(Bound);
 
-        Assert.Equal(RunOutcome.Succeeded, result.Outcome);
+        Assert.True(result.Outcome == RunOutcome.Succeeded, result.Describe());
         Assert.Equal(replacement.Key.Short, result.Replicas!["A"].Id);
         Assert.False(closed.IsLaunched);
     }
@@ -118,7 +120,7 @@ public class ReplicaReplacementTests
         _ = a.Completion.ContinueWith(_ => a.DisposeAsync().AsTask(), TaskScheduler.Default).Unwrap();
         var result = await run.WaitAsync(Bound);
 
-        Assert.Equal(RunOutcome.Succeeded, result.Outcome);
+        Assert.True(result.Outcome == RunOutcome.Succeeded, result.Describe());
         Assert.Null(result.Cause);
     }
 }
