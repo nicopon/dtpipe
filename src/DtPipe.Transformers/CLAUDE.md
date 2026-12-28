@@ -56,6 +56,11 @@ sub-namespace.
   such a column, so the columns it hands on describe the batches that follow it. A column the step writes
   takes a new `PipeColumnInfo` (`Rewritten`) whose field describes what it writes; a column a script
   writes keeps no width the source declared (`ProducedValue.Written`). `[CI: StepConformanceTests]`
+- **A step that hides a column or vouches for it refuses, from `InitializeAsync`, one its input lacks** (`NamedColumns.RequireAll`:
+  `--mask`, `--null`, `--not-null`), so it stops on no row as on many: passed over, the value leaves in clear in code 0. `--fake`
+  and `--overwrite` write a column, so they create one that is missing.
+  `[CI: MaskDataTransformerTests, NullDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
+  `[unchecked: a new step that hides a column]`
 - **A step that may write a null into a column announces it nullable**, from `InitializeAsync` and in its batches alike
   (`PipeColumnInfo.Nullable`), so a contract says the same over no row as over many, and never promises a value a step
   removed. A script may return null, whatever it reads: each column it can write is nullable, which for `--expand` and

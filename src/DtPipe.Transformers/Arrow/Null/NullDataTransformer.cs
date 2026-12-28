@@ -2,6 +2,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 
@@ -30,6 +31,8 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             return columns;
         }
 
+        NamedColumns.RequireAll("--null", _nullColumns, columns);
+
         var indices = new List<int>();
         for (var i = 0; i < columns.Count; i++)
         {
@@ -39,7 +42,7 @@ public class NullDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             }
         }
 
-        _targetIndices = indices.Count > 0 ? indices.ToArray() : null;
+        _targetIndices = [.. indices];
         _outputColumns = columns.Select((column, i) => indices.Contains(i) ? column.Nullable() : column).ToList();
         return _outputColumns;
     }

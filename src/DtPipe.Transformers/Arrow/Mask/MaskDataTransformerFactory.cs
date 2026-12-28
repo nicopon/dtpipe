@@ -39,12 +39,13 @@ public class MaskDataTransformerFactory : TransformerFactoryBase<MaskOptions>
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {
-        // A mapping is column → pattern; an empty value means the default mask for that column.
+        // A mapping is column → pattern. A YAML null reaches here as its spelling and is no pattern: read as one, "~" would
+        // cover a single character.
         if (config.Mappings is not { Count: > 0 }) return null;
 
         return new MaskOptions
         {
-            Mask = config.Mappings.Select(kvp => string.IsNullOrEmpty(kvp.Value) ? kvp.Key : $"{kvp.Key}:{kvp.Value}").ToList()
+            Mask = config.Mappings.Select(kvp => kvp.Value is null or "" or "~" or "null" or "Null" or "NULL" ? kvp.Key : $"{kvp.Key}:{kvp.Value}").ToList()
         };
     }
 }

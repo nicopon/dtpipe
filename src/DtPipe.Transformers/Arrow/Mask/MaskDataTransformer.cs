@@ -4,16 +4,19 @@ using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using Apache.Arrow;
 
 namespace DtPipe.Transformers.Arrow.Mask;
 
 /// <summary>
-/// Masks specified columns using a pattern. # = keep original, any other char = replacement.
+/// Masks specified columns using a pattern. # = keep original, any other char = replacement. Without a pattern, or with an empty
+/// one, the whole value is covered whatever its length: a fixed count would leave the end of a longer value in clear.
 /// </summary>
 public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Arrow.Mask.MaskOptions>
 {
     private const char KeepChar = '#';
+    private const char CoverChar = '*';
 
     private readonly Dictionary<string, string> _columnPatterns;
     private readonly bool _skipNull;
@@ -37,10 +40,8 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             }
             else
             {
-                // No delimiter? Assume entire string is column name and use default mask
-                var column = mapping.Trim();
-                // Default pattern: Mask with 15 asterisks (safe default)
-                _columnPatterns[column] = "***************";
+                // No delimiter: the entry is a column name, with no pattern.
+                _columnPatterns[mapping.Trim()] = "";
             }
         }
     }
@@ -54,10 +55,11 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
             return columns;
         }
 
+        NamedColumns.RequireAll("--mask", _columnPatterns.Keys, columns);
+
         _indexPatterns = new Dictionary<int, string>();
 
         var outputColumns = new PipeColumnInfo[columns.Count];
-        bool anyMasked = false;
 
         for (var i = 0; i < columns.Count; i++)
         {
@@ -66,18 +68,11 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
                 _indexPatterns[i] = pattern;
                 // MaskArray always produces StringArray regardless of the original column type.
                 outputColumns[i] = columns[i].Rewritten(ArrowTypeMapper.GetField(columns[i].Name, typeof(string), columns[i].IsNullable));
-                anyMasked = true;
             }
             else
             {
                 outputColumns[i] = columns[i];
             }
-        }
-
-        if (!anyMasked)
-        {
-            _indexPatterns = null;
-            return columns;
         }
 
         return outputColumns;
@@ -138,10 +133,8 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
 
     private static string ApplyMask(string input, string pattern)
     {
-        if (string.IsNullOrEmpty(input) || string.IsNullOrEmpty(pattern))
-        {
-            return input;
-        }
+        if (pattern.Length == 0) return new string(CoverChar, input.Length);
+        if (input.Length == 0) return input;
 
         return string.Create(input.Length, (input, pattern), (span, state) =>
         {

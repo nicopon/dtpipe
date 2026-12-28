@@ -85,12 +85,14 @@ one of their types reached through another assembly's signature.
   output goes to the error stream and the input is `TextReader.Null`; stdin's end ends the worker with 0, a line it cannot read with 2.
   **Nothing of a request reaches the next**: parameters travel as `--params`, never the process environment
   (`DTPIPE_PARAMETERS` is read once per process); the logger and the services are rebuilt and closed by each `Main`;
-  `CancelKeyPress` is subscribed once per process. Connection pools outlive a request. SqlClient, Npgsql and MySqlConnector reset
+  `CancelKeyPress` is subscribed once per process. Connection pools outlive a request, but `SqliteReader` takes no
+  connection from one: a pooled one keeps its file open, and a file replaced or deleted between two requests would be read again as it
+  was. SqlClient, Npgsql and MySqlConnector reset
   the session when a connection leaves the pool (documented, default on; no adapter turns it off); ODP.NET does not unless the
   service sets `RESET_STATE`, so it holds only because a read poses no session state: nothing under `Adapters/` or
   `Processors/` issues `ALTER SESSION` or `SET SESSION`. **A read that poses session state, or a pool setting that skips the
   reset, breaks this.**
-  `[CI: ReadWorkerTests]` `[unchecked: a driver's reset, read in its documentation]`
+  `[CI: ReadWorkerTests]` `[unchecked: a driver's reset, read in its documentation; a writer's connection to a SQLite target]`
 
 ### The fragment standby
 

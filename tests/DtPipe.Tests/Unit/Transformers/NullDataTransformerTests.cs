@@ -31,17 +31,15 @@ public class NullDataTransformerTests
     }
 
     [Fact]
-    public async Task Transform_ShouldDoNothing_WhenNoNullColumnsMatch()
+    public async Task A_Column_The_Input_Does_Not_Have_Is_Refused()
     {
-        var options = new NullOptions { Columns = new[] { "NONEXISTENT" } };
-        var transformer = new NullDataTransformer(options);
-        var columns = new List<PipeColumnInfo> { new("ID", typeof(int), false) };
+        var transformer = new NullDataTransformer(new NullOptions { Columns = ["ID", "SENSITVE"] });
+        var columns = new List<PipeColumnInfo> { new("ID", typeof(int), false), new("SENSITIVE", typeof(string), true) };
 
-        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
-        var batch = TestBatchBuilder.FromRows(columns, new object?[] { 1 });
-        var result = await transformer.TransformBatchAsync(batch);
+        var initialize = async () => await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
 
-        TestBatchBuilder.GetVal(result!, 0, 0).Should().Be(1);
+        (await initialize.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("--null").And.Contain("'SENSITVE'").And.NotContain("'ID'").And.Contain("ID, SENSITIVE");
     }
 
     [Fact]

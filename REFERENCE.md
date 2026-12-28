@@ -304,7 +304,7 @@ strings:
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
-| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML |
+| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -354,8 +354,8 @@ sits in, wherever it falls among the step's flags.
 | `--skip-null` | | Skip fake generation when the source value is null. Also a `--compute` option: it binds to the step it follows |
 | `--mask-skip-null`, `--overwrite-skip-null` | | Leave a null value null instead of masking or overwriting it |
 | `--format-skip-null` | | Write null instead of the template when every column it reads is null |
-| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text: a date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column |
-| `--null` | `"ColName"` | Force a column to NULL |
+| `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text. Without a pattern (`--mask email`, `--mask "email:"`), every character is replaced by `*`. A pattern shorter than the value leaves the rest in clear: `Phone:###-****` hides nothing past the eighth character. A date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column. A column the incoming rows do not have is refused |
+| `--null` | `"ColName"` | Force a column to NULL. A column the incoming rows do not have is refused |
 | `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
@@ -843,8 +843,13 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
   that fails or is cancelled before that leaves the existing object untouched. A failure during
   the commit itself can leave its outcome unknown.
 - **S3 uploads**: a run that fails or is cancelled aborts its multipart upload. A process killed
-  outright cannot, so give the bucket a lifecycle rule that removes incomplete uploads. One object
-  holds at most 10,000 parts of 8 MiB, about 78 GiB.
+  outright cannot, and a store that has stopped answering does not take the abort. The upload then
+  stays, invisible and billed: give the bucket a lifecycle rule that removes incomplete uploads
+  (`AbortIncompleteMultipartUpload`). One object holds at most 10,000 parts of 8 MiB, about 78 GiB.
+- **An S3 store that stops answering** while its connections stay open: a request waits 5 minutes
+  for its answer and is tried three times, so the run fails after 15 minutes. The bytes of an object
+  being read get three tries of 100 seconds, so that read fails after 5 minutes. The abort of an
+  upload gets 30 seconds, which is how long a run cancelled with Ctrl-C may still take.
 - **Reads glob natively**: `s3://bucket/dt=*/part-*.parquet` and
   `az://container/dt=*/part-*.parquet` read every match in key order, and matching nothing is an
   error. The locations of a glob must share column names and types, as in
@@ -1137,10 +1142,10 @@ branch-name:
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
-| `null` | `mappings: {col: ~}` | Value is ignored |
+| `null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
-| `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces |
+| `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces, what is past the pattern stays in clear; an empty pattern covers the whole value; a column the incoming rows do not have is refused |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
 | `compute` | `mappings: {col: expression}` | JS expression per column |
 | `filter` | `mappings: {expression: ~}` | JS boolean expression, carried by the key |
@@ -1438,15 +1443,28 @@ Hooks (`--pre-exec` and the others) are refused.
 
 **One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled before
 that commits nothing and deletes the data files it wrote, and so does one whose commit the catalog
-refuses. A missing namespace and a missing table are created
-when the first row arrives, or at the end of a run with none, and stay when the run then fails. An
-`Append`, an `Upsert` or an `Ignore` with no row commits nothing into a table that exists, and
-neither does an `Ignore` whose every key the table holds.
+refuses. A missing namespace and a missing table are created when the first row arrives, or at the
+end of a run with none, and stay when the run then fails. An `Append`, an `Upsert` or an `Ignore`
+with no row commits nothing into a table that exists, and neither does an `Ignore` whose every key
+the table holds.
 
 **A commit without an answer.** A request to a REST catalog is given up after 30 seconds. When the
 answer to the commit is lost or does not come, the run fails, says that its rows may be in the
 table, and leaves its files. A run cancelled during its commit waits 5 seconds more for the answer,
 then exits `130` with the same warning.
+
+**A store that stops answering.** A request to S3 is given up after
+[15 minutes](#object-storage-s3-azure), and so is each request of the clean-up that follows: one to
+abort an upload in progress, one to delete each data file the run began, one after the other. A read
+fails after 15 minutes, a write into one data file after 30 to 45, and each further file adds 15.
+Ctrl-C ends a read at once. It ends the work of a write, not its clean-up: the run exits `130` after
+15 minutes for each file, and 15 more when an upload was in progress. A second Ctrl-C changes
+nothing. A `SIGTERM` (`kill <pid>`) ends the process at once, without the clean-up.
+
+What such a run leaves is in no snapshot, so no reader sees it, and the run does not list it. The
+bucket's lifecycle rule for incomplete uploads removes the upload. The data files already written
+stay until an engine removes the table's orphan files, as Spark's `remove_orphan_files` does. Never
+expire a table's objects by age: such a rule deletes the files its snapshots name.
 
 **Two runs at once.** An `Append` that another writer beat tries again on the new snapshot, as often
 as the table's `commit.retry.*` properties allow. It fails and commits nothing when that writer
@@ -1796,9 +1814,9 @@ The file is a contract. A `.dtschema` file is read as well, by its path or by it
   declared type, and a missing value in one declared `nullable: false` stops the run, naming the
   record. A type no text is read in (a binary, a 16-bit integer) is refused.
 - **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
-  is refused only when it is declared `nullable: false`. JSONL refuses a key the schema does not
-  name; XML does not read an element it does not name. A field inside a `struct` or a list is not
-  held to `nullable: false`: a schema that declares one so is refused.
+  is refused only when it is declared `nullable: false`. A key, an element, an attribute or a text
+  (`_value`) the schema does not name stops the run, naming it. A field inside a `struct` or a list
+  is not held to `nullable: false`: a schema that declares one so is refused.
 - `--column-types` and `--auto-column-types` give the types again and are refused beside it.
 - It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
   refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.

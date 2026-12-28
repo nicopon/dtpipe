@@ -79,8 +79,8 @@ project's `CLAUDE.md`); the nodes are `src/DtPipe.PipelineNode.Hosting` hosts
   key and expects one run. `[local: smoke.py bricks - a service launches a run]`
 - **A drift case changes its source in place, in a table of its own.** `smoke.py drift` makes `smoke_probe` in node-1's `crm.sqlite` and
   `probe.jsonl` beside it, which the bricks `probe-table`, `probe-protected` and `probe-events` read, publishes `smoke-drift` over one of
-  them into `node-4/drift-probe`, and drops the table, the file, the pipeline and the target whether the case passes or fails. Never
-  replace the database's file under a running node: its resident read worker keeps the SQLite file it opened. Every column carries a mark
+  them into `node-4/drift-probe`, and drops the table, the file, the pipeline and the target whether the case passes or fails. The
+  file stays because the other bricks of node-1 read it; one replaced under a running node is read anew at the next read. Every column carries a mark
   of its case, so each pin is new to the coordinator and nothing observed by an earlier play answers for it. Only a pipeline of
   the library is observed and held, so no case goes through `/api/deploy`. `[local: smoke.py drift]`
 - **The host the rights do not know is launched by one module.** `tools/enroll_host.py` (`UnknownHost`) starts it, as a process of the

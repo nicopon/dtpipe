@@ -6,7 +6,7 @@ namespace DtPipe.Transformers.Arrow.Null;
 
 [Description("Sets specified columns to null, clearing their existing values.")]
 [ComponentHelp(
-    usageNotes: "In YAML, use the 'mappings' section where each key is a column name to null out; the value is ignored.",
+    usageNotes: "In YAML, use the 'mappings' section where each key is a column name to null out; the value is ignored. A column the input does not have stops the run, naming it.",
     examples: new[] {
         "transformers:\n  - type: null\n    mappings:\n      phone: ~\n      ssn: ~"
     })]

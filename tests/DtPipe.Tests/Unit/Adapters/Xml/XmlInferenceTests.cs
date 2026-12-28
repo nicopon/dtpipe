@@ -1,4 +1,5 @@
 using DtPipe.Adapters.Xml;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using AwesomeAssertions;
 using Xunit;
@@ -287,5 +288,43 @@ public class XmlInferenceTests : IAsyncLifetime
             var refusal = (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
             refusal.Should().Contain("XML line 9").And.Contain("'n'").And.Contain("declared int32").And.NotContain("abc");
         }
+    }
+
+    [Theory]
+    [InlineData("<id>2</id><late>z</late>", "'late'")]
+    [InlineData("<id>2</id><late/>", "'late'")]
+    [InlineData("<id>2</id><a k=\"1\"><b>1</b></a>", "'a._k'")]
+    [InlineData("<id>2</id><a><b>1</b>text</a>", "'a._value'")]
+    [InlineData("text", "'_value'")]
+    public async Task What_The_Schema_Has_No_Field_For_Is_Refused_By_Its_Name(string content, string named)
+    {
+        await File.WriteAllTextAsync(_testXmlPath, $"<Root><Item><id>1</id><a><b>1</b></a></Item><Item><id>1</id></Item><Item>{content}</Item></Root>");
+        var sampled = new XmlReaderOptions { Path = "//Item", MaxSample = 1 };
+        await using var reader = new XmlStreamReader(_testXmlPath, sampled);
+        (await RefusalAsync(reader)).Should().Contain("XML record 3").And.Contain(named).And.Contain("'--max-sample'");
+
+        var declared = new XmlReaderOptions { Path = "//Item", Schema = ArrowSchemaSerializer.SerializeCompact(reader.Schema!) };
+        await using var held = new XmlStreamReader(_testXmlPath, declared);
+        (await RefusalAsync(held)).Should().Contain("XML record 3").And.Contain(named).And.Contain("'--schema-load'");
+    }
+
+    [Fact]
+    public async Task Column_Types_Keep_The_Columns_They_Name_And_Refuse_No_Other()
+    {
+        await File.WriteAllTextAsync(_testXmlPath, "<Root><Item><id>1</id><other>x</other></Item><Item k=\"1\"><id>2</id></Item></Root>");
+        await using var reader = new XmlStreamReader(_testXmlPath, new XmlReaderOptions { Path = "//Item", ColumnTypes = "id:int32" });
+        await reader.OpenAsync();
+
+        var rows = new List<object?[]>();
+        await foreach (var batch in reader.ReadAsRowsAsync(10)) rows.AddRange(batch.ToArray());
+
+        rows.Select(r => r.Single()).Should().Equal(1, 2);
+    }
+
+    private static async Task<string> RefusalAsync(XmlStreamReader reader)
+    {
+        await reader.OpenAsync();
+        var read = async () => { await foreach (var _ in reader.ReadAsRowsAsync(10)) { } };
+        return (await read.Should().ThrowAsync<InvalidOperationException>()).Which.Message;
     }
 }

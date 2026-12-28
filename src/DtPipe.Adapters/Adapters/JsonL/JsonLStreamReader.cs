@@ -71,8 +71,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
     // Set when the columns come from the data or from a declared Arrow schema: a record with a key the
     // schema has no column for is then refused, never written without it. --column-types is a projection.
-    private JsonLRecordShape? _shape;
-    private bool _shapeIsDeclared;
+    private RecordShape? _shape;
     private HashSet<string>? _textColumns;
 
     // The columns whose values are read into their type here, so the Arrow serializer and a row consumer
@@ -108,8 +107,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             // Highest priority: full Arrow schema provided (from --schema-load or --export-job YAML).
             // Captures complete structure including nested StructType / ListType.
             BuildSchemaFromArrowJson(_options.Schema);
-            _shape = JsonLRecordShape.Of(Schema!);
-            _shapeIsDeclared = true;
+            _shape = RecordShape.Of(Schema!, sampled: null);
             await ResetReaderAsync(ct);
         }
         else if (!string.IsNullOrWhiteSpace(_options.ColumnTypes))
@@ -130,7 +128,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             await ResetReaderAsync(ct);
             await InferSchemaAsync(ct);
             await ResetReaderAsync(ct);
-            _shape = JsonLRecordShape.Of(Schema!);
+            _shape = RecordShape.Of(Schema!, _options.MaxSample);
         }
 
         _isBufferingActive = false; // Stop adding new records to buffer, but keep what we have.
@@ -491,7 +489,8 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         await foreach (var record in EnumerateRawRecordsAsync(ct))
         {
             var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = record };
-            RefuseKeyOutsideSchema(dict, ++number);
+            number++;
+            _shape?.RefuseOutside(dict, number, "JSONL", "key");
             batch.Add(dict);
             if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 
@@ -521,20 +520,6 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         {
             throw TypedTextCell.Unfit(fault, Schema!, "JSONL", firstRecord);
         }
-    }
-
-    /// <summary>
-    /// A key the schema has no column for would be dropped without a word: stop at the record that carries it.
-    /// </summary>
-    private void RefuseKeyOutsideSchema(Dictionary<string, object?> record, long number)
-    {
-        var path = _shape?.FirstUnknownKey(record);
-        if (path == null) return;
-
-        throw new InvalidOperationException(_shapeIsDeclared
-            ? $"JSONL record {number}: key '{path}' is not in the declared schema. Add it to the schema file given to '--schema-load'."
-            : $"JSONL record {number}: key '{path}' is not in the schema inferred from the first {_options.MaxSample} record(s). " +
-              "Raise '--max-sample' so the sample reaches it.");
     }
 
     // typedColumns is null outside the read itself: a sample taken to suggest types reads values as

@@ -32,8 +32,9 @@ public sealed class SqliteReader : AdoColumnarReader
         ValidateQueryIsSafeSelect(statement.Query, "VALUES", "PRAGMA");
         Statement = statement;
 
-        // Enforce ReadOnly mode
-        var csb = new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly };
+        // Read-only, and never from a pool: a pooled connection keeps its file open once released, so a process that reads twice
+        // (the read worker) would read the old file again after it was replaced or deleted. Opening a local file costs little.
+        var csb = new SqliteConnectionStringBuilder(connectionString) { Mode = SqliteOpenMode.ReadOnly, Pooling = false };
         _connectionString = csb.ConnectionString;
 
         _queryTimeout = queryTimeout;
