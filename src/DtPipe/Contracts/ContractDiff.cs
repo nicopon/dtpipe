@@ -2,6 +2,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Core.Models;
 using DtPipe.Core.Validation;
 
 namespace DtPipe.Contracts;
@@ -56,6 +57,11 @@ public sealed record ContractChange(string Column, ContractChangeKind Kind, bool
 /// <para>
 /// A nested type is compared field by field, by the rules of a column: an element that widens is
 /// compatible, a struct field that disappears breaks. Equality of the whole type would refuse both.
+/// </para>
+///
+/// <para>
+/// A column whose type no row gave (<see cref="PipeColumnInfo.UnseenTypeKey"/>), on either side, is judged by its name and
+/// its nullability alone: the type its source publishes in the meantime is not one it announces.
 /// </para>
 /// </remarks>
 public static class ContractDiff
@@ -114,6 +120,8 @@ public static class ContractDiff
         else if (before.IsNullable && !after.IsNullable)
             yield return new ContractChange(column, ContractChangeKind.NullabilityTightened, false,
                 "may no longer be null");
+
+        if (PipeColumnInfo.IsTypeUnseen(before) || PipeColumnInfo.IsTypeUnseen(after)) yield break;
 
         if (Extension(before) is { } wasExtension && Extension(after) != wasExtension)
             yield return new ContractChange(column, ContractChangeKind.ExtensionRemoved, true,

@@ -57,14 +57,19 @@ internal static class SqliteColumns
     /// The CLR type of a column a target declares under this name (what follows its first parenthesis ignored): the first row,
     /// in the order of SQLite's affinity rules, one of whose substrings the name contains; a string when none does.
     /// </summary>
-    public static Type ClrOf(string providerType)
+    public static Type ClrOf(string providerType) => (Declared(providerType) ?? Default).Clr;
+
+    /// <summary>
+    /// Whether a column declared under this name turns what it stores into its type: SQLite does so of an integer, a text and a
+    /// real column. Any other one, and an expression, keeps each value in the type it came in, so its type is that of its rows.
+    /// </summary>
+    public static bool TypesItsValues(string providerType)
+        => Declared(providerType)?.Clr is { } clr && (clr == typeof(long) || clr == typeof(string) || clr == typeof(double));
+
+    private static Row? Declared(string providerType)
     {
         var upper = providerType.Split('(')[0].Trim().ToUpperInvariant();
-        foreach (var row in Rows)
-            foreach (var part in row.Contains)
-                if (upper.Contains(part, StringComparison.Ordinal)) return row.Clr;
-
-        return Default.Clr;
+        return Rows.FirstOrDefault(row => row.Contains.Any(part => upper.Contains(part, StringComparison.Ordinal)));
     }
 
     /// <summary>

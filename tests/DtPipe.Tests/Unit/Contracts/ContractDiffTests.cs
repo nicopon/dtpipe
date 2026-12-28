@@ -1,6 +1,7 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Contracts;
+using DtPipe.Core.Models;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Contracts;
@@ -310,4 +311,30 @@ public class ContractDiffTests
 
         Assert.False(ContractDiff.IsCompatible(changes));
     }
+
+    // ── a type no row gave ───────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_Type_Its_Source_Reads_Off_The_Rows_And_No_Row_Gave_Is_Not_Judged(bool emptied)
+    {
+        var filled = Of(F("n", Int64Type.Default), F("kept", StringType.Default));
+        var empty = Of(PipeColumnInfo.UnseenType(F("n", BinaryType.Default)), F("kept", StringType.Default));
+
+        Assert.Empty(emptied ? ContractDiff.Compare(filled, empty) : ContractDiff.Compare(empty, filled));
+    }
+
+    [Fact]
+    public void A_Column_No_Row_Typed_Is_Still_Judged_By_Its_Name()
+    {
+        var change = Single(Of(PipeColumnInfo.UnseenType(F("n", BinaryType.Default))), Of(F("m", Int64Type.Default), F("n2", Int64Type.Default)),
+            ContractChangeKind.Removed);
+
+        Assert.Equal("n", change.Column);
+        Assert.True(change.Breaking);
+    }
+
+    private static ContractChange Single(Schema before, Schema after, ContractChangeKind kind)
+        => Assert.Single(ContractDiff.Compare(before, after), c => c.Kind == kind);
 }

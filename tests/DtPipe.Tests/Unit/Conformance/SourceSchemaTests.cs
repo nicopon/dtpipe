@@ -12,9 +12,11 @@ using DtPipe.Adapters.Parquet;
 using DtPipe.Adapters.Sqlite;
 using DtPipe.Adapters.Xml;
 using DtPipe.Cli.Infrastructure;
+using DtPipe.Contracts;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
+using DtPipe.Core.Models;
 using DtPipe.Sessions;
 using DtPipe.Tests.Helpers;
 using DtPipe.Tests.Unit.Adapters.Iceberg;
@@ -85,6 +87,7 @@ public sealed class SourceSchemaTests : IDisposable
     private const string Tables = """
         CREATE TABLE a(id INTEGER NOT NULL, v VARCHAR(10) NOT NULL, n DOUBLE); INSERT INTO a VALUES (1, 'x', 1.5), (2, 'y', NULL);
         CREATE TABLE b(id INTEGER NOT NULL, v VARCHAR(10) NOT NULL); INSERT INTO b VALUES (1, 'z');
+        CREATE TABLE c(id INTEGER, t TEXT, r REAL, d DECIMAL(10,2), b BOOLEAN, day DATE); INSERT INTO c VALUES (1, 'x', 1.5, 2.25, 1, '2024-01-02');
         """;
     private const string OuterJoin = "SELECT a.id, b.v FROM a LEFT JOIN b ON b.id = a.id";
 
@@ -138,6 +141,46 @@ public sealed class SourceSchemaTests : IDisposable
         var (empty, none) = await SourceSchema.HeldAsync(open(this, false));
         Assert.Equal(0, none);
         Assert.Equal(schema, empty);
+    }
+
+    /// <summary>
+    /// A source that reads a type off its rows publishes the column marked when it holds none, so its contract breaks neither
+    /// when it is emptied nor when it is filled, and the contract its rows give carries no mark.
+    /// </summary>
+    [Theory]
+    [InlineData("sqlite", "d", "b", "day", "n")]
+    [InlineData("csv", "id", "v", "d")]
+    public async Task A_Type_Read_Off_The_Rows_Is_Told_Apart_When_There_Is_None(string reader, params string[] unseen)
+    {
+        var (filled, empty) = (await PublishedAsync(rows: true), await PublishedAsync(rows: false));
+
+        Assert.DoesNotContain(filled.FieldsList, PipeColumnInfo.IsTypeUnseen);
+        Assert.Equal(unseen, empty.FieldsList.Where(PipeColumnInfo.IsTypeUnseen).Select(f => f.Name));
+        Assert.Empty(ContractDiff.Compare(filled, empty));
+        Assert.Empty(ContractDiff.Compare(empty, filled));
+
+        async Task<Schema> PublishedAsync(bool rows)
+        {
+            await using IStreamReader source = reader == "sqlite"
+                ? Sqlite($"SELECT id, t, r, d, b, day, count(*) OVER () AS n FROM c{Where(rows)}")
+                : new CsvStreamReader(CsvFile(rows), new CsvReaderOptions { AutoColumnTypes = true });
+            await source.OpenAsync();
+            return source.Schema!;
+        }
+    }
+
+    /// <summary>A schema taken off an empty source declares no type for the cells of a file that has rows since.</summary>
+    [Fact]
+    public async Task A_Text_Reader_Handed_A_Type_No_Row_Gave_Reads_It_Off_Its_Rows()
+    {
+        await using var empty = new CsvStreamReader(CsvFile(rows: false), new CsvReaderOptions { AutoColumnTypes = true });
+        await empty.OpenAsync();
+
+        await using var filled = new CsvStreamReader(CsvFile(rows: true),
+            new CsvReaderOptions { AutoColumnTypes = true, Schema = ArrowSchemaSerializer.SerializeCompact(empty.Schema!) });
+        await filled.OpenAsync();
+
+        Assert.Equal(typeof(int), filled.Columns![0].ClrType);
     }
 
     [Theory]

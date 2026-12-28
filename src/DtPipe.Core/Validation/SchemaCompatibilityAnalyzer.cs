@@ -160,6 +160,9 @@ public static class SchemaCompatibilityAnalyzer
     private static (CompatibilityStatus, string?) CheckColumnCompatibility(
         PipeColumnInfo source, TargetColumnInfo target, ITargetConversion? conversion)
     {
+        // No row gave the type and none is written: the writer judges the values of the run that has some.
+        if (PipeColumnInfo.IsTypeUnseen(source.Field)) return (CompatibilityStatus.Compatible, null);
+
         // Check nullability conflict
         if (source.IsNullable && !target.IsNullable && !target.IsPrimaryKey)
         {

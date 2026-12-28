@@ -303,6 +303,17 @@ public class SchemaCompatibilityAnalyzerTests
         Assert.Equal(byValue, report.ValueWarnings.Count);
     }
 
+    /// <summary>A column whose type no row gave is no mismatch: its source was read when it held none.</summary>
+    [Fact]
+    public void A_Type_No_Row_Gave_Is_No_Mismatch()
+    {
+        var target = new TargetSchemaInfo([new("n", "BIGINT", ArrowTypeMapper.GetField("n", typeof(long)), true, false, false)], true, 0, null, null);
+        var column = new PipeColumnInfo("n", typeof(byte[]), true);
+
+        Assert.False(SchemaCompatibilityAnalyzer.Analyze([column], target).IsCompatible);
+        Assert.True(SchemaCompatibilityAnalyzer.Analyze([column.Rewritten(PipeColumnInfo.UnseenType(column.Field))], target).IsCompatible);
+    }
+
     /// <summary>A NOT NULL column the source lacks is an error unless the database fills it.</summary>
     [Theory]
     [InlineData(true, CompatibilityStatus.ExtraInTarget)]

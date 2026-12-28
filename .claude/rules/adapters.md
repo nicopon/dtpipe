@@ -124,10 +124,15 @@ nullability is what the source declares of its result, never what the values sho
 the table instead, which an outer join fills with nulls whatever it declares, so that reader publishes every column nullable.
 A glob publishes every column nullable too, at every depth, one file or many: its first file does not say what the next
 holds (`ConcatenatedStreamReader`, local files and object stores alike).
+**A type a source reads off its rows, and which no row gave, is marked as unseen** (`PipeColumnInfo.UnseenType`): the type
+published is then a stand-in, and whoever compares two schemas judges that column by its name and its nullability alone. Only a
+source that gave no row marks a column, so a contract taken with rows holds no mark and keeps its hash; a reader handed a schema
+that carries marks reads its types off its rows. Never a guess of the type a table would have given.
 An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
 reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
-`[unchecked: a type read off the rows, which no row leaves unknown]`
+`[CI: ContractDiffTests, SchemaCompatibilityAnalyzerTests (the mark)]` `[unchecked: a type read off a first row that holds a
+null, or off the first file of a glob; the mark past a SQL step]`
 
 **A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
 `Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
