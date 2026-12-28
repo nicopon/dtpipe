@@ -98,10 +98,10 @@ reference is `compatible`; one the library already holds keeps its mode.
 | `tolerant` | The run goes ahead | The run goes ahead, and the pipeline's health tells the change |
 
 The library keeps, with the version, the schema [contract](guides/preview-and-checkpoints.md) each
-brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`. `dtpipe contract show`
-and `dtpipe contract diff` read these files. A brick pinned without one, by an older coordinator or
-because its source had no column, runs as before, and its health says `contract-unpinned`: publish
-the pipeline, or deploy it again.
+brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`.
+`dtpipe contract show` and `dtpipe contract diff` read these files. A brick pinned without one, by
+an older coordinator or because its source had no column, runs as before, and its health says
+`contract-unpinned`: publish the pipeline, or deploy it again.
 
 For a sink, the modes but `tolerant` are one check: the run goes ahead if the brick still accepts
 what the pipeline sends.
