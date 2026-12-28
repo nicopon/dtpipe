@@ -125,7 +125,8 @@ the table, `OnExitedAsync` and the pure rules (`DetermineOutcome`, `PeersOwingAR
   fragment's version. `[CI: Coordinator.Tests ScriptedRunTests, LaunchTokenWireTests; Server.Tests RunQueueTests]`
 - **A contract rides on the launch of a replica that takes it, and the library judges none.** `RunFragment.Contracts` is sent in
   `LaunchRequest.Contracts` when the replica the run chose offers `launch-contracts`, and left out without a refusal when it does not; it
-  is no part of a fragment's version. `FragmentExit.SchemaRefusal` reaches `FragmentExitReport`, and a cause whose report holds one is
+  is no part of a fragment's version. One marked `Unobserved` is all that guards its run, so a replica that does not offer the capability is
+  not eligible for its fragment (`ReplicaChooser.ContractRefusal`). `FragmentExit.SchemaRefusal` reaches `FragmentExitReport`, and a cause whose report holds one is
   a `contract-drift` rather than a `fragment`: it changes the word, never which fragment is the cause.
   `[CI: ScriptedRunTests; PipelineNode.Tests ContractLaunchTests]`
 - **A 0 exit code is not proof of delivery.** `DetermineOutcome` also compares each edge's two row

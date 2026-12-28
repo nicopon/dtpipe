@@ -2,6 +2,7 @@ using System.Text.Json;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
 using Microsoft.Extensions.Logging;
+using YamlDotNet.RepresentationModel;
 
 namespace DtPipe.PipelineNode.Hosting;
 
@@ -16,11 +17,41 @@ internal static class FragmentContracts
     private const int MaxDifferences = 100;
     private const int MaxDetailLength = 500;
 
-    /// <summary>Why <paramref name="contracts"/> cannot be applied, or <c>null</c> when each names a rule this node knows.</summary>
-    public static string? Refusal(IReadOnlyDictionary<string, ContractLaunch> contracts) =>
-        contracts.FirstOrDefault(c => ContractRules.Known(c.Value.Rule) is null) is { Key: { } alias, Value: { } contract }
-            ? $"'{alias}' is held to a contract under the rule '{contract.Rule}', which this node does not know."
+    /// <summary>
+    /// Why <paramref name="contracts"/> cannot be applied to the job <paramref name="yaml"/>, or <c>null</c>: one names a rule this node does
+    /// not know, or one is all that guards a source nothing was observed of (<see cref="ContractLaunch.Unobserved"/>) and <see cref="Arm"/>
+    /// would leave it aside, on a brick that declares no schema of its own.
+    /// </summary>
+    public static string? Refusal(
+        string yaml, IReadOnlyList<FragmentUnit> units, IReadOnlyDictionary<string, ContractLaunch> contracts, IReadOnlyDictionary<string, string>? parameters)
+    {
+        foreach (var (alias, contract) in contracts)
+            if (ContractRules.Known(contract.Rule) is null)
+                return $"'{alias}' is held to a contract under the rule '{contract.Rule}', which this node does not know.";
+        foreach (var (alias, branch, contract) in Sources(JobYaml.Parse(yaml), units, contracts))
+            if (contract.Unobserved && !BrickRules.DeclaresItsSchema(branch) && LeftAside(alias, branch, parameters) is { } reason)
+                return $"the source of '{alias}' could not be read in time, and nothing would hold it to the contract its binding was checked with: {reason}. "
+                    + "Declare the schema it reads in the brick (schema-load) to run it unread.";
+        return null;
+    }
+
+    private static IEnumerable<(string Alias, YamlMappingNode Branch, ContractLaunch Contract)> Sources(
+        YamlMappingNode job, IReadOnlyList<FragmentUnit> units, IReadOnlyDictionary<string, ContractLaunch> contracts)
+    {
+        var sources = units.Where(u => u.Kind is FragmentUnitKind.Source or FragmentUnitKind.SourceSend).Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var (alias, branch) in JobYaml.Branches(job))
+            if (sources.Contains(alias) && contracts.TryGetValue(alias, out var contract)) yield return (alias, branch, contract);
+    }
+
+    /// <summary>Why a contract does not describe what the branch <paramref name="alias"/> reads in this run, or <c>null</c> when it does.</summary>
+    private static string? LeftAside(string alias, YamlMappingNode branch, IReadOnlyDictionary<string, string>? parameters)
+    {
+        if (BrickRules.SaysItsSchema(branch)) return "its text gives the types of what it reads";
+        if (BrickRules.HasSteps(branch)) return "it carries steps, and that contract was taken after them";
+        return ParameterValues.Read(alias, branch).Declarations.FirstOrDefault(d => parameters?.GetValueOrDefault(d.Name) is { } given && given != d.Default) is { } moved
+            ? $"the run gives its parameter '{moved.Name}' another value than the default that contract was taken with"
             : null;
+    }
 
     /// <summary>
     /// <paramref name="yaml"/> with the contract of each source brick declared on its branch, and the branches held to one. A contract is left
@@ -33,13 +64,10 @@ internal static class FragmentContracts
         IReadOnlyDictionary<string, string>? parameters, string directory)
     {
         var job = JobYaml.Parse(yaml);
-        var sources = units.Where(u => u.Kind is FragmentUnitKind.Source or FragmentUnitKind.SourceSend).Select(u => u.Key).ToHashSet(StringComparer.Ordinal);
         var held = new List<string>();
-        foreach (var (alias, branch) in JobYaml.Branches(job))
+        foreach (var (alias, branch, contract) in Sources(job, units, contracts))
         {
-            if (!sources.Contains(alias) || !contracts.TryGetValue(alias, out var contract)) continue;
-            if (BrickRules.SaysItsSchema(branch) || BrickRules.HasSteps(branch)) continue;
-            if (ParameterValues.Read(alias, branch).Declarations.Any(d => parameters?.GetValueOrDefault(d.Name) is { } given && given != d.Default)) continue;
+            if (LeftAside(alias, branch, parameters) is not null) continue;
 
             Directory.CreateDirectory(directory);
             var path = Path.GetFullPath(Path.Combine(directory, $"{alias}.contract.json"));

@@ -146,10 +146,15 @@ public static class BrickRules
     /// Whether the owner of a branch said the schema or the types of what it reads, on the branch or in the options of its reader, in any
     /// spelling dtpipe reads an option's key in: nothing else says them then.
     /// </summary>
-    public static bool SaysItsSchema(YamlMappingNode branch) =>
+    public static bool SaysItsSchema(YamlMappingNode branch) => Says(branch, SchemaOptions);
+
+    /// <summary>Whether that owner declared a schema, which each run then holds the source to (<c>schema-load</c>).</summary>
+    public static bool DeclaresItsSchema(YamlMappingNode branch) => Says(branch, [SchemaKey]);
+
+    private static bool Says(YamlMappingNode branch, string[] options) =>
         new[] { branch }.Concat(JobYaml.Mapping(branch, JobKeys.ProviderOptions)?.Children.Values.OfType<YamlMappingNode>() ?? [])
-            .SelectMany(options => options.Children.Keys.OfType<YamlScalarNode>())
-            .Any(key => SchemaOptions.Any(option => Bare(option) == Bare(key.Value ?? "")));
+            .SelectMany(keys => keys.Children.Keys.OfType<YamlScalarNode>())
+            .Any(key => options.Any(option => Bare(option) == Bare(key.Value ?? "")));
 
     private static string Bare(string key) => key.Replace("-", "").Replace("_", "").ToLowerInvariant();
 

@@ -364,7 +364,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   pipelines that pin one contract share it. **Only a health read or a launch makes one, never the coordinator itself**: `Observe` starts
   one in the background and waits for nothing, `VerdictAsync` waits for it, bounded. It counts for `Coordinator:Health:ContractMaxAge` (15
   minutes). While the next one is made the last holds, so a status never flickers; when it fails the last still holds, until
-  `AgesUntilLost` (3) ages have passed over it, and then the brick is `unread` and refuses the run. A launch never refuses on a kept
+  `AgesUntilLost` (3) ages have passed over it, and then what ended the last attempt decides. **Time alone lets the run go**: a read that
+  was slow or found no place, on the node (`TimedOut` of its answer) or here, says nothing of the brick, so the verdict is `unobserved`, the
+  health a warning, and the run holds its source to the pinned contract (`ContractLaunch.Unobserved`), which its node applies or refuses
+  the launch over; a sink's writer judges its table. An error of the source and a node that is away are `unread` and refuse the run. A launch never refuses on a kept
   observation: it makes a new one first, so a source put right runs at once. `RunQueue` asks after the plan is deployable, outside the
   ledger's lock, and refuses the run naming the alias, the node, the brick, the mode and the node's report for `breaking` and `unread`
   (`BindingVerifier.Refusal`, the health's wording too).
@@ -374,7 +377,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `tolerant` source that changed upstream leaves the sink's pinned contract mute on the new schema. A pin moves only by a check a
   person triggers, never by a verdict. **The run that starts on a verdict holds its source to what was observed for it**
   (`BindingVerdict.Contract`, by `RunQueue.ContractsByFragment` under `Bindings.RuleOf`): what satisfies it satisfies the pin too, so
-  the pin is never what a run is held to, and it is in no journal and on no page. A fragment that fails by itself under one has its
+  a run is held to the pin itself only when nothing was observed, and what holds it is in no journal and on no page. A fragment that fails by itself under one has its
   bricks observed again before the next run (`BindingVerifier.Outdate`): without that, a source put right, or one that only grew, would
   be refused on what it was for as long as the observation counts.
   `[CI: ArmedDeploymentTests (Drift), BindingTests, Hosting.Tests BrickCheckTests]`
@@ -387,7 +390,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   no sooner than `Coordinator:Health:MaxAge`, never once per read. Every cause is `critical` (a binding that does not hold, a node absent, a brick changed
   under `strict`, `contract-drift` beyond the mode, `contract-unobserved` with nothing left that counts, no runner, a rejected edge, a fragment with no eligible replica, a kept cursor the plan cannot serve, an unreadable job,
   a failed arming, a read that failed, a pipeline not armed), `warning` (a node with a connected replica that cannot run the fragment while another
-  can, `ReplicasDisagree`, `contract-unobserved` while an earlier observation counts, `verdict-pending` before the very first one, an arming under way) or `info`, which changes no status (whatever
+  can, `ReplicasDisagree`, `contract-unobserved` while an earlier observation counts or when time alone ended the last one, `verdict-pending` before the very first one, an arming under way) or `info`, which changes no status (whatever
   a tolerant brick does, a change within the mode, a pin without a contract, a brick that is `contract-unwatched`, a later version in the library or none, the last run); the status is the worst. Never a `warning` for a single replica:
   nothing records how many are expected. One computation runs at a time, and its result is read again until the count of `nodes`,
   `rights`, `library`, `deploy`, `deployments`, `cursors` and `health` events (the last published as an observation ends, which also makes the

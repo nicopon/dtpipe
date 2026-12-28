@@ -4,6 +4,7 @@ using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
 using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Jobs.Coordinator;
+using DtPipe.Tests.Shared;
 using Microsoft.AspNetCore.SignalR;
 using Xunit;
 
@@ -26,17 +27,25 @@ public sealed partial class ArmedDeploymentTests
         public string? Produces { get; set; } = ContractOf(PinnedHash);
         public string? Error { get; set; }
         public string? Refuses { get; set; }
+
+        /// <summary>Whether <see cref="Error"/> is a read that time ended.</summary>
+        public bool TimedOut { get; set; }
+
+        /// <summary>What reaching the node ends with in place of an answer.</summary>
+        public Exception? Fails { get; set; }
         public SourceCheck Judges { get; set; } = new(SourceVerdicts.Unread, "The node was not expected to be asked.");
         public ConcurrentQueue<string> Calls { get; } = new();
 
         public Task<T> InvokeCoreAsync<T>(string method, object?[] args, CancellationToken cancellationToken = default)
         {
             Calls.Enqueue(method);
+            if (Fails is { } failure) return Task.FromException<T>(failure);
             object answer = method switch
             {
                 NodeChannel.SampleBrick => new BrickSample(Error is null ? [] : null, Error, Error is null ? Produces : null),
-                NodeChannel.ObserveBrick => new BrickObservation(Error is null && Refuses is null ? Produces : null, Error, Refuses),
+                NodeChannel.ObserveBrick => new BrickObservation(Error is null && Refuses is null ? Produces : null, Error, Refuses, TimedOut),
                 NodeChannel.CheckSource => Judges,
+                NodeChannel.CheckSink => new SinkCheck(Error is null, Error ?? "", TimedOut),
                 _ => throw new NotSupportedException(method),
             };
             return Task.FromResult((T)answer);
@@ -161,6 +170,61 @@ public sealed partial class ArmedDeploymentTests
         Assert.Contains("The query gives no name to columns 2, 4.", Cause(lost, HealthCauses.ContractUnobserved).Message);
         Assert.Equal(RunState.Refused, refused.State);
         Assert.Contains("The query gives no name to columns 2, 4.", refused.Refusal);
+    }
+
+    public static TheoryData<string, Exception?, bool, bool> Unanswered() => new()
+    {
+        { "dtpipe did not answer within 35s.", null, true, true },
+        { "n did not answer within 40s.", new OperationCanceledException(), false, true },
+        { "The table is gone.", null, false, false },
+        { "the connection of its replica", new IOException("closed"), false, false },
+    };
+
+    /// <summary>
+    /// Time says nothing of a source: its run goes ahead, held to the pinned contract, the health telling it. An error of the source and a node
+    /// that cannot be reached refuse it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Unanswered))]
+    public async Task Time_Alone_Lets_A_Run_Go_Unobserved_Held_To_The_Pin(string said, Exception? fails, bool timedOut, bool goes)
+    {
+        var node = await ArmedObservedAsync("contract", NodeChannel.ObserveBrick);
+        (node.Error, node.Fails, node.TimedOut) = (said, fails, timedOut);
+
+        var run = await LaunchedAsync();
+        var view = await ViewWhenAsync(v => v.Causes.Any(c => c.Code == HealthCauses.ContractUnobserved));
+
+        var cause = Cause(view, HealthCauses.ContractUnobserved);
+        Assert.Contains(said, cause.Message);
+        Assert.Equal(goes ? HealthSeverity.Warning : HealthSeverity.Critical, cause.Severity);
+        if (!goes)
+        {
+            Assert.Equal(RunState.Refused, run.State);
+            Assert.Contains(said, run.Refusal);
+            return;
+        }
+        Assert.Equal(RunState.Succeeded, run.State);
+        Assert.Equal(BindingVerdicts.Unobserved, Assert.Single(run.Plan!.Bindings).Verdict);
+        Assert.Equal(
+            new ContractLaunch(ContractOf(PinnedHash), ContractRules.Same, Unobserved: true),
+            Assert.Single(_runs.Specs).Fragments.Single(f => f.Name == "p@n").Contracts!["src"]);
+    }
+
+    [Theory]
+    [InlineData(true, BindingVerdicts.Unobserved, false)]
+    [InlineData(false, BindingVerdicts.Unread, true)]
+    public async Task A_Sink_That_Time_Kept_From_Telling_Lets_The_Run_Go(bool timedOut, string verdict, bool blocking)
+    {
+        _hub = new ObservedNode { Error = "dtpipe did not answer within 35s.", TimedOut = timedOut };
+        BindingVerifier? verifier = null;
+        _verifier = (bricks, nodes) => verifier = new BindingVerifier(bricks, nodes, _bus, _options, _time);
+        Restart();
+        var sink = TestBricks.Announced("dst", BrickKind.Sink, """{"output":"sqlite:a"}""", "sink");
+        await NodeAsync("n", "crm", NodeRole.Data, sink);
+
+        var found = await verifier!.VerdictAsync(new Binding("n", "dst", "compatible", BindingPin.Of(sink.Version, ContractOf(PinnedHash))), CancellationToken.None);
+
+        Assert.Equal((verdict, blocking, null), (found.Verdict, found.Blocking, found.Contract));
     }
 
     [Theory]

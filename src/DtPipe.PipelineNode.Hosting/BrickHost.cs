@@ -260,7 +260,7 @@ internal sealed class BrickHost(
     /// read, and said so apart from a source that fails; a source that shows no column has no contract, which is no error.
     /// </summary>
     public Task<BrickObservation> ObserveAsync(string id) =>
-        GateAsync(deadline => ObserveCoreAsync(id, deadline), error => new BrickObservation(null, error));
+        GateAsync(deadline => ObserveCoreAsync(id, deadline), error => new BrickObservation(null, error, TimedOut: true));
 
     private async Task<BrickObservation> ObserveCoreAsync(string id, DateTimeOffset deadline)
     {
@@ -279,7 +279,7 @@ internal sealed class BrickHost(
         }
         catch (Exception ex)
         {
-            return new BrickObservation(null, ex.Message);
+            return new BrickObservation(null, ex.Message, TimedOut: ex is TimeoutException);
         }
     }
 
@@ -291,7 +291,7 @@ internal sealed class BrickHost(
     /// <see cref="SourceVerdicts.Unread"/>, never a verdict.
     /// </summary>
     public Task<SourceCheck> CheckSourceAsync(string id, string pinnedContract, string mode) =>
-        GateAsync(deadline => CheckSourceCoreAsync(id, pinnedContract, mode, deadline), error => new SourceCheck(SourceVerdicts.Unread, error));
+        GateAsync(deadline => CheckSourceCoreAsync(id, pinnedContract, mode, deadline), error => new SourceCheck(SourceVerdicts.Unread, error, TimedOut: true));
 
     private async Task<SourceCheck> CheckSourceCoreAsync(string id, string pinnedContract, string mode, DateTimeOffset deadline)
     {
@@ -300,7 +300,8 @@ internal sealed class BrickHost(
         try
         {
             var sample = await SampleCoreAsync(id, 1, null, deadline);
-            if (sample.Arrow is null) return new SourceCheck(SourceVerdicts.Unread, sample.Error ?? $"{node} sent no sample of '{id}'.");
+            // A sample says why it failed in words alone: past the deadline, it was the time.
+            if (sample.Arrow is null) return new SourceCheck(SourceVerdicts.Unread, sample.Error ?? $"{node} sent no sample of '{id}'.", DateTimeOffset.UtcNow >= deadline);
             if (sample.Contract is null) return new SourceCheck(SourceVerdicts.Unread, $"{node} captured no contract of '{id}'.");
             var (pinned, now) = (BindingPin.HashOf(pinnedContract), BindingPin.HashOf(sample.Contract));
             if (pinned is null || now is null) return new SourceCheck(SourceVerdicts.Unread, "A contract has no hash.");
@@ -315,7 +316,7 @@ internal sealed class BrickHost(
         }
         catch (Exception ex)
         {
-            return new SourceCheck(SourceVerdicts.Unread, ex.Message);
+            return new SourceCheck(SourceVerdicts.Unread, ex.Message, TimedOut: ex is TimeoutException);
         }
     }
 
@@ -367,7 +368,7 @@ internal sealed class BrickHost(
     /// from <c>arrow:-</c>, which inspects the target and writes nothing.
     /// </summary>
     public Task<SinkCheck> CheckSinkAsync(string id, string contractJson) =>
-        GateAsync(deadline => CheckSinkCoreAsync(id, contractJson, deadline), error => new SinkCheck(false, error));
+        GateAsync(deadline => CheckSinkCoreAsync(id, contractJson, deadline), error => new SinkCheck(false, error, TimedOut: true));
 
     private async Task<SinkCheck> CheckSinkCoreAsync(string id, string contractJson, DateTimeOffset deadline)
     {
@@ -381,7 +382,7 @@ internal sealed class BrickHost(
         }
         catch (Exception ex)
         {
-            return new SinkCheck(false, ex.Message);
+            return new SinkCheck(false, ex.Message, TimedOut: ex is TimeoutException);
         }
     }
 

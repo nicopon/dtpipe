@@ -10,9 +10,9 @@ namespace DtPipe.Coordinator.Server.Library;
 /// <summary>
 /// What a binding's mode found of its brick, a <see cref="BindingVerdicts"/> word and its report. <see cref="Blocking"/>: the verdict
 /// that refuses a run, <see cref="BindingVerdicts.Breaking"/> or <see cref="BindingVerdicts.Unread"/> (nothing recent says what the brick
-/// produces, which is no verdict on it but never lets a run through). <see cref="Contract"/> is what a source was observed to produce when
-/// the verdict was given, which a run that starts on it holds the source to: null for a sink and where nothing was observed. Never the
-/// pinned one, and shown nowhere.
+/// produces, which is no verdict on it but never lets a run through). <see cref="Contract"/> is what a run that starts on the verdict holds
+/// its source to, null for a sink: what the source was observed to produce when the verdict was given, never the pinned one, or, on
+/// <see cref="BindingVerdicts.Unobserved"/> alone, the pinned one, since nothing else is known of the source. It is shown nowhere.
 /// </summary>
 public sealed record BindingVerdict(string Verdict, string Report = "")
 {
@@ -25,9 +25,10 @@ public sealed record BindingVerdict(string Verdict, string Report = "")
 /// <summary>
 /// What is known of a bound brick's contract without waiting for its node. <see cref="Verdict"/> is what the binding's mode finds of the
 /// last observation that could be read, made at <see cref="ReadAt"/>, and null when there is none that still counts;
-/// <see cref="Unread"/> says why the last attempt failed, and is null when it did not. Neither: the first one is being made.
+/// <see cref="Failure"/> says why the last attempt failed, <see cref="BindingVerdicts.Unread"/> or <see cref="BindingVerdicts.Unobserved"/>
+/// with its report, and is null when it did not. Neither: the first one is being made.
 /// </summary>
-public sealed record BindingObservation(BindingVerdict? Verdict, DateTimeOffset ReadAt, string? Unread);
+public sealed record BindingObservation(BindingVerdict? Verdict, DateTimeOffset ReadAt, BindingVerdict? Failure);
 
 /// <summary>
 /// The contracts of the bound bricks, as their nodes observe them. A brick pinned with a contract is observed whatever its version: its
@@ -40,6 +41,11 @@ public sealed record BindingObservation(BindingVerdict? Verdict, DateTimeOffset 
 /// (<see cref="Observe"/>, which starts one in the background and never waits) or a launch (<see cref="VerdictAsync"/>, which waits for it)
 /// makes one: nothing here asks a node of its own accord. While a new one is made, and when it fails, the last one that could be read
 /// holds, until <see cref="AgesUntilLost"/> ages have passed over it.
+/// </para>
+/// <para>
+/// Once nothing holds any more, what ended the last attempt decides. Time alone (a slow first row, no place for the read, on the node or
+/// here) says nothing of the brick: the run goes ahead, its source held to the pinned contract by its own node. An error of the source and
+/// a node that is away refuse it.
 /// </para>
 /// <para>
 /// A pin without a contract gives nothing to observe, and a tolerant binding refuses nothing: a launch asks no node for either.
@@ -77,7 +83,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
 
         /// <summary>A run refused the source on what was found: it is read again before it is believed, however recent.</summary>
         public bool Outdated;
-        public string? Error;
+        public BindingVerdict? Failure;
         public DateTimeOffset FailedAt;
         public Task? Reading;
     }
@@ -106,13 +112,16 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
             if (watch.Found is { } found && !watch.Outdated && _time.GetUtcNow() - watch.ReadAt < _age && Under(mode, found) is { Blocking: false } verdict) return verdict;
             reading = watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin), CancellationToken.None);
         }
-        string? late = null;
+        BindingVerdict? late = null;
         try { await reading.WaitAsync(LaunchBound, _time, ct); }
-        catch (TimeoutException) { late = $"{brick.Node} did not answer within {LaunchBound.TotalSeconds:F0}s."; }
+        catch (TimeoutException) { late = Unanswered(brick, LaunchBound); }
         lock (_lock)
         {
-            var error = late ?? watch.Error;
-            return watch.Found is { } found && (error is null || !Lost(watch)) ? Under(mode, found) : new BindingVerdict(BindingVerdicts.Unread, error ?? "");
+            var failure = late ?? watch.Failure;
+            if (watch.Found is { } found && (failure is null || !Lost(watch))) return Under(mode, found);
+            return failure is { Verdict: BindingVerdicts.Unobserved } && brick.Kind == BrickKind.Source
+                ? failure with { Contract = pin.Contract }
+                : failure ?? new BindingVerdict(BindingVerdicts.Unread);
         }
     }
 
@@ -127,10 +136,10 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         {
             var watch = WatchOf(brick, pin);
             var now = _time.GetUtcNow();
-            if ((watch.Found is null || watch.Outdated || now - watch.ReadAt >= _age) && (watch.Error is null || now - watch.FailedAt >= _retry))
+            if ((watch.Found is null || watch.Outdated || now - watch.ReadAt >= _age) && (watch.Failure is null || now - watch.FailedAt >= _retry))
                 watch.Reading ??= Task.Run(() => ReadAsync(watch, brick, pin));
-            var counts = watch.Found is not null && (watch.Error is null || !Lost(watch));
-            return new BindingObservation(counts ? Under(Bindings.ModeOf(binding), watch.Found!) : null, watch.ReadAt, watch.Error);
+            var counts = watch.Found is not null && (watch.Failure is null || !Lost(watch));
+            return new BindingObservation(counts ? Under(Bindings.ModeOf(binding), watch.Found!) : null, watch.ReadAt, watch.Failure);
         }
     }
 
@@ -152,6 +161,12 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
             ? $"brick could not be checked: {verdict.Report}"
             : $"contract changed beyond it (if the change is meant, publish the pipeline again, then deploy it): {verdict.Report}")).TrimEnd();
     }
+
+    /// <summary>What an attempt that could not tell is worth: nothing on the brick, and a run goes ahead without it when time alone ended it.</summary>
+    private static BindingVerdict Failed(bool timedOut, string report) => new(timedOut ? BindingVerdicts.Unobserved : BindingVerdicts.Unread, report);
+
+    private static BindingVerdict Unanswered(BrickView brick, TimeSpan bound) =>
+        Failed(timedOut: true, $"{brick.Node} did not answer within {bound.TotalSeconds:F0}s.");
 
     private bool Lost(Watch watch) => _time.GetUtcNow() - watch.ReadAt >= _age * AgesUntilLost;
 
@@ -177,14 +192,14 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         }
         catch (Exception ex)
         {
-            // An offline node, no place for the read, a timeout: none of them says what the brick is.
-            found = new BindingVerdict(BindingVerdicts.Unread, ex is OperationCanceledException
-                ? $"{brick.Node} did not answer within {NodeBound.TotalSeconds:F0}s." : $"{brick.Node}: {ex.Message}");
+            found = ex is OperationCanceledException
+                ? Unanswered(brick, NodeBound)
+                : Failed(ex is TimeoutException, $"{brick.Node}: {ex.Message}");
         }
         lock (_lock)
         {
-            if (found.Verdict == BindingVerdicts.Unread) (watch.Error, watch.FailedAt) = (found.Report, _time.GetUtcNow());
-            else (watch.Found, watch.ReadAt, watch.Error, watch.Outdated) = (found, at, null, false);
+            if (found.Verdict is BindingVerdicts.Unread or BindingVerdicts.Unobserved) (watch.Failure, watch.FailedAt) = (found, _time.GetUtcNow());
+            else (watch.Found, watch.ReadAt, watch.Failure, watch.Outdated) = (found, at, null, false);
             watch.Reading = null;
         }
         bus.Publish(Subject, new { });
@@ -200,11 +215,13 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         {
             var sink = await nodes.AskAsync<SinkCheck>(
                 brick.Node, NodeChannel.CheckSink, [brick.Id, pin.Contract], NodeBound, CancellationToken.None, wait: _age);
-            return new BindingVerdict(sink.Accepted ? BindingVerdicts.Accepted : sink.Judged ? BindingVerdicts.Breaking : BindingVerdicts.Unread, sink.Report);
+            return sink.Accepted || sink.Judged
+                ? new BindingVerdict(sink.Accepted ? BindingVerdicts.Accepted : BindingVerdicts.Breaking, sink.Report)
+                : Failed(sink.TimedOut, sink.Report);
         }
 
         var seen = await ObservedAsync(brick);
-        if (seen.Error is { } error) return new BindingVerdict(BindingVerdicts.Unread, error);
+        if (seen.Error is { } error) return Failed(seen.TimedOut, error);
         if (seen.Refused is { } refused)
         {
             if (pin.Version == brick.Version) return new BindingVerdict(BindingVerdicts.Unwatched, refused);
@@ -223,7 +240,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
             SourceVerdicts.Same => BindingVerdicts.Same,
             SourceVerdicts.Compatible => check.Report.Length == 0 ? BindingVerdicts.Same : BindingVerdicts.Compatible,
             SourceVerdicts.Breaking => BindingVerdicts.Breaking,
-            _ => BindingVerdicts.Unread,
+            _ => Failed(check.TimedOut, check.Report).Verdict,
         }, check.Report)
         { Contract = seen.Contract };
     }

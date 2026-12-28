@@ -235,7 +235,8 @@ none. One node per process, which is one replica of its node's identity; a secon
   `schema-load-mode` on the branch the node composed: the brick's text and its version do not move. A brick that says its schema or its
   types (`BrickRules.SaysItsSchema`), one that carries steps (its contract is the one after them, not its source's) and one whose
   parameters a run gives another value than their defaults (an observation reads with those) are left as they are: the node alone holds
-  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch. The
+  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch, and so is
+  a contract marked `Unobserved` that would be left aside, unless the brick declares its own `schema-load`: nothing else guards that run. The
   child writes why it refused a source at `FragmentLaunch.SchemaRefusalPath`, beside the contracts; `ReplicaRuns` reads it before the
   directory goes and sends it in `FragmentExit.SchemaRefusal`, cut to what a message of the channel holds. The host and its dtpipe may
   be of two releases: `NodeAgent` asks the binary for the flag (`DtPipeCommand.KnowsFlagAsync`) before it announces

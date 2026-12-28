@@ -43,7 +43,7 @@ public static class HealthCauses
     /// <summary>What a bound brick produces, or what its target accepts, is no longer the pinned contract; critical when the binding's mode refuses the change.</summary>
     public const string ContractDrift = "contract-drift";
 
-    /// <summary>The contract of a bound brick could not be read: a warning while an earlier reading still counts, critical past it.</summary>
+    /// <summary>The contract of a bound brick could not be read: a warning while an earlier reading still counts, or when time alone ended the last one; critical otherwise.</summary>
     public const string ContractUnobserved = "contract-unobserved";
 
     /// <summary>A brick's contract cannot be observed by its nature (a sample run refuses it, or its source shows no column). Told, never a reason to refuse a launch.</summary>
@@ -318,10 +318,12 @@ public sealed class PipelineHealth
             yield return Cause(HealthCauses.BrickChanged, $"{where}, and its brick changed since the check.", HealthSeverity.Info);
 
         if (_verifier.Observe(binding) is not { } observed) yield break;
-        if (observed.Unread is { } error)
-            yield return observed.Verdict is null
-                ? Cause(HealthCauses.ContractUnobserved, BindingVerifier.Refusal(alias, binding, new BindingVerdict(BindingVerdicts.Unread, error)), HealthSeverity.Critical)
-                : Cause(HealthCauses.ContractUnobserved, $"{where}, and its contract could not be read again; what was read at {observed.ReadAt:u} still counts: {error}", HealthSeverity.Warning);
+        if (observed.Failure is { } failure)
+            yield return observed.Verdict is not null
+                ? Cause(HealthCauses.ContractUnobserved, $"{where}, and its contract could not be read again; what was read at {observed.ReadAt:u} still counts: {failure.Report}", HealthSeverity.Warning)
+                : failure.Blocking
+                    ? Cause(HealthCauses.ContractUnobserved, BindingVerifier.Refusal(alias, binding, failure), HealthSeverity.Critical)
+                    : Cause(HealthCauses.ContractUnobserved, $"{where}, and its brick could not be read in time; a launch goes ahead, held to the contract of the last check: {failure.Report}", HealthSeverity.Warning);
         else if (observed.Verdict is null)
             yield return Cause(HealthCauses.VerdictPending, $"{where}, and its contract has not been read yet: the node is being asked.", HealthSeverity.Warning);
 
