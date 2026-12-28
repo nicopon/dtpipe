@@ -152,6 +152,8 @@ See [Jobs and production](production.md).
 
 - You choose the columns. Nothing scans for personal data, and a free-text column that quotes a
   name stays as it is.
+- A `--mask` pattern shorter than the value leaves the rest in clear. Without a pattern
+  (`--mask iban`), the whole value is covered.
 - Masking and faking do not prove anonymity: a rare combination of postcode, birth date and job
   title can still identify someone. Drop what you do not need (`--drop`, `--project`) and round
   what you can (`--compute`).

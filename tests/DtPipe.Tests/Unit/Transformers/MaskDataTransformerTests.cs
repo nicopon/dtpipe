@@ -1,5 +1,8 @@
 using Apache.Arrow.Types;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
+using DtPipe.Core.Options;
+using DtPipe.Core.Pipelines;
 using DtPipe.Transformers.Arrow.Mask;
 using AwesomeAssertions;
 using Xunit;
@@ -51,6 +54,36 @@ public class MaskDataTransformerTests
         var result = await transformer.TransformBatchAsync(batch);
 
         TestBatchBuilder.GetVal(result!, 0, 0).Should().Be("06******78");
+    }
+
+    private const string Address = "alice.martin.long@corp.test";
+
+    [Theory]
+    [InlineData("EMAIL")]
+    [InlineData("EMAIL:")]
+    [InlineData("EMAIL=")]
+    public async Task Without_A_Pattern_The_Whole_Value_Is_Covered(string mapping)
+        => (await MaskedAsync(new MaskDataTransformer(new MaskOptions { Mask = [mapping] }))).Should().Be(new string('*', Address.Length));
+
+    /// <summary>A job file spells no pattern as YAML spells no value.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("~")]
+    [InlineData("null")]
+    public async Task A_Job_File_Without_A_Pattern_Covers_The_Whole_Value(string pattern)
+    {
+        var factory = new MaskDataTransformerFactory(new OptionsRegistry());
+        var options = factory.CreateOptionsFromYaml(new TransformerConfig { Type = "mask", Mappings = new() { ["EMAIL"] = pattern } });
+
+        (await MaskedAsync(factory.CreateFromOptions(options!)!)).Should().Be(new string('*', Address.Length));
+    }
+
+    private static async Task<object?> MaskedAsync(IDataTransformer step)
+    {
+        var columns = new List<PipeColumnInfo> { new("EMAIL", typeof(string), true) };
+        await step.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        var result = await ((IColumnarTransformer)step).TransformBatchAsync(TestBatchBuilder.FromRows(columns, new object?[] { Address }));
+        return TestBatchBuilder.GetVal(result!, 0, 0);
     }
 
     [Fact]

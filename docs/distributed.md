@@ -180,8 +180,8 @@ table finds the person again from `id`. Drop or empty each column that names som
   rows do not have, so a misspelled name hides nothing.
 - End with `project`: a column added to the table later stays on the node, and a listed column that
   is gone stops the run.
-- A mask covers as many characters as its pattern has, 15 when the pattern is empty, and the rest
-  of a longer value leaves in clear. `null` and `overwrite` hide a value of any length.
+- A mask covers as many characters as its pattern has, and the rest of a longer value leaves in
+  clear. An empty pattern, `null` and `overwrite` hide a value of any length.
 - `schema-load` still describes the table, before the steps.
 - A step takes no `${{param://name}}`: whoever starts a run would choose what is hidden.
 - Only a source carries steps. A brick that writes one is refused.
