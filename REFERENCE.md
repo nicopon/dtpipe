@@ -843,8 +843,13 @@ dtpipe -i sales.parquet -o az://my-workspace/MyLakehouse.Lakehouse/Files/Landing
   that fails or is cancelled before that leaves the existing object untouched. A failure during
   the commit itself can leave its outcome unknown.
 - **S3 uploads**: a run that fails or is cancelled aborts its multipart upload. A process killed
-  outright cannot, so give the bucket a lifecycle rule that removes incomplete uploads. One object
-  holds at most 10,000 parts of 8 MiB, about 78 GiB.
+  outright cannot, and a store that has stopped answering does not take the abort. The upload then
+  stays, invisible and billed: give the bucket a lifecycle rule that removes incomplete uploads
+  (`AbortIncompleteMultipartUpload`). One object holds at most 10,000 parts of 8 MiB, about 78 GiB.
+- **An S3 store that stops answering** while its connections stay open: a request waits 5 minutes
+  for its answer and is tried three times, so the run fails after 15 minutes. The bytes of an object
+  being read get three tries of 100 seconds, so that read fails after 5 minutes. The abort of an
+  upload gets 30 seconds, which is how long a run cancelled with Ctrl-C may still take.
 - **Reads glob natively**: `s3://bucket/dt=*/part-*.parquet` and
   `az://container/dt=*/part-*.parquet` read every match in key order, and matching nothing is an
   error. The locations of a glob must share column names and types, as in
@@ -1438,15 +1443,28 @@ Hooks (`--pre-exec` and the others) are refused.
 
 **One snapshot per run.** A run commits at its end, once. A run that fails or is cancelled before
 that commits nothing and deletes the data files it wrote, and so does one whose commit the catalog
-refuses. A missing namespace and a missing table are created
-when the first row arrives, or at the end of a run with none, and stay when the run then fails. An
-`Append`, an `Upsert` or an `Ignore` with no row commits nothing into a table that exists, and
-neither does an `Ignore` whose every key the table holds.
+refuses. A missing namespace and a missing table are created when the first row arrives, or at the
+end of a run with none, and stay when the run then fails. An `Append`, an `Upsert` or an `Ignore`
+with no row commits nothing into a table that exists, and neither does an `Ignore` whose every key
+the table holds.
 
 **A commit without an answer.** A request to a REST catalog is given up after 30 seconds. When the
 answer to the commit is lost or does not come, the run fails, says that its rows may be in the
 table, and leaves its files. A run cancelled during its commit waits 5 seconds more for the answer,
 then exits `130` with the same warning.
+
+**A store that stops answering.** A request to S3 is given up after
+[15 minutes](#object-storage-s3-azure), and so is each request of the clean-up that follows: one to
+abort an upload in progress, one to delete each data file the run began, one after the other. A read
+fails after 15 minutes, a write into one data file after 30 to 45, and each further file adds 15.
+Ctrl-C ends a read at once. It ends the work of a write, not its clean-up: the run exits `130` after
+15 minutes for each file, and 15 more when an upload was in progress. A second Ctrl-C changes
+nothing. A `SIGTERM` (`kill <pid>`) ends the process at once, without the clean-up.
+
+What such a run leaves is in no snapshot, so no reader sees it, and the run does not list it. The
+bucket's lifecycle rule for incomplete uploads removes the upload. The data files already written
+stay until an engine removes the table's orphan files, as Spark's `remove_orphan_files` does. Never
+expire a table's objects by age: such a rule deletes the files its snapshots name.
 
 **Two runs at once.** An `Append` that another writer beat tries again on the new snapshot, as often
 as the table's `commit.retry.*` properties allow. It fails and commits nothing when that writer

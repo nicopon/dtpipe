@@ -124,6 +124,10 @@ The data files come first, and one commit names them at the very end, so a reade
 of a run. A run that fails or is cancelled (exit `130`) before that commits nothing and deletes the
 files it wrote. When it had to create the table, the table stays, empty.
 
+A store that has stopped answering deletes nothing: an unfinished upload and data files may stay. No
+snapshot names them, so no reader sees them. Give the bucket a lifecycle rule that removes
+incomplete uploads, and remove the files with an engine, such as Spark's `remove_orphan_files`.
+
 Two runs that append at once both succeed: the second one tries again after the first. An `Append`
 fails when another writer changed the table's columns since the run read them, and any other
 strategy fails when another writer committed at all. Run it again.
@@ -210,6 +214,9 @@ Spark reads no table that has a `time` column. pyiceberg and DuckDB read both.
 - An unsigned 64-bit integer and a duration are refused, each with the cast that brings it to a type
   the table takes.
 - A column of type `variant`, `geometry`, `geography` or `unknown` is refused, to read and to write.
+- A run whose S3 store stops answering ends, but
+  [after many minutes](../../REFERENCE.md#object-storage-s3-azure). A write cancelled with Ctrl-C
+  waits too: [how long, and how to end it](../../REFERENCE.md#apache-iceberg).
 - An S3-compatible store must support conditional writes (`If-None-Match: *`): data files are
   created with that header.
 - Hooks (`--pre-exec` and the others) are refused: an Iceberg table runs no command.
