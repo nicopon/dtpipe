@@ -948,7 +948,8 @@ beside it as anywhere.
 > and a step two of whose inputs both come from `s` are refused before anything is read, naming the
 > step, `s` and the two inputs: one reading can wait for the other, and the run would never end.
 > Open the source again in a branch of its own, or do both readings in one `--sql` step over `s`,
-> through a CTE. Several branches may read `s`, as long as no step reads two of them.
+> through a CTE. Several branches may read `s`, as long as no step reads two of them. The
+> coordinator refuses the plan of such a pipeline too, whatever nodes the two inputs run on.
 
 #### Binding a fragment's boundary
 
