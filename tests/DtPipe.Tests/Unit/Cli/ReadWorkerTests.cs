@@ -1,6 +1,7 @@
 using System.Text.Json;
 using DtPipe.Cli.Worker;
 using DtPipe.Jobs;
+using Microsoft.Data.Sqlite;
 using Xunit;
 using static DtPipe.Jobs.ReadWorkerProtocol;
 
@@ -106,6 +107,51 @@ public sealed class ReadWorkerTests : IDisposable
             Assert.DoesNotContain("r1", responses[2].Stderr);
             return 0;
         });
+    }
+
+    /// <summary>A database replaced between two requests, as a nightly drop does, is read in the file that stands there now.</summary>
+    [Fact]
+    public async Task A_Sqlite_File_Replaced_Between_Two_Requests_Is_Read_Anew()
+    {
+        var database = Database("base.sqlite", "old");
+        string Read(long id) => Line(Request(id, Path.Combine(_root, $"r{id}"),
+            "--input", "sqlite:" + database, "--query", "SELECT name FROM t", "--output", $"csv:{_root}/out-{id}.csv"));
+
+        await ConsoleSerialLock.RunAsync(async () =>
+        {
+            var requests = new Requests(() => Read(1), () =>
+            {
+                File.Move(Database("next.sqlite", "new"), database, overwrite: true);
+                return Read(2);
+            });
+
+            Assert.Equal(0, await ReadWorker.ServeAsync(requests, new StringWriter(), CancellationToken.None));
+
+            Assert.Equal(["name", "old"], File.ReadAllLines(Path.Combine(_root, "out-1.csv")));
+            Assert.Equal(["name", "new"], File.ReadAllLines(Path.Combine(_root, "out-2.csv")));
+            return 0;
+        });
+    }
+
+    /// <summary>A database whose table <c>t</c> holds one name, on a connection that leaves no hold on the file.</summary>
+    private string Database(string file, string name)
+    {
+        var path = Path.Combine(_root, file);
+        using var connection = new SqliteConnection($"Data Source={path};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = $"CREATE TABLE t(name TEXT); INSERT INTO t VALUES ('{name}');";
+        command.ExecuteNonQuery();
+        return path;
+    }
+
+    /// <summary>The request lines of a host, each made when the worker asks for it: once it has answered the one before.</summary>
+    private sealed class Requests(params Func<string>[] lines) : TextReader
+    {
+        private int _next;
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) =>
+            new(_next < lines.Length ? lines[_next++]() : null);
     }
 
     [Fact]
