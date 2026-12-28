@@ -256,6 +256,9 @@ Setup, levels and checks: [Sealing the data plane](deploy/security.md#sealing-th
 
 ## Limits
 
+- **One reading of a branch per step:** The plan of a step that reads one branch twice is refused,
+  even when the two readings run on two nodes
+  ([the rule and the way out](guides/dag.md#the-rules-that-catch-people-out)).
 - **Single active coordinator:** State and run history survive restarts, while in-flight runs end as
   errors. On PostgreSQL or SQL Server, a [passive standby](deploy/storage-and-ha.md#passive-standby)
   can wait to take over.

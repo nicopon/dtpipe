@@ -169,6 +169,10 @@ public sealed class PlanBuilder(
             return Result(unitViews);
         }
 
+        // Judged on the whole job: a child judges its own fragment, and two inputs that meet across nodes are in none.
+        errors.AddRange(RepeatedReading.Refusals([.. units.Select(u => (u.Id, u.DependsOn))], StringComparer.Ordinal));
+        if (errors.Count > 0) return Result(unitViews);
+
         // 2. One fragment per node, whole units copied in.
         var drafts = new Dictionary<string, FragmentDraft>(StringComparer.Ordinal);
         FragmentDraft DraftOf(string node) => drafts.TryGetValue(node, out var d)

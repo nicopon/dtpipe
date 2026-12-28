@@ -416,4 +416,53 @@ public sealed class PlanRightsTests : IDisposable
         Assert.Empty(plan.Fragments);
         Assert.Empty(plan.Edges);
     }
+
+    /// <summary>
+    /// <c>both</c> reads <c>s</c> through <c>x</c>, on the node of <c>s</c>, and through <c>y</c>, on the runner: no fragment holds
+    /// the whole shape, so no child sees it, and the run would wait for itself across the two nodes.
+    /// </summary>
+    [Theory]
+    [InlineData("both:\n  from: y,x\n  provider-options:\n    merge: {}\n", "'y' and 'x'")]
+    [InlineData("both:\n  from: x\n  ref: [y]\n  provider-options:\n    sql:\n      query: SELECT x.* FROM x JOIN y USING (id)\n", "'x' and 'y'")]
+    public void A_Step_That_Reads_One_Branch_Twice_Through_Two_Nodes_Is_Refused_Naming_It_The_Branch_And_Both_Inputs(string step, string ways)
+    {
+        Announce("src", "crm", NodeRole.Data, [], [NodeAnnouncement.RawFragments]);
+        var rights = Rights(("src", ["crm"], true), ("r", ["run"], true), ("d", ["data"], true));
+        foreach (var group in new[] { "crm", "data" }) { Allow(rights, group, "run"); Allow(rights, "run", group); }
+        Allow(rights, "crm", "data");
+
+        var job = "s:\n  input: generate:10\nx:\n  from: s\ny:\n  from: s\n  provider-options:\n    sql:\n      query: SELECT * FROM s ORDER BY id DESC\n"
+                  + step + "load:\n  from: both\n  output: csv:out.csv\n";
+        var placement = new Dictionary<string, string> { ["s"] = "src", ["x"] = "src", ["y"] = "r", ["both"] = "r", ["load"] = "d" };
+
+        var plan = PlanJob(rights, job, placement);
+
+        Assert.False(plan.Deployable);
+        Assert.StartsWith($"Branch 'both' reads 's' more than once, as {ways}: ", Assert.Single(plan.Errors));
+        Assert.Empty(plan.Fragments);
+        Assert.Empty(plan.Edges);
+    }
+
+    [Fact]
+    public void A_Reference_Table_Two_Steps_Read_Is_Planned()
+    {
+        Announce("src", "crm", NodeRole.Data, [], [NodeAnnouncement.RawFragments]);
+        var rights = Rights(("src", ["crm"], true), ("r", ["run"], true), ("d", ["data"], true));
+        foreach (var group in new[] { "crm", "data" }) { Allow(rights, group, "run"); Allow(rights, "run", group); }
+        Allow(rights, "crm", "data");
+
+        const string sql = "  provider-options:\n    sql:\n      query: SELECT 1\n";
+        const string job = "a:\n  input: generate:10\nb:\n  input: generate:10\nt:\n  input: generate:10\n"
+                           + "ja:\n  from: a\n  ref: [t]\n" + sql + "jb:\n  from: b\n  ref: [t]\n" + sql
+                           + "la:\n  from: ja\n  output: csv:a.csv\nlb:\n  from: jb\n  output: csv:b.csv\n";
+        var placement = new Dictionary<string, string>
+        {
+            ["a"] = "src", ["b"] = "src", ["t"] = "src", ["ja"] = "r", ["jb"] = "r", ["la"] = "d", ["lb"] = "d",
+        };
+
+        var plan = PlanJob(rights, job, placement);
+
+        Assert.Empty(plan.Errors);
+        Assert.True(plan.Deployable);
+    }
 }

@@ -789,7 +789,9 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   authorization from each upstream source group to the consumer groups. The closure is exact, never widened to every unit a
   runner holds: a branch reads no alias it does not declare (`DuckDBSqlProcessorEdgesOnlyTests`), and a runner's fragment
   reaches no file or database (`RunnerEndpoints`), so two flows through one runner need no grant between their groups. A
-  cycle among the units refuses the plan, naming them. `[CI: PlanRightsTests]` `*` in the matrix stands for any group on either side (such as `*` → `runner`
+  cycle among the units refuses the plan, naming them, and so does a step two of whose inputs come from one unit, whatever
+  nodes they run on: `RepeatedReading` (`DtPipe.Jobs`), the engine's own rule, read on the whole job because the child of a
+  fragment sees only its own branches. `[CI: PlanRightsTests]` `*` in the matrix stands for any group on either side (such as `*` → `runner`
   and `runner` → `*`), while `*` → `*` and `*` as an identity group are refused. **A runner of the rights
   (`Identity.Runner`, a node's flag) is open without a row**: `RightsStore.Allowed` allows any flow to or from a group that
   such an identity holds (`RunnerGroups`), and the closure above still decides what crosses it, so `data` → `data` stays the

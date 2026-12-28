@@ -5,6 +5,7 @@ using DtPipe.Contracts;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Pipelines.Dag;
+using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Pipeline;
 
@@ -178,7 +179,8 @@ public static class PipelineValidator
                      + "Only one writer of stdout is possible; bind each to its own location with --bind-output.");
 
         // 11. A step reads a branch once, whatever the branches in between.
-        if (!cyclic) errors.AddRange(BranchesReadMoreThanOnce(dag));
+        if (!cyclic)
+            errors.AddRange(RepeatedReading.Refusals([.. SourcesOf(dag).Select(s => (s.Key, (IReadOnlyList<string>)s.Value))], StringComparer.OrdinalIgnoreCase));
 
         // 12. A schema is declared for a source, so a branch with none of its own would run past it. A contract that stands in for
         //     the source ('from-contract') is held to it as the source is.
@@ -200,43 +202,6 @@ public static class PipelineValidator
         }
 
         return errors;
-    }
-
-    /// <summary>
-    /// One refusal for each step two of whose inputs come from one branch, naming the nearest they share.
-    /// The rows of a branch go to all its readers batch by batch, through channels that hold a few batches. A step may read
-    /// one input to its end before another: the channel of the one that waits fills, stops the branch both come from, and the
-    /// run never ends. An alias given twice has one channel, which its second reading finds empty.
-    /// </summary>
-    private static IEnumerable<string> BranchesReadMoreThanOnce(JobDagDefinition dag)
-    {
-        var sources = SourcesOf(dag);
-        foreach (var branch in dag.Branches)
-        {
-            var inputs = sources[branch.Alias].Select(alias => (Alias: alias, Origins: OriginsOf(alias, sources))).ToList();
-            List<string> ReadingsOf(string origin) =>
-                [.. inputs.Where(i => i.Origins.Contains(origin, StringComparer.OrdinalIgnoreCase)).Select(i => $"'{i.Alias}'")];
-
-            var shared = inputs.SelectMany(i => i.Origins).FirstOrDefault(origin => ReadingsOf(origin).Count > 1);
-            if (shared is null) continue;
-
-            yield return $"Branch '{branch.Alias}' reads '{shared}' more than once, as {string.Join(" and ", ReadingsOf(shared))}: "
-                       + "a step reads a branch once, since one reading can wait for the other without end. Give the second reading a copy of "
-                       + $"'{shared}' under another alias, which opens its source again, or do both in one SQL step over "
-                       + $"'{shared}', whose query may read a CTE of it several times.";
-        }
-    }
-
-    /// <summary><paramref name="alias"/>, then the branches its rows come from, the nearest first.</summary>
-    private static List<string> OriginsOf(string alias, Dictionary<string, List<string>> sources)
-    {
-        var origins = new List<string> { alias };
-        for (var i = 0; i < origins.Count; i++)
-        {
-            if (!sources.TryGetValue(origins[i], out var upstream)) continue;
-            origins.AddRange(upstream.Except(origins, StringComparer.OrdinalIgnoreCase));
-        }
-        return origins;
     }
 
     private static Dictionary<string, List<string>> SourcesOf(JobDagDefinition dag) => dag.Branches.ToDictionary(
