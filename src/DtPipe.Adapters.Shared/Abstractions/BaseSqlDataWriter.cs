@@ -57,6 +57,10 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     public IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
         => new TargetConversion(Placed(NormalizeColumns(columns), target));
 
+    /// <inheritdoc/>
+    public ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target)
+        => TargetConversion.Judge(column.Field, Holding(new TargetConversion.Column(0, SourceName(column), target), column));
+
     /// <summary>
     /// The batches of the run as the columns of its target, as the strategy left it: every cell a writer sends comes from there.
     /// A table the inspection does not see (one of the session itself) is the one the run's columns declare.

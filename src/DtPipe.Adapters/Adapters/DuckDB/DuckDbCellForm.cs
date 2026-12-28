@@ -3,6 +3,7 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DuckDB.NET.Native;
 using DuckTypes = DuckDB.NET.Native.NativeMethods.LogicalType;
@@ -117,6 +118,22 @@ internal sealed class DuckDbCellForm
             if (converted?.GetType() != _clr) throw new InvalidCastException();
             return converted;
         };
+    }
+
+    /// <summary>What <see cref="From"/> makes of the cells of <paramref name="sent"/>.</summary>
+    public ColumnConversion Judge(Field sent)
+    {
+        if (_element is not null)
+        {
+            if (sent.DataType is not ListType list) return ColumnConversion.None;
+            var element = _element.Judge(list.ValueField);
+            return _arrayLength is not null && element == ColumnConversion.Whole ? ColumnConversion.ByValue : element;
+        }
+
+        if (!_isElement && _clr == typeof(string) && _type != DuckDBType.Enum && CompositeCellJson.IsCompositeField(sent)) return ColumnConversion.Whole;
+
+        var conversion = ColumnConverterFactory.ConversionOf(ArrowTypeMap.GetClrTypeFromField(sent), _clr, _keeps);
+        return _type is DuckDBType.Enum or DuckDBType.UnsignedHugeInt && conversion == ColumnConversion.Whole ? ColumnConversion.ByValue : conversion;
     }
 
     /// <summary>

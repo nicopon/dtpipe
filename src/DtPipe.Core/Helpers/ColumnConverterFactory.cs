@@ -1,4 +1,5 @@
 using Apache.Arrow.Serialization.Mapping;
+using DtPipe.Core.Abstractions;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
@@ -60,10 +61,41 @@ public static class ColumnConverterFactory
         return Into(source, new Column(columnName, target, keeps, spelling.NativeType ?? target.Name, spelling.SourceType));
     }
 
+    /// <summary>
+    /// What <see cref="Build(Type, Type, string, ColumnKeeps)"/> makes of the values of <paramref name="sourceType"/> in a column of
+    /// <paramref name="targetType"/> that keeps <paramref name="keeps"/>, read off the conversion itself.
+    /// </summary>
+    public static ColumnConversion ConversionOf(Type sourceType, Type targetType, ColumnKeeps keeps = default)
+    {
+        var source = Nullable.GetUnderlyingType(sourceType) ?? sourceType;
+        var target = Nullable.GetUnderlyingType(targetType) ?? targetType;
+        // A duration has no text form a reader takes, so every text is refused.
+        if (source == typeof(string) && target == typeof(TimeSpan)) return ColumnConversion.None;
+        if (Named(source, new Column("", target, keeps, "", null)) is null) return ColumnConversion.None;
+        return KeepsEveryValue(source, target, keeps) ? ColumnConversion.Whole : ColumnConversion.ByValue;
+    }
+
+    private static bool KeepsEveryValue(Type source, Type target, ColumnKeeps keeps)
+    {
+        if (target == typeof(decimal) && keeps.Scale is int scale)
+            return source == typeof(bool) && keeps.Precision is int precision && precision > scale;
+        if (!JudgesValues(source, target, keeps)) return true;
+
+        return target == typeof(string) || source == typeof(bool)
+            || (source == typeof(string) || source == typeof(Guid)) && target == typeof(byte[])
+            || source == typeof(DateOnly)
+            || !CutsFraction(source, keeps) && ((source, target) == (typeof(TimeOnly), typeof(TimeSpan))
+                || (source, target) == (typeof(DateTime), typeof(DateTimeOffset)) || (source, target) == (typeof(DateTimeOffset), typeof(DateTime)));
+    }
+
     // The column a conversion writes to: what it keeps, and the names a refusal gives its type and the source's.
     private sealed record Column(string Name, Type Type, ColumnKeeps Keeps, string Native, string? Sent);
 
     private static Func<object?, object?> Into(Type? source, Column column)
+        => Named(source, column) ?? Each(_ => throw NotConverted(column, source!));
+
+    // The conversion of a pair of types, null for one that has none.
+    private static Func<object?, object?>? Named(Type? source, Column column)
     {
         var target = column.Type;
         if (source is null || source == typeof(object))
@@ -79,7 +111,7 @@ public static class ColumnConverterFactory
             return FromText(column);
 
         if (target == typeof(string))
-            return Each(v => ValueText.Of(v) ?? throw NotConverted(column, source));
+            return ValueText.HasNone(source) ? null : Each(v => ValueText.Of(v) ?? throw NotConverted(column, source));
 
         if ((source == typeof(double) || source == typeof(float)) && IsExactNumber(target))
             return FromBinaryNumber(column);
@@ -87,7 +119,7 @@ public static class ColumnConverterFactory
         if (IsNumber(source) && IsNumber(target))
             return FromNumber(source, column);
 
-        return Each(Pair(source, column) ?? (_ => throw NotConverted(column, source)));
+        return Pair(source, column) is { } pair ? Each(pair) : null;
     }
 
     // The pairs of a date, a moment, a time of day and a UUID that have a conversion; null for one that has none.
@@ -177,8 +209,8 @@ public static class ColumnConverterFactory
             : v => Fraction(v, ((TimeSpan)v).Ticks, column);
 
     // Each parsed target: a null, DBNull or empty cell is DBNull; any other text either reads as what the column keeps
-    // or is refused. Whitespace alone is not empty.
-    private static Func<object?, object?> FromText(Column column)
+    // or is refused. Whitespace alone is not empty. Null for a type no text reads as.
+    private static Func<object?, object?>? FromText(Column column)
     {
         var target = column.Type;
         if (target == typeof(int)) return Integer<int>(column);
@@ -261,7 +293,7 @@ public static class ColumnConverterFactory
         if (target == typeof(TimeSpan))
             return v => v is not string { Length: > 0 } ? DBNull.Value : Unreadable(column);
 
-        return Each(_ => throw NotConverted(column, typeof(string)));
+        return null;
     }
 
     // Digits with a sign, as TextNumber reads a whole number; a whole number past the type's range is out of the

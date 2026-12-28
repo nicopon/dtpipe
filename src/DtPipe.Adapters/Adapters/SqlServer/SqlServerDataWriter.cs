@@ -314,8 +314,12 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         var cols = new List<TargetColumnInfo>();
         {
             var colCmd = new SqlCommand(@"
-                SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, COLLATION_NAME, DATETIME_PRECISION
+                SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, COLLATION_NAME, DATETIME_PRECISION,
+                       CASE WHEN COLUMN_DEFAULT IS NOT NULL OR DATA_TYPE = 'timestamp'
+                              OR COLUMNPROPERTY(T.ID, COLUMN_NAME, 'IsIdentity') = 1 OR COLUMNPROPERTY(T.ID, COLUMN_NAME, 'IsComputed') = 1
+                              OR COLUMNPROPERTY(T.ID, COLUMN_NAME, 'GeneratedAlwaysType') > 0 THEN 1 ELSE 0 END AS IS_FILLED
                 FROM INFORMATION_SCHEMA.COLUMNS
+                CROSS APPLY (SELECT OBJECT_ID(QUOTENAME(TABLE_SCHEMA) + '.' + QUOTENAME(TABLE_NAME)) AS ID) T
                 WHERE TABLE_SCHEMA = @Schema AND TABLE_NAME = @Table
                 ORDER BY ORDINAL_POSITION", connection);
             colCmd.CommandTimeout = 600;
@@ -331,6 +335,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
             int scaleIdx = reader.GetOrdinal("NUMERIC_SCALE");
             int collIdx = reader.GetOrdinal("COLLATION_NAME");
             int dtPrecIdx = reader.FieldCount > 7 ? reader.GetOrdinal("DATETIME_PRECISION") : -1;
+            int filledIdx = reader.GetOrdinal("IS_FILLED");
 
             while (await reader.ReadAsync(ct))
             {
@@ -349,7 +354,8 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
                 cols.Add(new TargetColumnInfo(
                     name, type, _typeMapper.FieldOf(name, type, precision, scale, nullable), nullable, false, false, maxLength, isColCaseSensitive)
                 {
-                    FractionDigits = datetimePrecision
+                    FractionDigits = datetimePrecision,
+                    IsFilledByDatabase = reader.GetInt32(filledIdx) == 1
                 });
             }
         }

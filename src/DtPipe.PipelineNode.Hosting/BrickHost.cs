@@ -385,12 +385,20 @@ internal sealed class BrickHost(
         }
     }
 
-    /// <summary>dtpipe's findings, from its first <c>error:</c> or <c>warning:</c> line on, without the table above them.</summary>
-    private static string? Findings(string stderr)
+    /// <summary>
+    /// dtpipe's findings, from its first <c>error:</c> or <c>warning:</c> line on, without the table above them. The errors come
+    /// first: they are what refuses, and a view that shows one line shows the first.
+    /// </summary>
+    internal static string? Findings(string stderr)
     {
-        var lines = stderr.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0).ToList();
-        var first = lines.FindIndex(l => l.StartsWith("error:", StringComparison.Ordinal) || l.StartsWith("warning:", StringComparison.Ordinal));
-        return first < 0 ? null : string.Join('\n', lines.Skip(first));
+        var findings = new List<List<string>>();
+        foreach (var line in stderr.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0))
+        {
+            // The console wraps a long finding: a line that starts none belongs to the one before it.
+            if (line.StartsWith("error:", StringComparison.Ordinal) || line.StartsWith("warning:", StringComparison.Ordinal)) findings.Add([line]);
+            else if (findings.Count > 0) findings[^1].Add(line);
+        }
+        return findings.Count == 0 ? null : string.Join('\n', findings.OrderBy(f => f[0][0] == 'e' ? 0 : 1).SelectMany(f => f));
     }
 
     /// <summary>

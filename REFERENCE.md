@@ -743,6 +743,16 @@ on the difference. Three flags describe four modes and an off switch.
 `--no-schema-validation` cannot be combined with either of the other two, since both need the
 inspection it skips; the combination is refused.
 
+**Two types that differ are no mismatch when the writer converts one into the other.** A column that
+keeps every value of the source's type is compatible: a date into a text column, a table dtpipe
+created. One that keeps only some of them is reported as `converted value by value`: a value the
+column would not give back stops the run, naming the column. `--strict-schema` aborts on it before
+the first row. A mismatch is a pair the writer has no conversion for, such as a UUID into an
+integer.
+
+A column the source lacks is reported. It is an incompatibility when it is `NOT NULL` and the
+database does not fill it: a default, an identity and a generated column are filled.
+
 A table that has none of the source's columns is refused, whatever the regime: nothing of a record
 would be written.
 
@@ -1753,7 +1763,8 @@ dtpipe contract check --job consumer.yaml --contract contracts/orders.json
 
 A sample run whose source is the contract's schema and no rows. Exit `0` when the consumer's target
 accepts it, `1` when it does not or when the consumer cannot start (a projected column the contract
-lacks). A target the consumer overwrites is judged as one that does not exist yet. `--branch
+lacks). A column converted value by value is accepted and shown, since only a value decides. A
+target the consumer overwrites is judged as one that does not exist yet. `--branch
 <alias>` names the branch the contract feeds when the job has several sources; `dtpipe contract
 show <path>` prints a contract. A step that fails only on a value is not caught.
 

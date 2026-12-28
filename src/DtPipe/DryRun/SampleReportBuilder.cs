@@ -28,7 +28,8 @@ public static class SampleReportBuilder
         DtPipe.Sessions.ReadOnlyEnforcement enforcement = DtPipe.Sessions.ReadOnlyEnforcement.VerbScanOnly,
         string? branchAlias = null,
         string? checkpointKey = null,
-        string? contractPath = null)
+        string? contractPath = null,
+        ITargetConversion? conversion = null)
     {
         var finalSchema = run.FinalSchema();
         var finalRows = run.FinalRows();
@@ -39,7 +40,7 @@ public static class SampleReportBuilder
 
         if (inspectedTarget is not null)
         {
-            compatibility = SchemaCompatibilityAnalyzer.Analyze(finalSchema, inspectedTarget, dialect);
+            compatibility = SchemaCompatibilityAnalyzer.Analyze(finalSchema, inspectedTarget, dialect, conversion);
             if (inspectedTarget.Exists && finalRows.Count > 0)
                 constraintValidation = SampleValidationService.ValidateDataConstraints(finalRows, finalSchema, inspectedTarget, dialect);
         }

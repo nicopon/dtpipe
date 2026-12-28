@@ -162,6 +162,14 @@ value in a writer beside it: a sample would show as written what the run refuses
 every engine, and a table that has none of the source's is refused (`TargetConversion.RequireAColumn`).
 `[CI: TargetConversionTests, WriteConformanceTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
 
+**Whether two types agree is that conversion's answer, never a comparison of their names.** `SchemaCompatibilityAnalyzer` asks
+`ITargetConversion.Judge`, which reads it off the conversion the run uses (`ColumnConverterFactory.ConversionOf`). Compared by
+type, a table a writer created refuses the same source at its second run: a date is a text there on SQLite. A writer that holds
+a value in a form its column's type does not say answers for it there. A column the database fills (a default, an identity, a
+generated column) says so in `TargetColumnInfo.IsFilledByDatabase`, for the statements the writer uses: DuckDB's appender hands a
+null to a column the source lacks, whatever its default.
+`[CI: WriteConformanceTests, SchemaCompatibilityAnalyzerTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
+
 **A writer without that conversion has `TargetColumnGuard` (engine) in front of it.** It judges a decimal against the scale of an
 existing column's field, so its `ISchemaInspector` must report one. It judges a batch whose field is not the one
 a created column was typed from (a `--merge` branch of another scale, width or unit) against that field,

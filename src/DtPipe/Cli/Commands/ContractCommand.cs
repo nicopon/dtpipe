@@ -283,6 +283,7 @@ public class ContractCommand : Command
                 {
                     CompatibilityStatus.Compatible => "[green]ok[/]",
                     CompatibilityStatus.WillBeCreated => "[grey]will be created[/]",
+                    CompatibilityStatus.JudgedByValue or CompatibilityStatus.ExtraInTarget => $"[yellow]{column.Status}[/]",
                     _ => $"[red]{column.Status}[/]",
                 };
                 table.AddRow(

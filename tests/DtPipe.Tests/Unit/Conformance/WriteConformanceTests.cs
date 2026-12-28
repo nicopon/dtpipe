@@ -217,6 +217,36 @@ public sealed class WriteConformanceTests : IDisposable
         Judge(Table.Single(r => r.Case == name).For(writer), actual);
     }
 
+    /// <summary>Every column a writer that inspects its target writes, the refused ones left out.</summary>
+    public static TheoryData<string, string> CreatedCells()
+    {
+        var cells = new TheoryData<string, string>();
+        foreach (var row in Table)
+            foreach (var writer in new[] { "duck", "sqlite", "delta", "iceberg" })
+                if (row.For(writer).Expected is var written && written != "named" && !written.StartsWith("refused", StringComparison.Ordinal))
+                    cells.Add(row.Case, writer);
+        return cells;
+    }
+
+    /// <summary>
+    /// The table a run created takes the same column from the next one: read back by the writer's own inspection, it gives no
+    /// incompatibility, which would refuse a launch what the first run wrote.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CreatedCells))]
+    public async Task A_Table_A_Writer_Created_Takes_The_Same_Column_Again(string name, string writer)
+    {
+        var source = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".arrow");
+        ArrowTypeCases.Named(name).WriteIpc(source);
+        string[] run = ["-i", $"arrow:{source}", .. WriteOutcome.Output(writer, Path.Combine(_dir, Guid.NewGuid().ToString("N") + "." + writer)), "--no-stats"];
+
+        var first = await ConsoleSerialLock.CaptureAsync(() => Program.Main(run));
+        var second = await ConsoleSerialLock.CaptureAsync(() => Program.Main(run));
+
+        Assert.Equal((0, 0), (first.Item1, second.Item1));
+        Assert.DoesNotContain("Error: Column", second.Item2);
+    }
+
     /// <summary>
     /// A timestamp without a zone into a Delta table the run creates, under --delta-wall-clock: ntz keeps the wall
     /// clock, utc stores its digits as a UTC instant, and an instant is an instant whatever the option.
@@ -1028,6 +1058,14 @@ internal static class WriteOutcome
         return refusals.Count == 0 ? "accepted" : "refused: " + string.Join(", ", refusals[0].Accepted.Select(a => a.Name));
     }
 
+    /// <summary>The arguments that name <paramref name="target"/> to <paramref name="writer"/>.</summary>
+    public static string[] Output(string writer, string target) => writer switch
+    {
+        "duck" or "sqlite" => ["-o", $"{writer}:{target}", "-t", "t"],
+        "iceberg" => ["-o", "iceberg:c.t", "--iceberg-catalog", target],
+        _ => ["-o", $"{writer}:{target}"]
+    };
+
     /// <summary>
     /// One cell played through the real engine: the case's IPC file into the writer, then the target read
     /// back by a third party. A failure reads <c>refused</c> when the gate answered before the target
@@ -1037,15 +1075,9 @@ internal static class WriteOutcome
     {
         var name = Guid.NewGuid().ToString("N");
         var target = Path.Combine(dir, name + (writer == "duck" ? ".duckdb" : "." + writer));
-        string[] output = writer switch
-        {
-            "duck" or "sqlite" => ["-o", $"{writer}:{target}", "-t", "t"],
-            "iceberg" => ["-o", "iceberg:c.t", "--iceberg-catalog", target],
-            _ => ["-o", $"{writer}:{target}"]
-        };
 
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() =>
-            Program.Main(["-i", $"arrow:{source}", .. output, .. options, "--no-stats"]));
+            Program.Main(["-i", $"arrow:{source}", .. Output(writer, target), .. options, "--no-stats"]));
 
         if (exit == 0) return ReadBack(writer, target);
 

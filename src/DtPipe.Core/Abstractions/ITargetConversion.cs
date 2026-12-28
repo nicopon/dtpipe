@@ -12,6 +12,25 @@ public interface ITargetConversion
 {
     /// <summary>The conversion of the batches of <paramref name="columns"/> into <paramref name="target"/> as it stands. It reads and writes nothing.</summary>
     IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target);
+
+    /// <summary>
+    /// What the conversion does of the values of <paramref name="column"/> in <paramref name="target"/>, said off the two types
+    /// before any value is read. Null from a writer that does not say, whose columns are then compared by their types alone.
+    /// </summary>
+    ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target) => null;
+}
+
+/// <summary>What a writer's conversion does of the values of one type in a column of another.</summary>
+public enum ColumnConversion
+{
+    /// <summary>It has none: the first value that is not null stops the run.</summary>
+    None,
+
+    /// <summary>It judges each value: one the column would not give back stops the run.</summary>
+    ByValue,
+
+    /// <summary>The column keeps every value of the type.</summary>
+    Whole
 }
 
 /// <summary>Reads a batch as the columns of a target.</summary>

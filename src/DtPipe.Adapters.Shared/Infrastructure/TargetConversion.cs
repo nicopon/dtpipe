@@ -35,7 +35,11 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
     /// writers' own.
     /// </param>
     public sealed record Column(
-        int Ordinal, string SourceName, TargetColumnInfo Target, Func<object, object>? Keep = null, Func<Type, Func<object, object>>? Convert = null);
+        int Ordinal, string SourceName, TargetColumnInfo Target, Func<object, object>? Keep = null, Func<Type, Func<object, object>>? Convert = null)
+    {
+        /// <summary>The CLR types <see cref="Keep"/> may refuse a value of, where it leaves some alone; null when it may of any.</summary>
+        public Func<Type, bool>? KeepJudges { get; init; }
+    }
 
     /// <summary>Refuses a table that has a place for none of the source's columns, where a record would be written of nulls.</summary>
     public static void RequireAColumn(string table, IReadOnlyCollection<Column> placed, IEnumerable<string> sourceNames)
@@ -111,11 +115,34 @@ public sealed class TargetConversion(IReadOnlyList<TargetConversion.Column> colu
 
         var held = column.Target.Field!;
         var type = ArrowTypeMapper.GetClrTypeFromField(held);
-        Func<object?, object?> convert = type == typeof(string) && CompositeCellJson.IsCompositeField(sent)
+        Func<object?, object?> convert = IsJson(sent, type)
             ? static v => v is null ? null : CompositeCellJson.Render(v)
             : ColumnConverterFactory.Build(ArrowTypeMapper.GetClrTypeFromField(sent), type, column.SourceName, KeepsOf(column.Target, held), spelling);
         return Cells(kept is null ? convert : v => convert(v) is { } value && value != DBNull.Value ? kept(value) : null, column.SourceName, spelling);
     }
+
+    /// <summary>
+    /// What <see cref="Reading"/> makes of the cells of <paramref name="sent"/> in <paramref name="column"/>, for a column the
+    /// writers' own conversion fills.
+    /// </summary>
+    public static ColumnConversion Judge(Field sent, Column column)
+    {
+        if (!column.Target.TakesValues) return ColumnConversion.None;
+
+        var from = ArrowTypeMapper.GetClrTypeFromField(sent);
+        var conversion = ColumnConversion.Whole;
+        if (!Passes(sent, column.Target))
+        {
+            var held = column.Target.Field!;
+            var type = ArrowTypeMapper.GetClrTypeFromField(held);
+            if (!IsJson(sent, type)) conversion = ColumnConverterFactory.ConversionOf(from, type, KeepsOf(column.Target, held));
+        }
+        var judged = column.Target.Decimals is not null || column.Keep is not null && (column.KeepJudges?.Invoke(from) ?? true);
+        return conversion == ColumnConversion.Whole && judged ? ColumnConversion.ByValue : conversion;
+    }
+
+    // A list or a struct is written to a text column as its JSON.
+    private static bool IsJson(Field sent, Type into) => into == typeof(string) && CompositeCellJson.IsCompositeField(sent);
 
     // What the column does to a value of its type: the decimals it keeps, which every engine rounds to without a word, then
     // what its own engine does.

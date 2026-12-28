@@ -130,12 +130,12 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         var colView = GetView("TAB_COLUMNS");
         var columnsSql = hasOwner
             ? $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}, data_default
             FROM {colView}
             WHERE UPPER(owner) = UPPER(:p_owner) AND table_name = :p_table
             ORDER BY column_id"
             : $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}
+                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}, data_default
             FROM {colView}
             WHERE table_name = :p_table
             ORDER BY column_id";
@@ -143,6 +143,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         using var columnsCmd = connection.CreateCommand();
         columnsCmd.BindByName = true;
         columnsCmd.CommandText = columnsSql;
+        columnsCmd.InitialLONGFetchSize = -1; // data_default is a LONG, which the driver reads whole only when asked to
         AddOwnerParam(columnsCmd);
         columnsCmd.Parameters.Add(new OracleParameter("p_table", tableName));
 
@@ -165,6 +166,7 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             var charLength = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
 
             var characterSet = reader.IsDBNull(7) ? "" : reader.GetString(7);
+            var filled = reader.IsDBNull(8) ? "" : reader.GetString(8).Trim(); // an identity is a default too
 
             var nativeType = OracleColumns.NativeTypeOf(dataType, dataLength, precision, scale, charLength);
             var maxLength = charLength ?? dataLength;
@@ -182,6 +184,8 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             {
                 Decimals = TargetField.DecimalsOf(field, scale),
                 MaxBytes = OracleColumns.CountsBytes(dataType, characterSet) ? dataLength : null,
+                // Oracle removes no default: one that was taken away reads NULL.
+                IsFilledByDatabase = filled.Length > 0 && !filled.Equals("NULL", StringComparison.OrdinalIgnoreCase),
                 // Oracle reports the digits of a second a TIMESTAMP keeps as its scale, and a DATE keeps whole seconds.
                 FractionDigits = nativeType.StartsWith("DATE", StringComparison.OrdinalIgnoreCase) ? 0
                     : nativeType.StartsWith("TIMESTAMP", StringComparison.OrdinalIgnoreCase) ? scale : null

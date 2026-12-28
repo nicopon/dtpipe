@@ -274,4 +274,50 @@ public class SchemaCompatibilityAnalyzerTests
         Assert.True(report.IsCompatible);
         Assert.Equal(CompatibilityStatus.Compatible, report.Columns[0].Status);
     }
+
+    /// <summary>A writer whose conversion gives the same answer for any pair of types.</summary>
+    private sealed class Answering(ColumnConversion? answer) : ITargetConversion
+    {
+        public IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target) => throw new NotSupportedException();
+
+        public ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target) => answer;
+    }
+
+    /// <summary>
+    /// Types that differ are the writer's to judge: only a pair it has no conversion for is an error. A writer that does not
+    /// say is judged by the types.
+    /// </summary>
+    [Theory]
+    [InlineData(ColumnConversion.Whole, CompatibilityStatus.Compatible, true, 0)]
+    [InlineData(ColumnConversion.ByValue, CompatibilityStatus.JudgedByValue, true, 1)]
+    [InlineData(ColumnConversion.None, CompatibilityStatus.TypeMismatch, false, 0)]
+    [InlineData(null, CompatibilityStatus.TypeMismatch, false, 0)]
+    public void Types_That_Differ_Are_Judged_As_The_Writer_Converts_Them(ColumnConversion? answer, CompatibilityStatus expected, bool accepted, int byValue)
+    {
+        var target = new TargetSchemaInfo([new("Day", "TEXT", ArrowTypeMapper.GetField("Day", typeof(string)), true, false, false)], true, 0, null, null);
+
+        var report = SchemaCompatibilityAnalyzer.Analyze([new("Day", typeof(DateOnly), true)], target, null, new Answering(answer));
+
+        Assert.Equal(expected, report.Columns[0].Status);
+        Assert.Equal(accepted, report.IsCompatible);
+        Assert.Equal(byValue, report.ValueWarnings.Count);
+    }
+
+    /// <summary>A NOT NULL column the source lacks is an error unless the database fills it.</summary>
+    [Theory]
+    [InlineData(true, CompatibilityStatus.ExtraInTarget)]
+    [InlineData(false, CompatibilityStatus.ExtraInTargetNotNull)]
+    public void A_Column_The_Database_Fills_Is_No_Error(bool filled, CompatibilityStatus expected)
+    {
+        var target = new TargetSchemaInfo(
+        [
+            new("Id", "INTEGER", ArrowTypeMapper.GetField("Id", typeof(int)), false, true, false),
+            new("Made", "TIMESTAMP", ArrowTypeMapper.GetField("Made", typeof(DateTime)), false, false, false) { IsFilledByDatabase = filled }
+        ], true, 0, null, ["Id"]);
+
+        var report = SchemaCompatibilityAnalyzer.Analyze([new("Id", typeof(int), false)], target);
+
+        Assert.Equal(expected, report.Columns.Single(c => c.ColumnName == "Made").Status);
+        Assert.Equal(filled, report.IsCompatible);
+    }
 }

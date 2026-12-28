@@ -47,6 +47,10 @@ dtpipe compares the source with the target before writing:
 | `--auto-migrate --strict-schema` | **evolve, strictly** | Added | The run aborts |
 | `--no-schema-validation` | **off** | Not checked | Not checked |
 
+Types that differ are no mismatch when the writer converts them. A date into a text column is
+accepted. A decimal into an integer column is reported, and the first value the column would not
+keep stops the run. With `--strict-schema`, the run aborts before writing.
+
 Every run prints the mode it used:
 
 ```

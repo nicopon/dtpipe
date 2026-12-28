@@ -398,6 +398,7 @@ public class DryRunRenderer
             CompatibilityStatus.WillBeCreated => "[green]✅ Will be created[/]",
             CompatibilityStatus.PossibleTruncation => "[yellow]⚠️ Possible truncation[/]",
             CompatibilityStatus.TypeMismatch => "[red]❌ Type mismatch[/]",
+            CompatibilityStatus.JudgedByValue => "[yellow]⚠️ Converted value by value[/]",
             CompatibilityStatus.MissingInTarget => "[red]❌ Missing in target[/]",
             CompatibilityStatus.ExtraInTarget => "[yellow]⚠️ Extra in target[/]",
             CompatibilityStatus.ExtraInTargetNotNull => "[red]❌ Extra (NOT NULL)[/]",
