@@ -13,6 +13,11 @@
       "variable": "LAB_LAKE",
       "file": "lake",
       "description": "Iceberg catalog of the lake: a directory of the node, or a REST catalog on the stack"
+    },
+    {
+      "variable": "LAB_APPEND_DB",
+      "file": "append.sqlite",
+      "description": "the table smoke.py library appends to, empty outside that pass"
     }
   ],
   "settings": [
@@ -31,6 +36,20 @@
           "duck-writer": {
             "table": "dim_customers",
             "strategy": "Recreate"
+          }
+        }
+      }
+    },
+    {
+      "id": "append-probe",
+      "kind": "sink",
+      "title": "smoke_append, appended to: the target of smoke.py library, dropped after it",
+      "branch": {
+        "output": "sqlite:${{LAB_APPEND_DB}}",
+        "provider-options": {
+          "sqlite-writer": {
+            "table": "smoke_append",
+            "strategy": "Append"
           }
         }
       }
