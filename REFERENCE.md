@@ -1393,7 +1393,7 @@ Iceberg support is **experimental**: its options and its behaviour may change be
 | `--iceberg-warehouse` | `warehouse` | The warehouse the REST catalog opens, by the name or the location the server knows it under |
 | `--iceberg-credential` | `credential` | OAuth2 client credentials of the REST catalog, `<client-id>:<client-secret>` |
 | `--iceberg-token` | `token` | A bearer token, instead of `--iceberg-credential` |
-| `--iceberg-oauth-uri` | `oauth-uri` | Where the credential is exchanged for a token, when the catalog does not issue it itself |
+| `--iceberg-oauth-uri` | `oauth-uri` | Where the credential is exchanged for a token, when the catalog does not issue it itself. It wins over the server the catalog's configuration names |
 | `--iceberg-oauth-scope` | `oauth-scope` | The scope the credential asks for; `catalog` by default |
 | `--iceberg-snapshot` | `snapshot` | Reader only. Reads the table as this snapshot left it |
 
@@ -1423,9 +1423,12 @@ table are created with that header. Each has a name of its own, and the REST cat
 decides which commit stands.
 
 For a table in Azure, `--azure-endpoint` is refused, since the location says the endpoint, and so is
-a connection string for another account than the location's. **Writing to Azure is not validated**:
-it is tested on the Azurite emulator only, and no engine has read back a table written to a real
-storage account.
+a connection string for another account than the location's. A SAS or an account key you give, and
+the default Azure credential, are sent to Azure's storage domains only (`core.windows.net` and
+`storage.azure.net`, `core.usgovcloudapi.net`, `core.chinacloudapi.cn`, `fabric.microsoft.com`). A
+location at any other host is refused unless `--azure-connection-string` gives its `BlobEndpoint`.
+**Writing to Azure is not validated**: it is tested on the Azurite emulator only, and no engine has
+read back a table written to a real storage account.
 
 A run creates the namespace it lacks. When the catalog lets no client create one, the run fails and
 names it: create it in the catalog first.

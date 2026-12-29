@@ -41,6 +41,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     private readonly Uri? _uri;
     private readonly string? _directory;
     private readonly string? _warehouse;
+    private readonly Uri? _tokens;
     private readonly IReadOnlyDictionary<string, string> _properties;
     private readonly Func<S3ConnectionOptions> _storage;
     private readonly AzureConnectionOptions _azure;
@@ -49,13 +50,13 @@ internal sealed class IcebergTables : IAsyncDisposable
 
     private ICatalog? _catalog;
     private RestCatalog? _rest;
-    private IcebergCatalogTimeout? _requests;
+    private IcebergCatalogRequests? _requests;
     private IcebergStores? _stores;
     private CancellationToken _run;
     private CancellationTokenSource? _cleanup;
 
     private IcebergTables(
-        TableIdentifier identifier, Uri? uri, string? directory, string? warehouse,
+        TableIdentifier identifier, Uri? uri, string? directory, string? warehouse, Uri? tokens,
         IReadOnlyDictionary<string, string> properties, Func<S3ConnectionOptions> storage,
         AzureConnectionOptions azure, IStringContentResolver? resolver, IEnumerable<string?> secrets)
     {
@@ -63,6 +64,7 @@ internal sealed class IcebergTables : IAsyncDisposable
         _uri = uri;
         _directory = directory;
         _warehouse = warehouse;
+        _tokens = tokens;
         _properties = properties;
         _storage = storage;
         _azure = azure;
@@ -84,7 +86,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     internal HttpMessageHandler? CatalogTransport { get; set; }
 
     /// <summary>How long one request to a REST catalog may take.</summary>
-    internal TimeSpan CatalogLimit { get; set; } = IcebergCatalogTimeout.Default;
+    internal TimeSpan CatalogLimit { get; set; } = IcebergCatalogRequests.Default;
 
     /// <summary>What the end of the keys a catalog hands out is judged by.</summary>
     internal TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -119,7 +121,7 @@ internal sealed class IcebergTables : IAsyncDisposable
         {
             RefuseWithADirectory(("--iceberg-warehouse", warehouse), ("--iceberg-credential", credential),
                 ("--iceberg-token", token), ("--iceberg-oauth-uri", oauthUri), ("--iceberg-oauth-scope", scope));
-            return new IcebergTables(identifier, null, Path.GetFullPath(catalog), null, new Dictionary<string, string>(),
+            return new IcebergTables(identifier, null, Path.GetFullPath(catalog), null, null, new Dictionary<string, string>(),
                 () => S3ClientFactory.ResolveReferences(s3, resolver), azure, resolver, []);
         }
 
@@ -143,8 +145,13 @@ internal sealed class IcebergTables : IAsyncDisposable
         Add("oauth2-server-uri", oauthUri);
         Add("scope", scope);
 
+        // A relative one stands under the catalog's address, as the client reads it.
+        Uri? tokens = null;
+        if (!string.IsNullOrWhiteSpace(oauthUri) && !Uri.TryCreate(new Uri(uri.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/"), oauthUri, out tokens))
+            throw new InvalidOperationException("--iceberg-oauth-uri is not a URI, as in https://login.example.com/oauth2/token.");
+
         var separator = credential?.IndexOf(':') ?? -1;
-        return new IcebergTables(identifier, uri, null, string.IsNullOrWhiteSpace(warehouse) ? null : warehouse, properties,
+        return new IcebergTables(identifier, uri, null, string.IsNullOrWhiteSpace(warehouse) ? null : warehouse, tokens, properties,
             () => S3ClientFactory.ResolveReferences(s3, resolver), azure, resolver,
             [credential, separator >= 0 ? credential![(separator + 1)..] : null, token]);
 
@@ -226,7 +233,7 @@ internal sealed class IcebergTables : IAsyncDisposable
         _stores ??= new IcebergStores(store, _azure, _blobs, Storage, RenewAsync, Clock);
 
         // The catalog does not dispose the handler it is given.
-        _requests ??= new IcebergCatalogTimeout(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit);
+        _requests ??= new IcebergCatalogRequests(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit, _tokens);
         _rest = await RestCatalog.ConnectAsync(
             new RestCatalogOptions
             {
@@ -332,7 +339,7 @@ internal sealed class IcebergTables : IAsyncDisposable
                 $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
             AmazonServiceException or AmazonClientException or RequestFailedException => StoreAnswers(),
             // The AWS SDK gives a request past its time limit, and a connection cut under an answer, without its own type.
-            // A request to the catalog never comes as either (IcebergCatalogTimeout).
+            // A request to the catalog never comes as either (IcebergCatalogRequests).
             TimeoutException when !ct.IsCancellationRequested => StoreFailed("its store did not answer in time."),
             HttpIOException when !ct.IsCancellationRequested => StoreFailed($"the connection to its store broke. It says: {Redact(cause.Message)}"),
             // The Azure SDK wraps the faults of every try of a request in an AggregateException, a time-out as a cancellation.

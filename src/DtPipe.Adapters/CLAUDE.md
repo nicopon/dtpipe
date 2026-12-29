@@ -346,7 +346,13 @@ prefix is always needed.
   against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is
   certain that no snapshot names it, and the run says when it is not. `IcebergRunCatalog.MayHaveCommitted` judges that on the
   library's own exception: never put a commit's failure through `Explained` first, which hides what it says.
-- **No request to a REST catalog is without a limit** (`IcebergCatalogTimeout`), which the library's client does not set. A
+- **A credential of the user goes where the user said, never where a table's metadata or its catalog says.** The host of an
+  `abfss://` location gets an `--azure-*` key or this machine's identity only when it is in Azure's storage domains
+  (`AzureBlobUri.IsServedByAzure`); any other host needs a connection string, which names its own endpoint. With
+  `--iceberg-oauth-uri`, `IcebergCatalogRequests` sends every request for a token there, since the library's client follows the
+  catalog's configuration first. A key the catalog lends is its own, and goes where it says. `[CI: IcebergStoresTests,
+  IcebergRestCommitTests]`
+- **No request to a REST catalog is without a limit** (`IcebergCatalogRequests`), which the library's client does not set. A
   request past it fails as a dropped connection, never as a cancellation: the client then looks for the run's snapshot
   before it calls the outcome unknown. A run cancelled during its commit gives it `IcebergDataWriter.CommitGrace` to end,
   then exits 130 with a warning that its rows may be in the table.

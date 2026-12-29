@@ -99,6 +99,33 @@ public sealed class IcebergRestCommitTests : IDisposable
         DataFiles.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// A catalog's configuration may name another server for its tokens: the client's secret goes to the one the options name
+    /// all the same, for the run's first token and for the one that replaces a table's.
+    /// </summary>
+    [Fact]
+    public async Task The_Clients_Secret_Goes_To_No_Server_But_The_One_Given()
+    {
+        var server = new Server(await TableAsync())
+        {
+            Overrides = new() { ["oauth2-server-uri"] = "http://elsewhere.test/token" },
+            Config = new() { ["token"] = Expired },
+            Commit = _ => Task.FromResult(Server.Error(403, "ForbiddenException", "no MODIFY privilege")),
+        };
+
+        var run = () => AppendAsync(server, catalog: new IcebergWriterOptions
+        {
+            Catalog = "http://catalog.test", Credential = "client:hunter2", OAuthUri = "http://login.test/token"
+        });
+
+        await run.Should().ThrowAsync<InvalidOperationException>();
+        server.Forms.Should().HaveCountGreaterThan(1).And.OnlyContain(f => f.AbsoluteUri == "http://login.test/token");
+    }
+
+    /// <summary>A token of a table that ended long ago, so its session asks for another with the client's credential.</summary>
+    private static readonly string Expired = string.Join('.', new[] { """{"alg":"none"}""", """{"sub":"t","exp":1000000000}""", "s" }
+        .Select(part => Convert.ToBase64String(Encoding.UTF8.GetBytes(part)).TrimEnd('=')));
+
     private static async Task<HttpResponseMessage> NoAnswer(CancellationToken ct)
     {
         await Task.Delay(Timeout.Infinite, ct);
@@ -107,9 +134,9 @@ public sealed class IcebergRestCommitTests : IDisposable
 
     // ---- The run and its server ----------------------------------------------------------------------------------
 
-    private async Task AppendAsync(Server server, TimeSpan? limit = null, CancellationToken ct = default)
+    private async Task AppendAsync(Server server, TimeSpan? limit = null, IcebergWriterOptions? catalog = null, CancellationToken ct = default)
     {
-        var tables = IcebergTables.Of("sales.orders", new IcebergWriterOptions { Catalog = "http://catalog.test" },
+        var tables = IcebergTables.Of("sales.orders", catalog ?? new IcebergWriterOptions { Catalog = "http://catalog.test" },
             new S3WriterOptions { Endpoint = "http://store.test", AccessKey = "key", SecretKey = "secret" }, new AzureWriterOptions(), null);
         tables.CatalogTransport = server;
         if (limit is { } given) tables.CatalogLimit = given;
@@ -149,10 +176,25 @@ public sealed class IcebergRestCommitTests : IDisposable
         /// <summary>The body of each commit received.</summary>
         public List<string> Commits { get; } = [];
 
+        /// <summary>The address of each form received: a request for a token.</summary>
+        public List<Uri> Forms { get; } = [];
+
+        /// <summary>What the server's configuration imposes on its client.</summary>
+        public JsonObject Overrides { get; init; } = [];
+
+        /// <summary>What the table's answer configures its client with.</summary>
+        public JsonObject Config { get; init; } = [];
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
-            if (path.EndsWith("/config", StringComparison.Ordinal)) return Json(200, """{"defaults":{},"overrides":{}}""");
+            if (request.Content is { Headers.ContentType.MediaType: "application/x-www-form-urlencoded" })
+            {
+                Forms.Add(request.RequestUri);
+                return Json(200, """{"access_token":"exchanged","token_type":"bearer","expires_in":3600}""");
+            }
+            if (path.EndsWith("/config", StringComparison.Ordinal))
+                return Json(200, new JsonObject { ["defaults"] = new JsonObject(), ["overrides"] = Overrides.DeepClone() }.ToJsonString());
             if (request.Method == HttpMethod.Get)
             {
                 Loads++;
@@ -160,6 +202,7 @@ public sealed class IcebergRestCommitTests : IDisposable
                 {
                     ["metadata-location"] = $"{Table.Location}/metadata/current.json",
                     ["metadata"] = JsonNode.Parse(IcebergJsonSerializer.Serialize(Table)),
+                    ["config"] = Config.DeepClone(),
                 }.ToJsonString());
             }
 
