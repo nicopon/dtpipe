@@ -98,10 +98,10 @@ reference is `compatible`; one the library already holds keeps its mode.
 | `tolerant` | The run goes ahead | The run goes ahead, and the pipeline's health tells the change |
 
 The library keeps, with the version, the schema [contract](guides/preview-and-checkpoints.md) each
-brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`. `dtpipe contract show`
-and `dtpipe contract diff` read these files. A brick pinned without one, by an older coordinator or
-because its source had no column, runs as before, and its health says `contract-unpinned`: publish
-the pipeline, or deploy it again.
+brick had when it was checked, in `pipelines/<pipeline>/contracts/<alias>.json`.
+`dtpipe contract show` and `dtpipe contract diff` read these files. A brick pinned without one, by
+an older coordinator or because its source had no column, runs as before, and its health says
+`contract-unpinned`: publish the pipeline, or deploy it again.
 
 For a sink, the modes but `tolerant` are one check: the run goes ahead if the brick still accepts
 what the pipeline sends.
@@ -119,11 +119,22 @@ A table can lose a column while its brick keeps its declaration. Each launch, an
 armed pipeline's health, compares what its bricks produce now with the pinned schemas. Nothing else
 watches a brick. What a node read counts for 15 minutes (`Health__ContractMaxAge`).
 
+So a launch that follows no reading of the last 15 minutes **runs the source's query twice**: once
+for its first row, then for the run. A query that takes minutes to give its first row weighs twice
+on its database.
+
+A node gives that first reading 35 seconds. When time runs out, the run goes ahead, and its source
+is held to the pinned schema instead. It is refused only where the node cannot hold it: a brick with
+steps, a parameter given another value than its default, `column-types`, or a node of an earlier
+version. The message says which. Declaring `schema-load` in the brick, as above, lets it run. A
+source that answers with an error, and a node that is away, refuse.
+
 | Health says | Meaning | What to do |
 |:---|:---|:---|
 | `contract-drift`, critical | The schema changed beyond the mode, and launches are refused. The message names the column | Put the source right. If the change is meant, publish the pipeline again, then Deploy |
 | `contract-unobserved`, warning | The brick could not be read again. Launches rely on the last reading | Read the message, which is the source's |
-| `contract-unobserved`, critical | No reading for three times that age, or none at all: launches are refused | The same |
+| `contract-unobserved`, warning, "in time" | The source took too long to give a row, and no earlier reading counts. Launches go ahead, held to the pinned schema | Make the query's first row faster, or leave it |
+| `contract-unobserved`, critical | The source failed or its node is away, and no reading is younger than three times that age: launches are refused | Read the message |
 | `contract-unwatched`, info | This brick cannot be watched: its query could modify data, or its source shows no column | Nothing. Runs go ahead |
 
 ### When a source moves just before a run
@@ -185,6 +196,8 @@ table finds the person again from `id`. Drop or empty each column that names som
   clear. An empty pattern, `null` and `overwrite` hide a value of any length.
 - `schema-load` still describes the table, before the steps.
 - A step takes no `${{param://name}}`: whoever starts a run would choose what is hidden.
+- A step that would hide nothing is refused: it sets an option it does not have (`dropp` for
+  `drop`), or names no column.
 - Only a source carries steps. A brick that writes one is refused.
 - `dtpipe node` refuses at start a brick whose steps it may not run, and a .NET host logs it and
   offers the others. Both ask the `dtpipe` they run, so upgrade it with the node.

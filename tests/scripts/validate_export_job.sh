@@ -137,6 +137,14 @@ OUTPUT_FILE="$A/cursor_out.csv" run_pair incremental_cursor output \
     -i "csv:$A/events.csv" --cursor Id --state "$A/state.json" \
     -o "$A/cursor_out.csv" --no-stats
 
+# ----------------------------------------
+echo "--- [3b] A column emptied by --overwrite ---"
+OUTPUT_FILE="$A/emptied_out.csv" run_pair overwrite_empty output \
+    -i "csv:$A/events.csv" --overwrite "Kind:" \
+    -o "$A/emptied_out.csv" --no-stats
+grep -q '^2,y' "$A/emptied_out.csv" && fail "[overwrite_empty] the exported job let the value out"
+pass "[overwrite_empty] the value is in neither file"
+
 # ----------------------------------------------------------------------------
 # What enters as a reference leaves as a reference.
 #

@@ -1,5 +1,7 @@
 using System.Linq;
 using DtPipe.Core.Models;
+using DtPipe.Core.Options;
+using DtPipe.Core.Pipelines;
 using DtPipe.Transformers.Arrow.Overwrite;
 using AwesomeAssertions;
 using Xunit;
@@ -99,4 +101,30 @@ public class OverwriteDataTransformerTests
         TestBatchBuilder.GetVal(result!, 0, 0).Should().BeNull("Should not overwrite null because SkipNull is true");
         TestBatchBuilder.GetVal(result!, 0, 1).Should().Be("Paris", "Should still overwrite non-null values");
     }
+
+    // A key that holds its own separator is a mapping in one text, which a job may carry under an empty value.
+    [Theory]
+    [InlineData("CITY", "", "")]
+    [InlineData("CITY", null, "")]
+    [InlineData("CITY=Paris", "", "Paris")]
+    [InlineData("CITY:Paris", "", "Paris")]
+    public async Task A_Job_Whose_Value_Is_Empty_Empties_The_Column(string key, string? value, string written)
+    {
+        var options = (OverwriteOptions)new OverwriteDataTransformerFactory(new OptionsRegistry())
+            .CreateOptionsFromYaml(new TransformerConfig { Type = "overwrite", Mappings = new() { [key] = value! } })!;
+        var transformer = new OverwriteDataTransformer(options);
+        var columns = new List<PipeColumnInfo> { new("CITY", typeof(string), true) };
+
+        await transformer.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        var result = await transformer.TransformBatchAsync(TestBatchBuilder.FromRows(columns, new object?[] { "London" }));
+
+        TestBatchBuilder.GetVal(result!, 0, 0).Should().Be(written);
+    }
+
+    [Theory]
+    [InlineData("CITY")]
+    [InlineData("")]
+    public void A_Mapping_With_No_Separator_Is_Refused(string mapping)
+        => ((Action)(() => _ = new OverwriteDataTransformer(new OverwriteOptions { Overwrite = [mapping] })))
+            .Should().Throw<InvalidOperationException>().WithMessage($"*'{mapping}'*'COLUMN:'*");
 }

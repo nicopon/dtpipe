@@ -59,6 +59,11 @@ public sealed record TargetColumnInfo(
     /// </summary>
     public int? MaxBytes { get; init; }
 
+    /// <summary>
+    /// Whether a row the writer sends without the column gets a value from the database: a default, an identity, an expression.
+    /// </summary>
+    public bool IsFilledByDatabase { get; init; }
+
     /// <summary>False for a type no value of the pipeline has a form for: the column takes nulls alone.</summary>
     public bool TakesValues { get; init; } = true;
 }

@@ -199,7 +199,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
 
         // Only a job this node composed from its bricks, by a dtpipe that takes it, is held to a contract.
         var contracts = _launchContracts && spec.Units is not null ? request.Contracts : null;
-        if (contracts is not null && FragmentContracts.Refusal(contracts) is { } unknownRule) return new LaunchResult(false, unknownRule);
+        if (contracts is not null && FragmentContracts.Refusal(yaml, spec.Units!, contracts, request.Parameters) is { } unheld) return new LaunchResult(false, unheld);
 
         var stem = SafeFileName($"{request.RunId}-{spec.Fragment}");
         var jobPath = Path.Combine(_jobsDirectory, stem + ".yaml");

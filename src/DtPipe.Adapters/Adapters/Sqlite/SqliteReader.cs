@@ -62,11 +62,10 @@ public sealed class SqliteReader : AdoColumnarReader
         var columns = new List<PipeColumnInfo>(clrTypes.Length);
         for (int i = 0; i < clrTypes.Length; i++)
         {
-            columns.Add(new PipeColumnInfo(
-                Reader.GetName(i),
-                clrTypes[i],
-                true,
-                IsCaseSensitive: false));
+            var column = new PipeColumnInfo(Reader.GetName(i), clrTypes[i], true, IsCaseSensitive: false);
+            columns.Add(Reader.HasRows || SqliteColumns.TypesItsValues(Reader.GetDataTypeName(i))
+                ? column
+                : column.Rewritten(PipeColumnInfo.UnseenType(column.Field)));
         }
         Columns = columns;
 

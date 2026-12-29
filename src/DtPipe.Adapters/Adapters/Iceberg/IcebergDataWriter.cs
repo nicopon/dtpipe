@@ -429,9 +429,9 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
             "files were written for, and this run committed nothing. Run it again to write into the table as it stands."),
         CommitFailedException or CommitValidationException => new InvalidOperationException(_strategy == IcebergWriteStrategy.Append
             ? $"Other writers kept committing to the Iceberg table {_tables.DisplayName} while this run tried to: this run committed nothing. " +
-              $"Run it again. ({cause.Message})"
+              $"Run it again. ({_tables.Redact(cause.Message)})"
             : $"Another writer committed to the Iceberg table {_tables.DisplayName} after this run read it, and {Article} {_strategy} " +
-              $"replaces, matches or removes the rows it read: this run committed nothing. Run it again. ({cause.Message})"),
+              $"replaces, matches or removes the rows it read: this run committed nothing. Run it again. ({_tables.Redact(cause.Message)})"),
         _ when _tables.Explain("commit to", cause, CancellationToken.None) is { } told => mayHaveCommitted
             ? new InvalidOperationException($"{told.Message}{Environment.NewLine}The run's rows may be in the table or not. " + KeptFiles)
             : cause is TimeoutException or HttpIOException

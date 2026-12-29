@@ -136,7 +136,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   family.** `DtPipeCommand.TransformersAsync` asks that binary once at start, only when a brick carries steps, in a process of its own;
   `BrickRules.DeclaredRefusal` judges each step by the answer (`TransformerTraits`). No answer, one that says nothing of a transformer,
   or a type it does not know withholds the brick, never offers it: a list kept here would let a step through that a later dtpipe made
-  run code. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
+  run code. The same answer names the options of each step and whether it takes its columns from `mappings` alone, so a step that sets an
+  option it does not have, or names no column, withholds the brick too: the child only warns, on a console no node keeps, and hands over
+  what the step was written to hide. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
   reads no `${{param://…}}` and no `${{cursor://…}}`, since whoever starts a run would choose what the brick hides, and a sink carries
   none. The rows, the sample, the preview and the contract of such a brick are those after its steps, because every read runs the
   declared branch whole; `schema-load` describes the source before them. `[CI: Hosting.Tests BrickStepsTests; PipelineNode.Tests
@@ -235,7 +237,8 @@ none. One node per process, which is one replica of its node's identity; a secon
   `schema-load-mode` on the branch the node composed: the brick's text and its version do not move. A brick that says its schema or its
   types (`BrickRules.SaysItsSchema`), one that carries steps (its contract is the one after them, not its source's) and one whose
   parameters a run gives another value than their defaults (an observation reads with those) are left as they are: the node alone holds
-  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch. The
+  the texts that say so, and the coordinator hands the contract without knowing. A rule the node does not know is a refused launch, and so is
+  a contract marked `Unobserved` that would be left aside, unless the brick declares its own `schema-load`: nothing else guards that run. The
   child writes why it refused a source at `FragmentLaunch.SchemaRefusalPath`, beside the contracts; `ReplicaRuns` reads it before the
   directory goes and sends it in `FragmentExit.SchemaRefusal`, cut to what a message of the channel holds. The host and its dtpipe may
   be of two releases: `NodeAgent` asks the binary for the flag (`DtPipeCommand.KnowsFlagAsync`) before it announces

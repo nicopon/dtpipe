@@ -124,10 +124,15 @@ nullability is what the source declares of its result, never what the values sho
 the table instead, which an outer join fills with nulls whatever it declares, so that reader publishes every column nullable.
 A glob publishes every column nullable too, at every depth, one file or many: its first file does not say what the next
 holds (`ConcatenatedStreamReader`, local files and object stores alike).
+**A type a source reads off its rows, and which no row gave, is marked as unseen** (`PipeColumnInfo.UnseenType`): the type
+published is then a stand-in, and whoever compares two schemas judges that column by its name and its nullability alone. Only a
+source that gave no row marks a column, so a contract taken with rows holds no mark and keeps its hash; a reader handed a schema
+that carries marks reads its types off its rows. Never a guess of the type a table would have given.
 An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
 reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
-`[unchecked: a type read off the rows, which no row leaves unknown]`
+`[CI: ContractDiffTests, SchemaCompatibilityAnalyzerTests (the mark)]` `[unchecked: a type read off a first row that holds a
+null, or off the first file of a glob; the mark past a SQL step]`
 
 **A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
 `Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
@@ -161,6 +166,14 @@ does to a value of the column's type is that writer's `Keep` (the steps of a `da
 value in a writer beside it: a sample would show as written what the run refuses. A column the target lacks is not written, on
 every engine, and a table that has none of the source's is refused (`TargetConversion.RequireAColumn`).
 `[CI: TargetConversionTests, WriteConformanceTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
+
+**Whether two types agree is that conversion's answer, never a comparison of their names.** `SchemaCompatibilityAnalyzer` asks
+`ITargetConversion.Judge`, which reads it off the conversion the run uses (`ColumnConverterFactory.ConversionOf`). Compared by
+type, a table a writer created refuses the same source at its second run: a date is a text there on SQLite. A writer that holds
+a value in a form its column's type does not say answers for it there. A column the database fills (a default, an identity, a
+generated column) says so in `TargetColumnInfo.IsFilledByDatabase`, for the statements the writer uses: DuckDB's appender hands a
+null to a column the source lacks, whatever its default.
+`[CI: WriteConformanceTests, SchemaCompatibilityAnalyzerTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
 
 **A writer without that conversion has `TargetColumnGuard` (engine) in front of it.** It judges a decimal against the scale of an
 existing column's field, so its `ISchemaInspector` must report one. It judges a batch whose field is not the one

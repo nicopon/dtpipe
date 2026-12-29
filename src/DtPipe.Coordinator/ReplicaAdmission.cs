@@ -11,7 +11,8 @@ namespace DtPipe.Coordinator;
 /// from, sent with its launch and no part of its version. <paramref name="Parameters"/> are the values of the parameters the fragment's
 /// bricks declare, by name, sent with its launch and no part of its version; null for a fragment that declares none, and always for a
 /// runner's. <paramref name="Contracts"/> are the contracts the fragment's source bricks are held to, by the key of their unit, sent with
-/// its launch to a replica that offers <see cref="NodeAnnouncement.LaunchContracts"/> alone and no part of its version.
+/// its launch to a replica that offers <see cref="NodeAnnouncement.LaunchContracts"/> alone and no part of its version; one that does not
+/// runs the fragment without them, and does not run it when nothing was observed of a source (<see cref="ContractLaunch.Unobserved"/>).
 /// </summary>
 public sealed record RunFragment(
     FragmentSpec Spec, string? Node, IReadOnlyList<string>? Groups = null, CursorLaunch? Cursor = null,
@@ -86,7 +87,8 @@ public sealed record FragmentEligibility(IReadOnlyList<ReplicaKey> Eligible, str
 /// Decides which replica runs each fragment of a run. A replica is eligible for a fragment when it is connected, of
 /// the fragment's node, its TransportR client is registered under the right subject with the right groups
 /// (<see cref="ReplicaChooser.DataPlaneRefusal"/>), the bricks it announces compose the version of the plan
-/// (<see cref="ReplicaChooser.CompositionRefusal"/>), and it protects the data plane at least as the deployment requires
+/// (<see cref="ReplicaChooser.CompositionRefusal"/>), it takes the contracts the run cannot go without
+/// (<see cref="ReplicaChooser.ContractRefusal"/>), and it protects the data plane at least as the deployment requires
 /// (<see cref="ReplicaChooser.ProtectionRefusal"/>). Eligibility is a fragment's; whether two replicas can carry an edge
 /// is the edge's (<see cref="EdgeProtection"/>). Among the eligible ones the registry takes, for every fragment together,
 /// the one with the fewest runs among those that let the two ends of every edge join.
@@ -132,7 +134,8 @@ public sealed class ReplicaAdmission
             return "it changed while it was read.";
         return ReplicaChooser.ProtectionRefusal(replica, _options.RequiredProtection)
             ?? ReplicaChooser.DataPlaneRefusal(replica, registration, fragment.Groups, _options.AdmitUnboundFragments)
-            ?? ReplicaChooser.CompositionRefusal(fragment.Spec, replica.Announcement);
+            ?? ReplicaChooser.CompositionRefusal(fragment.Spec, replica.Announcement)
+            ?? ReplicaChooser.ContractRefusal(fragment.Contracts, replica.Announcement);
     }
 
     private static string Explain(RunFragment fragment, IReadOnlyList<ReplicaView> replicas, Func<ReplicaView, string?> refusal)

@@ -272,6 +272,10 @@ public static class OptionBinder
         return $"Unrecognized option '{key}' for '{optionsType.Name}'.{suffix}";
     }
 
+    /// <summary>The YAML keys an options block of <paramref name="optionsType"/> may hold, in the order the type declares them.</summary>
+    public static IReadOnlyList<string> KeysOf(Type optionsType)
+        => [.. optionsType.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite).Select(p => ToYamlKey(p.Name))];
+
     /// <summary>A property name as the YAML key it binds from — PascalCase to kebab-case.</summary>
     private static string ToYamlKey(string propertyName)
         => string.Concat(propertyName.Select((c, i) =>

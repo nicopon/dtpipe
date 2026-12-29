@@ -30,6 +30,15 @@ internal static class ReplicaChooser
     }
 
     /// <summary>
+    /// Why the replica cannot run a fragment one of whose sources nothing was observed of, or null: the contract of its launch is then all that
+    /// guards the run (<see cref="ContractLaunch.Unobserved"/>), and a replica that does not take contracts would run it held to nothing.
+    /// </summary>
+    public static string? ContractRefusal(IReadOnlyDictionary<string, ContractLaunch>? contracts, NodeAnnouncement announcement) =>
+        contracts?.FirstOrDefault(c => c.Value.Unobserved) is { Key: { } alias } && !announcement.Offers(NodeAnnouncement.LaunchContracts)
+            ? $"the source of '{alias}' could not be read in time, and this replica cannot hold it to a contract: it runs an earlier dtpipe. Update the node."
+            : null;
+
+    /// <summary>
     /// Why the replica is out of every fragment, or null: it announces a level of protection of the data plane below the one the
     /// deployment requires (<see cref="AdmissionOptions.RequiredProtection"/>), and says what it does and what is required. A refusal of
     /// eligibility alone: the replica stays connected and listed, since a rolling update passes through it. It judges the level, never a key.

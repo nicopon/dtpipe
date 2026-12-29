@@ -41,8 +41,9 @@ dtpipe -i sales.parquet -o iceberg:shop.sales \
 ```
 
 `--iceberg-credential` is an OAuth2 client, `<id>:<secret>`. The catalog exchanges it for a token,
-or another server does when `--iceberg-oauth-uri` names it. `--iceberg-token` gives a token
-directly. A catalog that serves one warehouse needs no `--iceberg-warehouse`.
+or another server does when `--iceberg-oauth-uri` names it: the secret then goes to that server
+only, whatever the catalog's configuration says. `--iceberg-token` gives a token directly. A catalog
+that serves one warehouse needs no `--iceberg-warehouse`.
 
 The catalog gives the table's location, and dtpipe reads and writes the files itself: in S3 or a
 compatible store (`s3://`), or in [Azure Data Lake Storage](#a-table-in-azure) (`abfss://`). The
@@ -98,6 +99,11 @@ dtpipe -i sales.parquet -o iceberg:shop.sales \
 The location already says the endpoint, so `--azure-endpoint` is refused. A connection string says
 its own, and one for another account than the location's is refused: the files would go where the
 catalog does not look. In a job, these go in the `azure` block.
+
+Whoever can change a table's properties can name another host in its location. So your SAS, your
+key and your Azure identity are sent only to Azure's storage domains: the public cloud, the US
+government's and China's, and OneLake. A store at any other host, such as an emulator, needs
+`--azure-connection-string` with its `BlobEndpoint`.
 
 A catalog that takes the tokens of Microsoft Entra needs no option of its own:
 `--iceberg-oauth-uri https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token`, the

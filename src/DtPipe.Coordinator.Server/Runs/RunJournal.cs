@@ -50,6 +50,11 @@ public static class BindingVerdicts
     /// <summary>The brick's contract changed beyond what its mode accepts: the run is refused.</summary>
     public const string Breaking = "breaking";
 
+    /// <summary>
+    /// Time alone kept the node from telling, and nothing it said before still counts: the run goes ahead, a source held to the pinned contract.
+    /// </summary>
+    public const string Unobserved = "unobserved";
+
     /// <summary>The node could not tell and nothing it said before still counts, so the run is refused; it says nothing about the brick.</summary>
     public const string Unread = "unread";
 }

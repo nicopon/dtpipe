@@ -68,20 +68,12 @@ public sealed partial class FakeMappingParser
     {
         // Format: COLUMN:dataset.method or COLUMN:{OTHER_COLUMN} template
         var separatorIndex = mapping.IndexOf(':');
-        if (separatorIndex <= 0 || separatorIndex >= mapping.Length - 1)
-        {
-            Console.Error.WriteLine($"Warning: Invalid mapping format '{mapping}'. Expected 'COLUMN:value'");
-            return;
-        }
-
-        var column = mapping[..separatorIndex].Trim();
+        var column = separatorIndex < 0 ? "" : mapping[..separatorIndex].Trim();
         var value = mapping[(separatorIndex + 1)..].Trim();
 
-        if (string.IsNullOrEmpty(column) || string.IsNullOrEmpty(value))
-        {
-            Console.Error.WriteLine($"Warning: Invalid mapping '{mapping}'. Column and value cannot be empty.");
-            return;
-        }
+        // One that lacks either replaces nothing, and the value it was to hide would leave as it came.
+        if (column.Length == 0 || value.Length == 0)
+            throw new InvalidOperationException($"Invalid fake format: '{mapping}'. Expected 'COLUMN:dataset.method'.");
 
         // For templates, store as-is
         if (IsTemplate(value))

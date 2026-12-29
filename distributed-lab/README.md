@@ -87,7 +87,7 @@ open http://lab.localtest.me        # landing page with links, health, and test 
 | `node-1` | `crm` | SQLite `crm.sqlite` | `customers` (20,000), `clients` (filled by `tools/clients_feed.sh`) |
 | `node-2` | `sales` | DuckDB `sales.duckdb` | `orders` (300,000, current year) |
 | `node-3` | `catalog` | SQLite `catalog.sqlite` | `products` (500), `legacy_orders` (100,000); `clients-business.sqlite` and `clients-individual.sqlite`, written by the clients pipelines |
-| `node-4` | `warehouse` | DuckDB `warehouse.duckdb`; Iceberg tables in `lake/`, or in the stack's `lake` service | Target populated by the pipelines |
+| `node-4` | `warehouse` | DuckDB `warehouse.duckdb`; Iceberg tables in `lake/`, or in the stack's `lake` service; SQLite `append.sqlite`, for the smoke | Target populated by the pipelines |
 | `runner-1` | `runner` | none | Intermediate steps (`--sql`, joins, transforms) |
 
 Each data node loads its bricks from `nodes/<node>.json` and receives its database path via an

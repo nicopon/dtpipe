@@ -1,4 +1,5 @@
 using Apache.Arrow.Serialization.Mapping;
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 
@@ -19,10 +20,22 @@ public static class SchemaCompatibilityAnalyzer
     public static SchemaCompatibilityReport Analyze(
         IReadOnlyList<PipeColumnInfo> sourceSchema,
         TargetSchemaInfo? targetSchema,
-        DtPipe.Core.Abstractions.ISqlDialect? dialect = null)
+        ISqlDialect? dialect = null)
+        => Analyze(sourceSchema, targetSchema, dialect, null);
+
+    /// <summary>
+    /// The same analysis, asked of the writer where two types differ: a pair <paramref name="conversion"/> converts is no
+    /// error, since the run writes it, and a warning when it judges each value. Null for a writer that has no conversion.
+    /// </summary>
+    public static SchemaCompatibilityReport Analyze(
+        IReadOnlyList<PipeColumnInfo> sourceSchema,
+        TargetSchemaInfo? targetSchema,
+        ISqlDialect? dialect,
+        ITargetConversion? conversion)
     {
         var columns = new List<ColumnCompatibility>();
         var warnings = new List<string>();
+        var valueWarnings = new List<string>();
         var errors = new List<string>();
         var missingColumnErrors = new List<string>();
 
@@ -73,7 +86,7 @@ public static class SchemaCompatibilityAnalyzer
 
             if (tgtCol != null)
             {
-                var (status, message) = CheckColumnCompatibility(srcCol, tgtCol);
+                var (status, message) = CheckColumnCompatibility(srcCol, tgtCol, conversion);
                 columns.Add(new ColumnCompatibility(srcCol.Name, srcCol, tgtCol, status, message));
 
                 if (status == CompatibilityStatus.TypeMismatch)
@@ -83,6 +96,7 @@ public static class SchemaCompatibilityAnalyzer
                 else if (status != CompatibilityStatus.Compatible)
                 {
                     warnings.Add($"Column '{srcCol.Name}': {message}");
+                    if (status == CompatibilityStatus.JudgedByValue) valueWarnings.Add(warnings[^1]);
                 }
 
                 remainingTargetCols.Remove(tgtCol);
@@ -106,17 +120,18 @@ public static class SchemaCompatibilityAnalyzer
         // Check for extra columns in target
         foreach (var tgtCol in remainingTargetCols)
         {
-            var status = tgtCol.IsNullable
-                ? CompatibilityStatus.ExtraInTarget
-                : CompatibilityStatus.ExtraInTargetNotNull;
+            var refusesTheRow = !tgtCol.IsNullable && !tgtCol.IsFilledByDatabase;
+            var status = refusesTheRow
+                ? CompatibilityStatus.ExtraInTargetNotNull
+                : CompatibilityStatus.ExtraInTarget;
 
-            var message = tgtCol.IsNullable
-                ? "Exists in target but not in source (will be NULL)"
-                : "Exists in target but not in source - NOT NULL constraint may fail";
+            var message = refusesTheRow ? "Exists in target but not in source - NOT NULL constraint may fail"
+                : tgtCol.IsFilledByDatabase ? "Exists in target but not in source (the database fills it)"
+                : "Exists in target but not in source (will be NULL)";
 
             columns.Add(new ColumnCompatibility(tgtCol.Name, null, tgtCol, status, message));
 
-            if (!tgtCol.IsNullable)
+            if (refusesTheRow)
             {
                 errors.Add($"Column '{tgtCol.Name}': {message}");
             }
@@ -137,12 +152,17 @@ public static class SchemaCompatibilityAnalyzer
 
         return new SchemaCompatibilityReport(targetSchema, columns, warnings, errors)
         {
-            MissingColumnErrors = missingColumnErrors
+            MissingColumnErrors = missingColumnErrors,
+            ValueWarnings = valueWarnings
         };
     }
 
-    private static (CompatibilityStatus, string?) CheckColumnCompatibility(PipeColumnInfo source, TargetColumnInfo target)
+    private static (CompatibilityStatus, string?) CheckColumnCompatibility(
+        PipeColumnInfo source, TargetColumnInfo target, ITargetConversion? conversion)
     {
+        // No row gave the type and none is written: the writer judges the values of the run that has some.
+        if (PipeColumnInfo.IsTypeUnseen(source.Field)) return (CompatibilityStatus.Compatible, null);
+
         // Check nullability conflict
         if (source.IsNullable && !target.IsNullable && !target.IsPrimaryKey)
         {
@@ -185,16 +205,24 @@ public static class SchemaCompatibilityAnalyzer
                 }
             }
 
-            // String to smaller string (truncation risk)
-            if (srcType == typeof(string) && tgtType == typeof(string) && target.MaxLength.HasValue)
+            var converted = conversion?.Judge(source, target) ?? ColumnConversion.None;
+
+            // A text into a shorter one (truncation risk), and so what the writer writes as text
+            if ((srcType == typeof(string) || converted != ColumnConversion.None)
+                && tgtType == typeof(string) && target.MaxLength > 0)
             {
                 return (CompatibilityStatus.PossibleTruncation,
                     $"Source {ArrowTypeMap.Spell(source.Field)} may exceed {target.NativeType} limit");
             }
 
-            // Type mismatch
-            return (CompatibilityStatus.TypeMismatch,
-                $"Type mismatch: {ArrowTypeMap.Spell(source.Field)} → {target.NativeType}");
+            var mismatch = $"Type mismatch: {ArrowTypeMap.Spell(source.Field)} → {target.NativeType}";
+            return converted switch
+            {
+                ColumnConversion.Whole => (CompatibilityStatus.Compatible, null),
+                ColumnConversion.ByValue => (CompatibilityStatus.JudgedByValue,
+                    $"{mismatch}, converted value by value: one the column would not keep stops the run"),
+                _ => (CompatibilityStatus.TypeMismatch, mismatch)
+            };
         }
 
         // Cannot determine - assume compatible with warning
@@ -245,6 +273,12 @@ public sealed record SchemaCompatibilityReport(
     public IReadOnlyList<string> MissingColumnErrors { get; init; } = [];
 
     /// <summary>
+    /// The subset of <see cref="Warnings"/> raised because the writer converts a column's values one by one and the target
+    /// may not keep one. A caller asked to freeze the schema takes them for errors.
+    /// </summary>
+    public IReadOnlyList<string> ValueWarnings { get; init; } = [];
+
+    /// <summary>
     /// Returns true if there are no errors (warnings are acceptable).
     /// </summary>
     public bool IsCompatible => Errors.Count == 0;
@@ -280,18 +314,21 @@ public enum CompatibilityStatus
     /// <summary>Source string may be larger than target allows.</summary>
     PossibleTruncation,
 
-    /// <summary>Incompatible types that may cause data loss or errors.</summary>
+    /// <summary>Two types the writer has no conversion between: the first value that is not null stops the run.</summary>
     TypeMismatch,
 
     /// <summary>Column exists in source but not in target.</summary>
     MissingInTarget,
 
-    /// <summary>Column exists in target but not in source (nullable, will be NULL).</summary>
+    /// <summary>Column exists in target but not in source (it will be NULL, or what the database fills it with).</summary>
     ExtraInTarget,
 
     /// <summary>Column exists in target but not in source (NOT NULL - will fail).</summary>
     ExtraInTargetNotNull,
 
     /// <summary>Source allows NULL but target has NOT NULL constraint.</summary>
-    NullabilityConflict
+    NullabilityConflict,
+
+    /// <summary>The types differ and the writer converts each value, refusing one the column would not keep.</summary>
+    JudgedByValue
 }

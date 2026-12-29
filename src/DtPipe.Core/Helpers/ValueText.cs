@@ -13,7 +13,7 @@ public static class ValueText
     /// The text of <paramref name="value"/>, whatever the culture and the zone of the machine: a date <c>2024-03-01</c>, a
     /// time of day <c>10:11:12.5</c>, a timestamp <c>2024-03-01 10:11:12.123456</c>, an instant the same with its offset
     /// <c>+00:00</c>, each with the digits of a second it has and no trailing zero; a boolean <c>True</c> or <c>False</c>;
-    /// any other value as .NET spells it in the invariant culture. Null for a value that has none (<see cref="HasNone"/>).
+    /// any other value as .NET spells it in the invariant culture. Null for a value that has none (<see cref="HasNone(object)"/>).
     /// </summary>
     public static string? Of(object value) => value switch
     {
@@ -32,5 +32,8 @@ public static class ValueText
     /// type. A text is a sequence of chars to .NET, and is one. Every step that writes a value as text refuses these by
     /// this one rule.
     /// </summary>
-    public static bool HasNone(object value) => value is not string and IEnumerable;
+    public static bool HasNone(object value) => HasNone(value.GetType());
+
+    /// <summary><see cref="HasNone(object)"/> for every value of <paramref name="type"/>.</summary>
+    public static bool HasNone(Type type) => type != typeof(string) && typeof(IEnumerable).IsAssignableFrom(type);
 }

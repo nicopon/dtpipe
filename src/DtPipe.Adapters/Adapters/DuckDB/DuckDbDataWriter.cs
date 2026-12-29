@@ -391,6 +391,10 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     /// <inheritdoc/>
     public IBatchConversion Into(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target) => new TargetConversion(Placed(columns, target));
 
+    /// <inheritdoc/>
+    public ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target)
+        => _held.TryGetValue(target.Name, out var held) && held.Writable && held.Form is { } form ? form.Judge(column.Field) : ColumnConversion.None;
+
     // The target's columns the source has one for, of the same name, case ignored; a run leaves the others to nulls.
     private List<TargetConversion.Column> Placed(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
     {
@@ -492,7 +496,11 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             return new TargetColumnInfo(
                 c.Name, c.Type.ToUpperInvariant(), field, c.Nullable,
                 pkCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase),
-                uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase));
+                uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                // The appender hands a null for a column the source lacks; the INSERT out of the staging table names its columns.
+                IsFilledByDatabase = c.HasDefault && RequiresPrimaryKey()
+            };
         }).ToList();
 
         using var cmd = _connection!.CreateCommand();
@@ -545,16 +553,16 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     /// every statement of the run: a filter on the catalog views would be a second reading of it, which finds a homonym of
     /// another schema or catalog. Not <c>DESCRIBE</c>, which opens the file <c>people.csv</c> for a table of that name.
     /// </summary>
-    private async Task<List<(string Name, string Type, bool Nullable, string? Key)>?> DescribeTargetAsync(CancellationToken ct)
+    private async Task<List<(string Name, string Type, bool Nullable, string? Key, bool HasDefault)>?> DescribeTargetAsync(CancellationToken ct)
     {
         using var cmd = ((DuckDBConnection)_connection!).CreateCommand();
-        cmd.CommandText = $"SELECT column_name, column_type, \"null\", \"key\" FROM pragma_show({Literal(_quotedTargetTableName)})";
+        cmd.CommandText = $"SELECT column_name, column_type, \"null\", \"key\", COALESCE(\"default\", 'NULL') <> 'NULL' FROM pragma_show({Literal(_quotedTargetTableName)})";
         try
         {
             using var reader = await cmd.ExecuteReaderAsync(ct);
-            var columns = new List<(string, string, bool, string?)>();
+            var columns = new List<(string, string, bool, string?, bool)>();
             while (await reader.ReadAsync(ct))
-                columns.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2) != "NO", reader.IsDBNull(3) ? null : reader.GetString(3)));
+                columns.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2) != "NO", reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetBoolean(4)));
             return columns;
         }
         // DuckDB's class of error for a table or a schema that is not there; the driver gives it in the text alone.

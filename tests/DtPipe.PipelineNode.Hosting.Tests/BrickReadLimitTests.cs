@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
+using DtPipe.Jobs.Coordinator;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
@@ -64,5 +65,22 @@ public sealed class BrickReadLimitTests : IDisposable
         Assert.Null(refused.Arrow);
         Assert.Contains("MaxBrickReads", refused.Error);
         Assert.NotNull((await first).Error);
+    }
+
+    [Fact]
+    public async Task An_Observation_That_Time_Ended_Says_So_Running_Or_Waiting_For_Its_Place()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var host = await HostAsync(sleepSeconds: 3, readBound: TimeSpan.FromSeconds(1));
+        var running = host.ObserveAsync("orders");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        var waiting = await host.CheckSourceAsync("orders", "{}", BindingModes.Compatible);
+
+        Assert.Equal((SourceVerdicts.Unread, true), (waiting.Verdict, waiting.TimedOut));
+        Assert.True((await running).TimedOut);
+        // On its own, the check runs its child until its bound.
+        Assert.True((await host.CheckSourceAsync("orders", "{}", BindingModes.Compatible)).TimedOut);
+        Assert.False((await host.ObserveAsync("nowhere")).TimedOut);
     }
 }

@@ -65,7 +65,10 @@ internal sealed class IcebergStores(
     /// prefix the catalog gave a SAS for is above it. It is registered under the location the metadata names, never the
     /// client's address, which an emulator spells otherwise.
     /// </summary>
-    /// <exception cref="InvalidOperationException">The options name another storage account than the location.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The options name another storage account than the location, or the location names a host that is not Azure's for a
+    /// credential that says no endpoint. A SAS the catalog lends is its own to send where it says.
+    /// </exception>
     private bool ReachAzure(string location, Uri uri, IcebergDelegation handedOut)
     {
         // The user information of an Azure location is its container; one that holds a ':' is no container name.
@@ -84,6 +87,11 @@ internal sealed class IcebergStores(
 
         var account = blobs(AzureBlobUri.TranslateDfsHostToBlobServiceUri(uri.Host));
         _accounts.Add(account);
+        // Whoever can set a property of the table names this host: the user's key, or this machine's identity, goes to Azure alone.
+        if (account.AuthMode != AzureAuthMode.ConnectionString && !AzureBlobUri.IsServedByAzure(uri.Host))
+            throw new InvalidOperationException(
+                $"The Iceberg table's metadata names the host '{uri.Host}', which is not one of Azure's storage domains: no credential was sent " +
+                "to it. If that host is the store of the table, name its endpoint with --azure-connection-string 'BlobEndpoint=https://…;AccountName=…;AccountKey=…'.");
         // A connection string names its own endpoint, whatever the location says: the run's files would be written where the
         // catalog does not look, and its commit would name files the table does not have.
         var named = uri.Host.Split('.')[0];

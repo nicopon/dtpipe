@@ -300,7 +300,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
         var resolved = await ResolveTableNativeAsync(connection, _options.Table, ct);
         if (resolved == null) return new TargetSchemaInfo([], false, null, null, null);
         var (schemaName, tableName) = resolved.Value;
-        var columnsSql = "SELECT column_name, data_type, udt_name, is_nullable, character_maximum_length, numeric_precision, numeric_scale, datetime_precision FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table ORDER BY ordinal_position";
+        var columnsSql = "SELECT column_name, data_type, udt_name, is_nullable, character_maximum_length, numeric_precision, numeric_scale, datetime_precision, column_default IS NOT NULL OR is_identity = 'YES' OR is_generated = 'ALWAYS' FROM information_schema.columns WHERE table_schema = @schema AND table_name = @table ORDER BY ordinal_position";
         await using var columnsCmd = new NpgsqlCommand(columnsSql, connection);
         columnsCmd.Parameters.AddWithValue("schema", schemaName);
         columnsCmd.Parameters.AddWithValue("table", tableName);
@@ -355,6 +355,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
                 {
                     Decimals = TargetField.DecimalsOf(field, scale),
                     FractionDigits = colReader.IsDBNull(7) ? null : colReader.GetInt32(7),
+                    IsFilledByDatabase = colReader.GetBoolean(8),
                 });
             }
         }

@@ -274,8 +274,9 @@ This one replaces a column by its text:
 ```
 
 A reader hands over one form per type (a text under 32-bit offsets, a timestamp in microseconds, no
-dictionary), so there is no other form to plan for. Add a line for one type only where a measure shows
-that its boxed value costs too much, with a test that it reads the cell as `CompileValueReader` does.
+dictionary), so there is no other form to plan for. Add a line for one type only where a measure
+shows that its boxed value costs too much, with a test that it reads the cell as
+`CompileValueReader` does.
 
 ### Step 3 — IDataTransformerFactory
 

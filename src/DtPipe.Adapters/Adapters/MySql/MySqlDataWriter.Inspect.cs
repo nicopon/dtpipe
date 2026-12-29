@@ -32,10 +32,12 @@ public sealed partial class MySqlDataWriter
         {
             // COLUMN_TYPE, not DATA_TYPE: only the former keeps the width and the unsigned flag,
             // and both change which CLR type the column really holds (tinyint(1) → bool,
-            // char(36) → Guid, int unsigned → uint).
+            // char(36) → Guid, int unsigned → uint). MariaDB spells the absence of a default 'NULL'.
             cmd.CommandText = @"
                 SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, CHARACTER_MAXIMUM_LENGTH,
-                       NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION
+                       NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION,
+                       (COLUMN_DEFAULT IS NOT NULL AND COLUMN_DEFAULT <> 'NULL')
+                         OR EXTRA LIKE '%auto_increment%' OR EXTRA LIKE '%GENERATED%'
                 FROM information_schema.COLUMNS
                 WHERE TABLE_SCHEMA = IFNULL(NULLIF(@schema, ''), DATABASE()) AND TABLE_NAME = @table
                 ORDER BY ORDINAL_POSITION";
@@ -65,7 +67,8 @@ public sealed partial class MySqlDataWriter
                     IsCaseSensitive: false)
                 {
                     Decimals = TargetField.DecimalsOf(field, scale),
-                    FractionDigits = ReadLengthOrNull(reader, 6)
+                    FractionDigits = ReadLengthOrNull(reader, 6),
+                    IsFilledByDatabase = reader.GetBoolean(7)
                 });
             }
         }

@@ -213,6 +213,21 @@ public class ScriptedRunTests
         await run.WaitAsync(Wait);
     }
 
+    /// <summary>A contract nothing was observed for is all that guards the run: a replica that would drop it is not chosen.</summary>
+    [Fact]
+    public async Task AReplicaThatTakesNoContract_RunsNoSourceThatWasNotObserved()
+    {
+        var harness = await new Harness().WithNodesAsync("p", "c");
+        var contracts = new Dictionary<string, ContractLaunch> { ["x"] = new("{}", ContractRules.Compatible, Unobserved: true) };
+        var pair = Harness.Pair();
+
+        var refused = await Assert.ThrowsAsync<NoEligibleReplicaException>(() => harness.Orchestrator.RunAsync(
+            pair with { Fragments = [.. pair.Fragments.Select(f => f.Name == "p" ? f with { Contracts = contracts } : f)] }).WaitAsync(Wait));
+
+        Assert.Contains("the source of 'x' could not be read in time", Assert.Single(refused.Reasons).Value);
+        Assert.Empty(harness.Link.Launches);
+    }
+
     /// <summary>The replica answers that it knows no such edge: the edge is the cause, as a message, and nobody is named unresponsive.</summary>
     [Fact]
     public async Task AReplicaThatKnowsNoSuchEdge_MakesTheEdgeTheCause()

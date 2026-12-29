@@ -253,7 +253,9 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 > `kind` (`reader`, `writer`, `stream-processor` or `transformer`), `stdio` and `category`. A
 > `transformer` also has `declarative`: `true` when its options say all it does, `false` when it
 > runs code or reads a file. A source brick may carry only the first
-> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)).
+> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)). Such a transformer also has `options`, the
+> keys its step takes under `options:`, and `mapped`: `true` when it names its columns under
+> `mappings:` alone.
 
 > For Stdin/Stdout: use `-` as the connection string (`csv:-`) or the bare provider name (`csv` =
 > `csv:-`).
@@ -346,7 +348,7 @@ sits in, wherever it falls among the step's flags.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--fake` | `"Col:dataset.method"` | Generate fake data via [Bogus](https://github.com/bchavez/Bogus). **A column that does not exist in the incoming rows is created**, so `--fake` both anonymizes what is there and synthesizes what is not. **A value that is not a known faker path is refused**, naming what the dataset has — `Col:firstName` is an error, `Col:name.firstName` is the path |
+| `--fake` | `"Col:dataset.method"` | Generate fake data via [Bogus](https://github.com/bchavez/Bogus). **A column that does not exist in the incoming rows is created**, so `--fake` both anonymizes what is there and synthesizes what is not. **A value that is not a known faker path is refused**, naming what the dataset has — `Col:firstName` is an error, `Col:name.firstName` is the path. So is a mapping that gives no value |
 | `--fake-locale` | `fr` | Locale for fake data generation |
 | `--fake-seed` | `12345` | Global seed for reproducible random fakes (also acts as a base offset for deterministic row/column faking) |
 | `--fake-seed-column` | `"UserId"` or `"Region,Branch"` | Column(s) used as a deterministic seed (same input -> same output). Supports comma-separated columns for composite seeds. |
@@ -357,7 +359,7 @@ sits in, wherever it falls among the step's flags.
 | `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text. Without a pattern (`--mask email`, `--mask "email:"`), every character is replaced by `*`. A pattern shorter than the value leaves the rest in clear: `Phone:###-****` hides nothing past the eighth character. A date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column. A column the incoming rows do not have is refused |
 | `--null` | `"ColName"` | Force a column to NULL. A column the incoming rows do not have is refused |
 | `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
-| `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
+| `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. `"Status:"`, or `Status: ''` in a job file, writes an empty text; a mapping with no `:` is refused. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
@@ -742,6 +744,16 @@ on the difference. Three flags describe four modes and an off switch.
 
 `--no-schema-validation` cannot be combined with either of the other two, since both need the
 inspection it skips; the combination is refused.
+
+**Two types that differ are no mismatch when the writer converts one into the other.** A column that
+keeps every value of the source's type is compatible: a date into a text column, a table dtpipe
+created. One that keeps only some of them is reported as `converted value by value`: a value the
+column would not give back stops the run, naming the column. `--strict-schema` aborts on it before
+the first row. A mismatch is a pair the writer has no conversion for, such as a UUID into an
+integer.
+
+A column the source lacks is reported. It is an incompatibility when it is `NOT NULL` and the
+database does not fill it: a default, an identity and a generated column are filled.
 
 A table that has none of the source's columns is refused, whatever the regime: nothing of a record
 would be written.
@@ -1145,7 +1157,7 @@ branch-name:
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
 | `null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
-| `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
+| `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one; an empty value writes an empty text |
 | `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces, what is past the pattern stays in clear; an empty pattern covers the whole value; a column the incoming rows do not have is refused |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
 | `compute` | `mappings: {col: expression}` | JS expression per column |
@@ -1381,7 +1393,7 @@ Iceberg support is **experimental**: its options and its behaviour may change be
 | `--iceberg-warehouse` | `warehouse` | The warehouse the REST catalog opens, by the name or the location the server knows it under |
 | `--iceberg-credential` | `credential` | OAuth2 client credentials of the REST catalog, `<client-id>:<client-secret>` |
 | `--iceberg-token` | `token` | A bearer token, instead of `--iceberg-credential` |
-| `--iceberg-oauth-uri` | `oauth-uri` | Where the credential is exchanged for a token, when the catalog does not issue it itself |
+| `--iceberg-oauth-uri` | `oauth-uri` | Where the credential is exchanged for a token, when the catalog does not issue it itself. It wins over the server the catalog's configuration names |
 | `--iceberg-oauth-scope` | `oauth-scope` | The scope the credential asks for; `catalog` by default |
 | `--iceberg-snapshot` | `snapshot` | Reader only. Reads the table as this snapshot left it |
 
@@ -1411,9 +1423,12 @@ table are created with that header. Each has a name of its own, and the REST cat
 decides which commit stands.
 
 For a table in Azure, `--azure-endpoint` is refused, since the location says the endpoint, and so is
-a connection string for another account than the location's. **Writing to Azure is not validated**:
-it is tested on the Azurite emulator only, and no engine has read back a table written to a real
-storage account.
+a connection string for another account than the location's. A SAS or an account key you give, and
+the default Azure credential, are sent to Azure's storage domains only (`core.windows.net` and
+`storage.azure.net`, `core.usgovcloudapi.net`, `core.chinacloudapi.cn`, `fabric.microsoft.com`). A
+location at any other host is refused unless `--azure-connection-string` gives its `BlobEndpoint`.
+**Writing to Azure is not validated**: it is tested on the Azurite emulator only, and no engine has
+read back a table written to a real storage account.
 
 A run creates the namespace it lacks. When the catalog lets no client create one, the run fails and
 names it: create it in the catalog first.
@@ -1753,7 +1768,8 @@ dtpipe contract check --job consumer.yaml --contract contracts/orders.json
 
 A sample run whose source is the contract's schema and no rows. Exit `0` when the consumer's target
 accepts it, `1` when it does not or when the consumer cannot start (a projected column the contract
-lacks). A target the consumer overwrites is judged as one that does not exist yet. `--branch
+lacks). A column converted value by value is accepted and shown, since only a value decides. A
+target the consumer overwrites is judged as one that does not exist yet. `--branch
 <alias>` names the branch the contract feeds when the job has several sources; `dtpipe contract
 show <path>` prints a contract. A step that fails only on a value is not caught.
 
@@ -1779,10 +1795,15 @@ Exit `0` when the new contract still satisfies a consumer the old one satisfied,
 | Extension metadata dropped (`arrow.uuid` → raw binary) | **breaks** |
 | Column order | indifferent |
 | A field inside a `struct`, a list or a map | by the rules above, at any depth |
+| The type of a column whose type comes from the rows, and one side had none | indifferent |
 
 A nested field is named by its path: `address.city` for a field of a `struct`, `tags[]` for the
 element of a list, `labels[key]` and `labels[value]` for a map, `orders[].amount` when they nest.
 The name a file gives a list's element is not compared.
+
+Some sources only learn a column's type from their rows: a CSV read with `--auto-column-types`, an
+expression or a `DECIMAL`, `BOOLEAN` or `DATE` column in SQLite. With no row, the contract marks the
+column `DtPipe:unseen-type`, and it is compared by its name and its nullability alone.
 
 A decimal with no declared width is written as `decimal128:38:18` with the field metadata
 `Apache.Arrow.Serialization:decimal-width = undeclared`.
@@ -2102,7 +2123,8 @@ source may carry the transformers `dtpipe providers --format json` calls `declar
 the node before any row leaves it ([an
 example](docs/distributed.md#bricks-that-hide-what-they-read)). The start is refused, naming the
 brick and the step, for any other transformer, for a `${{param://…}}` or a `${{cursor://…}}` in a
-step, and for a sink that carries one. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
+step, for a sink that carries one, and for a step that would hide nothing: it sets an option it does
+not have, or names no column. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
 `${{param://name}}` stay in the brick's text and are resolved only when the fragment runs. A brick
 declares its `parameters:` in its branch of a `--job` file (see [Parameters of a
 branch](#parameters-of-a-branch)), each with a default: a brick whose parameter has none is not

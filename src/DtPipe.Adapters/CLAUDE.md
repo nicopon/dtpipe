@@ -322,6 +322,9 @@ prefix is always needed.
   their end, inside the request that needs them: never copy its keys into a client, which would outlive them. The AWS SDK
   asks a credential at each request (`VendedKeys`); the Azure SDK's one for a SAS does not, so `VendedSas` is a policy of
   the pipeline that signs each try, on a client with no credential. Every secret of an answer enters the redaction (`IcebergTables.HandedOut`) before a store is opened with it.
+  So does every token a request carries, those the client obtains by itself included (`IcebergCatalogRequests`): what the library says of a
+  refusal goes through `IcebergTables.Redact`, a commit's too, since a server may repeat what it received.
+  `[CI: IcebergRestCommitTests, validate_secret_redaction.sh]`
 - **A prefix is compared as a location, never as a text** (`IcebergDelegation.ScopeOf`). The library takes
   `https://<host>/<container>/…` and `abfss://<container>@<host>/…` for one location on the hosts it knows only, so an
   `https` prefix is spelled as `abfss` first. A SAS is looked up under the location's host, then its account.
@@ -346,7 +349,13 @@ prefix is always needed.
   against the version the run read, once. The answer to a commit can be lost, so a data file is deleted only when it is
   certain that no snapshot names it, and the run says when it is not. `IcebergRunCatalog.MayHaveCommitted` judges that on the
   library's own exception: never put a commit's failure through `Explained` first, which hides what it says.
-- **No request to a REST catalog is without a limit** (`IcebergCatalogTimeout`), which the library's client does not set. A
+- **A credential of the user goes where the user said, never where a table's metadata or its catalog says.** The host of an
+  `abfss://` location gets an `--azure-*` key or this machine's identity only when it is in Azure's storage domains
+  (`AzureBlobUri.IsServedByAzure`); any other host needs a connection string, which names its own endpoint. With
+  `--iceberg-oauth-uri`, `IcebergCatalogRequests` sends every request for a token there, since the library's client follows the
+  catalog's configuration first. A key the catalog lends is its own, and goes where it says. `[CI: IcebergStoresTests,
+  IcebergRestCommitTests]`
+- **No request to a REST catalog is without a limit** (`IcebergCatalogRequests`), which the library's client does not set. A
   request past it fails as a dropped connection, never as a cancellation: the client then looks for the run's snapshot
   before it calls the outcome unknown. A run cancelled during its commit gives it `IcebergDataWriter.CommitGrace` to end,
   then exits 130 with a warning that its rows may be in the table.

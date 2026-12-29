@@ -5,6 +5,7 @@ using System.CommandLine;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Cli.Infrastructure;
+using DtPipe.Cli.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
 
@@ -41,7 +42,7 @@ public class ProvidersCommand : Command
                 var entries = readers.Select(r => Describe(r, "reader"))
                     .Concat(writers.Select(w => Describe(w, "writer")))
                     .Concat(streamTransformers.Select(st => new ProviderEntry(st.ComponentName, "stream-processor", false, st.Category)))
-                    .Concat(transformers.Select(t => new ProviderEntry(t.ComponentName, "transformer", false, t.Category, t.IsDeclarative)))
+                    .Concat(transformers.Select(t => DescribeStep(t)))
                     .OrderBy(e => e.Name, StringComparer.Ordinal).ThenBy(e => e.Kind, StringComparer.Ordinal);
                 Console.Out.WriteLine(System.Text.Json.JsonSerializer.Serialize(entries, JsonOptions));
                 return Task.CompletedTask;
@@ -111,9 +112,19 @@ public class ProvidersCommand : Command
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    // Declarative is a transformer's alone: an entry of another kind does not carry the key.
-    private sealed record ProviderEntry(string Name, string Kind, bool Stdio, string Category, bool? Declarative = null);
+    // Declarative is a transformer's alone, and the last two a declarative one's: another entry does not carry their keys.
+    private sealed record ProviderEntry(
+        string Name, string Kind, bool Stdio, string Category, bool? Declarative = null, bool? Mapped = null, IReadOnlyList<string>? Options = null);
 
     private static ProviderEntry Describe(IDataFactory factory, string kind)
         => new(factory.ComponentName, kind, factory.SupportsStdio, factory.Category);
+
+    // What a step of a job file gives a transformer: 'mappings' fills one property of its options, which is then no key of 'options'.
+    private static ProviderEntry DescribeStep(IDataTransformerFactory factory)
+    {
+        if (!factory.IsDeclarative) return new(factory.ComponentName, "transformer", false, factory.Category, false);
+        var mapped = OptionObjectExporter.PrimaryMappingPropertyFor(factory.OptionsType);
+        return new(factory.ComponentName, "transformer", false, factory.Category, true, mapped is not null,
+            [.. OptionBinder.KeysOf(factory.OptionsType).Where(key => mapped is null || !OptionBinder.SameKey(key, mapped))]);
+    }
 }

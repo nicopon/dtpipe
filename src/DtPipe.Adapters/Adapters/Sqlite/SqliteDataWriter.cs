@@ -37,7 +37,13 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         var decimalBecomesDouble = SqliteColumns.ClrOf(native) == typeof(double);
         var textBecomesNumber = HasNumericAffinity(native);
 
-        return column with { Target = column.Target with { Field = null }, Keep = Kept };
+        return column with
+        {
+            Target = column.Target with { Field = null },
+            Keep = Kept,
+            KeepJudges = sent => sent == typeof(double) || sent == typeof(float)
+                || sent == typeof(decimal) && decimalBecomesDouble || sent == typeof(string) && textBecomesNumber
+        };
 
         object Kept(object value) => value switch
         {
@@ -273,8 +279,15 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 !notNull && !isPk,
                 isPk,
                 false,
-                ExtractMaxLength(dataType)));
+                ExtractMaxLength(dataType))
+            {
+                IsFilledByDatabase = !reader.IsDBNull(4) && !reader.GetString(4).Equals("NULL", StringComparison.OrdinalIgnoreCase)
+            });
         }
+
+        // An INTEGER column that is the key alone is the row's number, which SQLite gives.
+        if (pkColumns.Count == 1 && columns.FindIndex(c => c.IsPrimaryKey && c.NativeType == "INTEGER") is var key and >= 0)
+            columns[key] = columns[key] with { IsFilledByDatabase = true };
 
         long? rowCount = null;
         try

@@ -40,12 +40,13 @@ public class OverwriteDataTransformerFactory : TransformerFactoryBase<OverwriteO
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {
-        // An empty value means the key already carries its own separator ("Col=Val").
         if (config.Mappings is not { Count: > 0 }) return null;
 
+        // An empty value is the empty text, unless the key is a whole mapping by itself ("Col=Val").
         return new DtPipe.Transformers.Arrow.Overwrite.OverwriteOptions
         {
-            Overwrite = config.Mappings.Select(kvp => string.IsNullOrEmpty(kvp.Value) ? kvp.Key : $"{kvp.Key}:{kvp.Value}").ToList()
+            Overwrite = config.Mappings.Select(kvp =>
+                string.IsNullOrEmpty(kvp.Value) && kvp.Key.IndexOfAny(OverwriteDataTransformer.Separators) >= 0 ? kvp.Key : $"{kvp.Key}:{kvp.Value}").ToList()
         };
     }
 }

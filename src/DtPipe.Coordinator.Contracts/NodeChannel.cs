@@ -267,11 +267,16 @@ public sealed record BrickSample(byte[]? Arrow, string? Error, string? Contract 
 /// What <c>ObserveBrick</c> answers: <see cref="Contract"/>, the schema contract the source brick produces now (the JSON of
 /// <c>contract-save</c>), or <see cref="Error"/>, why the node could not read it. Neither is given for a source that shows no column
 /// now, which is no error, nor for a brick a sample run refuses, whose contract is not watched: <see cref="Refused"/> says why.
+/// <see cref="TimedOut"/>: time alone ended the read, which was slow or found no place, so its error says nothing of the source.
 /// </summary>
-public sealed record BrickObservation(string? Contract, string? Error, string? Refused = null);
+public sealed record BrickObservation(string? Contract, string? Error, string? Refused = null, bool TimedOut = false);
 
-/// <summary>What <c>CheckSource</c> answers: <see cref="SourceVerdicts"/> (<c>same</c>, <c>compatible</c>, <c>breaking</c> or <c>unread</c>) and dtpipe's report.</summary>
-public sealed record SourceCheck(string Verdict, string Report);
+/// <summary>
+/// What <c>CheckSource</c> answers: <see cref="SourceVerdicts"/> (<c>same</c>, <c>compatible</c>, <c>breaking</c> or <c>unread</c>) and
+/// dtpipe's report. <see cref="TimedOut"/>: it is unread for want of time alone, as an observation is
+/// (<see cref="BrickObservation.TimedOut"/>).
+/// </summary>
+public sealed record SourceCheck(string Verdict, string Report, bool TimedOut = false);
 
 /// <summary>The verdicts a node gives a source brick against its pinned contract.</summary>
 public static class SourceVerdicts
@@ -289,8 +294,11 @@ public static class SourceVerdicts
     public const string Unread = "unread";
 }
 
-/// <summary>What <c>CheckSink</c> answers: whether the sink brick's target accepts a contract, and dtpipe's report.</summary>
-public sealed record SinkCheck(bool Accepted, string Report)
+/// <summary>
+/// What <c>CheckSink</c> answers: whether the sink brick's target accepts a contract, and dtpipe's report. <see cref="TimedOut"/>: time
+/// alone ended the check, as an observation's (<see cref="BrickObservation.TimedOut"/>).
+/// </summary>
+public sealed record SinkCheck(bool Accepted, string Report, bool TimedOut = false)
 {
     /// <summary>
     /// Whether the answer is about the target: accepted, or refused by a finding (<c>error:</c>) of <c>dtpipe contract check</c>. A check
@@ -381,11 +389,13 @@ public sealed record LaunchRequest(
     IReadOnlyDictionary<string, ContractLaunch>? Contracts = null);
 
 /// <summary>
-/// The schema a source brick is held to in one run: <see cref="Contract"/>, the last one its own node observed (the JSON of
-/// <c>contract-save</c>), never the one a binding pins, and <see cref="Rule"/>, a word of <see cref="ContractRules"/>. It is data the
-/// node gives its child to compare with, never a text it runs, and the node leaves it aside for a brick whose owner says otherwise.
+/// The schema a source brick is held to in one run: <see cref="Contract"/>, the JSON of <c>contract-save</c>, and <see cref="Rule"/>, a
+/// word of <see cref="ContractRules"/>. It is data the node gives its child to compare with, never a text it runs. The contract is the last
+/// one its own node observed, and the node then leaves it aside for a brick whose owner says otherwise. <see cref="Unobserved"/>: time ended
+/// every observation, so it is the one the binding pins and nothing else guards the run; a node that cannot hold the source to it refuses
+/// the launch, unless the brick declares its own schema.
 /// </summary>
-public sealed record ContractLaunch(string Contract, string Rule);
+public sealed record ContractLaunch(string Contract, string Rule, bool Unobserved = false);
 
 /// <summary>The words of <see cref="ContractLaunch.Rule"/>: how far a source may differ from the contract it is held to.</summary>
 public static class ContractRules

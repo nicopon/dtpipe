@@ -332,6 +332,12 @@ public sealed class ServerConformanceTests : IDisposable
                 : written.Named ? "named" : $"raw: exit {written.Exit}";
 
             Judge(expected, knownFalse, actual, actual);
+            if (written.Exit != 0) return;
+
+            // The next run finds the table this one created, and its inspection gives no incompatibility.
+            var again = await RunAsync(["-i", $"arrow:{source}", "-o", endpoint, "-t", table, "--strategy", "Append", "--no-stats"]);
+            Assert.Equal(0, again.Exit);
+            Assert.DoesNotContain("Error: Column", again.Captured);
         }
         finally
         {
@@ -453,6 +459,43 @@ public sealed class ServerConformanceTests : IDisposable
         return ["-i", $"csv:{csv}", .. typed];
     }
 
+    /// <summary>
+    /// A column that takes no null and that the server fills when a row comes without it is no incompatibility: the writer names the
+    /// columns it sends, so the row is written and the column holds the server's value.
+    /// </summary>
+    [Theory]
+    [InlineData("pg", "timestamptz NOT NULL DEFAULT now()")]
+    [InlineData("pg", "bigint GENERATED ALWAYS AS IDENTITY")]
+    [InlineData("pg", "text NOT NULL GENERATED ALWAYS AS (upper(v)) STORED")]
+    [InlineData("mysql", "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP")]
+    [InlineData("mysql", "bigint NOT NULL AUTO_INCREMENT UNIQUE")]
+    [InlineData("mysql", "int GENERATED ALWAYS AS (char_length(v)) STORED NOT NULL")]
+    [InlineData("mssql", "datetime2 NOT NULL DEFAULT sysdatetime()")]
+    [InlineData("mssql", "bigint IDENTITY(1,1) NOT NULL")]
+    [InlineData("mssql", "rowversion NOT NULL")]
+    [InlineData("ora", "TIMESTAMP DEFAULT systimestamp NOT NULL")]
+    [InlineData("ora", "NUMBER GENERATED ALWAYS AS IDENTITY")]
+    public async Task A_Column_The_Server_Fills_Is_No_Incompatibility(string server, string filled)
+    {
+        await TableLock.WaitAsync();
+        try
+        {
+            var endpoint = Endpoint(server);
+            var text = server switch { "ora" => "VARCHAR2(20)", "mssql" => "nvarchar(20)", _ => "varchar(20)" };
+            await RecreateAsync(server, ComponentSelector.Select(endpoint, server).Cleaned, "tcc_filled", $"{text}, filled {filled}");
+
+            var run = await RunAsync([.. await SourceAsync("text", "x"), "-o", endpoint, "-t", "tcc_filled", "--strategy", "Append", "--no-stats"]);
+
+            Assert.Equal(0, run.Exit);
+            Assert.DoesNotContain("Error: Column", run.Captured);
+            Assert.NotEqual("null", await ReadAsync(endpoint, server == "ora" ? "SELECT TO_CHAR(filled) AS \"v\" FROM tcc_filled" : "SELECT filled AS v FROM tcc_filled", row: false));
+        }
+        finally
+        {
+            TableLock.Release();
+        }
+    }
+
     // An empty table with one column of the type, through the server's own driver: the writer finds it there.
     private static async Task RecreateAsync(string server, string connection, string table, string column)
     {
@@ -545,12 +588,12 @@ public sealed class ServerConformanceTests : IDisposable
         return value.ValueKind == JsonValueKind.String ? value.GetString()! : value.GetRawText();
     }
 
-    private static async Task<(int Exit, bool Named)> RunAsync(string[] args)
+    private static async Task<(int Exit, bool Named, string Captured)> RunAsync(string[] args)
     {
         var (exit, captured) = await ConsoleSerialLock.CaptureAsync(() => Program.Main(args));
         // The report of the target's schema names a column of another type too, before the run writes a row.
         var fault = captured.IndexOf("Error: ->", StringComparison.Ordinal);
-        return (exit, fault >= 0 && captured.IndexOf("'v'", fault, StringComparison.Ordinal) >= 0);
+        return (exit, fault >= 0 && captured.IndexOf("'v'", fault, StringComparison.Ordinal) >= 0, captured);
     }
 
     private static void Judge(string expected, string? knownFalse, string columnar, string rows)

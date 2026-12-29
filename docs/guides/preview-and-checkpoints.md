@@ -124,16 +124,17 @@ This works for every source, and the message names the column. An added or a wid
 
 ### Columns that are never null
 
-A script may return a null, so a column `--compute`, `--expand` or `--window-script` writes is `nullable: true`, as is every
-column of a CSV or a JSONL. Say which ones never are, last:
+A script may return a null, so a column `--compute`, `--expand` or `--window-script` writes is
+`nullable: true`, as is every column of a CSV or a JSONL. Say which ones never are, last:
 
 ```bash
 dtpipe -i people.csv --compute "domain:row.email.split('@')[1]" --not-null "email,domain" \
   -o duck:analytics.duckdb --table people --contract-save contracts/people.json
 ```
 
-The contract then says `nullable: false`, and the run stops on the first null, naming the column and the record.
-An empty text is not a null: an empty cell of a CSV's text column passes, and `--filter "row.email !== ''"` drops its row.
+The contract then says `nullable: false`, and the run stops on the first null, naming the column and
+the record. An empty text is not a null: an empty cell of a CSV's text column passes, and
+`--filter "row.email !== ''"` drops its row.
 
 Pitfalls:
 

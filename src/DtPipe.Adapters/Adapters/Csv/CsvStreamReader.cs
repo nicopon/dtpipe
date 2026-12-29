@@ -116,12 +116,18 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         if (!string.IsNullOrWhiteSpace(_options.Schema))
         {
             var declared = CanonicalForm.Of(ArrowSchemaSerializer.Deserialize(_options.Schema)).FieldsList;
-            Publish(_headers.Select(header => FieldOf(header, declared)));
-            return;
+            // A schema taken when the file held no row says no type: the columns are typed as if nothing were declared.
+            if (!declared.Any(PipeColumnInfo.IsTypeUnseen))
+            {
+                Publish(_headers.Select(header => FieldOf(header, declared)));
+                return;
+            }
         }
 
         // Build column parsers from --column-types option (or auto-inferred types)
         var typeOverrides = ParseColumnTypesOption(_options.ColumnTypes);
+
+        var unseen = false;
 
         // Auto-infer types when --auto-column-types is set, no explicit --column-types given, and MaxSample > 0
         if (_options.AutoColumnTypes && string.IsNullOrWhiteSpace(_options.ColumnTypes)
@@ -130,7 +136,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         {
             try
             {
-                var inferred = await InferColumnTypesAsync(_options.MaxSample, ct);
+                var (inferred, rows) = await SampleColumnTypesAsync(_options.MaxSample, ct);
+                unseen = rows == 0;
                 if (inferred.Count > 0)
                 {
                     _autoAppliedTypes = inferred;
@@ -151,7 +158,10 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
         // Derive column schema: use declared type when available, otherwise string
         Publish(_headers.Select(header =>
-            new PipeColumnInfo(header, typeOverrides.TryGetValue(header, out var type) ? type : typeof(string), true).Field));
+        {
+            var field = new PipeColumnInfo(header, typeOverrides.TryGetValue(header, out var type) ? type : typeof(string), true).Field;
+            return unseen ? PipeColumnInfo.UnseenType(field) : field;
+        }));
     }
 
     /// <summary>Publishes <paramref name="fields"/>, one per header, each read by the parser of its type.</summary>
@@ -262,10 +272,11 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     /// <inheritdoc />
     public async Task<IReadOnlyDictionary<string, string>> InferColumnTypesAsync(int sampleRows, CancellationToken ct = default)
-    {
-        if (sampleRows <= 0 || !_input.CanReopen)
-            return new Dictionary<string, string>();
+        => sampleRows <= 0 || !_input.CanReopen ? new Dictionary<string, string>() : (await SampleColumnTypesAsync(sampleRows, ct)).Types;
 
+    /// <summary>The types the first rows suggest, and how many rows were read for it: none leaves every type unknown.</summary>
+    private async Task<(IReadOnlyDictionary<string, string> Types, int Rows)> SampleColumnTypesAsync(int sampleRows, CancellationToken ct)
+    {
         var config = new CsvConfiguration(CultureInfo.InvariantCulture)
         {
             Delimiter = _options.Separator,
@@ -288,7 +299,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
         else
         {
-            if (!await csv.ReadAsync()) return new Dictionary<string, string>();
+            if (!await csv.ReadAsync()) return (new Dictionary<string, string>(), 0);
             var count = csv.Parser.Count;
             headers = Enumerable.Range(0, count).Select(i => $"Column{i}").ToArray();
         }
@@ -314,7 +325,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             var hint = InferTypeHint(samples[i]);
             if (hint != null) suggestions[headers[i]] = hint;
         }
-        return suggestions;
+        return (suggestions, rowCount);
     }
 
     public async ValueTask DisposeAsync()

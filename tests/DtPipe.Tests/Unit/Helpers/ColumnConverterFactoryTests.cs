@@ -1,3 +1,4 @@
+using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using Xunit;
 
@@ -327,6 +328,8 @@ public class ColumnConverterFactoryTests
 
         Assert.StartsWith("Column 'n' is NATIVE and ", ex.Message);
         if (refusal == typeof(InvalidOperationException)) Assert.Contains("the source sends arrow, which the writer does not convert", ex.Message);
+        Assert.Equal(refusal == typeof(InvalidOperationException) ? ColumnConversion.None : ColumnConversion.ByValue,
+            ColumnConverterFactory.ConversionOf(value.GetType(), target));
         Assert.DoesNotContain(value.ToString()!, ex.Message);
         Assert.Same(DBNull.Value, convert(null));
     }

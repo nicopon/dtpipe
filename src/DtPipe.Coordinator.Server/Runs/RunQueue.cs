@@ -457,7 +457,8 @@ internal sealed class RunQueue
 
     /// <summary>
     /// What each fragment's launch holds its source bricks to, by fragment and by alias: the contract the verdict of the binding was given on
-    /// (<see cref="BindingVerdict.Contract"/>), under the rule of its mode. A fragment with none is not in it.
+    /// (<see cref="BindingVerdict.Contract"/>), under the rule of its mode, said to be the pinned one when nothing was observed. A fragment with none
+    /// is not in it.
     /// </summary>
     private static Dictionary<string, IReadOnlyDictionary<string, ContractLaunch>> ContractsByFragment(
         DistributionPlan plan, IReadOnlyDictionary<string, Binding> bindings, IReadOnlyDictionary<string, BindingVerdict> verdicts)
@@ -467,8 +468,8 @@ internal sealed class RunQueue
         {
             var held = new Dictionary<string, ContractLaunch>(StringComparer.Ordinal);
             foreach (var unit in (fragment.Composition ?? []).Where(u => u.Kind is FragmentUnitKind.Source or FragmentUnitKind.SourceSend))
-                if (verdicts.GetValueOrDefault(unit.Key)?.Contract is { } contract && Bindings.RuleOf(bindings[unit.Key]) is { } rule)
-                    held[unit.Key] = new ContractLaunch(contract, rule);
+                if (verdicts.GetValueOrDefault(unit.Key) is { Contract: { } contract } verdict && Bindings.RuleOf(bindings[unit.Key]) is { } rule)
+                    held[unit.Key] = new ContractLaunch(contract, rule, Unobserved: verdict.Verdict == BindingVerdicts.Unobserved);
             if (held.Count > 0) byFragment[fragment.Name] = held;
         }
         return byFragment;

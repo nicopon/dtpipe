@@ -3,7 +3,7 @@
 
 Eight passes by default and four more, named. The Lab view's: each pipelines/*.yaml with its catalog layout, deployed and run one
 after the other. The library's: each library pipeline planned automatically, then all of them deployed at once and their runs queued together, as the page does: runs
-that share a data node must never be in flight together.
+that share a data node must never be in flight together. A pipeline that appends to a SQLite table is then published and launched twice.
 The rights': the embedded IDP, people's sessions and the studio's bearer tokens, the flow matrix refusing a plan and then, edited under a deployed
 pipeline and, edited under a deployed pipeline, a transfer at run time; a host of another identity that announces itself is placed
 no fragment of other nodes and speaks for no run it was not placed on; a data plane client of another identity is never announced;
@@ -326,7 +326,54 @@ def library_pass(ctx):
     except Exception as e:
         failures += 1
         print(f"FAIL  library  {'a studio publishes':28} {e}")
+
+    try:
+        print(f"PASS  library  {'a table appended to twice':28} {appends_twice(ctx.databases['LAB_APPEND_DB'])}")
+    except Exception as e:
+        failures += 1
+        print(f"FAIL  library  {'a table appended to twice':28} {e}")
     return failures
+
+
+def appends_twice(database):
+    """The first run of an Append makes its table, and SQLite keeps no type of a date, a boolean or a decimal: the second publication
+    and the second launch are judged on that table. A launch takes what was last read of a brick under the same contract, so the
+    second job hands the sink one column less, under a contract nothing has read yet."""
+    pid, mark = "smoke-append", "m" + uuid.uuid4().hex[:10]
+
+    def drop():
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute("DROP TABLE IF EXISTS smoke_append")
+
+    def play(extra):
+        call(f"/api/library/{pid}", {"yaml": "# Append probe\ncustomers:\n  input: brick:node-1/customers\n"
+             "typed:\n  from: customers\n  provider-options:\n    sql:\n      query: >-\n"
+             "        SELECT customer_id AS id, CAST(signup_date AS DATE) AS day, country = 'FR' AS french,\n"
+             f"        CAST(customer_id / 4.0 AS DECIMAL(10,2)) AS {mark}{extra}\n        FROM customers WHERE customer_id <= 100\n"
+             "load:\n  from: typed\n  output: brick:node-4/append-probe\n", "message": "smoke: append"}, "PUT")
+        deploy_library(pid)
+        run = call("/api/runs", {"pipelineId": pid})["runId"]
+        final = until(lambda: _finished(run), RUN_TIMEOUT, f"{run} to finish")
+        if final["state"] != "succeeded":
+            raise RuntimeError(f"{run} {final['state']}: {final.get('refusal') or final.get('reason') or final.get('description')}")
+
+    drop()  # what a play that was killed left
+    try:
+        play(", 'x' AS extra")
+        play("")
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            rows, ids, alike = db.execute(
+                f"SELECT sum(n), count(*), sum(n = 2) FROM (SELECT count(*) AS n FROM smoke_append GROUP BY id, day, french, {mark})").fetchone()
+        if (rows, ids, alike) != (200, 100, 100):
+            raise RuntimeError(f"{rows} rows for {ids} customers, {alike} of them written twice alike: 200, 100 and 100 expected")
+        return "a date, a boolean and a decimal: published and launched again on the table the first run made, 200 rows"
+    finally:
+        undeploy(pid)
+        try:
+            call(f"/api/library/{pid}", None, "DELETE")
+        except ApiError:
+            pass
+        drop()
 
 
 def studio_publishes(deployed):

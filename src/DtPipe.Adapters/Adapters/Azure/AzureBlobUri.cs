@@ -56,6 +56,14 @@ internal sealed class AzureBlobUri
     public Uri? ResolveServiceEndpoint()
         => Host is null ? null : TranslateDfsHostToBlobServiceUri(Host);
 
+    // The public cloud, its accounts under a DNS zone, the clouds of the US government and of China, and OneLake.
+    private static readonly string[] StorageDomains =
+        [".dfs.core.windows.net", ".dfs.storage.azure.net", ".dfs.core.usgovcloudapi.net", ".dfs.core.chinacloudapi.cn", ".dfs.fabric.microsoft.com"];
+
+    /// <summary>Whether Azure itself answers for <paramref name="host"/>, the host of an <c>abfss://</c> location.</summary>
+    public static bool IsServedByAzure(string host)
+        => StorageDomains.Any(domain => host.EndsWith(domain, StringComparison.OrdinalIgnoreCase));
+
     public static Uri TranslateDfsHostToBlobServiceUri(string host)
     {
         if (string.IsNullOrWhiteSpace(host))

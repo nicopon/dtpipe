@@ -154,8 +154,9 @@ the control plane, over each replica's node channel; TransportR carries the data
   Coordinator.Tests ScriptedRunTests]`
   `[unchecked: a request changed in place]`
 - **A run holds a source brick to the contract its node observed last, and a source refused so is the run's named cause.** The coordinator
-  hands the contract it judged the binding on and the rule of its mode (`LaunchRequest.Contracts`, `ContractRules`), never the pin, and
-  never hands an observation anything. The node decides which bricks are held to it, from texts the coordinator does not have, and
+  hands the contract it judged the binding on and the rule of its mode (`LaunchRequest.Contracts`, `ContractRules`), and never hands an
+  observation anything. The pin is handed only when time alone ended the observation, marked so (`ContractLaunch.Unobserved`): a run
+  starts on no observation only where its child holds the source to a contract, that one or the brick's own, and is refused elsewhere. The node decides which bricks are held to it, from texts the coordinator does not have, and
   runs no text of the coordinator's: the contract is a file its child compares with. The refusal crosses as columns
   (`FragmentExit.SchemaRefusal`), from the child's file to `CauseKinds.ContractDrift`, and no exception's text is read for it.
   `[CI: PipelineNode.Tests ContractLaunchTests; Hosting.Tests FragmentContractsTests; Coordinator.Tests ScriptedRunTests; Server.Tests

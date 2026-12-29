@@ -12,6 +12,9 @@ namespace DtPipe.Transformers.Arrow.Overwrite;
 /// </summary>
 public class OverwriteDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Arrow.Overwrite.OverwriteOptions>
 {
+    /// <summary>What separates the column of a mapping from its value, the first of either.</summary>
+    internal static readonly char[] Separators = [':', '='];
+
     private readonly Dictionary<string, string> _staticMappings = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _skipNull;
     private object?[]? _columnValues;
@@ -24,11 +27,11 @@ public class OverwriteDataTransformer : BaseColumnarTransformer, IRequiresOption
         _skipNull = options.SkipNull;
         foreach (var mapping in options.Overwrite)
         {
-            var parts = mapping.Split(new[] { ':', '=' }, 2);
-            if (parts.Length == 2)
-            {
-                _staticMappings[parts[0].Trim()] = parts[1];
-            }
+            // One with no separator says no value: dropping it would let the column out as it came, without a word.
+            var parts = mapping.Split(Separators, 2);
+            if (parts.Length != 2)
+                throw new InvalidOperationException($"Invalid overwrite format: '{mapping}'. Expected 'COLUMN:value', or 'COLUMN:' to write an empty text.");
+            _staticMappings[parts[0].Trim()] = parts[1];
         }
     }
 

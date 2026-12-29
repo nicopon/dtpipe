@@ -22,6 +22,14 @@ public sealed record PipeColumnInfo
 
     private const string DeclaredTextValue = "text";
 
+    /// <summary>
+    /// Field metadata key marking a column whose type its source reads off the rows and which it read none of: the type of the
+    /// field stands for one nobody knows. A source that has given a row, even a null, never marks a column.
+    /// </summary>
+    public const string UnseenTypeKey = "DtPipe:unseen-type";
+
+    private const string UnseenTypeValue = "true";
+
     // The parameters keep the names of the properties they set, which callers name as arguments.
     /// <param name="Field">What the column's cells are, as every batch of the stream declares them.</param>
     /// <param name="IsCaseSensitive">Whether the column name requires case-sensitive handling (must be quoted).</param>
@@ -88,16 +96,25 @@ public sealed record PipeColumnInfo
     public PipeColumnInfo Rewritten(Field field) => new(field, IsCaseSensitive, OriginalName);
 
     /// <summary><paramref name="field"/>, marked as a column its source declares text (<see cref="DeclaredTextKey"/>).</summary>
-    public static Field DeclaredText(Field field)
+    public static Field DeclaredText(Field field) => Marked(field, DeclaredTextKey, DeclaredTextValue);
+
+    /// <summary><paramref name="field"/>, marked as a column whose type no row gave (<see cref="UnseenTypeKey"/>).</summary>
+    public static Field UnseenType(Field field) => Marked(field, UnseenTypeKey, UnseenTypeValue);
+
+    private static Field Marked(Field field, string key, string value)
     {
         var metadata = field.HasMetadata ? new Dictionary<string, string>(field.Metadata) : new Dictionary<string, string>();
-        metadata[DeclaredTextKey] = DeclaredTextValue;
+        metadata[key] = value;
         return new Field(field.Name, field.DataType, field.IsNullable, metadata);
     }
 
     /// <summary>Whether <paramref name="field"/> is marked as a column its source declares text (<see cref="DeclaredTextKey"/>).</summary>
     public static bool IsDeclaredText(Field field)
         => field.HasMetadata && field.Metadata.TryGetValue(DeclaredTextKey, out var value) && value == DeclaredTextValue;
+
+    /// <summary>Whether <paramref name="field"/> is marked as a column whose type no row gave (<see cref="UnseenTypeKey"/>).</summary>
+    public static bool IsTypeUnseen(Field field)
+        => field.HasMetadata && field.Metadata.TryGetValue(UnseenTypeKey, out var value) && value == UnseenTypeValue;
 
     private static Type ClrTypeOf(Field field)
         => IsDeclaredText(field) ? typeof(object) : ArrowTypeMapper.GetClrTypeFromField(field);

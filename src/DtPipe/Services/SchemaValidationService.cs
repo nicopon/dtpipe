@@ -91,12 +91,19 @@ public sealed class SchemaValidationService
         _observer.LogMessage("Verifying target schema compatibility...", MessageTone.Plain);
         var targetSchema = await inspector.InspectTargetAsync(ct);
         var dialect = (writer as IHasSqlDialect)?.Dialect;
-        var report = SchemaCompatibilityAnalyzer.Analyze(exportableSchema, targetSchema, dialect);
+        var conversion = writer as ITargetConversion;
+        var report = SchemaCompatibilityAnalyzer.Analyze(exportableSchema, targetSchema, dialect, conversion);
 
         var missingCount = report.Columns.Count(c => c.Status == CompatibilityStatus.MissingInTarget);
         var willMigrate = missingCount > 0 && settings?.AutoMigrate == true && writer is ISchemaMigrator;
 
-        foreach (var warning in report.Warnings) _observer.LogWarning(warning);
+        // A frozen schema refuses a column whose values the writer judges one by one: the target may not keep one.
+        var frozen = settings?.StrictSchema == true;
+        foreach (var warning in report.Warnings)
+        {
+            if (frozen && report.ValueWarnings.Contains(warning)) _observer.LogError(new Exception(warning));
+            else _observer.LogWarning(warning);
+        }
 
         // A missing column is an error only until auto-migration adds it, and its message claims
         // the data will be skipped — both wrong on a run that is about to migrate and succeed.
@@ -107,7 +114,7 @@ public sealed class SchemaValidationService
             _observer.LogError(new Exception(error));
         }
 
-        if (report.IsCompatible)
+        if (IsAccepted(report))
         {
             _observer.LogMessage("Target schema compatible.", MessageTone.Plain);
         }
@@ -118,18 +125,20 @@ public sealed class SchemaValidationService
             await migrator.MigrateSchemaAsync(report, ct);
 
             targetSchema = await inspector.InspectTargetAsync(ct);
-            report = SchemaCompatibilityAnalyzer.Analyze(exportableSchema, targetSchema, dialect);
+            report = SchemaCompatibilityAnalyzer.Analyze(exportableSchema, targetSchema, dialect, conversion);
 
-            if (!report.IsCompatible && settings?.StrictSchema == true)
+            if (frozen && !IsAccepted(report))
                 throw new InvalidOperationException("Export aborted: Schema migration failed to resolve all incompatibilities in Strict Mode.");
 
             _observer.LogMessage("Schema migration successful. Continuing export.", MessageTone.Success);
         }
-        else if (!report.IsCompatible && settings?.StrictSchema == true)
+        else if (frozen && !IsAccepted(report))
         {
             throw new InvalidOperationException("Export aborted due to schema incompatibilities (Strict Mode).");
         }
 
         return report;
+
+        bool IsAccepted(SchemaCompatibilityReport judged) => judged.IsCompatible && !(frozen && judged.ValueWarnings.Count > 0);
     }
 }

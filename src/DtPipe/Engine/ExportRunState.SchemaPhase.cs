@@ -169,7 +169,8 @@ internal sealed partial class ExportRunState
             SafetyVerdict?.Enforcement ?? DtPipe.Sessions.ReadOnlyEnforcement.VerbScanOnly,
             Alias,
             CheckpointKey,
-            ContractPath);
+            ContractPath,
+            Writer as ITargetConversion);
 
         bool isInteractive = string.IsNullOrEmpty(Options.DryRunInteractiveBranch)
             || string.Equals(Alias, Options.DryRunInteractiveBranch, StringComparison.OrdinalIgnoreCase);

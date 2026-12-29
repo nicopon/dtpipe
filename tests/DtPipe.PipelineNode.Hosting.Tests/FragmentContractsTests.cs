@@ -53,4 +53,23 @@ public sealed class FragmentContractsTests : IDisposable
         Assert.Equal(Job(branch), yaml);
         Assert.Empty(Directory.EnumerateFiles(_dir));
     }
+
+    // Nothing was read of the source: the run goes held to a contract, the launch's or the owner's, or does not go.
+    [Theory]
+    [InlineData("input: csv:a\noutput: arrow:-", null)]
+    [InlineData("input: csv:a\noutput: arrow:-\nschema-load: owner.json", null)]
+    [InlineData("input: csv:a\noutput: arrow:-\nschema-load: owner.json\ntransformers:\n  - type: \"null\"\n    mappings: { email: ~ }", null)]
+    [InlineData("input: csv:a\noutput: arrow:-\nprovider-options:\n  csv:\n    column-types: id:int64", "its text gives the types")]
+    [InlineData("input: csv:a\noutput: arrow:-\ntransformers:\n  - type: \"null\"\n    mappings: { email: ~ }", "it carries steps")]
+    [InlineData("input: sqlite:a_${{param://region}}\noutput: arrow:-\nparameters:\n  region: { type: enum, values: [EU, US], default: EU }", "'region'", "US")]
+    public void A_Source_Nothing_Was_Observed_Of_Is_Held_To_A_Contract_Or_Refused(string branch, string? reason, string? region = null)
+    {
+        string? Refusal(bool unobserved) => FragmentContracts.Refusal(
+            Job(branch), Units, new Dictionary<string, ContractLaunch> { ["src"] = new(Contract, ContractRules.Same, unobserved) },
+            region is null ? null : new Dictionary<string, string> { ["region"] = region });
+
+        Assert.Null(Refusal(unobserved: false));
+        if (reason is null) Assert.Null(Refusal(unobserved: true));
+        else Assert.Contains(reason, Refusal(unobserved: true));
+    }
 }
