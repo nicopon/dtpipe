@@ -901,6 +901,17 @@ public class FakeDataTransformerTests
         (await act.Should().ThrowAsync<InvalidCastException>()).WithMessage("*'text'*{c0}*Byte[]*");
     }
 
+    // A mapping that names no generator replaces nothing, so the value it was to hide would leave as it came.
+    [Theory]
+    [InlineData("EMAIL")]
+    [InlineData("EMAIL:")]
+    [InlineData("EMAIL: ")]
+    [InlineData(":name.firstName")]
+    [InlineData("")]
+    public void A_Mapping_Without_A_Column_Or_A_Value_Is_Refused(string mapping)
+        => ((Action)(() => _ = new FakeDataTransformer(new FakeOptions { Fake = [mapping] })))
+            .Should().Throw<InvalidOperationException>().WithMessage($"*'{mapping}'*'COLUMN:dataset.method'*");
+
     private static async Task<object?> RenderTemplate(params object[] cells)
     {
         var columns = cells.Select((cell, i) => new PipeColumnInfo($"c{i}", cell.GetType(), true)).ToList();

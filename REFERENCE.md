@@ -346,7 +346,7 @@ sits in, wherever it falls among the step's flags.
 
 | Flag | Syntax | Description |
 |:---|:---|:---|
-| `--fake` | `"Col:dataset.method"` | Generate fake data via [Bogus](https://github.com/bchavez/Bogus). **A column that does not exist in the incoming rows is created**, so `--fake` both anonymizes what is there and synthesizes what is not. **A value that is not a known faker path is refused**, naming what the dataset has — `Col:firstName` is an error, `Col:name.firstName` is the path |
+| `--fake` | `"Col:dataset.method"` | Generate fake data via [Bogus](https://github.com/bchavez/Bogus). **A column that does not exist in the incoming rows is created**, so `--fake` both anonymizes what is there and synthesizes what is not. **A value that is not a known faker path is refused**, naming what the dataset has — `Col:firstName` is an error, `Col:name.firstName` is the path. So is a mapping that gives no value |
 | `--fake-locale` | `fr` | Locale for fake data generation |
 | `--fake-seed` | `12345` | Global seed for reproducible random fakes (also acts as a base offset for deterministic row/column faking) |
 | `--fake-seed-column` | `"UserId"` or `"Region,Branch"` | Column(s) used as a deterministic seed (same input -> same output). Supports comma-separated columns for composite seeds. |
@@ -357,7 +357,7 @@ sits in, wherever it falls among the step's flags.
 | `--mask` | `"Phone:###-****"` | Partial masking (`#` keeps original char, any other replaces) of the value's text. Without a pattern (`--mask email`, `--mask "email:"`), every character is replaced by `*`. A pattern shorter than the value leaves the rest in clear: `Phone:###-****` hides nothing past the eighth character. A date is `2024-03-01`, a time of day `10:11:12.5`. A binary, struct or list value has no text form and is refused, naming the column. A column the incoming rows do not have is refused |
 | `--null` | `"ColName"` | Force a column to NULL. A column the incoming rows do not have is refused |
 | `--not-null` | `"Id,Email"` | Declare columns that never hold a null: the run stops on the first one, naming the column and the record, and the [contract](#the-schema-a-pipeline-produces-is-a-contract) says `nullable: false`. An empty text is not a null, and an empty cell of a CSV's text column reads as one: `--filter` drops it. The step judges the rows as they are where it stands: a script after it (`--compute` of the column, `--expand`, `--window-script`) makes the column nullable again. Batches written before the fault stay in the target, unless the writer commits at the end |
-| `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
+| `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. `"Status:"`, or `Status: ''` in a job file, writes an empty text; a mapping with no `:` is refused. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
@@ -1155,7 +1155,7 @@ branch-name:
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
 | `null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
 | `not-null` | `mappings: {col: ~}` | Value is ignored; a column the incoming rows do not have is refused |
-| `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one |
+| `overwrite` | `mappings: {col: value}` | A mapped column the incoming rows do not carry is **created** (string, appended); `skip-null` has nothing to skip on one; an empty value writes an empty text |
 | `mask` | `mappings: {col: pattern}` | `#` keeps, any other char replaces, what is past the pattern stays in clear; an empty pattern covers the whole value; a column the incoming rows do not have is refused |
 | `format` | `mappings: {col: "{A} {B}"}` | .NET composite format |
 | `compute` | `mappings: {col: expression}` | JS expression per column |
