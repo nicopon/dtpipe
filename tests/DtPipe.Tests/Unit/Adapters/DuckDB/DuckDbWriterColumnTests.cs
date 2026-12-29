@@ -190,18 +190,22 @@ public sealed class DuckDbWriterColumnTests : IDisposable
             [ids.Build(), names.Build(), evens.Build(), tags.Build(), new TimestampArray(new ArrayData(milliseconds, count, counts.NullCount, 0, counts.Buffers))], count);
     }
 
-    [Fact]
-    public async Task A_Column_The_Source_Lacks_Is_Filled_With_Nulls_Whatever_Its_Type()
+    [Theory]
+    [InlineData(DuckDbWriteStrategy.Append)]
+    [InlineData(DuckDbWriteStrategy.Truncate)]
+    [InlineData(DuckDbWriteStrategy.DeleteThenInsert)]
+    public async Task A_Column_The_Source_Lacks_Takes_Its_Default_Or_Null_Whatever_Its_Type(DuckDbWriteStrategy strategy)
     {
         Execute("""
+            CREATE SEQUENCE s START 40;
             CREATE TABLE t (a STRUCT(x INTEGER), b MAP(VARCHAR, INTEGER), c UNION(i INTEGER, s VARCHAR), d INTERVAL,
-                            e ENUM('a'), f BLOB[], g BIT, v INTEGER, h INTEGER DEFAULT 5)
+                            e ENUM('a'), f BLOB[], g BIT, v INTEGER, h INTEGER NOT NULL DEFAULT 5, n INTEGER DEFAULT nextval('s'))
             """);
 
-        await WriteAsync(DuckDbWriteStrategy.Append, new Field("v", Int32Type.Default, true), Stored(Int32Type.Default, [7, 8]));
+        await WriteAsync(strategy, new Field("v", Int32Type.Default, true), Stored(Int32Type.Default, [7, 8]));
 
-        Query("SELECT v, a IS NULL AND b IS NULL AND c IS NULL AND d IS NULL AND e IS NULL AND f IS NULL AND g IS NULL AND h IS NULL FROM t ORDER BY v")
-            .Should().Equal("7|true", "8|true");
+        Query("SELECT v, h, n, a IS NULL AND b IS NULL AND c IS NULL AND d IS NULL AND e IS NULL AND f IS NULL AND g IS NULL FROM t ORDER BY v")
+            .Should().Equal("7|5|40|true", "8|5|41|true");
     }
 
     [Fact]

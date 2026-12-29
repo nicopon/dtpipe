@@ -27,14 +27,14 @@ internal sealed class DuckDbArrowAppender : IDisposable
     /// <summary>
     /// Opens the appender of a table, found on the connection's search path for what <paramref name="catalog"/> or
     /// <paramref name="schema"/> leaves null.
-    /// <paramref name="columns"/> are the table's in its order, each with the source column that fills it, if any, and the form its
-    /// cells are rebuilt in.
+    /// <paramref name="columns"/> are those a source fills among the table's <paramref name="width"/>, each with the form its cells
+    /// are rebuilt in. DuckDB gives the others their default, or a null.
     /// </summary>
-    /// <exception cref="InvalidOperationException">DuckDB has no such table to write to, its columns are not those
-    /// given, or one of them takes no value of a source.</exception>
+    /// <exception cref="InvalidOperationException">DuckDB has no such table to write to, it writes fewer columns than the table
+    /// lists, or one of those given takes no value of a source.</exception>
     public static DuckDbArrowAppender Open(
         DuckDBNativeConnection connection, string? catalog, string? schema, string table,
-        IReadOnlyList<(TargetConversion.Column? Source, DuckDbCellForm? Form)> columns, ILogger logger)
+        int width, IReadOnlyList<(TargetConversion.Column Source, DuckDbCellForm? Form)> columns, ILogger logger)
     {
         var state = Appenders.DuckDBAppenderCreateExt(connection, catalog!, schema!, table, out var appender);
         var opened = new List<DuckDbTargetColumn>(columns.Count);
@@ -44,9 +44,14 @@ internal sealed class DuckDbArrowAppender : IDisposable
                 throw new InvalidOperationException($"DuckDB cannot write to '{table}': {MessageOf(appender)}");
 
             var count = Appenders.DuckDBAppenderColumnCount(appender);
-            if (count != (ulong)columns.Count)
+            if (count != (ulong)width)
                 throw new InvalidOperationException(
-                    $"DuckDB writes {count} columns of '{table}' and its catalog lists {columns.Count}: a generated column is not written.");
+                    $"DuckDB writes {count} columns of '{table}' and its catalog lists {width}: a generated column is not written.");
+
+            var named = columns.Count < width ? columns : [];
+            foreach (var (source, _) in named)
+                if (DuckDbArrowNative.DuckDBAppenderAddColumn(appender, source.Target.Name) != DuckDBState.Success)
+                    throw new InvalidOperationException($"DuckDB cannot write to column '{source.Target.Name}' of '{table}': {MessageOf(appender)}");
 
             for (var i = 0; i < columns.Count; i++)
                 opened.Add(new DuckDbTargetColumn(

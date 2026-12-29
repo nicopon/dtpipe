@@ -171,9 +171,10 @@ every engine, and a table that has none of the source's is refused (`TargetConve
 `ITargetConversion.Judge`, which reads it off the conversion the run uses (`ColumnConverterFactory.ConversionOf`). Compared by
 type, a table a writer created refuses the same source at its second run: a date is a text there on SQLite. A writer that holds
 a value in a form its column's type does not say answers for it there. A column the database fills (a default, an identity, a
-generated column) says so in `TargetColumnInfo.IsFilledByDatabase`, for the statements the writer uses: DuckDB's appender hands a
-null to a column the source lacks, whatever its default.
-`[CI: WriteConformanceTests, SchemaCompatibilityAnalyzerTests]` `[local: validate_type_conformance.sh — ServerConformanceTests]`
+generated column) says so in `TargetColumnInfo.IsFilledByDatabase`, and a writer names the columns it writes, on a bulk road too: a
+null handed to a column the source lacks takes the place of its default.
+`[CI: WriteConformanceTests, SchemaCompatibilityAnalyzerTests, DuckDbWriterColumnTests]` `[local: validate_type_conformance.sh —
+ServerConformanceTests]`
 
 **A writer without that conversion has `TargetColumnGuard` (engine) in front of it.** It judges a decimal against the scale of an
 existing column's field, so its `ISchemaInspector` must report one. It judges a batch whose field is not the one
