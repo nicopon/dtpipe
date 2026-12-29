@@ -322,6 +322,9 @@ prefix is always needed.
   their end, inside the request that needs them: never copy its keys into a client, which would outlive them. The AWS SDK
   asks a credential at each request (`VendedKeys`); the Azure SDK's one for a SAS does not, so `VendedSas` is a policy of
   the pipeline that signs each try, on a client with no credential. Every secret of an answer enters the redaction (`IcebergTables.HandedOut`) before a store is opened with it.
+  So does every token a request carries, those the client obtains by itself included (`IcebergCatalogRequests`): what the library says of a
+  refusal goes through `IcebergTables.Redact`, a commit's too, since a server may repeat what it received.
+  `[CI: IcebergRestCommitTests, validate_secret_redaction.sh]`
 - **A prefix is compared as a location, never as a text** (`IcebergDelegation.ScopeOf`). The library takes
   `https://<host>/<container>/…` and `abfss://<container>@<host>/…` for one location on the hosts it knows only, so an
   `https` prefix is spelled as `abfss` first. A SAS is looked up under the location's host, then its account.

@@ -240,8 +240,9 @@ fi
 # 6. A failing S3 or Iceberg write or read must never print a credential. The S3 secret key is never sent, so
 #    the stub echoes what is: the session token and the Authorization header, which names the access key. Under
 #    /v1/ it is an Iceberg REST catalog, which echoes the bearer token, or the client's secret in the body of a
-#    token request. Each case also checks that the server's own words reached the output, or an empty message
-#    would pass.
+#    token request. Under /exchange/ it issues a token first, and under /commit/ it opens a table whose store
+#    takes files and refuses the commit alone. Each case also checks that the server's own words reached the
+#    output, or an empty message would pass.
 # ----------------------------------------------------------------------------
 if [ -x "$DTPIPE" ]; then
     S3_ACCESS_SENTINEL="SENTINELACCESS123456"
@@ -249,13 +250,22 @@ if [ -x "$DTPIPE" ]; then
     S3_TOKEN_SENTINEL="SENTINEL_TOKEN_192837465"
     CATALOG_TOKEN_SENTINEL="SENTINEL_BEARER_564738291"
     CATALOG_SECRET_SENTINEL="SENTINEL_CLIENT_102938475"
+    EXCHANGED_TOKEN_SENTINEL="SENTINEL_EXCHANGED_675849302"
     S3_STUB_DIR=$(mktemp -d)
     S3_STUB_PORT_FILE="$S3_STUB_DIR/port"
-    python3 - "$S3_STUB_PORT_FILE" <<'PY' &
+    python3 - "$S3_STUB_PORT_FILE" "$EXCHANGED_TOKEN_SENTINEL" <<'PY' &
 import http.server, json, sys, pathlib
 from xml.sax.saxutils import escape
 
 port_file = pathlib.Path(sys.argv[1])
+exchanged = {"access_token": sys.argv[2], "token_type": "bearer", "expires_in": 3600}
+table = {"metadata-location": "s3://lake/t/metadata/v1.json", "metadata": {
+    "format-version": 2, "table-uuid": "9c12d441-03fe-4693-9a96-a0705ddf69c1", "location": "s3://lake/t",
+    "last-sequence-number": 0, "last-updated-ms": 1700000000000, "last-column-id": 1,
+    "schemas": [{"type": "struct", "schema-id": 0, "fields": [
+        {"id": 1, "name": "GenerateIndex", "required": False, "type": "long"}]}], "current-schema-id": 0,
+    "partition-specs": [{"spec-id": 0, "fields": []}], "default-spec-id": 0, "last-partition-id": 999,
+    "sort-orders": [{"order-id": 0, "fields": []}], "default-sort-order-id": 0}}
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -263,19 +273,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _refuse(self):
         length = int(self.headers.get("Content-Length", "0"))
         sent = self.rfile.read(length).decode("utf-8", "replace") if length else ""
-        if self.path.startswith("/v1/"):
-            said = "catalog-refusal auth=%s sent=%s" % (self.headers.get("Authorization"), sent)
+        if self.path == "/exchange/v1/oauth/tokens":
+            self._answer("application/json", json.dumps(exchanged).encode(), 200)
+            return
+        if self.path.startswith("/commit/v1/config"):
+            self._answer("application/json", b'{"defaults":{},"overrides":{}}', 200)
+            return
+        if self.path.startswith("/commit/v1/") and self.command == "GET":
+            self._answer("application/json", json.dumps(table).encode(), 200)
+            return
+        if self.path.startswith("/lake/"):
+            self._answer("application/xml", b"", 200)
+            return
+        if "/v1/" in self.path:
+            status, kind = (409, "CommitFailedException") if self.path.startswith("/commit/") else (403, "ForbiddenException")
+            # The token in a sentence: after its scheme or a name, a pattern would mask it by itself.
+            said = "catalog-refusal of %s in %s" % (self.headers.get("Authorization", "").split(" ")[-1], sent)
             self._answer("application/json", json.dumps(
-                {"error": {"message": said, "type": "ForbiddenException", "code": 403}}).encode())
+                {"error": {"message": said, "type": kind, "code": status}}).encode(), status)
             return
         echo = "token=%s auth=%s" % (self.headers.get("x-amz-security-token"), self.headers.get("Authorization"))
         body = ('<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code>'
                 '<Message>stub-refusal %s</Message></Error>' % escape(echo)).encode()
         self._answer("application/xml", body)
 
-    def _answer(self, content_type, body):
-        self.send_response(403)
+    def _answer(self, content_type, body, status=403):
+        self.send_response(status)
         self.send_header("Content-Type", content_type)
+        self.send_header("ETag", '"stub"')
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
@@ -285,7 +310,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         # An object whose head answers and whose bytes are refused, or one that is not there.
-        missing = "missing" in self.path
+        missing = "missing" in self.path or self.path.startswith("/lake/")
         self.send_response(404 if missing else 200)
         self.send_header("Content-Length", "0" if missing else "100")
         if not missing:
@@ -331,7 +356,7 @@ PY
 
         [ "$status" -ne 0 ] || fail "$label against the stub unexpectedly succeeded"
         for sentinel in "$S3_ACCESS_SENTINEL" "$S3_SECRET_SENTINEL" "$S3_TOKEN_SENTINEL" \
-            "$CATALOG_TOKEN_SENTINEL" "$CATALOG_SECRET_SENTINEL"; do
+            "$CATALOG_TOKEN_SENTINEL" "$CATALOG_SECRET_SENTINEL" "$EXCHANGED_TOKEN_SENTINEL"; do
             if echo "$out" | grep -qF "$sentinel"; then
                 echo "$out"
                 fail "a credential leaked in the output of the failing $label"
@@ -352,6 +377,12 @@ PY
         -i "generate:1" -o "iceberg:s.t" "${CATALOG[@]}" --iceberg-token "$CATALOG_TOKEN_SENTINEL"
     check_failure "Iceberg read with a client credential" "catalog-refusal" \
         -i "iceberg:s.t" "${CATALOG[@]}" --iceberg-credential "client:$CATALOG_SECRET_SENTINEL" -o "null:"
+    check_failure "Iceberg read with an exchanged token" "catalog-refusal" \
+        -i "iceberg:s.t" --iceberg-catalog "http://127.0.0.1:${S3_STUB_PORT}/exchange" \
+        --iceberg-credential "client:$CATALOG_SECRET_SENTINEL" -o "null:"
+    check_failure "Iceberg commit another writer won" "catalog-refusal" \
+        -i "generate:1" -o "iceberg:s.t" --iceberg-catalog "http://127.0.0.1:${S3_STUB_PORT}/commit" \
+        --iceberg-token "$CATALOG_TOKEN_SENTINEL" "${S3_FLAGS[@]}" --s3-url-style path
 
     cleanup_s3_stub
     trap - EXIT

@@ -7,8 +7,8 @@ namespace DtPipe.Adapters.Common;
 
 /// <summary>
 /// The redaction of what an object store's SDK says: every literal secret the connection holds, masked wherever
-/// it appears, then <see cref="ConnectionStringSanitizer.Sanitize"/> for the shapes it knows. In that order, so
-/// a pattern never leaves part of a secret its literal no longer matches.
+/// it appears, as it is or as a URL and a form spell it, then <see cref="ConnectionStringSanitizer.Sanitize"/> for
+/// the shapes it knows. In that order, so a pattern never leaves part of a secret its literal no longer matches.
 /// </summary>
 internal static class SecretRedactor
 {
@@ -17,7 +17,7 @@ internal static class SecretRedactor
         // Longest first, so a value that contains another is masked as a whole.
         var ordered = secrets
             .Where(v => !string.IsNullOrWhiteSpace(v))
-            .Select(v => v!)
+            .SelectMany(v => new[] { v!, Uri.EscapeDataString(v!) })
             .Distinct(StringComparer.Ordinal)
             .OrderByDescending(v => v.Length)
             .ToArray();

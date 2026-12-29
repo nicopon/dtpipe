@@ -233,7 +233,7 @@ internal sealed class IcebergTables : IAsyncDisposable
         _stores ??= new IcebergStores(store, _azure, _blobs, Storage, RenewAsync, Clock);
 
         // The catalog does not dispose the handler it is given.
-        _requests ??= new IcebergCatalogRequests(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit, _tokens);
+        _requests ??= new IcebergCatalogRequests(CatalogTransport ?? new SocketsHttpHandler(), CatalogLimit, _tokens, _secrets.Add);
         _rest = await RestCatalog.ConnectAsync(
             new RestCatalogOptions
             {
@@ -249,7 +249,7 @@ internal sealed class IcebergTables : IAsyncDisposable
     /// Opens the store of every location the table's metadata names. A directory catalog's store is the directory, which
     /// a table of its own never leaves.
     /// </summary>
-    /// <exception cref="NotSupportedException">A location is in no store dtpipe reaches for Iceberg.</exception>
+    /// <exception cref="InvalidOperationException">A location is in no store dtpipe reaches for Iceberg.</exception>
     private void Reach(Table table)
     {
         if (_uri is null) return;
@@ -265,8 +265,9 @@ internal sealed class IcebergTables : IAsyncDisposable
         foreach (var location in locations)
         {
             if (string.IsNullOrEmpty(location)) continue;
-            if (!_stores!.Reach(location, handedOut))
-                throw new NotSupportedException(
+            // A credential in the location is refused here: the library's own refusal would print it.
+            if (ShownLocation(location) == Hidden || !_stores!.Reach(location, handedOut))
+                throw new InvalidOperationException(
                     $"The Iceberg table {DisplayName} is stored at '{ShownLocation(location)}', which dtpipe does not reach: a table of a REST " +
                     "catalog is read and written on S3 or a compatible store (s3://) or on Azure Data Lake Storage (abfss://) only.");
         }
@@ -293,13 +294,17 @@ internal sealed class IcebergTables : IAsyncDisposable
             async () => HandedOut(await _rest!.LoadTableAsync(Identifier, ct).ConfigureAwait(false)), ct);
     }
 
-    private string Redact(string? text) => SecretRedactor.For(_secrets)(_stores?.Redact(text) ?? text);
+    /// <summary><paramref name="text"/> with every secret the run holds masked: those given, and those the catalog hands out.</summary>
+    public string Redact(string? text) => SecretRedactor.For(_secrets)(_stores?.Redact(text) ?? text);
 
-    // The user information of an Azure location is its container, unless it holds a ':'.
+    private const string Hidden = "***";
+
+    // The user information of an Azure location is its container, unless it holds a ':'. A query may be a SAS.
     private static string ShownLocation(string location)
         => Uri.TryCreate(location, UriKind.Absolute, out var uri)
            && (uri.UserInfo.Length == 0 || (uri.Scheme is "abfs" or "abfss" or "wasb" or "wasbs" && !uri.UserInfo.Contains(':')))
-            ? location : "***";
+            ? location.IndexOf('?') is >= 0 and var query ? location[..(query + 1)] + Hidden : location
+            : Hidden;
 
     /// <summary>
     /// Runs <paramref name="step"/>, a call to the catalog or to the store, and tells a fault of either in a person's words.
@@ -335,8 +340,6 @@ internal sealed class IcebergTables : IAsyncDisposable
             RestForbiddenException forbidden => new InvalidOperationException(
                 $"Failed to {verb} the Iceberg table {DisplayName}: the catalog does not allow it to this client (HTTP {forbidden.StatusCode}). " +
                 $"Grant the client the right on the table, or give another with --iceberg-credential or --iceberg-token. It says: {Redact(forbidden.ServerMessage)}"),
-            RestCatalogException or HttpRequestException => new InvalidOperationException(
-                $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
             AmazonServiceException or AmazonClientException or RequestFailedException => StoreAnswers(),
             // The AWS SDK gives a request past its time limit, and a connection cut under an answer, without its own type.
             // A request to the catalog never comes as either (IcebergCatalogRequests).
@@ -350,6 +353,9 @@ internal sealed class IcebergTables : IAsyncDisposable
                 $"--azure-account-key, --azure-sas-token or --azure-connection-string. It says: {Redact(cause.Message)}"),
             UnregisteredStorageLocationException outside => new NotSupportedException(
                 $"The Iceberg table {DisplayName} has a file at '{ShownLocation(outside.Location.ToString())}', outside the stores its metadata names, which dtpipe does not reach."),
+            // The client tells a refused argument (400) and an operation the server lacks (501) with the types of .NET.
+            RestCatalogException or HttpRequestException or ArgumentException or NotSupportedException => new InvalidOperationException(
+                $"Failed to {verb} the Iceberg table {DisplayName}: {Redact(cause.Message)}"),
             _ => null
         };
 

@@ -2,7 +2,8 @@ namespace DtPipe.Adapters.Iceberg;
 
 /// <summary>
 /// Every request to a REST catalog, held to what the library's client leaves open: how long it may take, its answer's body
-/// included, since a server that never answers would hold the run for ever, and which server may be asked for a token.
+/// included, since a server that never answers would hold the run for ever, which server may be asked for a token, and which
+/// tokens a message must not show.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,13 +20,19 @@ namespace DtPipe.Adapters.Iceberg;
 /// <param name="transport">What carries the requests. It is disposed with this handler.</param>
 /// <param name="limit">How long one request may take. The client tries a read again up to five times, each under this limit.</param>
 /// <param name="tokens">Where every token is asked for, or null to let the catalog say.</param>
-internal sealed class IcebergCatalogRequests(HttpMessageHandler transport, TimeSpan limit, Uri? tokens = null) : DelegatingHandler(transport)
+/// <param name="secret">
+/// Told every token a request carries, and the answer a token comes in: the client keeps those it obtains to itself, and a
+/// server may repeat one in its refusal.
+/// </param>
+internal sealed class IcebergCatalogRequests(HttpMessageHandler transport, TimeSpan limit, Uri? tokens, Action<string?> secret) : DelegatingHandler(transport)
 {
     public static readonly TimeSpan Default = TimeSpan.FromSeconds(30);
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
     {
-        if (tokens is not null && AsksForAToken(request)) request.RequestUri = tokens;
+        var exchange = AsksForAToken(request);
+        if (exchange && tokens is not null) request.RequestUri = tokens;
+        secret(request.Headers.Authorization?.Parameter);
 
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct);
         bounded.CancelAfter(limit);
@@ -34,6 +41,7 @@ internal sealed class IcebergCatalogRequests(HttpMessageHandler transport, TimeS
         {
             response = await base.SendAsync(request, bounded.Token).ConfigureAwait(false);
             await response.Content.LoadIntoBufferAsync(bounded.Token).ConfigureAwait(false);
+            if (exchange && response.IsSuccessStatusCode) secret(await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             return response;
         }
         catch (Exception ex)
