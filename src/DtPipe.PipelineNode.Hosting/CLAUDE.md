@@ -136,7 +136,9 @@ none. One node per process, which is one replica of its node's identity; a secon
   family.** `DtPipeCommand.TransformersAsync` asks that binary once at start, only when a brick carries steps, in a process of its own;
   `BrickRules.DeclaredRefusal` judges each step by the answer (`TransformerTraits`). No answer, one that says nothing of a transformer,
   or a type it does not know withholds the brick, never offers it: a list kept here would let a step through that a later dtpipe made
-  run code. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
+  run code. The same answer names the options of each step and whether it takes its columns from `mappings` alone, so a step that sets an
+  option it does not have, or names no column, withholds the brick too: the child only warns, on a console no node keeps, and hands over
+  what the step was written to hide. `dtpipe node` asks before its host is built, to refuse the start, and hands the answer over (`WithTransformers`). A step
   reads no `${{param://…}}` and no `${{cursor://…}}`, since whoever starts a run would choose what the brick hides, and a sink carries
   none. The rows, the sample, the preview and the contract of such a brick are those after its steps, because every read runs the
   declared branch whole; `schema-load` describes the source before them. `[CI: Hosting.Tests BrickStepsTests; PipelineNode.Tests

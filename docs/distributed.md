@@ -196,6 +196,8 @@ table finds the person again from `id`. Drop or empty each column that names som
   clear. An empty pattern, `null` and `overwrite` hide a value of any length.
 - `schema-load` still describes the table, before the steps.
 - A step takes no `${{param://name}}`: whoever starts a run would choose what is hidden.
+- A step that would hide nothing is refused: it sets an option it does not have (`dropp` for
+  `drop`), or names no column.
 - Only a source carries steps. A brick that writes one is refused.
 - `dtpipe node` refuses at start a brick whose steps it may not run, and a .NET host logs it and
   offers the others. Both ask the `dtpipe` they run, so upgrade it with the node.

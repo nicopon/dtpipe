@@ -253,7 +253,9 @@ dtpipe -i duck:memory --duck-init "keyring://s3-init" ...
 > `kind` (`reader`, `writer`, `stream-processor` or `transformer`), `stdio` and `category`. A
 > `transformer` also has `declarative`: `true` when its options say all it does, `false` when it
 > runs code or reads a file. A source brick may carry only the first
-> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)).
+> ([`dtpipe node`](#a-node-from-the-cli-dtpipe-node)). Such a transformer also has `options`, the
+> keys its step takes under `options:`, and `mapped`: `true` when it names its columns under
+> `mappings:` alone.
 
 > For Stdin/Stdout: use `-` as the connection string (`csv:-`) or the bare provider name (`csv` =
 > `csv:-`).
@@ -2118,7 +2120,8 @@ source may carry the transformers `dtpipe providers --format json` calls `declar
 the node before any row leaves it ([an
 example](docs/distributed.md#bricks-that-hide-what-they-read)). The start is refused, naming the
 brick and the step, for any other transformer, for a `${{param://…}}` or a `${{cursor://…}}` in a
-step, and for a sink that carries one. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
+step, for a sink that carries one, and for a step that would hide nothing: it sets an option it does
+not have, or names no column. `${{NAME}}`, `keyring://`, `${{cursor://|default}}` and
 `${{param://name}}` stay in the brick's text and are resolved only when the fragment runs. A brick
 declares its `parameters:` in its branch of a `--job` file (see [Parameters of a
 branch](#parameters-of-a-branch)), each with a default: a brick whose parameter has none is not

@@ -9,13 +9,20 @@ namespace DtPipe.Coordinator.Contracts;
 public sealed record BrickForm(BrickKind Kind, string Canonical);
 
 /// <summary>
-/// What the dtpipe of a node says of its transformers: whether each, by name, is declarative, that is, whether its options say all it
-/// does, or in <see cref="Unsaid"/> why it said nothing. No name is known here: the answer is dtpipe's own (<c>dtpipe providers</c>).
+/// What the dtpipe of a node says of one of its transformers. <see cref="Declarative"/>: its options say all it does.
+/// <see cref="Options"/>: the keys the <c>options</c> of its step may hold, null when it does not say. <see cref="Mapped"/>: its step names
+/// its columns under <c>mappings</c> alone; otherwise its options name them too.
 /// </summary>
-public sealed record TransformerTraits(IReadOnlyDictionary<string, bool> Declarative, string? Unsaid = null)
+public sealed record TransformerTrait(bool Declarative, IReadOnlyList<string>? Options = null, bool Mapped = false);
+
+/// <summary>
+/// What the dtpipe of a node says of its transformers, by name, or in <see cref="Unsaid"/> why it said nothing. No name is known here: the
+/// answer is dtpipe's own (<c>dtpipe providers</c>).
+/// </summary>
+public sealed record TransformerTraits(IReadOnlyDictionary<string, TransformerTrait> Named, string? Unsaid = null)
 {
     /// <summary>No answer, and why.</summary>
-    public static TransformerTraits None(string why) => new(new Dictionary<string, bool>(), why);
+    public static TransformerTraits None(string why) => new(new Dictionary<string, TransformerTrait>(), why);
 }
 
 /// <summary>
@@ -161,7 +168,7 @@ public static class BrickRules
     /// <summary>
     /// Why the brick <paramref name="id"/> may not carry the steps its <paramref name="branch"/> holds, or <c>null</c> when it may: a
     /// source alone does, each step is declarative by the word of the dtpipe that would run it, which <paramref name="traits"/> is,
-    /// and none reads a value that arrives with a run, which would let whoever starts it change what the brick hides.
+    /// each has something to do by the same word, and none reads a value that arrives with a run, which would let whoever starts it change what the brick hides.
     /// </summary>
     private static string? StepsRefusal(string id, YamlMappingNode branch, TransformerTraits? traits)
     {
@@ -187,13 +194,32 @@ public static class BrickRules
         {
             if (JobYaml.Scalar(step, "type") is not { Length: > 0 } type)
                 return $"'{id}' carries a step that names no type.";
-            var known = traits.Declarative.Where(t => string.Equals(t.Key, type, StringComparison.OrdinalIgnoreCase)).Select(t => t.Value).ToList();
+            var known = traits.Named.Where(t => string.Equals(t.Key, type, StringComparison.OrdinalIgnoreCase)).Select(t => t.Value).ToList();
             if (known.Count == 0)
                 return $"'{id}' carries the {type} step, and the dtpipe this node runs does not know it, or does not say whether it is declarative.";
-            if (known.Contains(false))
+            if (known.Any(t => !t.Declarative))
                 return $"'{id}' carries the {type} step, which is not declarative (it runs code, or reads more than the rows it receives): put it in the pipeline, where a runner runs it.";
+            if (IdleRefusal(id, type, step, known[0]) is { } idle) return idle;
         }
         return null;
+    }
+
+    /// <summary>
+    /// Why a step would hand over what it was written to hide, or <c>null</c>: it sets an option it does not have, which the dtpipe that runs
+    /// it leaves aside with a warning no one reads on a node, or it names no column.
+    /// </summary>
+    private static string? IdleRefusal(string id, string type, YamlMappingNode step, TransformerTrait trait)
+    {
+        if (trait.Options is not { } known)
+            return $"'{id}' carries the {type} step, and the dtpipe this node runs does not say which options it takes.";
+        var options = JobYaml.Mapping(step, "options")?.Children.Select(o => (Key: (o.Key as YamlScalarNode)?.Value ?? "", (o.Value as YamlScalarNode)?.Value)).ToList() ?? [];
+        var takes = known.Count == 0 ? "none" : string.Join(", ", known);
+        if (options.FirstOrDefault(o => !known.Any(k => Bare(k) == Bare(o.Key))).Key is { } unknown)
+            return $"'{id}' sets the option '{unknown}' of its {type} step, which has none of that name, so the step would leave it aside. Its options: {takes}.";
+        var named = JobYaml.Mapping(step, "mappings") is { Children.Count: > 0 } || (!trait.Mapped && options.Any(o => !string.IsNullOrWhiteSpace(o.Value)));
+        return named
+            ? null
+            : $"'{id}' carries a {type} step that names no column, so it would do nothing: name them under 'mappings'{(trait.Mapped ? "" : $", or in its options ({takes})")}.";
     }
 
     private const string CursorScheme = "cursor://";

@@ -68,7 +68,7 @@ internal sealed class DtPipeCommand(
         catch (Exception e) when (!ct.IsCancellationRequested) { return TransformerTraits.None(e.Message.TrimEnd('.')); }
         if (!result.Succeeded) return TransformerTraits.None($"it exited with {result.ExitCode} and said '{result.Diagnostic}'");
 
-        var declarative = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var named = new Dictionary<string, TransformerTrait>(StringComparer.OrdinalIgnoreCase);
         try
         {
             using var document = JsonDocument.Parse(result.Stdout);
@@ -76,15 +76,18 @@ internal sealed class DtPipeCommand(
             {
                 if (entry.GetProperty("kind").GetString() == "transformer" && entry.GetProperty("name").GetString() is { } name
                     && entry.TryGetProperty("declarative", out var said) && said.ValueKind is JsonValueKind.True or JsonValueKind.False)
-                    declarative[name] = said.GetBoolean();
+                    named[name] = new TransformerTrait(
+                        said.GetBoolean(),
+                        entry.TryGetProperty("options", out var options) ? [.. options.EnumerateArray().Select(o => o.GetString() ?? "")] : null,
+                        entry.TryGetProperty("mapped", out var mapped) && mapped.GetBoolean());
             }
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             return TransformerTraits.None("'dtpipe providers' answered something else than its list");
         }
-        return declarative.Count > 0
-            ? new TransformerTraits(declarative)
+        return named.Count > 0
+            ? new TransformerTraits(named)
             : TransformerTraits.None("'dtpipe providers' names none, so this dtpipe is older than the node that runs it");
     }
 

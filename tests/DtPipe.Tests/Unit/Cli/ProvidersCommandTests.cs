@@ -53,8 +53,16 @@ public class ProvidersCommandTests
             Assert.Contains(entries, e => e.GetProperty("name").GetString() == writer.ComponentName && e.GetProperty("kind").GetString() == "writer");
         foreach (var processor in sp.GetServices<IStreamTransformerFactory>())
             Assert.Contains(entries, e => e.GetProperty("name").GetString() == processor.ComponentName && e.GetProperty("kind").GetString() == "stream-processor");
-        // Only a transformer says whether it is declarative.
+        // Only a transformer says whether it is declarative, and one that is what a step of a job file gives it.
         Assert.All(entries, e => Assert.Equal(e.GetProperty("kind").GetString() == "transformer", e.TryGetProperty("declarative", out _)));
+        Assert.All(entries, e => Assert.All(["mapped", "options"],
+            key => Assert.Equal(e.TryGetProperty("declarative", out var said) && said.GetBoolean(), e.TryGetProperty(key, out _))));
+        // What 'mappings:' holds is no option, and a transformer it does not feed names its columns by its options.
+        string Step(string name) => entries.Single(e => e.GetProperty("name").GetString() == name && e.GetProperty("kind").GetString() == "transformer") is var step
+            ? $"{step.GetProperty("mapped").GetBoolean()} {string.Join(',', step.GetProperty("options").EnumerateArray().Select(o => o.GetString()))}" : "";
+        Assert.Equal("True ", Step("null"));
+        Assert.Equal("True skip-null", Step("mask"));
+        Assert.Equal("False project,drop,rename", Step("project"));
     }
 
     /// <summary>

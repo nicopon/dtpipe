@@ -15,7 +15,9 @@ public sealed class BrickStepsTests : IDisposable
 {
     private const string Trait = """
         [{"name":"csv","kind":"reader","stdio":true},{"name":"mask","kind":"stream-processor","stdio":false},
-         {"name":"fake","kind":"transformer","declarative":true},{"name":"not-null","kind":"transformer","declarative":true},
+         {"name":"fake","kind":"transformer","declarative":true,"mapped":true,"options":["locale","seed-column"]},
+         {"name":"not-null","kind":"transformer","declarative":true,"mapped":true,"options":[]},
+         {"name":"project","kind":"transformer","declarative":true,"mapped":false,"options":["project","drop"]},
          {"name":"compute","kind":"transformer","declarative":false}]
         """;
 
@@ -76,6 +78,21 @@ public sealed class BrickStepsTests : IDisposable
         Assert.Equal(["providers --format json"], Calls);
     }
 
+    // The options of a step are read in any spelling the dtpipe that runs it reads them in.
+    [Theory]
+    [InlineData("type: project\n    mappings: { id: ~ }")]
+    [InlineData("type: project\n    options: { Drop: email }")]
+    [InlineData("type: fake\n    mappings: { n: name.fullname }\n    options: { seed_column: id }")]
+    public async Task A_Step_That_Names_Its_Columns_Is_Offered(string step)
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var (host, log) = await StartedAsync(Says(Trait), ("b", BrickKind.Source, $"input: csv:c.csv\ntransformers:\n  - {step}\n"));
+
+        Assert.Empty(log.Entries);
+        Assert.Single(host.Bricks);
+    }
+
     [Fact]
     public async Task Bricks_That_Carry_No_Step_Ask_The_Binary_Nothing()
     {
@@ -96,6 +113,14 @@ public sealed class BrickStepsTests : IDisposable
     [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: mask\n    mappings: { n: '#' }\n", "'b' carries the mask step", "does not know it")]
     [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - mappings: { n: '#' }\n", "'b' carries a step that names no type", "")]
     [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers: { type: fake }\n", "'b' sets transformers to something that is no list of steps", "")]
+    // A step that would do nothing hands over what it was written to hide.
+    [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: project\n    options: { projects: id }\n",
+        "'b' sets the option 'projects' of its project step, which has none of that name", "project, drop")]
+    [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: not-null\n    mappings: { id: ~ }\n    options: { columns: n }\n",
+        "'b' sets the option 'columns' of its not-null step, which has none of that name", "")]
+    [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: not-null\n", "'b' carries a not-null step that names no column", "mappings")]
+    [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: fake\n    mappings: {}\n    options: { locale: fr }\n", "'b' carries a fake step that names no column", "mappings")]
+    [InlineData(BrickKind.Source, "input: csv:c.csv\ntransformers:\n  - type: project\n    options: { drop: '' }\n", "'b' carries a project step that names no column", "project, drop")]
     // What a run gives may change no step of the owner's.
     [InlineData(BrickKind.Source, "input: csv:c.csv\nparameters:\n  who: { type: string, default: id }\ntransformers:\n  - type: fake\n    mappings: { n: '${{param://who}}' }\n",
         "'b' reads the parameter", "in its steps")]
@@ -118,6 +143,7 @@ public sealed class BrickStepsTests : IDisposable
     [Theory]
     [InlineData("""echo '[{"name":"csv","kind":"reader","stdio":true}]'""", "does not say which of its transformers are declarative")]
     [InlineData("""echo '[{"name":"fake","kind":"transformer"},{"name":"not-null","kind":"transformer","declarative":true}]'""", "'b' carries the fake step")]
+    [InlineData("""echo '[{"name":"fake","kind":"transformer","declarative":true},{"name":"not-null","kind":"transformer","declarative":true}]'""", "does not say which options it takes")]
     [InlineData("echo 'Unhandled exception'", "does not say which of its transformers are declarative")]
     [InlineData("echo 'no such command' >&2; exit 1", "no such command")]
     public async Task A_Binary_That_Does_Not_Say_What_Its_Steps_Are_Withholds_The_Bricks_That_Carry_Some_And_No_Other(string script, string reason)
