@@ -65,13 +65,18 @@ public static class DtPipeProgram
 
     /// <summary>
     /// Makes <paramref name="directory"/> the child's temporary directory, under every name a platform reads it by. A fragment's
-    /// child, cold or pre-warmed, gets one of its own, which goes with its run.
+    /// child, cold or pre-warmed, gets one of its own, which goes with its run. The child starts without the runtime's debugger
+    /// unless the host asks for it: its pipes live in that directory, and under a path so long that the runtime cuts their names
+    /// they are one pipe, on which a child can wait forever before its first line.
     /// </summary>
     public static void SetTemporaryDirectory(IDictionary<string, string?> environment, string directory)
     {
         foreach (var name in TemporaryDirectoryVariables)
             environment[name] = directory;
+        environment.TryAdd(DebuggerSwitch, "0");
     }
+
+    private const string DebuggerSwitch = "DOTNET_EnableDiagnostics_Debugger";
 
     private static readonly string[] TemporaryDirectoryVariables = ["TMPDIR", "TEMP", "TMP"];
 

@@ -44,6 +44,13 @@ public static partial class DuckDbArrowNative
     [LibraryImport(DuckDbLibrary, EntryPoint = "duckdb_destroy_data_chunk")]
     public static partial void DuckDBDestroyDataChunk(ref IntPtr chunk);
 
+    // ── APPENDER ──────────────────────────────────────────────────────────────────────
+
+    // Adds a column to those the chunks hold, by its name in the table, case included: once one is added, the table's
+    // others get their default. Left uncalled, a chunk holds every column of the table.
+    [LibraryImport(DuckDbLibrary, EntryPoint = "duckdb_appender_add_column", StringMarshalling = StringMarshalling.Utf8)]
+    public static partial DuckDBState DuckDBAppenderAddColumn(DuckDBAppender appender, string name);
+
     // ── PREPARE ───────────────────────────────────────────────────────────────────────
 
     [LibraryImport(DuckDbLibrary, EntryPoint = "duckdb_prepare", StringMarshalling = StringMarshalling.Utf8)]

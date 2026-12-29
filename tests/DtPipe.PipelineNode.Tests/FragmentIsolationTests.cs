@@ -25,6 +25,7 @@ public class FragmentIsolationTests : IDisposable
             + $"for a in \"$@\"; do echo \"ARG=$a\" >> '{record}'; done\n"
             + $"echo \"PWD=$(pwd -P)\" >> '{record}'\n"
             + $"echo \"TMPDIR=$TMPDIR\" >> '{record}'; echo \"TEMP=$TEMP\" >> '{record}'; echo \"TMP=$TMP\" >> '{record}'\n"
+            + $"echo \"DEBUGGER=$DOTNET_EnableDiagnostics_Debugger\" >> '{record}'\n"
             + $"echo \"HOST=$DTPIPE_ISOLATION_HOST\" >> '{record}'; echo \"GIVEN=$DTPIPE_ISOLATION_GIVEN\" >> '{record}'\n"
             + $"echo DONE= >> '{record}'\n",
             TestContext.Current.CancellationToken);
@@ -65,6 +66,7 @@ public class FragmentIsolationTests : IDisposable
         Assert.Contains("--edges-only", seen["ARG"]);
         Assert.EndsWith(Path.GetFileName(real), Assert.Single(seen["PWD"]));
         Assert.All(new[] { "TMPDIR", "TEMP", "TMP" }, name => Assert.Equal(real, Assert.Single(seen[name])));
+        Assert.Equal("0", Assert.Single(seen["DEBUGGER"]));
         Assert.Equal("", Assert.Single(seen["HOST"]));
         Assert.Equal("given", Assert.Single(seen["GIVEN"]));
         Assert.False(Directory.Exists(runDirectory));
@@ -81,6 +83,7 @@ public class FragmentIsolationTests : IDisposable
         Assert.DoesNotContain("--edges-only", seen["ARG"]);
         Assert.NotEqual(new DirectoryInfo(runDirectory).FullName, Assert.Single(seen["PWD"]));
         Assert.Equal(runDirectory, Assert.Single(seen["TMPDIR"]));
+        Assert.Equal("0", Assert.Single(seen["DEBUGGER"]));
         Assert.Equal("host", Assert.Single(seen["HOST"]));
         Assert.False(Directory.Exists(runDirectory));
     }

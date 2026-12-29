@@ -33,7 +33,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
 
     private readonly DuckDBNativeConnection _connection;
     private readonly DuckDBLogicalType _type;
-    private readonly TargetConversion.Column? _source;
+    private readonly TargetConversion.Column _source;
     private readonly DuckDbCellForm? _form;
     private readonly ILogger _logger;
 
@@ -47,10 +47,10 @@ internal sealed class DuckDbTargetColumn : IDisposable
     private long _records;
 
     /// <summary>
-    /// The column <paramref name="source"/> fills, its cells rebuilt in <paramref name="form"/>, or a column of nulls when there is
-    /// no source. Takes ownership of <paramref name="type"/>, its DuckDB type.
+    /// The column <paramref name="source"/> fills, its cells rebuilt in <paramref name="form"/>. Takes ownership of
+    /// <paramref name="type"/>, its DuckDB type.
     /// </summary>
-    public DuckDbTargetColumn(DuckDBNativeConnection connection, DuckDBLogicalType type, TargetConversion.Column? source, DuckDbCellForm? form, ILogger logger)
+    public DuckDbTargetColumn(DuckDBNativeConnection connection, DuckDBLogicalType type, TargetConversion.Column source, DuckDbCellForm? form, ILogger logger)
     {
         _connection = connection;
         _type = type;
@@ -65,7 +65,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
     /// <summary>Chooses the road of the cells of <paramref name="batch"/>.</summary>
     public void Read(RecordBatch batch)
     {
-        var field = _source is null ? Nulls : FieldOf(batch, _source.Ordinal);
+        var field = FieldOf(batch, _source.Ordinal);
         if (ReferenceEquals(field, _field)) return;
 
         _handed?.Dispose();
@@ -76,11 +76,11 @@ internal sealed class DuckDbTargetColumn : IDisposable
         if (_road == Road.Rebuilt)
         {
             _handed = new DuckDbArrowColumn(_connection, _form?.Field ?? Nulls, _logger);
-            _cells = _source is null ? null : TargetConversion.Reading(field, _source);
+            _cells = TargetConversion.Reading(field, _source);
         }
 
         _field = field;
-        if (_source is not null) _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.SourceName, _road);
+        _logger.LogDebug("DuckDB column {Column}: cells {Road}", _source.SourceName, _road);
     }
 
     // What the array is, which the schema may not say: a step may announce a column as another type than it passes
@@ -116,13 +116,11 @@ internal sealed class DuckDbTargetColumn : IDisposable
     public void Fill(DuckDBDataChunk chunk, int index, RecordBatch rows)
     {
         if (!_handed!.TryReference(Cells(rows), chunk.DangerousGetHandle(), (ulong)index, out var error))
-            throw new InvalidOperationException($"Column '{_source?.SourceName}': DuckDB refused its cells: {error}");
+            throw new InvalidOperationException($"Column '{_source.SourceName}': DuckDB refused its cells: {error}");
     }
 
     private IArrowArray Cells(RecordBatch rows)
     {
-        if (_source is null) return new NullArray(rows.Length);
-
         var cells = rows.Column(_source.Ordinal);
         var before = _records;
         _records += cells.Length;
@@ -166,7 +164,7 @@ internal sealed class DuckDbTargetColumn : IDisposable
                 throw NotHeld();
     }
 
-    private InvalidOperationException NotHeld() => new(DuckDbCellForm.NotHeld(_source!));
+    private InvalidOperationException NotHeld() => new(DuckDbCellForm.NotHeld(_source));
 
     /// <summary>
     /// Whether DuckDB takes a column that reads as <paramref name="source"/> into one of <paramref name="column"/>

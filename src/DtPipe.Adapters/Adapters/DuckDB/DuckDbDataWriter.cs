@@ -357,12 +357,12 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         var sources = Placed(_columns!, target);
         TargetConversion.RequireAColumn(_quotedTargetTableName, sources, _columns!.Select(c => c.Name));
         _placed = [.. sources.OrderBy(c => c.Ordinal).Select(c => _columns![c.Ordinal])];
-        var columns = target.Columns.Select(column => (sources.Find(c => ReferenceEquals(c.Target, column)), _held[column.Name].Form)).ToArray();
+        var columns = sources.Select(source => (source, _held[source.Target.Name].Form)).ToArray();
         // The staging table goes unqualified: the temporary catalog comes first in DuckDB's search path.
         var (catalog, schema, table) = _stagingTableName is { } staging
             ? (null, null, staging)
             : await AppenderTargetAsync(ct);
-        _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, catalog, schema, table, columns, _logger);
+        _appender = DuckDbArrowAppender.Open(((DuckDBConnection)_connection!).NativeConnection, catalog, schema, table, target.Columns.Count, columns, _logger);
     }
 
     /// <summary>
@@ -395,7 +395,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     public ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target)
         => _held.TryGetValue(target.Name, out var held) && held.Writable && held.Form is { } form ? form.Judge(column.Field) : ColumnConversion.None;
 
-    // The target's columns the source has one for, of the same name, case ignored; a run leaves the others to nulls.
+    // The target's columns the source has one for, of the same name, case ignored; DuckDB fills the others.
     private List<TargetConversion.Column> Placed(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
     {
         var placed = new List<TargetConversion.Column>(target.Columns.Count);
@@ -498,8 +498,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
                 pkCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase),
                 uniqueCols.Contains(c.Name, StringComparer.OrdinalIgnoreCase))
             {
-                // The appender hands a null for a column the source lacks; the INSERT out of the staging table names its columns.
-                IsFilledByDatabase = c.HasDefault && RequiresPrimaryKey()
+                IsFilledByDatabase = c.HasDefault
             };
         }).ToList();
 
