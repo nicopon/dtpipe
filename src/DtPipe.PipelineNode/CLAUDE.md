@@ -56,12 +56,15 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
   cannot block the node forever. `WireAsync` and the pipe dictionary both key on `EdgeBinding.Alias`
   alone, regardless of direction — `ValidateEdges` refuses a duplicate up front.
 - **A child works with a run directory of its own.** `FragmentLaunch.RunDirectory` is made before the child starts and is its
-  `TMPDIR`, `TEMP` and `TMP`; `DisposeAsync` removes it once the child has gone (Windows keeps a directory a live process
-  works in). With `EdgesOnly` (a runner's fragment) it is the working directory too, where DuckDB spills, and the child runs
-  under `--edges-only` with the host's environment cut to what `EdgesOnlyEnvironment` keeps (`DtPipeCommand` does the same
-  for a check run under the flag); a data node's child keeps the host's working directory, against which its bricks'
-  relative paths resolve, and its whole environment. Where a single-file dtpipe would extract its native libraries under the
-  temp directory (Windows, or Unix with no `HOME`), `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's (`DtPipeProgram.CreateFragmentStartInfo` / `PinBundleExtractDir`).
+  `TMPDIR`, `TEMP` and `TMP`. `SetTemporaryDirectory`, which names it, also turns the .NET runtime's debugger off in the
+  child (`DOTNET_EnableDiagnostics_Debugger=0`, unless the host sets it): the runtime cuts the names of its debugger pipes
+  under a long path, they are then one pipe, and the child can hang before it starts. `DisposeAsync` removes the directory
+  once the child has gone (Windows keeps a directory a live process works in). With `EdgesOnly` (a runner's fragment) it is
+  the working directory too, where DuckDB spills, and the child runs under `--edges-only` with the host's environment cut to
+  what `EdgesOnlyEnvironment` keeps (`DtPipeCommand` does the same for a check run under the flag); a data node's child keeps
+  the host's working directory, against which its bricks' relative paths resolve, and its whole environment. Where a
+  single-file dtpipe would extract its native libraries under the temp directory (Windows, or Unix with no `HOME`),
+  `DOTNET_BUNDLE_EXTRACT_BASE_DIR` pins them to the host's (`DtPipeProgram.CreateFragmentStartInfo` / `PinBundleExtractDir`).
   `FragmentLaunch.StartPrewarmed` optionally supplies an already-started standby (`PrewarmedChild`: the process and the temporary directory
   it was started with, its own); `FragmentRun` uses it with the same pipe setup and stream-rupture cancellation, and removes that directory
   with the run's. `[CI: FragmentIsolationTests]` `[local: FragmentIsolationTests, run on Windows]`
