@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 
 /// <summary>
@@ -17,7 +18,6 @@ public class CursorTrackingDecorator : IDataWriter, ICursorTracker
 {
     private readonly IDataWriter _inner;
     private readonly string _cursorColumn;
-    private PipeColumnInfo? _cursorColumnInfo;
     private CursorType _cursorType;
     private object? _maxValueRaw;
 
@@ -80,26 +80,27 @@ public class CursorTrackingDecorator : IDataWriter, ICursorTracker
         return digits[..length];
     }
 
+    /// <summary>
+    /// The rank of the column <c>--cursor</c> names: the one spelled so, else the one that differs by case alone. The engine asks
+    /// it before anything touches the target, in a sample too, and the decorator reads that column.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No column goes by this name, or several do.</exception>
+    public static int RankOf(string cursorColumn, IReadOnlyList<PipeColumnInfo> columns)
+    {
+        var ranks = new ColumnsByName<int>();
+        for (var i = 0; i < columns.Count; i++) ranks.Add(columns[i].Name, i);
+        if (ranks.TryGetValue(cursorColumn, out var rank)) return rank;
+
+        var several = ranks.Named(cursorColumn);
+        throw new InvalidOperationException(several.Count == 0
+            ? $"--cursor names '{cursorColumn}', which is no column of the rows to write. They have: {string.Join(", ", columns.Select(c => c.Name))}."
+            : ColumnsByName.Ambiguous($"--cursor names '{cursorColumn}'", [.. several.Select(i => columns[i].Name)]));
+    }
+
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        var tempIndex = -1;
-        for (int i = 0; i < columns.Count; i++)
-        {
-            if (string.Equals(columns[i].Name, _cursorColumn, StringComparison.OrdinalIgnoreCase))
-            {
-                tempIndex = i;
-                _cursorColumnInfo = columns[i];
-                break;
-            }
-        }
-
-        if (tempIndex == -1)
-        {
-            throw new InvalidOperationException($"Cursor column '{_cursorColumn}' not found in target schema.");
-        }
-
-        CursorColumnIndex = tempIndex;
-        _cursorType = DetermineCursorType(_cursorColumnInfo!.ClrType);
+        CursorColumnIndex = RankOf(_cursorColumn, columns);
+        _cursorType = DetermineCursorType(columns[CursorColumnIndex].ClrType);
 
         await _inner.InitializeAsync(columns, ct);
     }

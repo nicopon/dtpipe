@@ -73,6 +73,9 @@ internal sealed partial class ExportRunState
     /// <summary>True when this run reports rather than writes.</summary>
     internal bool IsSampleMode => Options.DryRunCount > 0;
 
+    /// <summary>Whether the branch keeps the greatest value of a column: <c>--cursor</c> and <c>--state</c> go together.</summary>
+    private bool TracksCursor => !string.IsNullOrEmpty(Options.Cursor) && !string.IsNullOrEmpty(Options.State);
+
     /// <summary>
     /// Whether a sample run swaps this branch's writer for a sink. The neutralisation aims at
     /// writers that leave the process: a channel to another branch (a capability, never a

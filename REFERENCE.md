@@ -1624,7 +1624,9 @@ Incremental loading uses two key mechanisms:
 ### CLI Flags
 
 - `--cursor COLUMN` — Specifies the column to observe for tracking the maximum value (e.g.
-  `updated_at` or `id`).
+  `updated_at` or `id`), as the steps leave it: the one spelled so, else the one that differs by
+  case alone. A name no column has, or that several have (two columns `id`, or `Id` over `id` and
+  `ID`), stops the run, and a `--dry-run`, before the target is touched.
 - `--state PATH` — Specifies the path to the state file where the cursor metadata will be saved.
 - `--cursor-from VALUE` — Global override to temporarily force a starting cursor value for the
   current run, ignoring the state file.

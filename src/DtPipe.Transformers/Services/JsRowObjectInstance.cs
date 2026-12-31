@@ -1,6 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
-using DtPipe.Transformers.Abstract;
+using DtPipe.Core.Helpers;
 using Jint;
 using Jint.Native;
 using Jint.Native.Error;
@@ -89,7 +89,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
     {
         if (idx == SeveralColumns)
             // Not an error of the script, which could catch it and go on.
-            throw new InvalidOperationException(StepColumns.Ambiguous(
+            throw new InvalidOperationException(ColumnsByName.Ambiguous(
                 $"The script reads column '{name}' of a row", [.. _columnNames.Where(c => c == name)]));
 
         var value = ReadColumn(idx);
