@@ -87,6 +87,8 @@ file of a feed under one schema, declare it with `--schema-load`: see
 - A value that does not fit its type stops the run, naming the line and the column.
 - A JSONL key, or an XML element or attribute, that first appears after the sample stops the run,
   naming it. Raise `--max-sample`, or list the columns to keep with `--column-types`.
+- A JSONL key written twice in one object (`{"a":1,"a":2}`) stops the run, naming the line and the
+  key. A `null` beside a value does not count.
 - Inference never rounds: a number that a `double` cannot hold exactly stays a `decimal` or text.
   Declare `decimal` for exact arithmetic, since `4.29` is inferred as a `double`.
 

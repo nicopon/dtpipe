@@ -153,6 +153,13 @@ it. Ownership moves downstream when a batch is yielded, returned or written.**
 `[CI: ArrowOwnershipTests, CDataOwnershipTests]` `[unchecked: a transformer that aliases a column
 without retaining it]` Detail: `src/DtPipe.Core/CLAUDE.md`.
 
+## The cursor follows the one column its name tells
+
+**`CursorTrackingDecorator.RankOf` is the one reading of `--cursor`**: the column spelled so, else the one that differs by case
+alone, through `ColumnsByName`; none or several is refused. The engine asks it before the pre-hook and the gates, in a sample too.
+Never take the first match: the greatest value of another column is kept in code 0, and the next run skips rows or reads them
+again. `[CI: CursorColumnTests]`
+
 ## The engine formats nothing
 
 **The engine names neither Spectre.Console, System.CommandLine nor Serilog: what it and

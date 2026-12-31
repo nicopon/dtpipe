@@ -16,7 +16,7 @@ dtpipe -i "pg:Host=prod;Database=app;Username=app" \
 
 | Piece | Role |
 |:---|:---|
-| `--cursor COLUMN` | The column to watch. dtpipe records the highest value it wrote |
+| `--cursor COLUMN` | The column to watch, by its name after the steps. dtpipe records the highest value it wrote |
 | `--state PATH` | The file that keeps that value. There is no default path |
 | `${{cursor://PATH\|DEFAULT}}` | In the query, the value from the last run: **this is what filters**. `PATH` is the same file as `--state`; `DEFAULT` is used before the file exists |
 | `--cursor-from VALUE` | Optional: start from this value for one run, for a backfill or a replay |
@@ -69,8 +69,9 @@ main:
 - **Below the microsecond.** A timestamp is read to the microsecond, and one with finer digits is
   refused. Cast a finer column (`datetime2(7)`, Oracle `TIMESTAMP(9)`, DuckDB `TIMESTAMP_NS`) in the
   query, and use `>=` with `Upsert`, since the cast makes two moments one.
-- **Oracle needs a format mask** around the cursor literal, and the column name in upper case:
-  see [Oracle](../connections/oracle.md#incremental-loading-needs-a-format-mask).
+- **Oracle needs a format mask** around the cursor literal: see
+  [Oracle](../connections/oracle.md#incremental-loading-needs-a-format-mask).
+- **Two columns of the cursor's name are refused**, as a join gives them: name each one with `AS`.
 - **One state file per writing branch.** Two branches sharing one are refused.
 - **Prefer an id to a timestamp** when both exist: an increasing id is immune to clock skew and to
   rows inserted with an older timestamp.

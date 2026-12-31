@@ -32,6 +32,7 @@ internal sealed partial class ExportRunState
 
         // Judged off the line and the schema alone: a refusal here comes before anything touches the target.
         SchemaValidationService.RejectContradictorySettings(writerSchemaSettings);
+        if (TracksCursor) DtPipe.Core.Cursor.CursorTrackingDecorator.RankOf(Options.Cursor!, exportableSchema);
         RefuseColumnsTheWriterCannotWrite(exportableSchema);
 
         try
@@ -73,9 +74,9 @@ internal sealed partial class ExportRunState
         // watermark, including when its writer is the channel to the next branch.
         CursorTracker = null;
         EffectiveWriter = Writer;
-        if (!IsSampleMode && !string.IsNullOrEmpty(Options.Cursor) && !string.IsNullOrEmpty(Options.State))
+        if (!IsSampleMode && TracksCursor)
         {
-            var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(Writer, Options.Cursor);
+            var decorator = new DtPipe.Core.Cursor.CursorTrackingDecorator(Writer, Options.Cursor!);
             CursorTracker = decorator;
             EffectiveWriter = decorator;
         }

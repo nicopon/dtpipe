@@ -2,6 +2,16 @@ using System.Diagnostics.CodeAnalysis;
 
 namespace DtPipe.Core.Helpers;
 
+/// <summary>What a refusal says of a name that <see cref="ColumnsByName{T}"/> finds several columns under.</summary>
+public static class ColumnsByName
+{
+    /// <summary>The sentence that refuses <paramref name="what"/>, given the names of the columns it may stand for.</summary>
+    public static string Ambiguous(string what, IReadOnlyList<string> names)
+        => names.Distinct(StringComparer.Ordinal).Count() == 1
+            ? $"{what}, and {names.Count} columns have that name: nothing tells them apart. Give each one a name of its own at the source (AS in a query)."
+            : $"{what}, which differs by case alone from several columns ({string.Join(", ", names.Select(n => $"'{n}'"))}). Spell it as one of them.";
+}
+
 /// <summary>
 /// Columns by the name a record, a script or an option gives: those spelled so, else those that differ from it by case alone.
 /// The spelling comes first, so two columns that differ by case stay apart; more than one column under a name is for the

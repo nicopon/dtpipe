@@ -44,6 +44,11 @@ sub-namespace.
   its wrapper (`IObjectWrapper`), never by `ToObject()`, which makes a plain object, a `Set` or a `Map` a sequence too:
   a step that skips what it cannot read loses its rows with exit code 0.
   `[CI: WindowDataTransformerTests, ExpandDataTransformerTests]`
+- **A struct a script hands back takes the same reading at every depth, in one place, `ProducedValue.Struct`**: a key is the field
+  spelled so, else the one that differs by case alone (`ColumnsByName`), and two keys of one field are refused. A value no field
+  holds is refused by its path, where `ScriptRows` drops a key with a warning: `--expand-types` adds a column, and nothing adds a
+  field. A field no key sets is null, and a null no field holds loses nothing. `[CI: ScriptStructTests]` `[unchecked: a write into
+  a struct or a list read again from the row, which each read makes anew]`
 - **A step names no Arrow type**: it reads a column through `ArrowTypeMap.CompileValueReader` and writes one through
   `ProducedColumn`, and a reader hands it one form per type (`CanonicalForm`), so it plans for no dictionary and no
   narrow decimal. Three places name types for speed alone, each a hot path: the seed keys (`StableHash.cs`), the cells a

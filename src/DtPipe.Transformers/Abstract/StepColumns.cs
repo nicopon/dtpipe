@@ -39,12 +39,6 @@ internal sealed class StepColumns
     {
         if (_ranks.TryGetValue(name, out rank)) return true;
         if (_ranks.Named(name) is not { Count: > 1 } several) return false;
-        throw new InvalidOperationException(Ambiguous($"{flag} names '{name}'", [.. several.Select(NameOf)]));
+        throw new InvalidOperationException(ColumnsByName.Ambiguous($"{flag} names '{name}'", [.. several.Select(NameOf)]));
     }
-
-    /// <summary>The sentence that refuses <paramref name="what"/>, given the names of the columns it may stand for.</summary>
-    public static string Ambiguous(string what, IReadOnlyList<string> names)
-        => names.Distinct(StringComparer.Ordinal).Count() == 1
-            ? $"{what}, and {names.Count} columns of its input have that name: nothing tells them apart. Give each one a name of its own at the source (AS in a query)."
-            : $"{what}, which differs by case alone from several columns of its input ({string.Join(", ", names.Select(n => $"'{n}'"))}). Spell it as one of them.";
 }

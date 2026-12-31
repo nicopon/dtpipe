@@ -26,7 +26,7 @@ This page lists symptoms whose cause is not obvious from the message, or that ha
 | Upsert inserts duplicates | No unique index covers exactly the key columns | [Writing to a database](guides/write-strategies.md) |
 | A flag seems ignored | It sits in the wrong stage: reader options before the alias, writer options after `-o` | [DAG pipelines](guides/dag.md#the-rules-that-catch-people-out) |
 | An incremental run reads everything every time | The query has no `${{cursor://…}}` filter. The run warns | [Incremental loading](guides/incremental.md#how-it-works) |
-| `--cursor` never advances on Oracle | The column must be spelled as the reader returns it: upper case | [Incremental loading](guides/incremental.md#pitfalls) |
+| `--cursor names '…', which is no column of the rows to write` | A step renamed or dropped the column: give its name after the steps | [Incremental loading](guides/incremental.md#how-it-works) |
 | Anonymized values do not match across two tables | Seed with `--fake-seed-column` on the shared key | [Anonymization](guides/anonymization.md#keep-joins-working) |
 | A table dtpipe created cannot be found under the name you typed | Oracle folds unquoted names up, PostgreSQL folds them down | [Writing to a database](guides/write-strategies.md#table-and-column-names) |
 | A MySQL load warns and slows down | The server's `local_infile` is off | [MySQL](connections/mysql.md) |

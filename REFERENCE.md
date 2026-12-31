@@ -338,6 +338,10 @@ sits in, wherever it falls among the step's flags.
   mapping of the same step produced.
 - **`--skip-null` belongs to `--fake` and to `--compute`.** It binds to the step it follows and is
   refused anywhere else, since both claim it.
+- **A struct a script returns has the fields of its column**, at any depth. A field it leaves out is
+  null, and a key that differs from a field's name by case alone is that field. A value no field
+  holds (`{ ...row.address, zip: 1 }` over an address with no `zip`) or two keys of one field stop
+  the run, naming `address.zip`: add the field in the query or in a SQL step.
 - **A JavaScript script keeps nothing from one row to the next.** A `--compute`, `--filter`,
   `--expand` or `--window-script` script cannot write a global or a built-in (`globalThis.n = 1`,
   `Math.x = 1`, `Array.prototype.x = 1`): the run fails, naming the write
@@ -716,6 +720,7 @@ Record 12: column 'valid_to' (timestamp) holds infinity, which no date or time t
 | A value past the width of its Arrow type | Any reader | A cast in the source query, or a `string` column |
 | A text that does not read as the declared or inferred type: `1,5` under `decimal`, more digits than a `decimal` holds, or more decimals than its column's width; a moment with digits below the microsecond | `csv:`, `jsonl:`, `xml:` | Correct the cell, or a `string` column |
 | A value of another kind than its `list` or `struct` column | `jsonl:` | A `string` column, which keeps its JSON text |
+| A key written twice in one object, at any depth, each time with a value, the same one included: `{"a":1,"a":2}` | `jsonl:` | Rename one at the source, leave the column out with `--column-types`, or a `string` column for the object that holds them |
 | `NaN`, `Infinity`, `-Infinity`: JSON has no number for them | `jsonl:` writer | Filter it out, or read the column as text |
 | `NaN`: SQLite stores it as NULL | `sqlite:` writer | Filter it out, or read the column as text |
 | A decimal a double would round, under a `REAL` column | `sqlite:` writer | A `string` column |
@@ -1624,7 +1629,9 @@ Incremental loading uses two key mechanisms:
 ### CLI Flags
 
 - `--cursor COLUMN` — Specifies the column to observe for tracking the maximum value (e.g.
-  `updated_at` or `id`).
+  `updated_at` or `id`), as the steps leave it: the one spelled so, else the one that differs by
+  case alone. A name no column has, or that several have (two columns `id`, or `Id` over `id` and
+  `ID`), stops the run, and a `--dry-run`, before the target is touched.
 - `--state PATH` — Specifies the path to the state file where the cursor metadata will be saved.
 - `--cursor-from VALUE` — Global override to temporarily force a starting cursor value for the
   current run, ignoring the state file.

@@ -97,9 +97,18 @@ internal sealed class JsonLNestedReader
         var dict = EmptyStruct();
         foreach (var prop in element.EnumerateObject())
         {
-            var value = ReadOf(_fields!.GetValueOrDefault(prop.Name), prop.Value);
+            var name = prop.Name;
+            object? value;
+            try
+            {
+                value = ReadOf(_fields!.GetValueOrDefault(name), prop.Value);
+            }
+            catch (RepeatedKeyException inner)
+            {
+                throw inner.Under(prop);
+            }
             if (ReferenceEquals(value, TypedTextCell.Unreadable)) return value;
-            dict[prop.Name] = value;
+            RepeatedKeyException.Set(dict, name, value);
         }
         return dict;
     }

@@ -30,7 +30,9 @@ namespace DtPipe.Transformers.Services;
 /// <item>any other value under a text column, as one invariant spelling: the shortest for a number, ISO 8601
 /// for a date or a time; an object or an array is refused, since its text would be a type's name.</item>
 /// </list>
-/// A struct converts each child and a list each element under the child's or the element's own field.
+/// A struct converts each child and a list each element under the child's or the element's own field. A member of the value is the
+/// field spelled so, else the one that differs by case alone; two members of one field, and a member with a value no field holds,
+/// are refused by their path, and a field no member sets is null.
 /// The conversion lives in the step, never in Core: the appender of Core takes a value of the column's type
 /// or one that widens to it, and refuses the rest.
 /// </summary>
@@ -43,14 +45,18 @@ internal static class ProducedValue
     /// <see cref="ArrowValueException"/>, naming the column and the value's type, for a value the column
     /// cannot take.
     /// </summary>
-    public static Func<object, object> For(Field field)
+    public static Func<object, object> For(Field field) => For(field, field.Name);
+
+    /// <param name="field">The column, or what it holds at <paramref name="path"/>.</param>
+    /// <param name="path">Where a refused member stands from the column: a field after a dot, an element as <c>[]</c>.</param>
+    private static Func<object, object> For(Field field, string path)
     {
         switch (field.DataType)
         {
             case StructType s:
-                return Struct(field, s);
+                return Struct(field, s, path);
             case ListType l:
-                return List(field, l);
+                return List(field, l, path);
         }
 
         var clr = ArrowTypeMap.GetClrTypeFromField(field);
@@ -281,20 +287,30 @@ internal static class ProducedValue
         _ => throw Refused(field, value),
     };
 
-    private static Func<object, object> Struct(Field field, StructType type)
+    private static Func<object, object> Struct(Field field, StructType type, string path)
     {
         var names = type.Fields.Select(f => f.Name).ToArray();
-        var children = type.Fields.Select(For).ToArray();
+        var children = type.Fields.Select(f => For(f, $"{path}.{f.Name}")).ToArray();
+        var ranks = new ColumnsByName<int>();
+        for (var i = 0; i < names.Length; i++) ranks.Add(names[i], i);
 
-        object Children(Func<string, object?> child)
+        object Children(IEnumerable<KeyValuePair<string, object?>> members, int count, Member member)
         {
+            var values = new object?[names.Length];
+            var spelled = 0;
+            for (var i = 0; i < names.Length; i++)
+            {
+                if (member(names[i], out values[i])) spelled++;
+            }
+            // Nearly every struct has the names of its fields and nothing else: the others alone have their keys read.
+            if (spelled < count) Place(members, values);
+
             var converted = new Dictionary<string, object?>(names.Length, StringComparer.OrdinalIgnoreCase);
             for (var i = 0; i < names.Length; i++)
             {
-                var value = child(names[i]);
                 try
                 {
-                    converted[names[i]] = value is null or DBNull ? null : children[i](value);
+                    converted[names[i]] = values[i] is { } value and not DBNull ? children[i](value) : null;
                 }
                 catch (ArrowValueException fault)
                 {
@@ -304,17 +320,41 @@ internal static class ProducedValue
             return converted;
         }
 
+        void Place(IEnumerable<KeyValuePair<string, object?>> members, object?[] values)
+        {
+            var keys = new string?[names.Length];
+            foreach (var (key, value) in members)
+            {
+                if (!ranks.TryGetValue(key, out var rank))
+                {
+                    // Null and absent are one thing in a struct: a null that is not written loses nothing.
+                    if (value is null or DBNull) continue;
+                    throw new InvalidOperationException(
+                        $"a script sets '{path}.{key}', and the struct has no such field (it has {string.Join(", ", names.Select(n => $"'{n}'"))}). "
+                      + "A script adds no field to a struct: add it in the query or in a SQL step, or leave it out.");
+                }
+                if (keys[rank] is { } other)
+                    throw new InvalidOperationException(
+                        $"a script sets both '{path}.{other}' and '{path}.{key}', which differ by case alone, so both are field '{names[rank]}'. "
+                      + $"Set it once, as '{names[rank]}'.");
+                keys[rank] = key;
+                values[rank] = value;
+            }
+        }
+
         return v => v switch
         {
-            IDictionary<string, object?> map => Children(name => map.TryGetValue(name, out var value) ? value : null),
-            IReadOnlyDictionary<string, object?> map => Children(name => map.TryGetValue(name, out var value) ? value : null),
+            IDictionary<string, object?> map => Children(map, map.Count, map.TryGetValue),
+            IReadOnlyDictionary<string, object?> map => Children(map, map.Count, map.TryGetValue),
             _ => throw Refused(field, v),
         };
     }
 
-    private static Func<object, object> List(Field field, ListType type)
+    private delegate bool Member(string name, out object? value);
+
+    private static Func<object, object> List(Field field, ListType type, string path)
     {
-        var element = For(type.ValueField);
+        var element = For(type.ValueField, $"{path}[]");
         return v =>
         {
             // A text is a sequence of chars to .NET: read as one, "x" would write the list [120].

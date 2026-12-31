@@ -33,8 +33,7 @@ dtpipe -i invoices.parquet \
 ## Names fold to upper case
 
 `--table stock_moves` creates `STOCK_MOVES`. To keep another spelling, quote it:
-`--table '"StockMoves"'`. For the same reason, `--cursor` takes the upper-case name:
-`--cursor UPDATED_AT`.
+`--table '"StockMoves"'`.
 
 ## Incremental loading needs a format mask
 

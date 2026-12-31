@@ -419,7 +419,15 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
     private Dictionary<string, object?> ToRecord(JsonElement element)
     {
-        var converted = ToRecordValue(element);
+        object? converted;
+        try
+        {
+            converted = ToRecordValue(element);
+        }
+        catch (RepeatedKeyException fault)
+        {
+            throw Refused(fault);
+        }
         return converted as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = converted };
     }
 
@@ -520,7 +528,14 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     private Dictionary<string, object?> ParseLineToDictionary(string line, bool typed = false)
     {
         using var doc = JsonDocument.Parse(line);
-        return ToFields(doc.RootElement, typed);
+        try
+        {
+            return ToFields(doc.RootElement, typed);
+        }
+        catch (RepeatedKeyException fault)
+        {
+            throw Refused(fault);
+        }
     }
 
     private object? ToRecordValue(JsonElement element)
@@ -531,14 +546,34 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         var dict = new Dictionary<string, object?>();
         foreach (var prop in element.EnumerateObject())
         {
+            // Taken once: each reading of it makes a new text.
             var name = prop.Name;
-            if (_readings is null || !_readings.TryGetValue(name, out var reading))
-                dict[name] = ToValue(prop.Value);
-            else
-                dict[name] = typed && reading.Typed is { } column ? ReadTyped(prop.Value, column) : ToValue(prop.Value, reading.IsText);
+
+            // Not read at all: what a key left out holds, or holds twice, is lost to nobody.
+            if (typed && _shape?.LeavesOut(name) == true) continue;
+
+            object? value;
+            try
+            {
+                if (_readings is null || !_readings.TryGetValue(name, out var reading))
+                    value = ToValue(prop.Value);
+                else
+                    value = typed && reading.Typed is { } column ? ReadTyped(prop.Value, column) : ToValue(prop.Value, reading.IsText);
+            }
+            catch (RepeatedKeyException inner)
+            {
+                throw inner.Under(prop);
+            }
+            RepeatedKeyException.Set(dict, name, value);
         }
         return dict;
     }
+
+    private string Where => string.IsNullOrEmpty(_options.Path) ? $"JSONL line {_position}" : $"JSONL record {_position}";
+
+    private InvalidOperationException Refused(RepeatedKeyException fault) => new(
+        $"{Where}: key '{fault.Path}' is written twice in one object, each time with a value, and only one can be kept. " +
+        "Rename one of them at the source, or read only the columns you name with '--column-types' ('string' keeps an object as its JSON text).");
 
     private object? ReadTyped(JsonElement value, TypedColumn column)
     {
@@ -552,7 +587,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void Refuse(TypedColumn column, JsonElement value)
     {
-        var where = string.IsNullOrEmpty(_options.Path) ? $"JSONL line {_position}" : $"JSONL record {_position}";
+        var where = Where;
         if (column.Nested != null && column.Nested.FirstUnreadable(value, column.Name) is { } at)
         {
             throw new ColumnValueRefusedException(
@@ -594,11 +629,30 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             JsonValueKind.Number => ToNumber(element),
             JsonValueKind.True => true,
             JsonValueKind.False => false,
-            JsonValueKind.Object => element.EnumerateObject().ToDictionary(p => p.Name, p => ToValue(p.Value)),
+            JsonValueKind.Object => ToDictionary(element),
             JsonValueKind.Array => element.EnumerateArray().Select(e => ToValue(e)).ToList<object?>(),
             JsonValueKind.Null => null,
             _ => element.GetRawText()
         };
+    }
+
+    private static Dictionary<string, object?> ToDictionary(JsonElement element)
+    {
+        var dict = new Dictionary<string, object?>();
+        foreach (var prop in element.EnumerateObject())
+        {
+            object? value;
+            try
+            {
+                value = ToValue(prop.Value);
+            }
+            catch (RepeatedKeyException inner)
+            {
+                throw inner.Under(prop);
+            }
+            RepeatedKeyException.Set(dict, prop.Name, value);
+        }
+        return dict;
     }
 
     /// <summary>

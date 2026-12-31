@@ -29,6 +29,9 @@ internal sealed class RecordShape
     /// <summary>The shape of a schema that keeps the columns it names and leaves the rest of a record out (<c>--column-types</c>).</summary>
     public static RecordShape Projecting(Schema schema) => new(schema, sampled: null, projects: true);
 
+    /// <summary>Whether the schema leaves <paramref name="name"/> out of the record, so a reader need not read its value.</summary>
+    public bool LeavesOut(string name) => _projects && _columns.Named(name).Count == 0;
+
     /// <summary>
     /// Brings each value of a record under the name of its column, which a key may spell in another case. Refuses a record that
     /// gives one column two values, or that carries a name the schema has no column for, by its dotted path.
