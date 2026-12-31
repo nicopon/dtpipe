@@ -338,6 +338,10 @@ sits in, wherever it falls among the step's flags.
   mapping of the same step produced.
 - **`--skip-null` belongs to `--fake` and to `--compute`.** It binds to the step it follows and is
   refused anywhere else, since both claim it.
+- **A struct a script returns has the fields of its column**, at any depth. A field it leaves out is
+  null, and a key that differs from a field's name by case alone is that field. A value no field
+  holds (`{ ...row.address, zip: 1 }` over an address with no `zip`) or two keys of one field stop
+  the run, naming `address.zip`: add the field in the query or in a SQL step.
 - **A JavaScript script keeps nothing from one row to the next.** A `--compute`, `--filter`,
   `--expand` or `--window-script` script cannot write a global or a built-in (`globalThis.n = 1`,
   `Math.x = 1`, `Array.prototype.x = 1`): the run fails, naming the write
