@@ -129,7 +129,7 @@ id,name,email,salary,band
 | `--compute-types "col:int32"` | Declares the type of a computed column |
 | `--filter "expr"` | Keeps the rows where the expression is true. An unknown column is an error |
 | `--expand "expr"` | Turns one row into several: returns an array of row objects |
-| `--expand-types "tag:string"` | Declares a column `--expand` creates; undeclared ones are dropped |
+| `--expand-types "tag:string"` | Declares a column `--expand` creates; undeclared ones are dropped. Spell a column as it is: `{ ...row, ID: 9 }` over `id` is refused |
 | `--window-count`, `--window-key`, `--window-script` | Runs a script over a group of rows: returns an array of row objects |
 
 ```bash

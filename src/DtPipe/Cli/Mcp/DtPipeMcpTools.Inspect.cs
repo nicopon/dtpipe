@@ -136,6 +136,12 @@ public partial class DtPipeMcpTools
 
             var rowsList = new List<Dictionary<string, object?>>();
             var columns = reader.Columns;
+            // A row is an object keyed by its columns' names, which would keep the last value of a name alone.
+            if (columns.GroupBy(c => c.Name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => $"'{g.Key}'").ToList() is { Count: > 0 } twice)
+                return JsonSerializer.Serialize(new
+                {
+                    error = $"Several columns of the source have the same name ({string.Join(", ", twice)}), and a row shows one value a name. Give each one a name of its own in the query (AS)."
+                });
 
             await foreach (var row in ReadRowsAsync(reader, ct))
             {

@@ -254,6 +254,15 @@ public class WindowDataTransformerTests : IDisposable
         said.Should().Contain("sets 'late'").And.Contain("--window-script").And.Contain("--compute \"total:null\"");
     }
 
+    [Fact]
+    public async Task A_Row_With_Two_Keys_Of_One_Column_Is_Refused_By_Their_Names()
+    {
+        var window = () => OneWindow("rows.map(r => ({ ...r, VAL: 9 }))");
+
+        (await window.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("--window-script").And.Contain("'Val'").And.Contain("'VAL'");
+    }
+
     private async Task<List<object?[]>> OneWindow(string script)
     {
         List<PipeColumnInfo> columns = [new("Name", typeof(string), true), new("Val", typeof(int), true)];

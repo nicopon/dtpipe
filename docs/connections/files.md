@@ -43,12 +43,13 @@ groups. A file that has a nested column (a struct, a map, a list of lists) is de
 at a time, since its levels cannot be cut anywhere else, so what it holds in memory follows the size
 of its row groups.
 
-A Parquet file is written a row group at a time, closed at one million rows or about 8 MB of
-encoded data. A timestamp is stored as a 64-bit integer, never INT96, in microseconds, and
-a NULL binary stays NULL. The pages are version 1 with plain integers and booleans, which DuckDB,
-pyarrow, pandas, polars, Spark, delta-rs, sling and ingestr read, as they read the version 2 pages
-of `--parquet-pages V2`. Two columns of one name, a duration and a column of nulls
-are refused before the file exists.
+A Parquet file is written a row group at a time, closed at one million rows or about 8 MB of encoded
+data. A timestamp is stored as a 64-bit integer, never INT96, in microseconds, and a NULL binary
+stays NULL. The pages are version 1 with plain integers and booleans, which DuckDB, pyarrow, pandas,
+polars, Spark, delta-rs, sling and ingestr read, as they read the version 2 pages of
+`--parquet-pages V2`. Two columns of one name, a duration and a column of nulls are refused before
+the file exists. A `jsonl:` file refuses two columns of one name too, since a JSON reader keeps one
+of them: name each one in the query with `AS`.
 
 ### Pages for a smaller file
 

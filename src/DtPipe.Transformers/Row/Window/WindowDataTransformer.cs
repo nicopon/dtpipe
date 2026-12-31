@@ -4,6 +4,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
@@ -55,16 +56,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
         if (!string.IsNullOrWhiteSpace(_options.Key))
         {
-            int idx = -1;
-            for (int i = 0; i < sourceColumns.Count; i++)
-            {
-                if (sourceColumns[i].Name.Equals(_options.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            }
-            if (idx < 0)
+            if (!new StepColumns(sourceColumns).TryFind("--window-key", _options.Key, out var idx))
                 throw new ArgumentException($"Window key column '{_options.Key}' not found.");
             _keyColumnIndex = idx;
         }
@@ -150,7 +142,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(windowCount));
-                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!);
                         pos += windowCount;
                     }
                 }
@@ -218,7 +210,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                             arrowPool[k].SetRowIndex(pos + k);
 
                         var result = EvaluateWindow(engine, state.Function, state.ArrowWindow(runLen));
-                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!, state.ColJsKeys);
+                        outRowCount += AppendResultArrayToBuilders(engine, result, appenders!);
                         _lastKey = runKey;
                         pos = runEnd;
                     }
@@ -289,7 +281,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             rowPool[i].SetRow(_buffer[i]);
 
         var result = EvaluateWindow(engine, state.Function, state.RowWindow(_buffer.Count));
-        return AppendResultArrayToBuilders(engine, result, appenders, state.ColJsKeys);
+        return AppendResultArrayToBuilders(engine, result, appenders);
     }
 
     private const string UndefinedAdvice =
@@ -298,16 +290,15 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private int AppendResultArrayToBuilders(
         Engine engine,
         JsValue result,
-        ProducedColumn[] appenders,
-        JsString[] colJsKeys)
+        ProducedColumn[] appenders)
     {
         var script = _options.Script!.Trim();
         int emitted = 0;
         foreach (var item in _rows.Elements(engine, result, script))
         {
             var obj = _rows.Row(item, script);
-            for (int c = 0; c < colJsKeys.Length; c++)
-                JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(colJsKeys[c]), "--window-script", UndefinedAdvice);
+            for (int c = 0; c < appenders.Length; c++)
+                JsValueConversion.AppendJsValueToBuilder(appenders[c], _rows.Cell(obj, c), "--window-script", UndefinedAdvice);
             emitted++;
         }
         return emitted;
@@ -339,15 +330,13 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private CompiledWindowState CreateState(Engine engine, JsValue fn)
     {
         var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var keys = _columnNames!.Select(JsString.Create).ToArray();
-        return new CompiledWindowState(engine, fn, _columnNames!, keys, refErr);
+        return new CompiledWindowState(engine, fn, _columnNames!, refErr);
     }
 
     private sealed class CompiledWindowState(
         Engine engine,
         JsValue function,
         string[] columnNames,
-        JsString[] colJsKeys,
         Jint.Native.Error.ErrorConstructor refErrorCtor)
     {
         private readonly List<JsRowObjectInstance> _rowPool = new();
@@ -356,7 +345,6 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         private JsValue[] _arrowViews = [];
 
         public JsValue Function { get; } = function;
-        public JsString[] ColJsKeys { get; } = colJsKeys;
 
         public List<JsRowObjectInstance> EnsureRowPool(int size)
         {

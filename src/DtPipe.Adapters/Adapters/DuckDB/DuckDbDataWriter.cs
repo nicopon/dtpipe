@@ -34,22 +34,25 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
 
     /// <summary>
     /// A name DuckDB cannot place (a catalog that is not attached, a name that is both a catalog and a schema) is refused in
-    /// a sample as in the run. A <c>Recreate</c> reads no target beforehand, so its DROP meets the name first.
+    /// a sample as in the run. A <c>Recreate</c> reads no target beforehand, so its DROP meets the name first. So are several
+    /// columns of the rows that go to one column of the table, before a strategy empties it.
     /// </summary>
     public async Task<IReadOnlyList<TargetRefusal>> RefuseAgainstTargetAsync(Schema schema, CancellationToken ct = default)
     {
-        if (!RequiresTargetInspection || _target.Qualifiers.Count == 0) return [];
-
-        await EnsureConnectionOpenAsync(ct);
-        try
+        if (RequiresTargetInspection && _target.Qualifiers.Count > 0)
         {
-            await DescribeTargetAsync(ct);
-            return [];
+            await EnsureConnectionOpenAsync(ct);
+            try
+            {
+                await DescribeTargetAsync(ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return [new TargetRefusal(null, ex.Message)];
+            }
         }
-        catch (InvalidOperationException ex)
-        {
-            return [new TargetRefusal(null, ex.Message)];
-        }
+        return await SameNameColumns.InOneTableAsync(schema, IsSameColumn,
+            async () => RequiresTargetInspection ? await InspectTargetAsync(ct) : null);
     }
 
     private readonly string _connectionString;
@@ -395,6 +398,8 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
     public ColumnConversion? Judge(PipeColumnInfo column, TargetColumnInfo target)
         => _held.TryGetValue(target.Name, out var held) && held.Writable && held.Form is { } form ? form.Judge(column.Field) : ColumnConversion.None;
 
+    private static bool IsSameColumn(string source, string target) => string.Equals(source, target, StringComparison.OrdinalIgnoreCase);
+
     // The target's columns the source has one for, of the same name, case ignored; DuckDB fills the others.
     private List<TargetConversion.Column> Placed(IReadOnlyList<PipeColumnInfo> columns, TargetSchemaInfo target)
     {
@@ -403,7 +408,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
         {
             for (var i = 0; i < columns.Count; i++)
             {
-                if (!string.Equals(columns[i].Name, column.Name, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!IsSameColumn(columns[i].Name, column.Name)) continue;
                 placed.Add(Filling(column, i, columns[i]));
                 break;
             }

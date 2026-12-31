@@ -218,7 +218,7 @@ internal static class JsAstAnalyzer
         int targetColIdx = -1;
         for (int i = 0; i < outputColumns.Count; i++)
         {
-            if (string.Equals(outputColumns[i].Name, keyId.Name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(outputColumns[i].Name, keyId.Name, StringComparison.Ordinal))
             {
                 targetColIdx = i;
                 break;
@@ -226,6 +226,11 @@ internal static class JsAstAnalyzer
         }
 
         if (targetColIdx < 0 || targetColIdx == listColIdx)
+            return null;
+
+        // The spread reads every column by its name: the row view refuses one that several columns bear, so this path does not
+        // answer for it.
+        if (inputColumns.DistinctBy(c => c.Name, StringComparer.Ordinal).Count() < inputColumns.Count)
             return null;
 
         return new ExpandUnnestPlan(listColIdx, targetColIdx);

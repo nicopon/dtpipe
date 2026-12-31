@@ -6,6 +6,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
@@ -81,9 +82,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
 
         _inputColumnCount = columns.Count;
 
-        var nameToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (var i = 0; i < columns.Count; i++)
-            nameToIndex[columns[i].Name] = i;
+        var byName = new StepColumns(columns);
 
         var outputColumns = new List<PipeColumnInfo>(columns);
         var processors = new ScriptColumnProcessor[_mappings.Count];
@@ -94,10 +93,9 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
 
         foreach (var (colName, script) in _mappings)
         {
-            if (!nameToIndex.TryGetValue(colName, out var colIndex))
+            if (!byName.TryFind("--compute", colName, out var colIndex))
             {
-                colIndex = outputColumns.Count;
-                nameToIndex[colName] = colIndex;
+                colIndex = byName.Add(colName);
                 outputColumns.Add(new PipeColumnInfo(colName, typeof(string), IsNullable: true));
             }
             else
@@ -120,7 +118,7 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         // A type hint describes what a script writes: a column no script writes keeps the cells it came with.
         foreach (var entry in _typeHints)
         {
-            if (nameToIndex.TryGetValue(entry.Key, out var idx) && writtenIndices.Contains(idx))
+            if (byName.TryFind("--compute-types", entry.Key, out var idx) && writtenIndices.Contains(idx))
                 outputColumns[idx] = ProducedValue.Written(outputColumns[idx], entry.Value);
         }
 

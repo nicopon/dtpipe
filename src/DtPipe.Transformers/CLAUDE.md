@@ -37,7 +37,10 @@ sub-namespace.
   becomes a JavaScript number that is not it: a new type goes there, never in a step or a view, where a lossy
   `JsNumber.Create` or `ToObject()` rounds in silence. `[CI: JsReceivedValueTests, JsColumnReaderTests]`
 - **The rows a script returns are read in one place, `ScriptRows`**: `--expand` and `--window-script` stop the run on
-  a result that is no array of row objects, and name once a key no column carries. A wrapped .NET sequence is told by
+  a result that is no array of row objects, and name once a key no column carries. A key that differs from a column's
+  name by case alone is that column, and a row that sets both is refused: a cell is read by `ScriptRows.Cell`, never by
+  the column's own name, which finds the old value a spread kept. A fast path matches names as they are spelled, so it
+  never answers for a script this rule refuses. A wrapped .NET sequence is told by
   its wrapper (`IObjectWrapper`), never by `ToObject()`, which makes a plain object, a `Set` or a `Map` a sequence too:
   a step that skips what it cannot read loses its rows with exit code 0.
   `[CI: WindowDataTransformerTests, ExpandDataTransformerTests]`
@@ -61,6 +64,12 @@ sub-namespace.
   and `--overwrite` write a column, so they create one that is missing.
   `[CI: MaskDataTransformerTests, NullDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
   `[unchecked: a new step that hides a column]`
+- **A step finds a column by its name through `StepColumns`**, which takes the one spelled so, else the one that differs by
+  case alone, and refuses a name several columns bear; a row view refuses it when a script reads it. Never a dictionary of names
+  or a first match in a step: it read or wrote one column of the pair and lost the other in code 0. A step that acts on
+  every column of a name (`--drop`, `--mask`, `--null`, `--not-null`, `--overwrite`, the target of `--format` or `--fake`) walks the columns
+  instead. A fast path that answers for a script reads no such name either.
+  `[CI: SameNameColumnsTests]` `[unchecked: a new step that looks a column up by itself]`
 - **A step that may write a null into a column announces it nullable**, from `InitializeAsync` and in its batches alike
   (`PipeColumnInfo.Nullable`), so a contract says the same over no row as over many, and never promises a value a step
   removed. A script may return null, whatever it reads: each column it can write is nullable, which for `--expand` and

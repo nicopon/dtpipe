@@ -26,7 +26,9 @@ public static class SampleValidationService
 
         if (finalRows.Count == 0 || targetInfo.Columns.Count == 0) return new ConstraintValidationResult(errors, warnings);
 
-        var colMap = finalSchema.Select((c, i) => (c.Name, i)).ToDictionary(x => x.Name, x => x.i, StringComparer.OrdinalIgnoreCase);
+        // The writer's gate has refused two columns that go to one of the target, so the other of a pair is a column it lacks.
+        var colMap = finalSchema.Select((c, i) => (c.Name, i)).DistinctBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x.Name, x => x.i, StringComparer.OrdinalIgnoreCase);
 
         foreach (var targetCol in targetInfo.Columns)
         {

@@ -7,6 +7,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Format;
@@ -17,7 +18,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
     private readonly bool _skipNull;
     private int[]? _generationOrder;
     private ColumnProcessor[]? _processors;
-    private Dictionary<string, int>? _columnNameToIndex;
+    private StepColumns? _byName;
     private int _realColumnCount;
 
     // Unified pattern for {COLUMN} or {COLUMN:format}
@@ -47,17 +48,13 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             return columns;
         }
 
-        var inputNames = columns.Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        _byName = new StepColumns(columns);
         // Identify virtual columns (mappings key NOT in input)
-        var virtualColumns = _mappings.Keys.Where(k => !inputNames.Contains(k)).ToList();
+        var virtualColumns = _mappings.Keys.Where(k => !_byName.Holds(k)).ToList();
+        foreach (var name in virtualColumns) _byName.Add(name);
 
         _realColumnCount = columns.Count;
         var totalCount = columns.Count + virtualColumns.Count;
-
-        // Map names to indices (Inputs + Virtuals)
-        _columnNameToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < columns.Count; i++) _columnNameToIndex[columns[i].Name] = i;
-        for (int i = 0; i < virtualColumns.Count; i++) _columnNameToIndex[virtualColumns[i]] = columns.Count + i;
 
         _processors = new ColumnProcessor[totalCount];
         var targetIndices = new List<int>();
@@ -69,7 +66,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             {
                 var segments = ParseTemplate(template);
                 var refs = ExtractReferencedColumns(segments);
-                var refIndices = ResolveReferencedIndices(refs, _columnNameToIndex);
+                var refIndices = ResolveReferencedIndices(refs, _byName);
                 _processors[i] = new ColumnProcessor(i, segments, refs, refIndices);
                 targetIndices.Add(i);
             }
@@ -84,7 +81,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
             var segments = ParseTemplate(template);
             var refs = ExtractReferencedColumns(segments);
-            var refIndices = ResolveReferencedIndices(refs, _columnNameToIndex);
+            var refIndices = ResolveReferencedIndices(refs, _byName);
             _processors[idx] = new ColumnProcessor(idx, segments, refs, refIndices);
             targetIndices.Add(idx);
         }
@@ -287,7 +284,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             var colName = match.Groups[1].Value;
             var format = match.Groups[2].Success ? match.Groups[2].Value : null;
 
-            if (_columnNameToIndex!.TryGetValue(colName, out var idx))
+            if (_byName!.TryFind("--format", colName, out var idx))
             {
                 segments.Add(TemplateSegment.CreateColumn(idx, format, colName));
             }
@@ -330,7 +327,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
             {
                 foreach (var refColName in processors[u].ReferencedColumns!)
                 {
-                    if (_columnNameToIndex!.TryGetValue(refColName, out var refIdx))
+                    if (_byName!.TryFind("--format", refColName, out var refIdx))
                     {
                         // If the referenced column is also a target, visit it first
                         // Ignore self-references (A -> A) as they simply use the original value
@@ -357,7 +354,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
     private static HashSet<string> ExtractReferencedColumns(TemplateSegment[] segments)
     {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new HashSet<string>(StringComparer.Ordinal);
         foreach (var segment in segments)
         {
             // If it has a SourceColumnName (we stored it for dependency resolution)
@@ -369,12 +366,12 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         return result;
     }
 
-    private static int[] ResolveReferencedIndices(HashSet<string> refs, Dictionary<string, int> nameToIndex)
+    private static int[] ResolveReferencedIndices(HashSet<string> refs, StepColumns byName)
     {
         var indices = new List<int>(refs.Count);
         foreach (var r in refs)
         {
-            if (nameToIndex.TryGetValue(r, out var idx))
+            if (byName.TryFind("--format", r, out var idx))
             {
                 indices.Add(idx);
             }

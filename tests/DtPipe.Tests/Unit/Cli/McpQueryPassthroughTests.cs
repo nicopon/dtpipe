@@ -57,6 +57,14 @@ public class McpQueryPassthroughTests
     }
 
     [Fact]
+    public async Task Preview_Refuses_Columns_A_Row_Would_Show_One_Of()
+    {
+        var answer = await BuildTools().PreviewData("sqlite:Data Source=:memory:", "SELECT 11 AS a, 22 AS a, 33 AS b", 1, TestContext.Current.CancellationToken);
+
+        JsonDocument.Parse(answer).RootElement.GetProperty("error").GetString().Should().Contain("'a'").And.Contain("AS");
+    }
+
+    [Fact]
     public async Task A_Query_Given_To_Inspect_Reaches_The_Reader()
     {
         // Inside the working directory on purpose: the MCP tools refuse a path outside it

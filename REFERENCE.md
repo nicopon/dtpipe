@@ -306,7 +306,7 @@ strings:
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
-| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it |
+| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too. A name that differs from a column's by case alone is that column, and a record that gives a value to both spellings stops the run, unless a schema declares a column for each |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -365,7 +365,7 @@ sits in, wherever it falls among the step's flags.
 | `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
 | `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**, `[]` for none: anything else is refused (`undefined`, `null`, a single object, a `Set`, an array of plain values), and so is an object that leaves a column `undefined`; `null` is an empty value |
-| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates, which every row object then sets. Undeclared keys are not in the output schema and are dropped |
+| `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates, which every row object then sets. Undeclared keys are not in the output schema and are dropped, with a warning. A key that differs from a column's name by case alone is that column, and a row that sets both (`{ ...row, ID: 9 }` over `id`) stops the run; `--window-script` reads its rows the same way |
 | `--window-count` | `5` | Accumulate N rows, then run `--window-script` over them |
 | `--window-key` | `"CustomerId"` | Run `--window-script` each time this column's value changes |
 | `--window-script` | `"rows.map(...)"` | JavaScript over the accumulated rows (`rows`); must return an array of **row objects**, `[]` for none, and anything else is refused as for `--expand`. Each object sets every column: one left `undefined` is an error, `null` is an empty value. `{ ...rows[0], total: t }` keeps the columns it does not name. A key that is no column is dropped with a warning: `--compute` can add the column before the window |
@@ -643,6 +643,24 @@ write `SELECT COUNT(*) AS total FROM orders`. The message gives the rank of ever
 ```
 The query gives no name to columns 1, 3 of its result, and nothing was read. Name each one in the query with AS, for example: SELECT COUNT(*) AS total.
 ```
+
+**Two columns of one name are refused where one of them would be lost.** The `SELECT *` of a join
+often gives such a pair, and so do two unnamed expressions on PostgreSQL, which names both
+`?column?`. What keeps a place for each takes them: `csv:`, `arrow:`, `--merge`. What holds one
+value per name refuses them, in a sample too: `jsonl:`, `parquet:`, `--sql`, a table that has such a
+column or that the run creates, before `Truncate` empties it. A database, a `delta:` and an
+`iceberg:` table take `a` and `A` for one name; `jsonl:` and `parquet:` tell them apart. A table
+that lacks the column takes neither, as it takes no other column it lacks. Among the steps:
+
+- those that act on every column of a name take the pair: `--drop`, `--mask`, `--null`,
+  `--not-null`, `--overwrite`, and `--format` or `--fake` for the column it writes;
+- those that read or write one column refuse it: `--project`, `--rename`, `--compute`,
+  `--window-key`, `--expand-types`, `--fake-seed-column`, a column in a `--format` or `--fake`
+  template, and a script that reads it (`row.a`, or a whole row: `{ ...row }`, `[row]`).
+
+Give each one a name of its own in the query: `SELECT o.id AS order_id, c.id AS customer_id`. Where
+only the case differs, a step reads the column spelled as you write it, so `--rename "A:b"` parts
+`a` from `A`.
 
 **Each type travels in one form, whichever encoding its source uses.** A source that holds Arrow or
 Parquet (`duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`) may write one type several ways; its
@@ -1837,8 +1855,9 @@ The file is a contract. A `.dtschema` file is read as well, by its path or by it
   record. A type no text is read in (a binary, a 16-bit integer) is refused.
 - **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
   is refused only when it is declared `nullable: false`. A key, an element, an attribute or a text
-  (`_value`) the schema does not name stops the run, naming it. A field inside a `struct` or a list
-  is not held to `nullable: false`: a schema that declares one so is refused.
+  (`_value`) the schema does not name stops the run, naming it. One that differs from a column's
+  name by case alone is that column, unless the schema declares both. A field inside a `struct` or a
+  list is not held to `nullable: false`: a schema that declares one so is refused.
 - `--column-types` and `--auto-column-types` give the types again and are refused beside it.
 - It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
   refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.
@@ -2347,7 +2366,7 @@ nobody can agree to send it.
 |:---|:---|:---|
 | `list-providers` | *(none)* | List all registered data readers, transformers, stream processors (with the YAML key that selects each), and writers |
 | `inspect` | `input`, `query?` | Inspect data source schema or auto-discover database tables if query is omitted |
-| `preview-data` | `input`, `limit?`, `query?` | Preview sample data rows (default: 5 rows) |
+| `preview-data` | `input`, `limit?`, `query?` | Preview sample data rows (default: 5 rows); a source with two columns of one name is refused |
 | `validate-yaml-job` | `yamlContent` | Validate a YAML job without running it: syntax, topology, provider-option keys, and every transformer built as the engine builds it |
 | `execute-yaml-job` | `yamlContent`, `apply?`, `allowDestructive?`, `allowNetwork?` | Execute a YAML job in-memory. **Dry-run by default** (no write); `apply=true` performs a write, subject to the guardrails below |
 | `dry-run` | `yamlContent`, `rows?` | Run the pipeline over a small sample with the writer neutralised, and return the rows leaving each stage, plus any column one transformer produced and a later one wrote over. See [Sample Mode](#sample-mode-and-materialisation) |
