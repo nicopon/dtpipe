@@ -46,6 +46,11 @@
     <None Include="../../README.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
+  <!-- The package embeds EngineeredWood's assemblies, which are Apache-2.0. -->
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT AND Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+
   <!-- The tool carries EngineeredWood's assemblies and those of the packages it uses, so it carries their notices and
        EngineeredWood's license too, as the adapters' package does. -->
   <ItemGroup>

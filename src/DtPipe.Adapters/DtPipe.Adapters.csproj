@@ -35,6 +35,11 @@
     </ItemGroup>
   </Target>
 
+  <!-- The package embeds EngineeredWood's assemblies, which are Apache-2.0. -->
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT AND Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+
   <!-- EngineeredWood ships inside this package, which declares no dependency on it: PrivateAssets keeps it out of the
        nuspec, IncludeEngineeredWood puts its assemblies in lib/, its license goes under licenses/ and
        THIRD-PARTY-NOTICES.md at the root, and the packages they use are declared here, since a private reference
