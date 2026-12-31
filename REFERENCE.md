@@ -306,7 +306,7 @@ strings:
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
-| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it |
+| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |

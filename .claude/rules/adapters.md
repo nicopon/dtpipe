@@ -134,6 +134,11 @@ reader that breaks the rule is corrected itself, never compensated in `ArrowType
 `[CI: ContractDiffTests, SchemaCompatibilityAnalyzerTests (the mark)]` `[unchecked: a type read off a first row that holds a
 null, or off the first file of a glob; the mark past a SQL step]`
 
+**A record read for a sample is a record of the run.** A source that can be read again is sampled on a stream of its own, an
+inference asked of an open reader (`--dry-run`) included; standard input is read once, and the records the sample took are
+kept, read into the types found, and handed on before the rest. Never sample on the stream of the run and drop what was
+read: those rows are lost in code 0. `[CI: XmlSampleTests, JsonLStdinPathTests]` `[unchecked: a new text reader]`
+
 **A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
 `Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
 declaration: dropped, the value is lost in code 0. `--column-types` alone projects. Never judge the names in one reader.

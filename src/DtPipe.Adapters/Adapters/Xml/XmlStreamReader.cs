@@ -40,7 +40,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private string? _lastPathPart;
     private bool _isRecursiveSearch;
 
-    private bool _isResetSupported;
+    private readonly bool _isResetSupported;
     private readonly Dictionary<string, XmlTypedColumn> _columnParsers = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, Type>? _typeOverrides;
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
@@ -60,11 +60,13 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         _filePath = filePath;
         _options = options;
         _logger = logger ?? NullLogger.Instance;
+        _isResetSupported = !string.IsNullOrEmpty(filePath) && filePath != "-";
     }
 
-    public async Task OpenAsync(CancellationToken ct = default)
+    /// <summary>Opens the source at its first record, with the types the options declare.</summary>
+    private void Start()
     {
-        if (string.IsNullOrEmpty(_filePath) || _filePath == "-")
+        if (!_isResetSupported)
         {
             if (!Console.IsInputRedirected)
             {
@@ -86,22 +88,26 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
         _typeOverrides = XmlTypeInferrer.ParseColumnTypesOption(_options.ColumnTypes);
         XmlTypeInferrer.AddColumnParsers(_columnParsers, _typeOverrides, sampledRows: null);
-        _isResetSupported = !string.IsNullOrEmpty(_filePath) && _filePath != "-";
-        await ResetReaderAsync(ct);
+    }
 
-        // Pass 1 (optional): auto-discover types from sample
-        if (_options.AutoColumnTypes && _options.MaxSample > 0)
+    public async Task OpenAsync(CancellationToken ct = default)
+    {
+        Start();
+
+        // The types of the sample. A declared schema gives every type, so nothing is inferred beside it.
+        if (_options.AutoColumnTypes && _options.MaxSample > 0 && string.IsNullOrWhiteSpace(_options.Schema))
         {
+            await KeepSampleAsync(ct);
             var inferred = await InferColumnTypesAsync(_options.MaxSample, ct);
             _autoAppliedTypes = inferred;
             XmlTypeInferrer.AddColumnParsers(
                 _columnParsers,
                 inferred.Select(kvp => KeyValuePair.Create(kvp.Key, XmlTypeInferrer.ResolveHintToClrType(kvp.Value) ?? typeof(string))),
                 _options.MaxSample);
-            await ResetReaderAsync(ct);
+            for (var i = 0; i < _kept?.Count; i++) _kept[i] = Retyped(_kept[i], "", i + 1);
         }
 
-        // Pass 2: build schema — priority: Schema (Arrow JSON) > TypeOverrides > inference
+        // The schema — priority: Schema (Arrow JSON) > TypeOverrides > inference
         if (!string.IsNullOrWhiteSpace(_options.Schema))
         {
             BuildSchemaFromArrowJson(_options.Schema);
@@ -121,8 +127,9 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
                     "Declare the columns with '--schema-load' or '--column-types', or give a sample of 1 or more.");
             }
 
+            await KeepSampleAsync(ct);
             await InferSchemaAsync(ct);
-            await ResetReaderAsync(ct);
+            if (_isResetSupported) await ResetReaderAsync();
             _shape = RecordShape.Of(Schema!, _options.MaxSample);
         }
     }
@@ -162,20 +169,11 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         _logger.LogInformation("XmlStreamReader: Built schema from explicit column types ({Count} columns, single-pass mode).", fields.Count);
     }
 
-    private async Task ResetReaderAsync(CancellationToken ct)
+    /// <summary>Brings a source that can be read again back to its first record.</summary>
+    private async Task ResetReaderAsync()
     {
         _depth = 0;
-        if (!_isResetSupported)
-        {
-            // STDIN: We cannot reset. We must have already opened it in OpenAsync
-            if (_xmlReader == null)
-            {
-                _xmlReader = Opened(Console.OpenStandardInput());
-            }
-            return;
-        }
 
-        // File-based: Close and re-open to ensure fresh start
         if (_xmlReader != null)
         {
             _xmlReader.Dispose();
@@ -301,10 +299,11 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
                 if (IsMatch())
                 {
-                    if (ReadMatched() is { } record) yield return record;
-
-                    // After ReadSubtree, decrement depth since we're done with the matched element
+                    var record = ReadMatched();
+                    // The element is behind the reader once read. Counted before the record is handed over: a caller that stops
+                    // there, as the sample does, leaves the depth right for the one that goes on.
                     _depth--;
+                    if (record is not null) yield return record;
                 }
                 else if (isEmptyElement)
                 {
@@ -318,30 +317,54 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
     }
 
-    private async Task InferSchemaAsync(CancellationToken ct)
+    /// <summary>
+    /// Standard input is read once: the records the sample takes are kept, the types and the schema come out of them, and the
+    /// run hands them on before it reads any further. A source that can be read again keeps nothing.
+    /// </summary>
+    private async Task KeepSampleAsync(CancellationToken ct)
     {
-        if (_xmlReader == null) throw new InvalidOperationException("XmlReader is null.");
+        if (_isResetSupported || _kept is not null) return;
 
-        Dictionary<string, object?>? merged = null;
-        int count = 0;
-        int maxSample = _options.MaxSample;
-
-        // For STDIN we cannot reset after inference — buffer records so they can be replayed during data extraction.
-        // The capacity is a hint, not the sample bound: List<T> grows past it on its own, so a huge
-        // '--max-sample' pre-allocates a small array instead of one sized for the whole sample up front.
-        if (!_isResetSupported)
-            _stdinBuffer = new List<Dictionary<string, object?>>(Math.Clamp(maxSample, 0, 1024));
-
+        _kept = [];
         await foreach (var record in EnumerateRawRecordsAsync(ct))
         {
-            var current = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record };
+            _kept.Add(record);
+            if (_kept.Count >= _options.MaxSample) break;
+        }
+    }
+
+    /// <summary>
+    /// The value <see cref="ParseElement"/> would have given at <paramref name="path"/>, had the types found since been known
+    /// when the record was read.
+    /// </summary>
+    private object? Retyped(object? value, string path, long record)
+    {
+        switch (value)
+        {
+            case Dictionary<string, object?> fields:
+                foreach (var key in fields.Keys.ToList())
+                    fields[key] = Retyped(fields[key], path.Length == 0 ? key : $"{path}.{key}", record);
+                return fields;
+            case List<object?> items:
+                for (var i = 0; i < items.Count; i++) items[i] = Retyped(items[i], path, record);
+                return items;
+            case string text:
+                return ApplyParser(path, text, at: null, record);
+            default:
+                return value;
+        }
+    }
+
+    private async Task InferSchemaAsync(CancellationToken ct)
+    {
+        Dictionary<string, object?>? merged = null;
+        int count = 0;
+
+        await foreach (var record in _kept is { } kept ? kept.ToAsyncEnumerable() : EnumerateRawRecordsAsync(ct))
+        {
             merged ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            SchemaDiscoveryHelper.DeepMergeSchemas(merged, current);
-
-            _stdinBuffer?.Add(current);
-
-            count++;
-            if (count >= maxSample) break;
+            SchemaDiscoveryHelper.DeepMergeSchemas(merged, Named(record));
+            if (++count >= _options.MaxSample) break;
         }
 
         _mergedSchemaDict = merged;
@@ -399,8 +422,8 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
     public int MaxSample => _options.MaxSample;
 
-    // For STDIN: records consumed during schema inference are buffered here and replayed during data extraction.
-    private List<Dictionary<string, object?>>? _stdinBuffer;
+    // The sample of a source that is read once (KeepSampleAsync), until the run hands it on.
+    private List<object?>? _kept;
     private Dictionary<string, object?>? _mergedSchemaDict;
 
     private long _recordsSerialized;
@@ -447,27 +470,9 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         var batch = new List<Dictionary<string, object?>>(batchSize);
         long number = 0;
 
-        // Drain STDIN buffer (records consumed during schema inference)
-        if (_stdinBuffer != null)
+        await foreach (var record in KeptThenReadAsync(ct))
         {
-            number = _stdinBuffer.Count;
-            foreach (var buffered in _stdinBuffer)
-            {
-                batch.Add(buffered);
-                if (maxBytes > 0) bytes += RecordBytes.Estimate(buffered);
-                if (batch.Count >= batchSize || (maxBytes > 0 && bytes >= maxBytes))
-                {
-                    yield return await SerializeAsync(batch);
-                    batch.Clear();
-                    bytes = 0;
-                }
-            }
-            _stdinBuffer = null;
-        }
-
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
-        {
-            var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record };
+            var dict = Named(record);
             number++;
             _shape?.RefuseOutside(dict, number, "XML", "field");
             batch.Add(dict);
@@ -487,13 +492,41 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
     }
 
+    private async IAsyncEnumerable<object?> KeptThenReadAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        if (_kept is { } kept)
+        {
+            _kept = null;
+            foreach (var record in kept) yield return record;
+        }
+
+        await foreach (var record in EnumerateRawRecordsAsync(ct)) yield return record;
+    }
+
+    // A record that is a text alone is a record of one field.
+    private static Dictionary<string, object?> Named(object? record)
+        => record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["_value"] = record };
+
+    /// <summary>
+    /// The types of the first records, which stay in the run: a source that can be read again is read on a stream of its own,
+    /// and standard input answers from the sample it kept.
+    /// </summary>
     public async Task<IReadOnlyDictionary<string, string>> InferColumnTypesAsync(int sampleRows, CancellationToken ct = default)
     {
         if (sampleRows <= 0) return new Dictionary<string, string>();
+        if (!_isResetSupported) return await TypesOfAsync((_kept ?? []).ToAsyncEnumerable(), sampleRows);
+
+        await using var apart = new XmlStreamReader(_filePath, _options, _logger);
+        apart.Start();
+        return await TypesOfAsync(apart.EnumerateRawRecordsAsync(ct), sampleRows);
+    }
+
+    private static async Task<IReadOnlyDictionary<string, string>> TypesOfAsync(IAsyncEnumerable<object?> records, int sampleRows)
+    {
         var sampleData = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         int rowCount = 0;
 
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
+        await foreach (var record in records)
         {
             if (record is Dictionary<string, object?> dict)
             {
@@ -519,7 +552,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         return suggestions;
     }
 
-    private void FlattenDictionary(Dictionary<string, object?> dict, string prefix, Dictionary<string, List<string>> samples)
+    private static void FlattenDictionary(Dictionary<string, object?> dict, string prefix, Dictionary<string, List<string>> samples)
     {
         foreach (var kvp in dict)
         {
@@ -637,9 +670,10 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     /// <summary>
     /// The value of a cell at <paramref name="fullPath"/>: its text, or what the column's declared type
-    /// reads from it. <paramref name="at"/> is the reader on that cell, which names its line on a refusal.
+    /// reads from it. <paramref name="at"/> is the reader on that cell, which names its line on a refusal; null for a cell of
+    /// the kept sample, named by the rank of its <paramref name="record"/>.
     /// </summary>
-    private object? ApplyParser(string fullPath, string? value, XmlReader at)
+    private object? ApplyParser(string fullPath, string? value, XmlReader? at, long record = 0)
     {
         if (value == null) return null;
         if (_columnParsers.TryGetValue(fullPath, out var column))
@@ -648,7 +682,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             if (ReferenceEquals(parsed, TypedTextCell.Unreadable))
             {
                 var line = at is IXmlLineInfo info && info.HasLineInfo() ? info.LineNumber.ToString(CultureInfo.InvariantCulture) : "?";
-                TypedTextCell.Refuse($"XML line {line}", fullPath, column.Type, column.SampledRows);
+                TypedTextCell.Refuse(at is null ? $"XML record {record}" : $"XML line {line}", fullPath, column.Type, column.SampledRows);
             }
             return parsed;
         }
