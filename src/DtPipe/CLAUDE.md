@@ -112,7 +112,9 @@ one of their types reached through another assembly's signature.
 Provider wiring: `ComponentCatalog.Discover` finds every descriptor and factory of the four
 component assemblies by its interface, and `Program.cs` wraps each one; a new component needs no
 registration. A name taken twice in one category stops the start (`Validate`), and a descriptor
-needs a parameterless constructor. `CliProviderFactory<T>` wraps descriptors; `CliOptionBuilder.GenerateFlagDefsForType`
+needs a parameterless constructor. It reads public types only, so a component is public
+`[CI: ComponentCatalogTests]`; `GetTypes()` would load the library behind each internal type at every
+start, which slows every row on arm64 `[unchecked]`. `CliProviderFactory<T>` wraps descriptors; `CliOptionBuilder.GenerateFlagDefsForType`
 reflects on `[ComponentOption]`; `FlagBinder.Bind(options, args, registry)` binds at execution.
 Options live scoped in `OptionsRegistry`, keyed by type.
 

@@ -24,7 +24,7 @@ DtPipe.
 | **New transformer** | `src/DtPipe.Transformers/<Category>/<Name>/` | beside it |
 
 Nothing is registered: at start, the CLI finds every descriptor and factory of its four component
-assemblies by the interface it implements.
+assemblies by the interface it implements. It looks at public types only, so make yours public.
 
 ---
 
