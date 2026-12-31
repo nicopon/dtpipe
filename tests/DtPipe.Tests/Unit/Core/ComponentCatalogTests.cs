@@ -1,4 +1,5 @@
 using DtPipe.Cli.Infrastructure;
+using DtPipe.Core.Abstractions;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Core;
@@ -9,11 +10,34 @@ namespace DtPipe.Tests.Unit.Core;
 /// </summary>
 public class ComponentCatalogTests
 {
-    private static ComponentCatalog Discover()
-        => ComponentCatalog.Discover(
-            typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
-            typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
-            typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly);
+    private static readonly System.Reflection.Assembly[] Assemblies =
+    [
+        typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
+        typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
+        typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly,
+    ];
+
+    private static ComponentCatalog Discover() => ComponentCatalog.Discover(Assemblies);
+
+    /// <summary>
+    /// Discovery reads the public types alone, so a component that is not public would be missing without a word.
+    /// </summary>
+    [Fact]
+    public void Every_Component_Is_Public()
+    {
+        Type[] contracts =
+        [
+            typeof(IProviderDescriptor<IStreamReader>), typeof(IProviderDescriptor<IDataWriter>),
+            typeof(IStreamTransformerFactory), typeof(IDataTransformerFactory),
+        ];
+
+        var hidden = Assemblies.Append(typeof(ComponentCatalog).Assembly)
+            .SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsVisible: false, IsInterface: false, IsAbstract: false } && contracts.Any(c => c.IsAssignableFrom(t)))
+            .Select(t => t.FullName);
+
+        Assert.Empty(hidden);
+    }
 
     [Fact]
     public void Discovery_Finds_All_Providers_From_Reference()

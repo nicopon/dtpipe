@@ -84,7 +84,10 @@ public sealed class ComponentCatalog
         {
             foreach (var asm in assemblies)
             {
-                foreach (var type in asm.GetTypes())
+                // Public types only: GetTypes() would load every internal type, and with one of them the library whose
+                // interface it implements. On arm64 each image loaded for nothing takes room from the code the JIT
+                // keeps within a direct call of the runtime, and a run slows down on every row.
+                foreach (var type in asm.GetExportedTypes())
                 {
                     if (type.IsInterface || type.IsAbstract || type.ContainsGenericParameters) continue;
                     if (!seen.Add(type.FullName!)) continue;
