@@ -242,14 +242,14 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                     var obj = _rows.Row(item, stage0.SourceExpression);
 
                     for (int c = 0; c < colCount; c++)
-                        JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
+                        JsValueConversion.AppendJsValueToBuilder(appenders[c], _rows.Cell(obj, c), "--expand", UndefinedAdvice);
 
                     outRowCount++;
                 }
             }
             else
             {
-                var currentRows = ExtractStageObjects(elements0, stage0.SourceExpression, state.ColumnJsKeys);
+                var currentRows = ExtractStageObjects(elements0, stage0.SourceExpression);
 
                 for (int e = 1; e < _stages.Length; e++)
                 {
@@ -281,13 +281,13 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
                             {
                                 var obj = _rows.Row(item, stage.SourceExpression);
                                 for (int c = 0; c < colCount; c++)
-                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], obj.Get(state.ColumnJsKeys[c]), "--expand", UndefinedAdvice);
+                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], _rows.Cell(obj, c), "--expand", UndefinedAdvice);
                                 outRowCount++;
                             }
                         }
                         else
                         {
-                            nextRows!.AddRange(ExtractStageObjects(elems, stage.SourceExpression, state.ColumnJsKeys));
+                            nextRows!.AddRange(ExtractStageObjects(elems, stage.SourceExpression));
                         }
                     }
 
@@ -318,17 +318,17 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
     private const string UndefinedAdvice =
         "Each row object sets every column, null for an empty one: { ...row, tag: t } keeps the ones it does not name.";
 
-    private List<object?[]> ExtractStageObjects(IEnumerable<JsValue> elements, string expression, JsString[] colJsKeys)
+    private List<object?[]> ExtractStageObjects(IEnumerable<JsValue> elements, string expression)
     {
         var list = new List<object?[]>();
         foreach (var item in elements)
         {
             var obj = _rows.Row(item, expression);
-            var row = new object?[colJsKeys.Length];
-            for (int c = 0; c < colJsKeys.Length; c++)
+            var row = new object?[_columnNames!.Length];
+            for (int c = 0; c < row.Length; c++)
             {
                 // Undefined goes on as it is: a later --expand may set the column, and the cell refuses it otherwise.
-                var val = obj.Get(colJsKeys[c]);
+                var val = _rows.Cell(obj, c);
                 row[c] = val.IsUndefined() ? val : JsValueConversion.JsValueToClr(val);
             }
             list.Add(row);
@@ -355,22 +355,19 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
         var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
         var intermediateView = new JsRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
         var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
-        var keys = _columnNames!.Select(JsString.Create).ToArray();
-        return new CompiledExpandState(functions, intermediateView, arrowRowView, keys);
+        return new CompiledExpandState(functions, intermediateView, arrowRowView);
     }
 
     private sealed class CompiledExpandState(
         JsValue[] functions,
         JsRowObjectInstance intermediateRowView,
-        ArrowRowObjectInstance arrowRowView,
-        JsString[] columnJsKeys)
+        ArrowRowObjectInstance arrowRowView)
     {
         public JsValue[] Functions { get; } = functions;
         public JsRowObjectInstance IntermediateRowView { get; } = intermediateRowView;
         public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
         public JsValue[] IntermediateArg { get; } = [intermediateRowView];
         public JsValue[] ArrowArg { get; } = [arrowRowView];
-        public JsString[] ColumnJsKeys { get; } = columnJsKeys;
     }
 
     private sealed record ExpandStage(int Index, string SourceExpression, string CompiledBody);

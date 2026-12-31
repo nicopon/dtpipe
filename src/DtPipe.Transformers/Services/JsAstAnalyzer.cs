@@ -218,7 +218,7 @@ internal static class JsAstAnalyzer
         int targetColIdx = -1;
         for (int i = 0; i < outputColumns.Count; i++)
         {
-            if (string.Equals(outputColumns[i].Name, keyId.Name, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(outputColumns[i].Name, keyId.Name, StringComparison.Ordinal))
             {
                 targetColIdx = i;
                 break;

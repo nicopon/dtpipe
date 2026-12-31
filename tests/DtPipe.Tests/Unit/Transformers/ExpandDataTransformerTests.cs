@@ -346,4 +346,42 @@ public class ExpandDataTransformerTests
         await transformer.InitializeAsync(ReadyColumns);
         return transformer;
     }
+
+    /// <summary>The spread keeps the old value under the column's own name, so the new one was dropped without a word.</summary>
+    [Theory]
+    [InlineData("[{ ...row, ID: 9 }]")]
+    [InlineData("row.ID = 9; return [row];")]
+    [InlineData("[{ ID: null, id: 9, tags: [] }]")]
+    [InlineData("row.tags.map(t => ({ ...row, ID: t }))")]
+    public async Task A_Row_With_Two_Keys_Of_One_Column_Is_Refused_By_Their_Names(string script)
+    {
+        var refusal = (await Record.ExceptionAsync(() => ExpandIdAndTagsAsync(script)))!;
+
+        Assert.IsType<InvalidOperationException>(refusal);
+        Assert.Contains("--expand", refusal.Message);
+        Assert.Contains("'id'", refusal.Message);
+        Assert.Contains("'ID'", refusal.Message);
+    }
+
+    [Fact]
+    public async Task A_Key_Of_Another_Case_Writes_The_Column()
+        => Assert.Equal([9L, 10L], (await ExpandIdAndTagsAsync("[{ ID: 9, tags: [] }, { id: 10, tags: [] }]")).Select(r => r[0]));
+
+    private async Task<List<object?[]>> ExpandIdAndTagsAsync(string script)
+    {
+        var transformer = new ExpandDataTransformer(new ExpandOptions { Expand = [script] }, _realJsProvider);
+        List<PipeColumnInfo> columns = [new("id", typeof(long), true), new("tags", typeof(List<long>), true)];
+        await transformer.InitializeAsync(columns);
+        return StepRows.Transform(transformer, columns, [1L, new List<long> { 7, 8 }]);
+    }
+
+    [Fact]
+    public async Task Two_Columns_That_Differ_By_Case_Are_Written_Each_Under_Its_Name()
+    {
+        var transformer = new ExpandDataTransformer(new ExpandOptions { Expand = ["[{ ...row, Id: 9 }]"] }, _realJsProvider);
+        List<PipeColumnInfo> columns = [new("Id", typeof(long), true), new("id", typeof(long), true)];
+        await transformer.InitializeAsync(columns);
+
+        Assert.Equal([9L, 2L], StepRows.Transform(transformer, columns, [1L, 2L]).Single());
+    }
 }
