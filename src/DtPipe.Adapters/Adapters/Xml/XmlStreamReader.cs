@@ -7,6 +7,7 @@ using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -41,12 +42,12 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private bool _isRecursiveSearch;
 
     private readonly bool _isResetSupported;
-    private readonly Dictionary<string, XmlTypedColumn> _columnParsers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ColumnsByName<XmlTypedColumn> _columnParsers = new();
     private Dictionary<string, Type>? _typeOverrides;
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
 
-    // Set when the columns come from the sample or from a declared schema: a record with an element, an attribute or a text of its
-    // own (_value) the schema has no column for is then refused, never written without it. --column-types is a projection.
+    // Gives each value of a record to its column, and refuses an element, an attribute or a text of its own (_value) the schema
+    // has no column for, which would be written nowhere. --column-types is a projection, whose other names are left out.
     private RecordShape? _shape;
 
     public int BatchSize { get; set; } = DefaultBatchSize;
@@ -117,6 +118,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         else if (CanBuildSchemaFromTypeOverrides())
         {
             BuildSchemaFromTypeOverrides();
+            _shape = RecordShape.Projecting(Schema!);
         }
         else
         {
@@ -474,7 +476,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         {
             var dict = Named(record);
             number++;
-            _shape?.RefuseOutside(dict, number, "XML", "field");
+            _shape?.Settle(dict, number, "XML", "field");
             batch.Add(dict);
             if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 
@@ -678,6 +680,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         if (value == null) return null;
         if (_columnParsers.TryGetValue(fullPath, out var column))
         {
+            if (column.Parser is null) return value;
             var parsed = TypedTextCell.Parse(column.Parser, value);
             if (ReferenceEquals(parsed, TypedTextCell.Unreadable))
             {

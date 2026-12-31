@@ -306,7 +306,7 @@ strings:
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
 | `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
-| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too |
+| `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too. A name that differs from a column's by case alone is that column, and a record that gives a value to both spellings stops the run, unless a schema declares a column for each |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
 | `--xml-namespaces` | `"p=urn:orders"` | **(XML only)** Namespace prefixes used in `--path`, as `prefix=uri`, comma-separated |
 | `--ora-fetch-size` | `1048576` | **(Oracle only)** Fetch size in bytes |
@@ -1837,7 +1837,8 @@ The file is a contract. A `.dtschema` file is read as well, by its path or by it
   record. A type no text is read in (a binary, a 16-bit integer) is refused.
 - **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
   is refused only when it is declared `nullable: false`. A key, an element, an attribute or a text
-  (`_value`) the schema does not name stops the run, naming it. A field inside a `struct` or a list
+  (`_value`) the schema does not name stops the run, naming it. One that differs from a column's name
+  by case alone is that column, unless the schema declares both. A field inside a `struct` or a list
   is not held to `nullable: false`: a schema that declares one so is refused.
 - `--column-types` and `--auto-column-types` give the types again and are refused beside it.
 - It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`

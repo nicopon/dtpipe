@@ -44,23 +44,20 @@ internal static class XmlTypeInferrer
     internal static Type? ResolveHintToClrType(string hint) => TypeHelper.ParseTypeHint(hint);
     /// <summary>
     /// Adds the parser of each column of <paramref name="types"/>, keyed by its dot path, keeping any
-    /// the map already holds: a declared type wins over an inferred one. A string column has none: its
+    /// the map already holds: a declared type wins over an inferred one. A string column is held without one: its
     /// text stays text. Every other one reads a non-empty cell under <see cref="TypedTextCell"/>'s rule.
     /// </summary>
-    internal static void AddColumnParsers(Dictionary<string, XmlTypedColumn> parsers, IEnumerable<KeyValuePair<string, Type>> types, int? sampledRows)
+    internal static void AddColumnParsers(ColumnsByName<XmlTypedColumn> parsers, IEnumerable<KeyValuePair<string, Type>> types, int? sampledRows)
     {
-        foreach (var kvp in types)
-        {
-            if (!parsers.ContainsKey(kvp.Key) && TypedTextCell.ParserOf(kvp.Value) is { } parser)
-                parsers[kvp.Key] = new XmlTypedColumn(parser, kvp.Value, sampledRows);
-        }
+        foreach (var (path, type) in types)
+            parsers.TryAdd(path, new XmlTypedColumn(TypedTextCell.ParserOf(type), type, sampledRows));
     }
 
     /// <summary>
     /// The same for the fields of a schema at every depth, whose decimals read at the width it declares: a field of a struct has
     /// its dot path, and the elements of a list the path of the list, since a repeated element has one.
     /// </summary>
-    internal static void AddColumnParsers(Dictionary<string, XmlTypedColumn> parsers, IEnumerable<Field> fields, string under = "")
+    internal static void AddColumnParsers(ColumnsByName<XmlTypedColumn> parsers, IEnumerable<Field> fields, string under = "")
     {
         foreach (var field in fields)
         {
@@ -74,8 +71,7 @@ internal static class XmlTypeInferrer
             }
 
             var type = ArrowTypeMapper.GetClrTypeFromField(cell);
-            if (!parsers.ContainsKey(path) && TypedTextCell.ParserOf(type, DecimalWidth.Of(cell)) is { } parser)
-                parsers[path] = new XmlTypedColumn(parser, type, null);
+            parsers.TryAdd(path, new XmlTypedColumn(TypedTextCell.ParserOf(type, DecimalWidth.Of(cell)), type, null));
         }
     }
     internal static string? InferTypeHint(List<string> samples)
@@ -105,4 +101,4 @@ internal static class XmlTypeInferrer
 /// How a typed XML column reads its text: its parser, its type, and the sample the type was inferred
 /// from, null when the type was declared.
 /// </summary>
-internal sealed record XmlTypedColumn(Func<string, object?> Parser, Type Type, int? SampledRows);
+internal sealed record XmlTypedColumn(Func<string, object?>? Parser, Type Type, int? SampledRows);

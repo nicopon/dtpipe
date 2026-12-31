@@ -1,96 +1,132 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using DtPipe.Core.Helpers;
 
 namespace DtPipe.Adapters.Common;
 
 /// <summary>
-/// The names a schema has a column for, as a tree, so a reader whose records name their own fields (JSONL, XML) stops at one the
-/// schema would drop without a word. Only names count: a value of another type than the schema's is not this check's business.
+/// The names a schema has a column for, as a tree, so a reader whose records name their own fields (JSONL, XML) gives each value
+/// to its column and stops at one the schema would drop without a word. Only names count: a value of another type than the
+/// schema's is not this check's business.
 /// </summary>
 internal sealed class RecordShape
 {
-    private static readonly RecordShape Leaf = new(null, null);
-
+    private readonly ColumnsByName<Column> _columns = new();
     private readonly int? _sampled;
+    private readonly bool _projects;
 
-    private readonly Dictionary<string, RecordShape>? _members;
-    private readonly RecordShape? _element;
-
-    private RecordShape(Dictionary<string, RecordShape>? members, RecordShape? element, int? sampled = null)
+    private RecordShape(Schema schema, int? sampled, bool projects)
     {
-        _members = members;
-        _element = element;
+        foreach (var field in schema.FieldsList)
+            _columns.TryAdd(field.Name, new Column(field.Name, Node.Of(field.DataType)));
         _sampled = sampled;
+        _projects = projects;
     }
 
     /// <summary>The shape of <paramref name="schema"/>, inferred from the first <paramref name="sampled"/> records, or declared when null.</summary>
-    public static RecordShape Of(Schema schema, int? sampled)
-    {
-        // Top-level names match regardless of case, as schema discovery merges them.
-        var members = new Dictionary<string, RecordShape>(StringComparer.OrdinalIgnoreCase);
-        foreach (var field in schema.FieldsList)
-            members[field.Name] = Of(field.DataType);
-        return new RecordShape(members, null, sampled);
-    }
+    public static RecordShape Of(Schema schema, int? sampled) => new(schema, sampled, projects: false);
 
-    private static RecordShape Of(IArrowType type)
+    /// <summary>The shape of a schema that keeps the columns it names and leaves the rest of a record out (<c>--column-types</c>).</summary>
+    public static RecordShape Projecting(Schema schema) => new(schema, sampled: null, projects: true);
+
+    /// <summary>
+    /// Brings each value of a record under the name of its column, which a key may spell in another case. Refuses a record that
+    /// gives one column two values, or that carries a name the schema has no column for, by its dotted path.
+    /// <paramref name="noun"/> is what <paramref name="format"/> calls a named part of a record.
+    /// </summary>
+    public void Settle(Dictionary<string, object?> record, long number, string format, string noun)
     {
-        switch (type)
+        List<(string Key, string Column)>? respelled = null;
+        foreach (var (key, value) in record)
         {
-            case StructType structType:
-                var members = new Dictionary<string, RecordShape>(StringComparer.Ordinal);
-                foreach (var field in structType.Fields)
-                    members[field.Name] = Of(field.DataType);
-                return new RecordShape(members, null);
-            case ListType listType:
-                return new RecordShape(null, Of(listType.ValueDataType));
-            case LargeListType largeListType:
-                return new RecordShape(null, Of(largeListType.ValueDataType));
-            default:
-                return Leaf;
+            // Null and absent are one thing in a column: a null that is not written loses nothing.
+            if (value is null) continue;
+
+            if (_columns.TryGetValue(key, out var column))
+            {
+                if (column.Node.FindUnknown(value) is { } inner) throw Unknown(Node.Under(key, inner), number, format, noun);
+                if (!string.Equals(key, column.Name, StringComparison.Ordinal)) (respelled ??= []).Add((key, column.Name));
+            }
+            else if (_columns.Named(key) is { Count: > 1 } columns)
+            {
+                throw new InvalidOperationException(
+                    $"{format} record {number}: {noun} '{key}' differs by case alone from several columns " +
+                    $"({string.Join(", ", columns.Select(c => $"'{c.Name}'"))}). Spell it as one of them.");
+            }
+            else if (!_projects)
+            {
+                throw Unknown(key, number, format, noun);
+            }
+        }
+
+        for (var i = 0; i < respelled?.Count; i++)
+        {
+            var (key, name) = respelled[i];
+            if (record.GetValueOrDefault(name) is not null)
+            {
+                var other = respelled.Take(i).FirstOrDefault(r => r.Column == name).Key ?? name;
+                throw new InvalidOperationException(
+                    $"{format} record {number}: {noun}s '{other}' and '{key}' differ by case alone, so both are column '{name}', which holds one value. " +
+                    "Rename one of them at the source, or declare a column for each in the schema file given to '--schema-load'.");
+            }
+            record.Remove(key, out var value);
+            record[name] = value;
         }
     }
 
-    /// <summary>
-    /// Refuses a record that carries a name the schema has no column for, by its dotted path. <paramref name="noun"/> is what
-    /// <paramref name="format"/> calls a named part of a record.
-    /// </summary>
-    public void RefuseOutside(Dictionary<string, object?> record, long number, string format, string noun)
-    {
-        if (FindUnknown(record) is not { } path) return;
-
-        throw new InvalidOperationException(_sampled is { } count
+    private InvalidOperationException Unknown(string path, long number, string format, string noun) => new(
+        _sampled is { } count
             ? $"{format} record {number}: {noun} '{path}' is not in the schema inferred from the first {count} record(s). " +
               "Raise '--max-sample' so the sample reaches it."
             : $"{format} record {number}: {noun} '{path}' is not in the declared schema. Add it to the schema file given to '--schema-load'.");
-    }
 
-    // Runs for every record: the path is put together on the way back up, only when a key is found.
-    private string? FindUnknown(object? value)
+    private sealed record Column(string Name, Node Node);
+
+    /// <summary>What a column holds below its own name, where a field is the one of its exact spelling.</summary>
+    private sealed class Node(Dictionary<string, Node>? members, Node? element)
     {
-        if (_members != null && value is Dictionary<string, object?> dictionary)
-        {
-            foreach (var entry in dictionary)
-            {
-                if (!_members.TryGetValue(entry.Key, out var member))
-                {
-                    // Null and absent are one thing in a column: a null that is not written loses nothing.
-                    if (entry.Value is null) continue;
-                    return entry.Key;
-                }
+        private static readonly Node Leaf = new(null, null);
 
-                var inner = member.FindUnknown(entry.Value);
-                if (inner != null) return inner.StartsWith('[') ? entry.Key + inner : entry.Key + "." + inner;
-            }
-        }
-        else if (_element != null && value is List<object?> list)
+        public static Node Of(IArrowType type)
         {
-            foreach (var item in list)
+            switch (type)
             {
-                var inner = _element.FindUnknown(item);
-                if (inner != null) return "[]." + inner;
+                case StructType structType:
+                    var members = new Dictionary<string, Node>(StringComparer.Ordinal);
+                    foreach (var field in structType.Fields)
+                        members[field.Name] = Of(field.DataType);
+                    return new Node(members, null);
+                case ListType listType:
+                    return new Node(null, Of(listType.ValueDataType));
+                case LargeListType largeListType:
+                    return new Node(null, Of(largeListType.ValueDataType));
+                default:
+                    return Leaf;
             }
         }
-        return null;
+
+        // Runs for every record: the path is put together on the way back up, only when a key is found.
+        public string? FindUnknown(object? value)
+        {
+            if (members != null && value is Dictionary<string, object?> dictionary)
+            {
+                foreach (var entry in dictionary)
+                {
+                    if (entry.Value is null) continue;
+                    if (!members.TryGetValue(entry.Key, out var member)) return entry.Key;
+                    if (member.FindUnknown(entry.Value) is { } inner) return Under(entry.Key, inner);
+                }
+            }
+            else if (element != null && value is List<object?> list)
+            {
+                foreach (var item in list)
+                {
+                    if (element.FindUnknown(item) is { } inner) return "[]." + inner;
+                }
+            }
+            return null;
+        }
+
+        public static string Under(string name, string inner) => inner.StartsWith('[') ? name + inner : name + "." + inner;
     }
 }

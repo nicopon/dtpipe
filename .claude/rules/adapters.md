@@ -141,8 +141,12 @@ read: those rows are lost in code 0. `[CI: XmlSampleTests, JsonLStdinPathTests]`
 
 **A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
 `Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
-declaration: dropped, the value is lost in code 0. `--column-types` alone projects. Never judge the names in one reader.
-`[CI: XmlInferenceTests, JsonLInferredNestedTypesTests]` `[unchecked: a new reader of such a format that bypasses it]`
+declaration: dropped, the value is lost in code 0. `--column-types` alone projects. **A name that differs from a column's by case
+alone is that column**, since discovery merges the two, and a record that gives a value to both is refused, naming them; under a
+schema that declares both, each name is the one spelled so. A reader looks a column up through `ColumnsByName`, never a dictionary
+of its own that ignores case: the value is then read as the column's type and handed on under a name no column has. Never judge
+the names in one reader.
+`[CI: KeyCaseTests, XmlInferenceTests, JsonLInferredNestedTypesTests]` `[unchecked: a new reader of such a format that bypasses it]`
 
 **A column of a query's result has a name, or the reader refuses it at open**, all of them in one message with their ranks and
 `AS` (`AdoColumnarReader`). Never make a name up for one, nor pass the empty one on: the contract then spells it one way with

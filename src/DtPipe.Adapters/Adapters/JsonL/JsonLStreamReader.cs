@@ -69,35 +69,31 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
     public int MaxSample => _options.MaxSample;
 
-    // Set when the columns come from the data or from a declared Arrow schema: a record with a key the
-    // schema has no column for is then refused, never written without it. --column-types is a projection.
+    // Gives each value of a record to its column, and refuses a key the schema has no column for, which would be written
+    // nowhere. --column-types is a projection, whose other keys are left out.
     private RecordShape? _shape;
-    private HashSet<string>? _textColumns;
 
     // The columns whose values are read into their type here, so the Arrow serializer and a row consumer
     // both receive that type, and a value it does not hold stops the run at its cell. The type is the
     // one --column-types declares or, without it, the one the sample gave (_typesInferred); a replayed
     // sample record is read through the same readers as a fresh one. A struct or list column the
     // sample gave reads each field and item the same way (Nested).
-    private Dictionary<string, TypedColumn>? _typedColumns;
+    private ColumnsByName<ColumnReading>? _readings;
     private bool _typesInferred;
-    private readonly record struct TypedColumn(string Name, Type Type, Func<JsonElement, object?> Read, JsonLNestedReader? Nested = null);
+    private sealed record TypedColumn(string Name, Type Type, Func<JsonElement, object?> Read, JsonLNestedReader? Nested = null);
+
+    // A column of no Typed takes the JSON value as it is, or its text where the column is one.
+    private sealed record ColumnReading(TypedColumn? Typed, bool IsText);
 
     // Where the record being read stands: its line in the file (blank lines counted), or its rank in
     // the array under --path.
     private long _position;
 
-    private void UpdateTextColumns()
+    private void ReadAs(Dictionary<string, TypedColumn> typed)
     {
-        if (Columns == null)
-        {
-            _textColumns = null;
-            return;
-        }
-
-        _textColumns = new HashSet<string>(
-            Columns.Where(c => c.ClrType == typeof(string)).Select(c => c.Name),
-            StringComparer.OrdinalIgnoreCase);
+        _readings = new ColumnsByName<ColumnReading>();
+        foreach (var column in Columns!)
+            _readings.TryAdd(column.Name, new ColumnReading(typed.GetValueOrDefault(column.Name), column.ClrType == typeof(string)));
     }
 
     public async Task OpenAsync(CancellationToken ct = default)
@@ -114,6 +110,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         {
             // Flat scalar type overrides declared by the user via --json-column-types.
             BuildSchemaFromColumnTypes();
+            _shape = RecordShape.Projecting(Schema!);
             await ResetReaderAsync(ct);
         }
         else
@@ -140,8 +137,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
         Schema = arrowSchema;
         Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
-        UpdateTextColumns();
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.OrdinalIgnoreCase);
+        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
         for (var i = 0; i < Columns.Count; i++)
         {
             var column = Columns[i];
@@ -150,7 +146,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             else if (JsonLNestedReader.Of(arrowSchema.FieldsList[i]) is { } nested)
                 typed[column.Name] = new TypedColumn(column.Name, column.ClrType, nested.Read, nested);
         }
-        _typedColumns = typed.Count > 0 ? typed : null;
+        ReadAs(typed);
         _logger.LogInformation("JsonLStreamReader: Schema loaded from JSON ({Count} fields). Path: {Path}",
             arrowSchema.FieldsList.Count, _options.Path ?? "(root)");
     }
@@ -227,7 +223,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         var columns = new List<PipeColumnInfo>();
         var fields = new List<Field>();
         var autoApplied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.OrdinalIgnoreCase);
+        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
 
         foreach (var kvp in merged)
         {
@@ -247,8 +243,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         _autoAppliedTypes = autoApplied;
         Columns = columns;
         Schema = new Schema(fields, null);
-        UpdateTextColumns();
-        _typedColumns = typed.Count > 0 ? typed : null;
+        ReadAs(typed);
         _typesInferred = true;
         _logger.LogInformation("JsonLStreamReader: Inferred schema with {Count} columns. Path: {Path}", columns.Count, _options.Path ?? "(root)");
     }
@@ -258,7 +253,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         var overrides = ParseColumnTypesOption(_options.ColumnTypes);
         var columns = new List<PipeColumnInfo>();
         var fields = new List<Field>();
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.OrdinalIgnoreCase);
+        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
 
         foreach (var kvp in overrides)
         {
@@ -275,8 +270,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
         Columns = columns;
         Schema = new Schema(fields, null);
-        UpdateTextColumns();
-        _typedColumns = typed.Count > 0 ? typed : null;
+        ReadAs(typed);
         _logger.LogInformation("JsonLStreamReader: Schema built from ColumnTypes with {Count} columns. Path: {Path}", columns.Count, _options.Path ?? "(root)");
     }
 
@@ -343,7 +337,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     // Raw material only: a line's text (classic) or a standalone JsonElement (hierarchical). Replaying
     // a buffered sample record through the same builder a fresh read uses — rather than keeping the
     // dict built while buffering — means its text columns are never decided before the schema is: the
-    // schema (and _textColumns) is known only once InferSchemaAsync returns, after the buffer fills.
+    // schema (and _readings) is known only once InferSchemaAsync returns, after the buffer fills.
     private async IAsyncEnumerable<object?> EnumerateRawRecordsAsync([EnumeratorCancellation] CancellationToken ct)
     {
         if (_streamReader == null) yield break;
@@ -357,7 +351,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             if (ct.IsCancellationRequested) yield break;
             var (raw, position) = _inferenceBuffer[_bufferPos++];
             _position = position;
-            yield return isHierarchical ? ToRecord((JsonElement)raw) : ParseLineToDictionary((string)raw, _typedColumns);
+            yield return isHierarchical ? ToRecord((JsonElement)raw) : ParseLineToDictionary((string)raw, typed: true);
         }
         _position = streamPosition;
 
@@ -374,7 +368,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
                 if (_isBufferingActive) _inferenceBuffer.Add((line, _position));
                 _bufferPos++;
-                yield return ParseLineToDictionary(line, _typedColumns);
+                yield return ParseLineToDictionary(line, typed: true);
             }
         }
         else
@@ -490,7 +484,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         {
             var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = record };
             number++;
-            _shape?.RefuseOutside(dict, number, "JSONL", "key");
+            _shape?.Settle(dict, number, "JSONL", "key");
             batch.Add(dict);
             if (maxBytes > 0) bytes += RecordBytes.Estimate(dict);
 
@@ -522,46 +516,28 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         }
     }
 
-    // typedColumns is null outside the read itself: a sample taken to suggest types reads values as
-    // the JSON gives them.
-    private Dictionary<string, object?> ParseLineToDictionary(string line, Dictionary<string, TypedColumn>? typedColumns = null)
+    // typed is false outside the read itself: a sample taken to suggest types reads values as the JSON gives them.
+    private Dictionary<string, object?> ParseLineToDictionary(string line, bool typed = false)
     {
         using var doc = JsonDocument.Parse(line);
-        var root = doc.RootElement;
-        var dict = new Dictionary<string, object?>();
-
-        foreach (var prop in root.EnumerateObject())
-        {
-            if (typedColumns != null && typedColumns.TryGetValue(prop.Name, out var typed))
-            {
-                dict[prop.Name] = ReadTyped(prop.Value, typed);
-                continue;
-            }
-            var isText = _textColumns != null && _textColumns.Contains(prop.Name);
-            dict[prop.Name] = ToValue(prop.Value, isText);
-        }
-
-        return dict;
+        return ToFields(doc.RootElement, typed);
     }
 
     private object? ToRecordValue(JsonElement element)
+        => element.ValueKind == JsonValueKind.Object ? ToFields(element, typed: true) : ToValue(element, false);
+
+    private Dictionary<string, object?> ToFields(JsonElement element, bool typed)
     {
-        if (element.ValueKind == JsonValueKind.Object)
+        var dict = new Dictionary<string, object?>();
+        foreach (var prop in element.EnumerateObject())
         {
-            var dict = new Dictionary<string, object?>();
-            foreach (var prop in element.EnumerateObject())
-            {
-                if (_typedColumns != null && _typedColumns.TryGetValue(prop.Name, out var typed))
-                {
-                    dict[prop.Name] = ReadTyped(prop.Value, typed);
-                    continue;
-                }
-                var isText = _textColumns != null && _textColumns.Contains(prop.Name);
-                dict[prop.Name] = ToValue(prop.Value, isText);
-            }
-            return dict;
+            var name = prop.Name;
+            if (_readings is null || !_readings.TryGetValue(name, out var reading))
+                dict[name] = ToValue(prop.Value);
+            else
+                dict[name] = typed && reading.Typed is { } column ? ReadTyped(prop.Value, column) : ToValue(prop.Value, reading.IsText);
         }
-        return ToValue(element, false);
+        return dict;
     }
 
     private object? ReadTyped(JsonElement value, TypedColumn column)
