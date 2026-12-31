@@ -13,8 +13,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="TransportR" Version="1.0.3" />
-    <PackageReference Include="TransportR.Client" Version="1.0.3" />
+    <PackageReference Include="TransportR" Version="1.0.4" />
+    <PackageReference Include="TransportR.Client" Version="1.0.4" />
   </ItemGroup>
 
 </Project>
