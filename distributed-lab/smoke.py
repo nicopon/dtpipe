@@ -1527,11 +1527,11 @@ def cursor_pass():
         return "refused with the run's id and not queued: " + refused.split(":", 1)[-1].strip()[:90]
 
     def failed_run_advances_nothing():
-        # The sink's table is swapped for one whose key is text, so the writer refuses what it is sent: a failure that does not
-        # depend on timing and leaves the cursor's own value alone.
+        # The sink's table is swapped for one whose constraint no order meets, so the database refuses what it is sent: a failure
+        # that does not depend on timing and leaves the cursor's own value alone.
         before = cursor_of()["value"]
         add_orders(2)
-        duck_run(warehouse, "DROP TABLE orders_incremental; CREATE TABLE orders_incremental (order_id VARCHAR PRIMARY KEY)")
+        duck_run(warehouse, "DROP TABLE orders_incremental; CREATE TABLE orders_incremental (order_id BIGINT PRIMARY KEY CHECK (order_id < 0))")
         try:
             final = run_to_end()
             kept = cursor_of()
