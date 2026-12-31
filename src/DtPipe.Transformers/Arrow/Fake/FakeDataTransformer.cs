@@ -12,6 +12,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Transformers.Services;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
@@ -40,7 +41,7 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
     private int[] _nonTemplateColumns = [];
     private int[] _templateColumns = [];
     private bool[] _hasFakeForCol = [];
-    private Dictionary<string, int>? _columnNameToIndex;
+    private StepColumns? _byName;
     private readonly List<string> _virtualColumns = [];
     private int _realColumnCount;
     // The field of each column the generators write, by its index in the output; null for a column handed on as it came,
@@ -96,20 +97,15 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
         // Load lexicon once per locale (also warms Bogus.Database before any parallel fallback).
         var lexicon = LocaleLexiconCache.Get(_locale);
 
-        _columnNameToIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        _byName = new StepColumns(columns);
         _realColumnCount = columns.Count;
-        for (var i = 0; i < columns.Count; i++)
-        {
-            _columnNameToIndex[columns[i].Name] = i;
-        }
 
         _virtualColumns.Clear();
         foreach (var colName in _mappingParser.Mappings.Keys)
         {
-            if (!_columnNameToIndex.ContainsKey(colName))
+            if (!_byName.Holds(colName))
             {
-                var virtualIndex = _realColumnCount + _virtualColumns.Count;
-                _columnNameToIndex[colName] = virtualIndex;
+                _byName.Add(colName);
                 _virtualColumns.Add(colName);
             }
         }
@@ -123,7 +119,7 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
             for (var s = 0; s < _seedColumns.Count; s++)
             {
                 var col = _seedColumns[s];
-                if (!_columnNameToIndex.TryGetValue(col, out var idx))
+                if (!_byName.TryFind("--fake-seed-column", col, out var idx))
                 {
                     throw new InvalidOperationException($"Seed column '{col}' not found in result set.");
                 }
@@ -153,9 +149,10 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
             hasFakeForCol[i] = true;
         }
 
-        foreach (var virtualCol in _virtualColumns)
+        for (var v = 0; v < _virtualColumns.Count; v++)
         {
-            var virtualIndex = _columnNameToIndex[virtualCol];
+            var virtualCol = _virtualColumns[v];
+            var virtualIndex = _realColumnCount + v;
             var value = _mappingParser.Mappings[virtualCol];
 
             RegisterColumnProcessor(virtualIndex, virtualCol, value, deterministicMode, lexicon, processors, nonTemplateColumns, templateTargets);
@@ -280,7 +277,7 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
                 segments.Add(FakeTemplateSegment.CreateLiteral(template[lastIndex..match.Index]));
 
             var refName = match.Groups[1].Value;
-            if (_columnNameToIndex!.TryGetValue(refName, out var refIdx))
+            if (_byName!.TryFind("--fake", refName, out var refIdx))
             {
                 segments.Add(FakeTemplateSegment.CreateColumn(refIdx));
                 refIndices.Add(refIdx);
@@ -496,7 +493,7 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
 
     private InvalidCastException NoTextForm(Field target, int column, object value)
     {
-        var name = _columnNameToIndex!.First(c => c.Value == column).Key;
+        var name = _byName!.NameOf(column);
         return new InvalidCastException(
             $"Column '{target.Name}' is produced by --fake, and the placeholder {{{name}}} reads a value of type {value.GetType().Name}, " +
             "which has no text form: its text would be the name of its type. " +

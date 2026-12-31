@@ -154,6 +154,15 @@ rows and another without, and a JSON object holds two keys alike. `Apache.Arrow.
 `[CI: SourceSchemaTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]` `[unchecked: a reader that builds
 its columns outside AdoColumnarReader]`
 
+**A writer that places a value by its column's name refuses several columns that go to one place**, through `SameNameColumns`
+(`DtPipe.Adapters.Shared`): the first or the last one found took the place, and the others were lost in code 0. A file asks from its
+`IColumnTypeGate`, names compared as spelled; a database from its `ITargetGate`, before a strategy empties the table, names compared
+as the writer places them (`IsSameColumn`). A column the table lacks refuses nothing. A writer that places by rank (`csv:`,
+`arrow:`) keeps them all and does not ask: never refuse the pair at the reader, which would break it. A row shown as an object
+keyed by names (`preview-data`) refuses it as a file does.
+`[CI: SameNameColumnsTests, McpQueryPassthroughTests]` `[unchecked: a server writer, whose gate is BaseSqlDataWriter's; a new writer
+that places by name]`
+
 **A decimal with no declared width creates what holds it**, `DecimalSpelling.Undeclared` of each
 dialect: the keyword where it is exact and unbounded, else the width it travels at. Never fall back
 on an engine's own default: a scale narrower than the value's rounds it, in code 0.

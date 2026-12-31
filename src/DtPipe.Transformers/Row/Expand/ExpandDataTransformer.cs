@@ -7,6 +7,7 @@ using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
@@ -68,14 +69,14 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
         var updatedColumns = new List<PipeColumnInfo>(sourceColumns);
         var retypedInputIndices = new HashSet<int>();
+        var byName = new StepColumns(sourceColumns);
 
         foreach (var entry in _options.ExpandTypes)
         {
             string col = entry.Key;
             Type type = ParseDeclaredType(col, entry.Value);
 
-            var idx = updatedColumns.FindIndex(c => c.Name.Equals(col, StringComparison.OrdinalIgnoreCase));
-            if (idx >= 0)
+            if (byName.TryFind("--expand-types", col, out var idx))
             {
                 // The script writes the retyped column's values: no width the source declared describes them.
                 updatedColumns[idx] = ProducedValue.Written(updatedColumns[idx], type);
@@ -83,6 +84,7 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             }
             else
             {
+                byName.Add(col);
                 updatedColumns.Add(new PipeColumnInfo(col, type, IsNullable: true));
             }
         }

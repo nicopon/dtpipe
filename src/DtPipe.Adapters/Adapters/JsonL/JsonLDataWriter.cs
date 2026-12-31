@@ -3,6 +3,7 @@ using System.Collections;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -15,7 +16,7 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.Collect(schema, _ => null);
+        => [.. ColumnTypeRefusals.Collect(schema, _ => null), .. SameNameColumns.InOneFile(schema, "a JSON object")];
 
     private static readonly RecyclableMemoryStreamManager MemoryStreamManager = new();
 

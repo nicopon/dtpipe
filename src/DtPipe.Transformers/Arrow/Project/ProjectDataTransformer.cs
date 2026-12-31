@@ -2,6 +2,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using Apache.Arrow;
 
 namespace DtPipe.Transformers.Arrow.Project;
@@ -14,7 +15,7 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
     private readonly List<string>? _projectColumns; // Ordered list for projection
     private readonly HashSet<string>? _dropColumns;  // Set for blacklist
     private readonly IReadOnlyList<string>? _rawRenames; // Raw "Old:New" strings — parsed in InitializeAsync
-    private Dictionary<string, string>? _renameMap; // Old -> New (built in InitializeAsync)
+    private Dictionary<int, string>? _renameMap; // Rank of the column -> new name (built in InitializeAsync)
 
     // Pre-calculated map: OutputIndex -> SourceIndex
     private int[]? _outputToSourceIndex;
@@ -52,15 +53,22 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
     {
         await base.InitializeAsync(columns, ct);
         // Build rename map from raw strings (validated here, not in constructor)
+        var byName = new StepColumns(columns);
         if (_rawRenames != null)
         {
-            _renameMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            _renameMap = new Dictionary<int, string>();
             foreach (var r in _rawRenames)
             {
                 var parts = r.Split(':', 2);
                 if (parts.Length != 2 || string.IsNullOrWhiteSpace(parts[0]) || string.IsNullOrWhiteSpace(parts[1]))
                     throw new InvalidOperationException($"Invalid rename format: '{r}'. Expected 'OldName:NewName'.");
-                _renameMap[parts[0].Trim()] = parts[1].Trim();
+
+                var oldName = parts[0].Trim();
+                if (byName.TryFind("--rename", oldName, out var renamed))
+                    _renameMap[renamed] = parts[1].Trim();
+                // Beside --project, the projection says which columns there are.
+                else if (_projectColumns == null)
+                    throw new InvalidOperationException($"Rename source column '{oldName}' not found in source schema.");
             }
         }
 
@@ -69,12 +77,6 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
         {
             _outputToSourceIndex = null;
             return columns;
-        }
-
-        var sourceIndices = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        for (int i = 0; i < columns.Count; i++)
-        {
-            sourceIndices[columns[i].Name] = i;
         }
 
         var newColumns = new List<PipeColumnInfo>();
@@ -93,10 +95,10 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
                     continue;
                 }
 
-                if (sourceIndices.TryGetValue(colName, out var srcIndex))
+                if (byName.TryFind("--project", colName, out var srcIndex))
                 {
                     var col = columns[srcIndex];
-                    if (_renameMap != null && _renameMap.TryGetValue(col.Name, out var newName))
+                    if (_renameMap != null && _renameMap.TryGetValue(srcIndex, out var newName))
                     {
                         col = col.Renamed(newName);
                     }
@@ -121,7 +123,7 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
                     continue;
                 }
 
-                if (_renameMap != null && _renameMap.TryGetValue(col.Name, out var newName))
+                if (_renameMap != null && _renameMap.TryGetValue(i, out var newName))
                 {
                     col = col.Renamed(newName);
                 }
@@ -129,18 +131,6 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
                 newColumns.Add(col);
                 indexMap.Add(i);
                 names.Add(col.Name);
-            }
-
-            // Verify renameMap columns all existed and no collisions in output schema
-            if (_renameMap != null)
-            {
-                foreach (var oldName in _renameMap.Keys)
-                {
-                    if (!sourceIndices.ContainsKey(oldName))
-                    {
-                        throw new InvalidOperationException($"Rename source column '{oldName}' not found in source schema.");
-                    }
-                }
             }
 
             var duplicateCheck = names.GroupBy(n => n, StringComparer.OrdinalIgnoreCase)

@@ -4,6 +4,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
@@ -55,16 +56,7 @@ public class WindowDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
 
         if (!string.IsNullOrWhiteSpace(_options.Key))
         {
-            int idx = -1;
-            for (int i = 0; i < sourceColumns.Count; i++)
-            {
-                if (sourceColumns[i].Name.Equals(_options.Key, StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            }
-            if (idx < 0)
+            if (!new StepColumns(sourceColumns).TryFind("--window-key", _options.Key, out var idx))
                 throw new ArgumentException($"Window key column '{_options.Key}' not found.");
             _keyColumnIndex = idx;
         }

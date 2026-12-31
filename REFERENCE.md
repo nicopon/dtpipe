@@ -644,6 +644,24 @@ write `SELECT COUNT(*) AS total FROM orders`. The message gives the rank of ever
 The query gives no name to columns 1, 3 of its result, and nothing was read. Name each one in the query with AS, for example: SELECT COUNT(*) AS total.
 ```
 
+**Two columns of one name are refused where one of them would be lost.** The `SELECT *` of a join
+often gives such a pair, and so do two unnamed expressions on PostgreSQL, which names both
+`?column?`. What keeps a place for each takes them: `csv:`, `arrow:`, `--merge`. What holds one
+value per name refuses them, in a sample too: `jsonl:`, `parquet:`, `--sql`, a table that has such a
+column or that the run creates, before `Truncate` empties it. A database, a `delta:` and an
+`iceberg:` table take `a` and `A` for one name; `jsonl:` and `parquet:` tell them apart. A table
+that lacks the column takes neither, as it takes no other column it lacks. Among the steps:
+
+- those that act on every column of a name take the pair: `--drop`, `--mask`, `--null`,
+  `--not-null`, `--overwrite`, and `--format` or `--fake` for the column it writes;
+- those that read or write one column refuse it: `--project`, `--rename`, `--compute`,
+  `--window-key`, `--expand-types`, `--fake-seed-column`, a column in a `--format` or `--fake`
+  template, and a script that reads it (`row.a`, or a whole row: `{ ...row }`, `[row]`).
+
+Give each one a name of its own in the query: `SELECT o.id AS order_id, c.id AS customer_id`. Where
+only the case differs, a step reads the column spelled as you write it, so `--rename "A:b"` parts
+`a` from `A`.
+
 **Each type travels in one form, whichever encoding its source uses.** A source that holds Arrow or
 Parquet (`duck:`, `--sql`, `arrow:`, `parquet:`, `delta:`) may write one type several ways; its
 reader brings the column, at any depth, to the form every step and every writer knows:
@@ -1837,9 +1855,9 @@ The file is a contract. A `.dtschema` file is read as well, by its path or by it
   record. A type no text is read in (a binary, a 16-bit integer) is refused.
 - **JSONL and XML** give a null for a key the record lacks, so a column missing from the whole file
   is refused only when it is declared `nullable: false`. A key, an element, an attribute or a text
-  (`_value`) the schema does not name stops the run, naming it. One that differs from a column's name
-  by case alone is that column, unless the schema declares both. A field inside a `struct` or a list
-  is not held to `nullable: false`: a schema that declares one so is refused.
+  (`_value`) the schema does not name stops the run, naming it. One that differs from a column's
+  name by case alone is that column, unless the schema declares both. A field inside a `struct` or a
+  list is not held to `nullable: false`: a schema that declares one so is refused.
 - `--column-types` and `--auto-column-types` give the types again and are refused beside it.
 - It goes on the branch that reads the source: a branch fed by `--from` or `--from-checkpoint`
   refuses it. `dtpipe contract check` holds the contract to it, as a run does the source.
@@ -2348,7 +2366,7 @@ nobody can agree to send it.
 |:---|:---|:---|
 | `list-providers` | *(none)* | List all registered data readers, transformers, stream processors (with the YAML key that selects each), and writers |
 | `inspect` | `input`, `query?` | Inspect data source schema or auto-discover database tables if query is omitted |
-| `preview-data` | `input`, `limit?`, `query?` | Preview sample data rows (default: 5 rows) |
+| `preview-data` | `input`, `limit?`, `query?` | Preview sample data rows (default: 5 rows); a source with two columns of one name is refused |
 | `validate-yaml-job` | `yamlContent` | Validate a YAML job without running it: syntax, topology, provider-option keys, and every transformer built as the engine builds it |
 | `execute-yaml-job` | `yamlContent`, `apply?`, `allowDestructive?`, `allowNetwork?` | Execute a YAML job in-memory. **Dry-run by default** (no write); `apply=true` performs a write, subject to the guardrails below |
 | `dry-run` | `yamlContent`, `rows?` | Run the pipeline over a small sample with the writer neutralised, and return the rows leaving each stage, plus any column one transformer produced and a later one wrote over. See [Sample Mode](#sample-mode-and-materialisation) |

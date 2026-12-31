@@ -219,10 +219,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
             _ => ColumnTypeRefusals.WideInteger(f)
         }).ToList();
 
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var field in schema.FieldsList)
-            if (!seen.Add(field.Name))
-                refusals.Add(new ColumnTypeRefusal(field, [], "two columns have this name, which a Parquet file cannot tell apart: rename one of them at the source"));
+        refusals.AddRange(SameNameColumns.InOneFile(schema, "a Parquet file"));
 
         return refusals;
     }

@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
+using DtPipe.Transformers.Abstract;
 using Jint;
 using Jint.Native;
 using Jint.Native.Error;
@@ -39,8 +40,12 @@ internal static class RowViewRefusals
 /// </summary>
 internal abstract class RowViewObject : ObjectInstance, IRowObjectView
 {
+    // The rank a name that several columns bear is held under.
+    private const int SeveralColumns = -1;
+
     private readonly string[] _columnNames;
     private readonly Dictionary<string, int> _nameToIndex;
+    private readonly bool _hasSameNames;
     private readonly List<JsValue> _cachedKeys;
     private readonly ErrorConstructor _refErrorCtor;
     private readonly ObjectInstance _objectPrototype;
@@ -63,9 +68,10 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
         {
             var name = columnNames[i];
             _columnNames[i] = name;
-            _nameToIndex[name] = i;
+            if (!_nameToIndex.TryAdd(name, i)) _nameToIndex[name] = SeveralColumns;
             _cachedKeys.Add(JsString.Create(name));
         }
+        _hasSameNames = _nameToIndex.Count < exposedColumnCount;
     }
 
     public bool HasOverrides => _overrides is { Count: > 0 } || _definedKeys is { Count: > 0 } || _deletedColumns is { Count: > 0 };
@@ -79,8 +85,13 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
     /// <summary>The value of column <paramref name="idx"/> in the row the view stands on.</summary>
     protected abstract JsValue ReadColumn(int idx);
 
-    private JsValue Read(int idx)
+    private JsValue Read(string name, int idx)
     {
+        if (idx == SeveralColumns)
+            // Not an error of the script, which could catch it and go on.
+            throw new InvalidOperationException(StepColumns.Ambiguous(
+                $"The script reads column '{name}' of a row", [.. _columnNames.Where(c => c == name)]));
+
         var value = ReadColumn(idx);
         if (JsValueConversion.IsWideNumber(value))
             (_wideNumbers ??= new Dictionary<string, JsValue>(StringComparer.Ordinal))[_columnNames[idx]] = value;
@@ -120,7 +131,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
                 return overVal;
 
             if ((_deletedColumns is null || !_deletedColumns.Contains(name)) && _nameToIndex.TryGetValue(name, out int idx))
-                return Read(idx);
+                return Read(name, idx);
 
             for (var proto = Prototype; proto is not null; proto = proto.Prototype)
             {
@@ -241,7 +252,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
                 return new PropertyDescriptor(overVal, PropertyFlag.ConfigurableEnumerableWritable);
 
             if ((_deletedColumns is null || !_deletedColumns.Contains(name)) && _nameToIndex.TryGetValue(name, out int idx))
-                return new PropertyDescriptor(Read(idx), PropertyFlag.ConfigurableEnumerableWritable);
+                return new PropertyDescriptor(Read(name, idx), PropertyFlag.ConfigurableEnumerableWritable);
         }
 
         return PropertyDescriptor.Undefined;
@@ -330,7 +341,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
 
             var val = _overrides != null && _overrides.TryGetValue(name, out var overVal)
                 ? overVal
-                : Read(i);
+                : Read(name, _hasSameNames ? _nameToIndex[name] : i);
             yield return new KeyValuePair<JsValue, PropertyDescriptor>(
                 key,
                 new PropertyDescriptor(val, PropertyFlag.ConfigurableEnumerableWritable));

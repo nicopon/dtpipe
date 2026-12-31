@@ -271,18 +271,22 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
         return parts.Length == 2 ? (parts[0], parts[1]) : (string.Empty, parts[0]);
     }
 
-    /// <summary>A name outside the connection is refused in a sample as in the run.</summary>
+    /// <summary>
+    /// A name outside the connection, and several columns of the rows that go to one column of the table, are refused in a sample
+    /// as in the run, before a strategy empties the table.
+    /// </summary>
     public async Task<IReadOnlyList<TargetRefusal>> RefuseAgainstTargetAsync(Apache.Arrow.Schema schema, CancellationToken ct = default)
     {
         try
         {
             await PlaceRequestedTableAsync(ct);
-            return [];
         }
         catch (InvalidOperationException ex)
         {
             return [new TargetRefusal(null, ex.Message)];
         }
+        return await SameNameColumns.InOneTableAsync(schema, IsSameColumn,
+            async () => RequiresTargetInspection ? await InspectTargetAsync(ct) : null);
     }
 
     protected virtual string BuildQuotedTableName(string schema, string table)
