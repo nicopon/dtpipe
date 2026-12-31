@@ -148,6 +148,13 @@ of its own that ignores case: the value is then read as the column's type and ha
 the names in one reader.
 `[CI: KeyCaseTests, XmlInferenceTests, JsonLInferredNestedTypesTests]` `[unchecked: a new reader of such a format that bypasses it]`
 
+**A key one JSON object writes twice, each time with a value, stops the run by the record and its path**, at any depth, under a
+contract or none: `RepeatedKeyException.Set` is the one place a JSONL object gives a key its value, since a dictionary keeps the
+last and loses the other in code 0. A null does not count. What nobody reads passes: a key `--column-types` leaves out, which
+`RecordShape.LeavesOut` tells before its value is read, and an object kept as its JSON text. Never have the parser refuse it
+(`AllowDuplicateProperties`): it judges what is not read, and names no column.
+`[CI: JsonLRepeatedKeyTests]` `[unchecked: a key of the path to the records, above the array --path names]`
+
 **A column of a query's result has a name, or the reader refuses it at open**, all of them in one message with their ranks and
 `AS` (`AdoColumnarReader`). Never make a name up for one, nor pass the empty one on: the contract then spells it one way with
 rows and another without, and a JSON object holds two keys alike. `Apache.Arrow.Ado`, which knows no query, keeps its own fallback.
