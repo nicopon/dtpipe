@@ -4,6 +4,7 @@ using Apache.Arrow.Ipc;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Cli.Infrastructure;
+using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -154,6 +155,36 @@ public sealed class StepConformanceTests
                     failures.Add($"{string.Join(" ", args)}: the spelling '{spelling}' is lost");
         }
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>A step given nothing to do would let every row out as it came, in code 0: no job file builds one.</summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public void A_Job_Step_Given_Nothing_To_Do_Is_Refused(string step)
+    {
+        var factory = Catalogue.Single(f => f.ComponentName == step);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => YamlTransformerBuilder.Build(factory, new TransformerConfig { Type = step }));
+
+        Assert.Contains($"'{step}'", refused.Message);
+        Assert.Contains("'mappings:'", refused.Message);
+    }
+
+    /// <summary>The same step on the command line: a flag that only refines it, or one whose value names nothing.</summary>
+    [Theory]
+    [InlineData("--mask-skip-null")]
+    [InlineData("--fake-seed-column", "o")]
+    [InlineData("--window-count", "2")]
+    [InlineData("--compute-types", "o:int32")]
+    [InlineData("--expand-types", "tag")]
+    [InlineData("--drop", ",")]
+    [InlineData("--project", "")]
+    [InlineData("--not-null", "")]
+    public void A_Flag_That_Gives_Its_Step_Nothing_To_Do_Is_Refused(params string[] args)
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new TransformerPipelineBuilder(Catalogue).Build(args));
+
+        Assert.StartsWith($"{args[0]} gives its step nothing to do", refused.Message);
     }
 
     /// <summary>A step hands on what a source says of its schema as a whole: an Arrow file writes it back.</summary>

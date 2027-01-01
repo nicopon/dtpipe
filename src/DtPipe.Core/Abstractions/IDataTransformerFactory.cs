@@ -15,7 +15,7 @@ public interface IDataTransformerFactory : IDataFactory
 
     /// <summary>
     /// Turns the <c>mappings:</c> half of a YAML transformer block into this transformer's own
-    /// options object, or null when there is nothing to build. How a mapping encodes — keys only,
+    /// options object, or null when there is nothing to build, which the caller refuses. How a mapping encodes — keys only,
     /// "key:value" pairs, values joined into a script — is per-transformer and stays here.
     ///
     /// <para>
@@ -29,7 +29,8 @@ public interface IDataTransformerFactory : IDataFactory
 
     /// <summary>
     /// Creates a transformer from a pre-bound options object (typically populated by OptionBinder).
-    /// The options type must match the factory's OptionsType.
+    /// The options type must match the factory's OptionsType. Null when they give the step nothing to do: the caller refuses the
+    /// step, which would let every row pass as it came.
     /// </summary>
     IDataTransformer? CreateFromOptions(object options);
 }

@@ -12,7 +12,8 @@ public class NotNullDataTransformerFactory : TransformerFactoryBase<NotNullOptio
 
     public override bool IsDeclarative => true;
 
-    protected override IDataTransformer? CreateFromTypedOptions(NotNullOptions options) => new NotNullDataTransformer(options);
+    protected override IDataTransformer? CreateFromTypedOptions(NotNullOptions options)
+        => options.Columns.Any() ? new NotNullDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

@@ -7,6 +7,10 @@ sub-namespace.
   reads nothing but the rows it receives. A data node runs a brick's step on that word alone, beside data the coordinator never sees,
   so a step that gains a script or a file changes its answer in the same commit. `[CI: ProvidersCommandTests — a factory handed the
   JavaScript engine or the file resolver]` `[unchecked: a factory that reaches code or a file another way]`
+- **A factory answers `null` for options that give its step nothing to do**, and both surfaces refuse the run
+  (`TransformerPipelineBuilder`, `YamlTransformerBuilder`): a step that passes every row hands on, in code 0, what it was
+  written to hide. `[CI: StepConformanceTests — every transformer of the catalogue, with no mapping]`
+  `[unchecked: an option a step leaves aside]`
 - **A columnar transformer that returns a new `RecordBatch` reusing any input column must wrap that
   column in `ArrowOwnership.RetainArray(...)`.** The engine disposes the input after the
   step; without the retain the output points at freed buffers. Returning the *same* reference is

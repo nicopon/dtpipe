@@ -249,7 +249,7 @@ public class LinearPipelineService
         {
             var factory = factories.FirstOrDefault(f => f.ComponentName.Equals(config.Type, StringComparison.OrdinalIgnoreCase))
                 ?? throw new InvalidOperationException($"Transformer factory '{config.Type}' not found.");
-            if (YamlTransformerBuilder.Build(factory, config, strict) is { } step) steps.Add(step);
+            steps.Add(YamlTransformerBuilder.Build(factory, config, strict));
         }
 
         if (configs.Count > 0 && Environment.GetEnvironmentVariable("DEBUG") == "1")

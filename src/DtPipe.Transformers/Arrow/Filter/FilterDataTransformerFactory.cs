@@ -23,9 +23,9 @@ public class FilterDataTransformerFactory : TransformerFactoryBase<FilterOptions
 
     protected override IDataTransformer? CreateFromTypedOptions(FilterOptions options)
     {
-        var resolved = options.Filters?.Select(f =>
-            _resolver.ResolveAsync(f).GetAwaiter().GetResult() ?? f
-        ).ToArray();
+        if (options.Filters is not { Length: > 0 } filters) return null;
+
+        var resolved = filters.Select(f => _resolver.ResolveAsync(f).GetAwaiter().GetResult() ?? f).ToArray();
 
         var newOptions = new FilterOptions { Filters = resolved };
         return new FilterDataTransformer(newOptions, _jsEngineProvider);

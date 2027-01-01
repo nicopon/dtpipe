@@ -14,9 +14,7 @@ public class FormatDataTransformerFactory : TransformerFactoryBase<FormatOptions
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Format.FormatOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(FormatOptions options)
-    {
-        return new FormatDataTransformer(options);
-    }
+        => options.Format.Any() ? new FormatDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

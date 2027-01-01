@@ -26,11 +26,19 @@ public class TransformerPipelineBuilder
             // instance, then let the factory create the transformer from it.
             var instance = Activator.CreateInstance(factory.OptionsType)!;
             OptionBinder.BindPairs(instance, pairs);
-            var transformer = factory.CreateFromOptions(instance);
-            if (transformer != null) pipeline.Add(transformer);
+            pipeline.Add(factory.CreateFromOptions(instance) ?? throw NothingToDo(factory, pairs));
         }
         return pipeline;
     }
+
+    /// <summary>The refusal of flags that only refine a step, or name nothing: the step would let every row out as it came, in code 0.</summary>
+    private static InvalidOperationException NothingToDo(IDataTransformerFactory factory, List<(string Option, string Value)> pairs)
+        => new($"{string.Join(" ", pairs.Select(pair => pair.Option).Distinct())} gives its step nothing to do, and every row would pass as it came. " +
+            "Flags that stand side by side make one step: put it beside the one that says what to do, among " +
+            $"{string.Join(", ", FlagsOf(factory).Select(flag => flag.Name))}.");
+
+    private static IEnumerable<FlagDef> FlagsOf(IDataTransformerFactory factory)
+        => factory is ICliContributor contributor ? contributor.GetFlagDefs() : CliOptionBuilder.GenerateFlagDefsForType(factory.OptionsType);
 
     /// <summary>
     /// Groups raw args into ordered transformer flag groups using the canonical rule:
@@ -54,14 +62,10 @@ public class TransformerPipelineBuilder
 
         foreach (var factory in transformerFactories)
         {
-            var flags = (factory is ICliContributor contributor)
-                ? contributor.GetFlagDefs()
-                : CliOptionBuilder.GenerateFlagDefsForType(factory.OptionsType);
-
             var factoryDict = new Dictionary<string, FlagDef>(StringComparer.OrdinalIgnoreCase);
             perFactoryMap[factory] = factoryDict;
 
-            foreach (var flag in flags)
+            foreach (var flag in FlagsOf(factory))
             {
                 if (!string.IsNullOrEmpty(flag.Name))
                 {

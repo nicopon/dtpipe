@@ -30,6 +30,9 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
             => [.. lists.SelectMany(list => list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
     }
 
+    /// <summary>Whether one of the three lists names a column: a list of commas names none.</summary>
+    internal bool NamesAColumn => _projected is { Count: > 0 } || _dropped.Count > 0 || _renames.Count > 0;
+
     public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
         if (_projected is null && _dropped.Count == 0 && _renames.Count == 0) return new(columns);

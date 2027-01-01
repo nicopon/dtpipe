@@ -331,6 +331,9 @@ sits in, wherever it falls among the step's flags.
 - **One step holds one value per option.** Giving the same option twice in a step is accepted when
   both values agree and refused when they differ. To run two `--fake` groups with different
   locales or seeds, put another transformer's flag between them, or use a separate branch.
+- **A step with nothing to do is refused.** `--fake-seed 42` alone, or cut off from its `--fake` by
+  another transformer's flag, makes a step that anonymizes nothing: the run stops before it reads,
+  and so does `--drop ","` or an empty `--not-null ""`.
 - **A step's mappings read the columns the step receives.** `--compute "b:1" --compute
   "c:row.b + 1"` fails with `Column 'b' not found`: both are one step, and `b` does not exist yet.
   Put the dependent mapping in a later step — another transformer's flag between the two, or a
@@ -1175,8 +1178,9 @@ branch-name:
 
 ### Transformer YAML reference
 
-Each step is an entry of `transformers:` that names its `type`. One that names none is refused, at its
-line: skipped, it would let out as it came the value it was written to hide.
+Each step is an entry of `transformers:` that names its `type` and what it does, under `mappings:` or
+in its `options:`. One that lacks either is refused before the run: skipped, it would let out as it
+came the value it was written to hide.
 
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|

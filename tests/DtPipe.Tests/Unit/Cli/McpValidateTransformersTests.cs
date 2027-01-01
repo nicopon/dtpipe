@@ -167,7 +167,7 @@ main:
         skip-null: true
 ");
         Assert.Contains("\"success\": false", json);
-        Assert.Contains("produces no transformer", json);
+        Assert.Contains("has nothing to do", json);
     }
 
     /// <summary>

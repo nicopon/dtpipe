@@ -24,6 +24,8 @@ public class ComputeDataTransformerFactory : TransformerFactoryBase<ComputeOptio
 
     protected override IDataTransformer? CreateFromTypedOptions(ComputeOptions options)
     {
+        if (options.Compute.Count == 0) return null;
+
         // Resolve @file references in Compute entries (single resolution point for both CLI and YAML paths)
         var resolved = options.Compute.Select(c =>
         {

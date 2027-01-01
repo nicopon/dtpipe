@@ -14,9 +14,7 @@ public class MaskDataTransformerFactory : TransformerFactoryBase<MaskOptions>
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Mask.MaskOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(MaskOptions options)
-    {
-        return new MaskDataTransformer(options);
-    }
+        => options.Mask.Any() ? new MaskDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

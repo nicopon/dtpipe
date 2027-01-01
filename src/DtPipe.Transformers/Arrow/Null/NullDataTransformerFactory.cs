@@ -13,9 +13,7 @@ public class NullDataTransformerFactory : TransformerFactoryBase<NullOptions>
     public override bool IsDeclarative => true;
 
     protected override IDataTransformer? CreateFromTypedOptions(NullOptions options)
-    {
-        return new NullDataTransformer(options);
-    }
+        => options.Columns.Any() ? new NullDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {
