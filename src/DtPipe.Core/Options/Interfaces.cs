@@ -1,26 +1,6 @@
 namespace DtPipe.Core.Options;
 
 /// <summary>
-/// Helper to extract the option type from a component implementing IRequiresOptions.
-/// </summary>
-public static class ComponentOptionsHelper
-{
-    public static Type GetOptionsType<TComponent>()
-    {
-        var type = typeof(TComponent);
-        var interfaceType = type.GetInterfaces()
-            .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IRequiresOptions<>));
-
-        if (interfaceType == null)
-        {
-            throw new InvalidOperationException($"Type {type.Name} does not implement IRequiresOptions<T>");
-        }
-
-        return interfaceType.GetGenericArguments()[0];
-    }
-}
-
-/// <summary>
 /// Marker interface for components that require specific CLI options.
 /// </summary>
 public interface IRequiresOptions<TOptions> where TOptions : class, IOptionSet, new() { }

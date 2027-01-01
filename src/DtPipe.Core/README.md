@@ -27,7 +27,7 @@ DtPipe.Core/
 │   └── Arrow/
 ├── Models/             # Shared data models (PipeColumnInfo, etc.)
 ├── Options/            # IOptionSet, IQueryAwareOptions, IKeyAwareOptions, OptionsRegistry
-├── Pipelines/          # PipelineSegment, DAG orchestration
+├── Pipelines/          # DAG orchestration
 │   └── Dag/
 ├── Security/           # Secrets kept out of messages, what an agent may run
 └── Validation/         # Schema and constraint validators

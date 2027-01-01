@@ -13,7 +13,7 @@ namespace DtPipe.Core.Options;
 /// <see cref="Require{T}"/>.
 /// </para>
 /// </summary>
-public class OptionsRegistry : IOptionsProvider
+public class OptionsRegistry
 {
     private readonly AsyncLocal<Dictionary<Type, object>> _options = new();
 

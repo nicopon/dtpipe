@@ -413,7 +413,7 @@ if [ $EXIT_CODE -eq 0 ]; then
 fi
 
 if tr -d '\n' < "$A/t15_error.log" | grep -q "Each writer must have its own --state file"; then
-    pass "Duplicate State File: Properly rejected by DagValidator."
+    pass "Duplicate State File: Properly rejected before the run."
 else
     echo -e "${RED}  FAIL: Duplicate State File: Failed with unexpected error message:${NC}"
     cat "$A/t15_error.log"

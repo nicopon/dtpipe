@@ -147,16 +147,6 @@ public class ArrowAdapterTests : IAsyncLifetime
     }
 
     [Fact]
-    public void ValueConverter_DateTimeOffset_To_DateTime_ShouldReturnUtcDateTime()
-    {
-        var dto = new DateTimeOffset(2025, 11, 8, 23, 0, 0, TimeSpan.Zero);
-        object boxed = dto;
-        var result = DtPipe.Core.Helpers.ValueConverter.ConvertValue(boxed, typeof(DateTime));
-        result.Should().BeOfType<DateTime>();
-        ((DateTime)result).Should().Be(dto.UtcDateTime);
-    }
-
-    [Fact]
     public void ColumnConverterFactory_DateTimeOffset_To_DateTime_ShouldWork()
     {
         var dto = new DateTimeOffset(2025, 11, 8, 23, 0, 0, TimeSpan.Zero);

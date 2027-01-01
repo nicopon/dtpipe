@@ -50,8 +50,6 @@ Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an u
   **must** wrap that column in `ArrowOwnership.RetainArray(...)`, or the input's dispose frees
   buffers the output still points at. `git grep RetainArray` shows the idiom.
 - The **writer** takes ownership in `WriteRecordBatchAsync` and disposes.
-- **An `ArrowRowView` reads its batch only while the batch lives**: a view kept past the batch's
-  disposal reads freed buffers, so a step that keeps a row keeps `ToArray()`, never the view. `[unchecked]`
 - A reader handing over **Arrow IPC** batches re-homes them through `ArrowOwnership.TakeOwnership`.
   IPC column buffers carry no shared handle — the message body is one allocation owned by the
   `RecordBatch` — so `RetainArray` bumps nothing there. Apache.Arrow keeps its sharing machinery

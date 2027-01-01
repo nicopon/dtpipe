@@ -292,8 +292,8 @@ Full patterns: `EXTENDING.md`.
 - A writer implements `IDataWriter`: it receives batches (`WriteRecordBatchAsync`), and reads a cell through its column's reading
   (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
 - A database writer extends `BaseSqlDataWriter`, whose `ConversionAsync` gives it the batches read as the target's columns
-  (`TargetConversion`), never per-cell `ValueConverter.ConvertValue()`, and lists no pair of types itself. Its `ITypeMapper`
-  answers a field with a native type and a native type with a field; it overrides `Holding` for what its engine alone does.
+  (`TargetConversion`), and lists no pair of types itself. Its `ITypeMapper` answers a field with a native type and a native
+  type with a field; it overrides `Holding` for what its engine alone does.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`, and their options, `TextSourceOptions`, carry
   the schema a branch declares (`IHasSchemaOverride`): the reader takes each type from it, at every depth it reads, and infers nothing.
 
