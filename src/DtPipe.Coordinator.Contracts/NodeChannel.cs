@@ -450,9 +450,10 @@ public sealed record FragmentExit(
 /// <summary>
 /// A source refused because it no longer has the schema it is held to, one its launch handed (<see cref="LaunchRequest.Contracts"/>) or one
 /// its owner declared: the key of the unit that reads it, and what differs, column by column. Names and types, never a value; the node
-/// reads it from the file its child wrote, never from the text of an error.
+/// reads it from the file its child wrote, never from the text of an error. <see cref="Rule"/> is the one the launch held the source to
+/// (<see cref="ContractLaunch.Rule"/>): null for a schema the brick's own text declares, and from a host that predates the field.
 /// </summary>
-public sealed record SchemaRefusal(string Brick, IReadOnlyList<SchemaDifference> Differences);
+public sealed record SchemaRefusal(string Brick, IReadOnlyList<SchemaDifference> Differences, string? Rule = null);
 
 /// <summary>One column of a <see cref="SchemaRefusal"/>, and what became of it in one line that names both sides.</summary>
 public sealed record SchemaDifference(string Column, string Detail);

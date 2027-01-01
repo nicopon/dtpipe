@@ -99,7 +99,7 @@ public static class ContractDiff
         foreach (var now in newer.OrderBy(f => f.Name, StringComparer.Ordinal))
             if (Named(older, now.Name) is null)
                 yield return new ContractChange(prefix + now.Name, ContractChangeKind.Added, false,
-                    $"new, {Describe(now.DataType)} — a consumer ignores what it does not read");
+                    $"new, {Describe(now.DataType)}");
     }
 
     /// <summary>The field of that name, whatever its case, the exact spelling first: a JSON object may hold both <c>id</c> and <c>ID</c>.</summary>

@@ -1,5 +1,6 @@
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Jobs;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace DtPipe.PipelineNode.Hosting.Tests;
@@ -17,7 +18,7 @@ public sealed class FragmentContractsTests : IDisposable
 
     private static string Job(string branch) => "src:\n" + string.Concat(branch.Split('\n').Select(l => $"  {l}\n"));
 
-    private (string Yaml, IReadOnlyList<string> Held) Arm(string branch, string? region) => FragmentContracts.Arm(
+    private (string Yaml, IReadOnlyDictionary<string, string> Held) Arm(string branch, string? region) => FragmentContracts.Arm(
         Job(branch), Units, new Dictionary<string, ContractLaunch> { ["src"] = new(Contract, ContractRules.Same) },
         region is null ? null : new Dictionary<string, string> { ["region"] = region }, _dir);
 
@@ -28,7 +29,7 @@ public sealed class FragmentContractsTests : IDisposable
     {
         var (yaml, held) = Arm(branch, region);
 
-        Assert.Equal(["src"], held);
+        Assert.Equal(new Dictionary<string, string> { ["src"] = ContractRules.Same }, held);
         var armed = JobYaml.Branches(JobYaml.Parse(yaml)).Single().Branch;
         var file = JobYaml.Scalar(armed, "schema-load")!;
         Assert.Equal(Contract, File.ReadAllText(file));
@@ -52,6 +53,22 @@ public sealed class FragmentContractsTests : IDisposable
         Assert.Empty(held);
         Assert.Equal(Job(branch), yaml);
         Assert.Empty(Directory.EnumerateFiles(_dir));
+    }
+
+    // The report says what held the source: the launch, whose mode a person can name, or the brick's own text, which it cannot.
+    [Theory]
+    [InlineData("src", ContractRules.Same)]
+    [InlineData("other", null)]
+    public void A_Refusal_Says_The_Rule_Of_The_Launch_That_Held_The_Source_And_None_For_A_Schema_Its_Owner_Declares(string refused, string? rule)
+    {
+        var (_, held) = Arm("input: csv:a\noutput: arrow:-", null);
+        var path = FragmentContracts.RefusalPath(_dir);
+        File.WriteAllText(path, $$"""{"branch":"{{refused}}","differences":[{"column":"vat","detail":"new, utf8"}]}""");
+
+        var refusal = FragmentContracts.Read(path, held, NullLogger.Instance)!;
+
+        Assert.Equal((refused, rule), (refusal.Brick, refusal.Rule));
+        Assert.Equal(new SchemaDifference("vat", "new, utf8"), Assert.Single(refusal.Differences));
     }
 
     // Nothing was read of the source: the run goes held to a contract, the launch's or the owner's, or does not go.

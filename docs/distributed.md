@@ -144,12 +144,16 @@ source that answers with an error, and a node that is away, refuse.
 ### When a source moves just before a run
 
 ```text
-The source of 'orders' no longer has the schema it is held to: 'city' dropped by the producer.
+The source of 'orders' no longer has the schema it is held to in mode 'strict', which accepts no
+difference: 'segment' new, utf8. If the change is meant, publish the pipeline again, then deploy it.
 ```
 
 A run hands each source brick the schema its node read last, and the brick is held to it under the
 mode of its reference. A source that moved since fails the run with the cause `contract-drift`,
 before its first row and before the target is touched. The next launch reads the brick again.
+
+A message that names no mode is about a brick that declares its schema itself, with `schema-load`:
+correct it on its node. A node of an earlier version names none either.
 
 - A JSONL file that gains a key, or an XML file an element, fails one run, and the log of its node
   names it. The next run passes if the mode accepts the change.

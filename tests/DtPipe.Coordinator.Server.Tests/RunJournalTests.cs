@@ -57,6 +57,30 @@ public sealed class RunJournalTests
         Assert.Equal((5L, 5L, null, null), (before.Sent, before.Received, before.ProducerProtection, before.ConsumerProtection));
     }
 
+    [Theory]
+    [InlineData("strict", "same", " in mode 'strict', which accepts no difference", " If the change is meant, publish the pipeline again, then deploy it.")]
+    [InlineData("contract", "same", " in mode 'contract', which accepts no difference", " If the change is meant, publish the pipeline again, then deploy it.")]
+    [InlineData("compatible", "compatible", " in mode 'compatible', which accepts no change that breaks a consumer", " If the change is meant, publish the pipeline again, then deploy it.")]
+    // The brick declares its schema itself, or its node predates the field: the run knows neither what refused nor what to do.
+    [InlineData("strict", null, "", "")]
+    // A word this coordinator does not know is no rule.
+    [InlineData("strict", "exactly", "", "")]
+    public void The_Reason_Of_A_Refused_Source_Names_The_Mode_That_Held_It_And_What_To_Do(string mode, string? rule, string held, string remedy)
+    {
+        var report = new FragmentExitReport("p@crm", 1, FaultOrigin.Local, "child dtpipe exited 1", new Dictionary<string, long>(),
+            SchemaRefusal: new SchemaRefusal("customers", [new SchemaDifference("segment", "new, utf8")], rule));
+        var journal = Open();
+        journal.Record(new RunView(
+            "run-1", "plan-1", RunState.Failed, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            new RunResult(RunOutcome.Failed, "p@crm", [], new Dictionary<string, FragmentExitReport> { ["p@crm"] = report }, [], CauseKind: CauseKinds.ContractDrift),
+            "failed", null, "p", DateTimeOffset.UtcNow,
+            new RunPlan("plan-1", null, [], [new("sales", "crm", "sales", "v1", "tolerant", BindingVerdicts.Same), new("customers", "crm", "clients", "v1", mode, BindingVerdicts.Same)])));
+
+        Assert.Equal(
+            $"The source of 'customers' no longer has the schema it is held to{held}: 'segment' new, utf8.{remedy}",
+            Open().Find(r => r.RunId == "run-1")!.Reason);
+    }
+
     /// <summary>
     /// A failed run's reason reads the kind of its cause when the result names one: an edge, a receiver and a source that
     /// refused its schema say why in words, a message is itself, a fragment its own first line. A result kept before the field (the same document without it) reads with no kind and

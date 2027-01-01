@@ -54,17 +54,17 @@ internal static class FragmentContracts
     }
 
     /// <summary>
-    /// <paramref name="yaml"/> with the contract of each source brick declared on its branch, and the branches held to one. A contract is left
+    /// <paramref name="yaml"/> with the contract of each source brick declared on its branch, and the rule of each branch held to one. A contract is left
     /// aside where it does not describe what the branch reads: the owner said the schema or the types (<see cref="BrickRules.SaysItsSchema"/>),
     /// the brick carries steps, after which the contract was taken, or the run gives one of its parameters another value than the default an
     /// observation reads with.
     /// </summary>
-    public static (string Yaml, IReadOnlyList<string> Held) Arm(
+    public static (string Yaml, IReadOnlyDictionary<string, string> Held) Arm(
         string yaml, IReadOnlyList<FragmentUnit> units, IReadOnlyDictionary<string, ContractLaunch> contracts,
         IReadOnlyDictionary<string, string>? parameters, string directory)
     {
         var job = JobYaml.Parse(yaml);
-        var held = new List<string>();
+        var held = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (alias, branch, contract) in Sources(job, units, contracts))
         {
             if (LeftAside(alias, branch, parameters) is not null) continue;
@@ -74,7 +74,7 @@ internal static class FragmentContracts
             File.WriteAllText(path, contract.Contract);
             JobYaml.Set(branch, "schema-load", path);
             JobYaml.Set(branch, "schema-load-mode", contract.Rule);
-            held.Add(alias);
+            held[alias] = contract.Rule;
         }
         return held.Count == 0 ? (yaml, held) : (JobYaml.Serialize(job), held);
     }
@@ -84,9 +84,10 @@ internal static class FragmentContracts
 
     /// <summary>
     /// Why the child refused a source, or <c>null</c> when it wrote nothing, which is any other end; and nothing, with a warning, for a file
-    /// that cannot be read. A list too long for the message ends with how many columns it leaves out.
+    /// that cannot be read. A list too long for the message ends with how many columns it leaves out. <paramref name="held"/> is what
+    /// <see cref="Arm"/> held, by branch: a branch that is not in it was refused by the schema its own text declares.
     /// </summary>
-    public static SchemaRefusal? Read(string path, ILogger logger)
+    public static SchemaRefusal? Read(string path, IReadOnlyDictionary<string, string> held, ILogger logger)
     {
         try
         {
@@ -96,7 +97,8 @@ internal static class FragmentContracts
                 .Select(d => new SchemaDifference(d.GetProperty("column").GetString() ?? "", Cut(d.GetProperty("detail").GetString() ?? ""))).ToList();
             if (differences.Count > MaxDifferences)
                 differences = [.. differences.Take(MaxDifferences), new SchemaDifference("…", $"{differences.Count - MaxDifferences} more")];
-            return new SchemaRefusal(document.RootElement.GetProperty("branch").GetString() ?? "", differences);
+            var branch = document.RootElement.GetProperty("branch").GetString() ?? "";
+            return new SchemaRefusal(branch, differences, held.GetValueOrDefault(branch));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
         {

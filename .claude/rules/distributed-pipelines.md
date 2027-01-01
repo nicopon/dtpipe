@@ -158,9 +158,11 @@ the control plane, over each replica's node channel; TransportR carries the data
   observation anything. The pin is handed only when time alone ended the observation, marked so (`ContractLaunch.Unobserved`): a run
   starts on no observation only where its child holds the source to a contract, that one or the brick's own, and is refused elsewhere. The node decides which bricks are held to it, from texts the coordinator does not have, and
   runs no text of the coordinator's: the contract is a file its child compares with. The refusal crosses as columns
-  (`FragmentExit.SchemaRefusal`), from the child's file to `CauseKinds.ContractDrift`, and no exception's text is read for it.
+  (`FragmentExit.SchemaRefusal`), from the child's file to `CauseKinds.ContractDrift`, and no exception's text is read for it. Each
+  column says the fact alone, for every rule reads it; the node adds the rule of the launch that held the source
+  (`SchemaRefusal.Rule`), without which the run's reason names no mode and no remedy.
   `[CI: PipelineNode.Tests ContractLaunchTests; Hosting.Tests FragmentContractsTests; Coordinator.Tests ScriptedRunTests; Server.Tests
-  ArmedDeploymentTests (Drift)]`
+  ArmedDeploymentTests (Drift), RunJournalTests]`
 - **A node host decides what it runs**: its `FragmentPolicy` comes from its own configuration, never
   from a message the coordinator sends. So does whether it ends a run's child (`FaultInjection`): a host
   that did not enable it answers the coordinator's `Kill` with `0` and logs why. So does whether a brick's
