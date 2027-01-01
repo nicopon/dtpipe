@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Contracts;
@@ -124,6 +125,26 @@ public sealed class DeclaredSchemaTests : IDisposable
 
         Assert.Equal(1, code);
         Assert.Contains("'name'", output);
+    }
+
+    /// <summary>A program that started the run finds the branch by the name its job gives it, alone or not: <c>main</c> is a command line's.</summary>
+    [Theory]
+    [InlineData(true, "orders")]
+    [InlineData(false, "main")]
+    public async Task A_Refusal_Names_The_Branch_As_Its_Job_Does(bool file, string branch)
+    {
+        DataContract.FromSchema(Declared, "batch").Write(At("declared.json"));
+        File.WriteAllText(At("data.csv"), "id,price,day\n1,2.5,2026-01-02\n");
+        File.WriteAllText(At("job.yaml"), $"orders:\n  input: csv:{At("data.csv")}\n  output: \"null:\"\n  schema-load: {At("declared.json")}\n");
+        string[] job = file ? ["--job", At("job.yaml")] : ["-i", $"csv:{At("data.csv")}", "--schema-load", At("declared.json"), "-o", "null:"];
+
+        var (code, output) = await RunAsync([.. job, "--schema-refusal", At("refusal.json")]);
+
+        Assert.Equal(1, code);
+        Assert.Contains($"'{branch}' declares the schema of its source", output);
+        Assert.Contains($"Branch '{branch}' failed with exit code 1", output);
+        using var refusal = JsonDocument.Parse(File.ReadAllText(At("refusal.json")));
+        Assert.Equal(branch, refusal.RootElement.GetProperty("branch").GetString());
     }
 
     private Task<(int Code, string Output)> ReadUnderAsync(string format, string content, Schema declared, params string[] more)

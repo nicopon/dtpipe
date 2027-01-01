@@ -356,7 +356,7 @@ public class LinearPipelineService
                 }
             }
 
-            await exportService.RunExportAsync(pipelineOptions, readerFactory.ComponentName, cleanedOutput, token, pipeline, readerFactory, writerFactory, _optionsRegistry, run.IsDag ? run.Alias : null, run.Results, quiet: run.Globals?.Quiet ?? false);
+            await exportService.RunExportAsync(pipelineOptions, readerFactory.ComponentName, cleanedOutput, token, pipeline, readerFactory, writerFactory, _optionsRegistry, run.IsDag ? run.Alias : null, run.Results, quiet: run.Globals?.Quiet ?? false, branchName: run.Alias);
             return 0;
         }
         catch (OperationCanceledException)

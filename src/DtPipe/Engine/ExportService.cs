@@ -44,6 +44,8 @@ public class ExportService
             pipelineExecutor, channelRegistry, reports, resolver);
     }
 
+    /// <param name="alias">The branch of a DAG this is: it names its channel, its summary and its report. Null for a lone branch.</param>
+    /// <param name="branchName">The branch's name in an error, whether it is alone or not.</param>
     public async Task RunExportAsync(
         PipelineOptions options,
         string providerName,
@@ -55,7 +57,8 @@ public class ExportService
         OptionsRegistry registry,
         string? alias = null,
         System.Collections.Concurrent.ConcurrentQueue<DtPipe.Feedback.BranchSummary>? resultsCollector = null,
-        bool quiet = false)
+        bool quiet = false,
+        string? branchName = null)
     {
         // Ensure the registry has the correct pipeline options for this run
         registry.Register(options);
@@ -68,7 +71,7 @@ public class ExportService
         bool outputIsStdio = string.Equals(outputPath, "-", StringComparison.Ordinal);
 
         var state = new ExportRunState(_runServices, options, providerName, outputPath, pipeline, readerFactory, writerFactory,
-            registry, alias, resultsCollector, silenceInternal, outputIsStdio);
+            registry, alias, resultsCollector, silenceInternal, outputIsStdio, branchName);
         await state.RunAsync(ct);
     }
 

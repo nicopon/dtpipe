@@ -155,7 +155,7 @@ public class JobExecutor
             {
                 var linearDag = new JobDagDefinition
                 {
-                    Branches = new[] { BranchDefinition.FromJob("main", mainJob, processorFactories) }
+                    Branches = new[] { BranchDefinition.FromJob(mainAlias, mainJob, processorFactories) }
                 };
                 var orchestrator = _serviceProvider.GetRequiredService<IDagOrchestrator>();
 
@@ -163,7 +163,7 @@ public class JobExecutor
                     (_, branchCtx, token) => RunSingleJobAsync(
                         new BranchRun(mainJob)
                         {
-                            Context = mainContext, Alias = "main", Channels = branchCtx with { EdgesOnly = globals.EdgesOnly },
+                            Context = mainContext, Alias = mainAlias, Channels = branchCtx with { EdgesOnly = globals.EdgesOnly },
                             Globals = globals, UserCancellation = userCts.Token
                         },
                         host, token, branchFailures);
@@ -172,7 +172,7 @@ public class JobExecutor
             }
 
             return await RunSingleJobAsync(
-                new BranchRun(mainJob) { Context = mainContext, Globals = globals, UserCancellation = userCts.Token },
+                new BranchRun(mainJob) { Context = mainContext, Alias = mainAlias, Globals = globals, UserCancellation = userCts.Token },
                 host, ct, branchFailures);
         }
     }
@@ -217,7 +217,7 @@ public class JobExecutor
         finally
         {
             if (branchFailures is not null && linearPipelineService.Failure is { } why)
-                branchFailures[run.Alias ?? "main"] = why;
+                branchFailures[run.Alias] = why;
         }
     }
 }

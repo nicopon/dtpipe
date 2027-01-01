@@ -29,7 +29,7 @@ public class ExecuteYamlJobRealRunTests
     {
         var tools = BuildTools();
         var missing = Path.Combine(Path.GetTempPath(), $"dtpipe-absent-{Guid.NewGuid():N}.csv");
-        var yaml = $"main:\n  input: \"csv:{missing}\"\n  output: \"null:\"\n";
+        var yaml = $"load:\n  input: \"csv:{missing}\"\n  output: \"null:\"\n";
 
         var json = await tools.ExecuteYamlJob(yaml, apply: true);
 
@@ -38,7 +38,7 @@ public class ExecuteYamlJobRealRunTests
         Assert.False(root.GetProperty("success").GetBoolean());
         Assert.True(root.GetProperty("applied").GetBoolean());
         var error = root.GetProperty("error").GetString();
-        Assert.StartsWith("Branch 'main': ", error);
+        Assert.StartsWith("Branch 'load': ", error);
         Assert.Contains("dtpipe-absent", error);
     }
 

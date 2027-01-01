@@ -34,6 +34,7 @@ internal sealed partial class ExportRunState
     internal readonly IDataWriterFactory WriterFactory;
     internal readonly OptionsRegistry Registry;
     internal readonly string? Alias;
+    private readonly string BranchName;
     internal readonly System.Collections.Concurrent.ConcurrentQueue<DtPipe.Feedback.BranchSummary>? ResultsCollector;
     internal readonly bool SilenceInternal;
     internal readonly bool OutputIsStdio;
@@ -107,7 +108,8 @@ internal sealed partial class ExportRunState
         string? alias,
         System.Collections.Concurrent.ConcurrentQueue<DtPipe.Feedback.BranchSummary>? resultsCollector,
         bool silenceInternal,
-        bool outputIsStdio)
+        bool outputIsStdio,
+        string? branchName = null)
     {
         _svc = svc;
         Options = options;
@@ -118,6 +120,7 @@ internal sealed partial class ExportRunState
         WriterFactory = writerFactory;
         Registry = registry;
         Alias = alias;
+        BranchName = branchName ?? alias ?? "main";
         ResultsCollector = resultsCollector;
         SilenceInternal = silenceInternal;
         OutputIsStdio = outputIsStdio;
@@ -129,7 +132,7 @@ internal sealed partial class ExportRunState
     internal async Task RunAsync(CancellationToken ct)
     {
         // ── Preflight ──────────────────────────────────────────────────────
-        Logger.LogDebug("[Preflight] starting export from {Provider} branch {Alias}", ProviderName, Alias ?? "(main)");
+        Logger.LogDebug("[Preflight] starting export from {Provider} branch {Alias}", ProviderName, BranchName);
         LoadDeclaredSchema();
 
         // A source is handed the run's bound, never a reader fed by another stage (EffectiveLimit). A sample rate
