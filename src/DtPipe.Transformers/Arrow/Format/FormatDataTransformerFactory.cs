@@ -33,7 +33,6 @@ public class FormatDataTransformerFactory : TransformerFactoryBase<FormatOptions
             Format = configuration.Select(x => x.Value),
             SkipNull = registryOptions.SkipNull
         };
-        var configStr = string.Join(" | ", configuration.Select(x => $"{x.Option}={x.Value}"));
 
         return new FormatDataTransformer(options);
     }

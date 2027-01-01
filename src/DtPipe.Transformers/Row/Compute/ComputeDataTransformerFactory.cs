@@ -13,13 +13,11 @@ public class ComputeDataTransformerFactory : TransformerFactoryBase<ComputeOptio
 {
 
     public override string ComponentName => "compute";
-    private readonly OptionsRegistry _registry;
     private readonly IJsEngineProvider _jsEngineProvider;
     private readonly IStringContentResolver _resolver;
 
     public ComputeDataTransformerFactory(OptionsRegistry registry, IJsEngineProvider jsEngineProvider, IStringContentResolver? resolver = null)
     {
-        _registry = registry;
         _jsEngineProvider = jsEngineProvider;
         _resolver = resolver ?? DefaultStringContentResolver.Instance;
     }
@@ -77,11 +75,8 @@ public class ComputeDataTransformerFactory : TransformerFactoryBase<ComputeOptio
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {
         // Raw values; @file resolution happens in CreateFromTypedOptions.
-        var mappings = (config.Mappings ?? [])
-            .Select(kvp => string.IsNullOrEmpty(kvp.Value) ? kvp.Key : $"{kvp.Key}:{kvp.Value}")
-            .ToList();
-
-        return mappings.Count == 0 ? null : new ComputeOptions { Compute = mappings };
+        var mappings = Expressions(config);
+        return mappings.Length == 0 ? null : new ComputeOptions { Compute = mappings };
     }
 
     private string ResolveScriptContent(string script)

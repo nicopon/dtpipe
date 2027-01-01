@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -10,7 +10,6 @@ using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
-using Jint.Runtime;
 
 namespace DtPipe.Transformers.Row.Compute;
 
@@ -18,220 +17,135 @@ namespace DtPipe.Transformers.Row.Compute;
 /// Writes the columns of <c>--compute</c>: each script runs over a view of every row of a batch, and its results build
 /// the column it writes.
 /// </summary>
-public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Row.Compute.ComputeOptions>
+public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresOptions<ComputeOptions>
 {
     private const int ParallelBatchThreshold = 1024;
 
-    private readonly ComputeOptions _options;
+    private const string UndefinedAdvice =
+        "Return a value, or null for an empty one: a body with statements needs an explicit 'return', and a function "
+        + "must be called to give its result.";
+
     private readonly IJsEngineProvider _jsEngineProvider;
-    private readonly Dictionary<string, string> _mappings;
-    private readonly Dictionary<string, Type> _typeHints;
+    private readonly Dictionary<string, string> _mappings = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Type> _typeHints = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _skipNull;
 
-    private readonly ConditionalWeakTable<Engine, CompiledComputeState> _engineCache = new();
-
-    private string[]? _columnNames;
-    private IReadOnlyList<PipeColumnInfo>? _outputColumns;
-    private ScriptColumnProcessor[]? _processors;
-    // The field of each column a script writes, by its index in the output; null for a column handed on as it came.
-    private Field?[]? _writtenFields;
-    private int _inputColumnCount;
+    private StepScripts? _scripts;
+    private PipeColumnInfo[] _outputColumns = [];
+    // The column each script writes, by its rank in the output.
+    private int[] _written = [];
+    // Whether no script depends on the rows that ran before, so that several threads may each take a part of a batch.
+    private bool _arePure;
 
     public ComputeDataTransformer(ComputeOptions options, IJsEngineProvider jsEngineProvider)
     {
-        _options = options;
         _jsEngineProvider = jsEngineProvider;
-        _mappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        _typeHints = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
+        _skipNull = options.SkipNull;
 
-        foreach (var (col, typeStr) in options.ComputeTypes)
-        {
-            _typeHints[col] = DtPipe.Core.Helpers.TypeHelper.RequireTypeHint("--compute-types", col, typeStr);
-        }
+        foreach (var (column, hint) in options.ComputeTypes)
+            _typeHints[column] = TypeHelper.RequireTypeHint("--compute-types", column, hint);
 
         foreach (var mapping in options.Compute)
         {
             var parts = mapping.Split(':', 3);
-            if (parts.Length == 3 && DtPipe.Core.Helpers.TypeHelper.ParseTypeHint(parts[1]) is { } t)
+            if (parts.Length == 3 && TypeHelper.ParseTypeHint(parts[1]) is { } type)
             {
-                _typeHints[parts[0]] = t;
+                _typeHints[parts[0]] = type;
                 _mappings[parts[0]] = parts[2];
             }
-            else if (mapping.Split(':', 2) is { Length: 2 } p2)
+            else if (parts.Length > 1)
             {
-                _mappings[p2[0]] = p2[1];
+                _mappings[parts[0]] = mapping[(parts[0].Length + 1)..];
             }
         }
-
-        _skipNull = options.SkipNull;
     }
 
     public bool HasScript => _mappings.Count > 0;
 
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
         IReadOnlyList<PipeColumnInfo> columns,
         CancellationToken ct = default)
     {
-        await base.InitializeAsync(columns, ct);
+        if (!HasScript) return new(columns);
 
-        if (!HasScript)
-        {
-            _outputColumns = columns;
-            return columns;
-        }
-
-        _inputColumnCount = columns.Count;
-
+        var output = new List<PipeColumnInfo>(columns);
         var byName = new StepColumns(columns);
-
-        var outputColumns = new List<PipeColumnInfo>(columns);
-        var processors = new ScriptColumnProcessor[_mappings.Count];
-        var writtenIndices = new HashSet<int>();
-        var engine = _jsEngineProvider.GetEngine();
-        var compiledInitialFunctions = new JsValue[_mappings.Count];
-        int procIdx = 0;
-
-        foreach (var (colName, script) in _mappings)
+        var scripts = new StepScripts(_jsEngineProvider, "row");
+        var written = new List<int>();
+        _arePure = true;
+        foreach (var (name, script) in _mappings)
         {
-            if (!byName.TryFind("--compute", colName, out var colIndex))
+            if (!byName.TryFind("--compute", name, out var rank))
             {
-                colIndex = byName.Add(colName);
-                outputColumns.Add(new PipeColumnInfo(colName, typeof(string), IsNullable: true));
-            }
-            else
-            {
-                // The script writes this column's values now, so whatever numeric width the source
-                // declared no longer describes them: a DECIMAL(10,2) whose script returns a
-                // third decimal digit would be refused by a builder held to the source's scale.
-                var written = outputColumns[colIndex];
-                outputColumns[colIndex] = ProducedValue.Written(written, written.ClrType);
+                rank = byName.Add(name);
+                output.Add(new PipeColumnInfo(name, typeof(string), IsNullable: true));
             }
 
-            writtenIndices.Add(colIndex);
-            var (function, compiledBody) = JsScriptCompiler.Compile(engine, "row", script);
-            compiledInitialFunctions[procIdx] = function;
-            bool isPure = JsAstAnalyzer.IsPureForParallel(JsScriptCompiler.AsFunctionExpression("row", compiledBody));
-            processors[procIdx] = new ScriptColumnProcessor(procIdx, colIndex, compiledBody, isPure);
-            procIdx++;
+            written.Add(rank);
+            _arePure &= JsAstAnalyzer.IsPureForParallel(scripts.Add(script));
         }
+
+        // The script writes the column's values now, so whatever numeric width the source declared no longer describes them: a
+        // DECIMAL(10,2) whose script returns a third decimal digit would be refused by a builder held to the source's scale.
+        foreach (var rank in written)
+            output[rank] = ProducedValue.Written(output[rank], output[rank].ClrType);
 
         // A type hint describes what a script writes: a column no script writes keeps the cells it came with.
-        foreach (var entry in _typeHints)
+        foreach (var (name, type) in _typeHints)
         {
-            if (byName.TryFind("--compute-types", entry.Key, out var idx) && writtenIndices.Contains(idx))
-                outputColumns[idx] = ProducedValue.Written(outputColumns[idx], entry.Value);
+            if (byName.TryFind("--compute-types", name, out var rank) && written.Contains(rank))
+                output[rank] = ProducedValue.Written(output[rank], type);
         }
 
-        var writtenFields = new Field?[outputColumns.Count];
-        foreach (var index in writtenIndices)
-            writtenFields[index] = outputColumns[index].Field;
-        _writtenFields = writtenFields;
-
-        _columnNames = outputColumns.Select(c => c.Name).ToArray();
-        _outputColumns = outputColumns;
-        _processors = processors;
-
-        // Seed the calling thread's engine cache with the already-compiled functions so the first
-        // row pays no second Evaluate pass.
-        _engineCache.AddOrUpdate(engine, CreateState(engine, compiledInitialFunctions));
-
-        return outputColumns;
+        _scripts = scripts;
+        _scripts.SetColumns([.. output.Select(c => c.Name)], columns.Count);
+        _outputColumns = [.. output];
+        _written = [.. written];
+        return new(_outputColumns);
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (!HasScript || _processors == null || _processors.Length == 0 || _outputColumns == null || _columnNames == null)
-            return new ValueTask<RecordBatch?>(batch);
+        if (_scripts is null) return new(batch);
 
-        int outCount = _outputColumns.Count;
-        var outFields = new Field[outCount];
-        var outArrays = new IArrowArray[outCount];
-
-        try
-        {
-            for (int i = 0; i < _inputColumnCount; i++)
-            {
-                if (_writtenFields![i] is { } written)
-                {
-                    outFields[i] = written;
-                }
-                else
-                {
-                    outFields[i] = batch.Schema.GetFieldByIndex(i);
-                    outArrays[i] = ArrowOwnership.RetainArray(batch.Column(i));
-                }
-            }
-
-            for (int i = _inputColumnCount; i < outCount; i++)
-                outFields[i] = _writtenFields![i]!;
-
-            ExecuteJintProcessors(batch, _processors, outFields, outArrays, ct);
-
-            return new ValueTask<RecordBatch?>(new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, batch.Length));
-        }
-        catch
-        {
-            for (int i = 0; i < outArrays.Length; i++)
-                outArrays[i]?.Dispose();
-            throw;
-        }
+        var made = Write(batch, _scripts, ct);
+        return new(ArrowColumnOperations.Rewrite(batch, _outputColumns,
+            rank => System.Array.IndexOf(_written, rank) is >= 0 and var script ? made[script] : null));
     }
 
-    private void ExecuteJintProcessors(
-        RecordBatch batch,
-        ScriptColumnProcessor[] processors,
-        Field[] outFields,
-        IArrowArray[] outArrays,
-        CancellationToken ct)
+    /// <summary>The column each script writes for the rows of <paramref name="batch"/>.</summary>
+    private IArrowArray[] Write(RecordBatch batch, StepScripts scripts, CancellationToken ct)
     {
-        bool parallel = Environment.ProcessorCount > 1
-            && _jsEngineProvider.EnginePerThread
+        bool parallel = _arePure
             && batch.Length >= ParallelBatchThreshold
-            && processors.All(p => p.IsPure);
-
-        if (!parallel)
-        {
-            var columns = ConvertRange(batch, processors, outFields, 0, batch.Length);
-            for (int p = 0; p < processors.Length; p++)
-                outArrays[processors[p].ColumnIndex] = columns[p];
-            return;
-        }
+            && Environment.ProcessorCount > 1
+            && _jsEngineProvider.EnginePerThread;
+        if (!parallel) return WriteRange(batch, scripts, 0, batch.Length);
 
         // Each range is converted exactly as a whole batch is, by its own builders; the ranges are then
         // joined in row order, so the two paths hold no conversion of their own to drift apart.
         var ranges = Partitioner.Create(0, batch.Length).GetDynamicPartitions().ToArray();
-        var chunks = new IArrowArray[ranges.Length][];
+        var parts = new IArrowArray[ranges.Length][];
         try
         {
             try
             {
-                Parallel.For(
-                    0,
-                    ranges.Length,
-                    new ParallelOptions { CancellationToken = ct },
-                    r => chunks[r] = ConvertRange(batch, processors, outFields, ranges[r].Item1, ranges[r].Item2));
+                Parallel.For(0, ranges.Length, new ParallelOptions { CancellationToken = ct },
+                    r => parts[r] = WriteRange(batch, scripts, ranges[r].Item1, ranges[r].Item2));
             }
-            catch (AggregateException aex) when (aex.InnerExceptions.Count > 0)
+            catch (AggregateException all)
             {
-                ExceptionDispatchInfo.Capture(aex.InnerExceptions[0]).Throw();
+                ExceptionDispatchInfo.Throw(all.InnerExceptions[0]);
             }
 
-            for (int p = 0; p < processors.Length; p++)
-            {
-                var column = new IArrowArray[ranges.Length];
-                for (int r = 0; r < ranges.Length; r++)
-                    column[r] = chunks[r][p];
-                outArrays[processors[p].ColumnIndex] = ArrowArrayConcatenator.Concatenate(column)!;
-            }
+            return ArrowColumnOperations.BuildAll(_written.Length,
+                script => ArrowArrayConcatenator.Concatenate([.. parts.Select(part => part[script])])!);
         }
         finally
         {
-            foreach (var chunk in chunks)
-            {
-                if (chunk is null) continue;
-                foreach (var array in chunk)
-                    array.Dispose();
-            }
+            foreach (var part in parts)
+                foreach (var column in part ?? [])
+                    column.Dispose();
         }
     }
 
@@ -240,115 +154,45 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
     /// result into the builder of its output column: the one place the step turns a script's value into a cell,
     /// whatever the size of the batch.
     /// </summary>
-    private IArrowArray[] ConvertRange(
-        RecordBatch batch,
-        ScriptColumnProcessor[] processors,
-        Field[] outFields,
-        int start,
-        int end)
+    private IArrowArray[] WriteRange(RecordBatch batch, StepScripts stepScripts, int start, int end)
     {
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-        state.ArrowRowView.BindBatch(batch);
+        var scripts = stepScripts.Over(batch);
+        var columns = System.Array.ConvertAll(_written, rank => ProducedColumn.For(_outputColumns[rank].Field));
+        // Under --compute-skip-null, the input a null of which is kept.
+        var keptNulls = System.Array.ConvertAll(_written, rank => _skipNull && rank < batch.ColumnCount ? batch.Column(rank) : null);
 
-        int count = processors.Length;
-        var appenders = new ProducedColumn[count];
-        var skipInputCols = new IArrowArray?[count];
-
-        for (int p = 0; p < count; p++)
+        for (int i = start; i < end; i++)
         {
-            var proc = processors[p];
-            appenders[p] = ProducedColumn.For(outFields[proc.ColumnIndex]);
-            if (_skipNull && proc.ColumnIndex < _inputColumnCount)
+            var row = scripts.Row(i);
+            for (int script = 0; script < columns.Length; script++)
             {
-                var col = batch.Column(proc.ColumnIndex);
-                if (col.NullCount > 0)
-                    skipInputCols[p] = col;
-            }
-        }
-
-        for (int rowIdx = start; rowIdx < end; rowIdx++)
-        {
-            state.ArrowRowView.SetRowIndex(rowIdx);
-
-            for (int p = 0; p < count; p++)
-            {
-                var proc = processors[p];
-                if (skipInputCols[p] is { } skipCol && skipCol.IsNull(rowIdx))
+                if (keptNulls[script]?.IsNull(i) == true)
                 {
-                    appenders[p].AppendNull();
+                    columns[script].AppendNull();
                     continue;
                 }
 
                 try
                 {
-                    var result = engine.CallAndSettle(state.Functions[proc.Index], JsValue.Undefined, state.ArrowArg);
-                    ValidateComputeResult(result, _columnNames![proc.ColumnIndex]);
-                    JsValueConversion.AppendJsValueToBuilder(appenders[p], result, "the script", UndefinedAdvice);
+                    var result = scripts.Run(script, row);
+                    RefuseNotFinite(result, columns[script]);
+                    JsValueConversion.AppendJsValueToBuilder(columns[script], result, "the script", UndefinedAdvice);
                 }
                 catch (Exception ex)
                 {
                     throw new InvalidOperationException(
-                        $"Error evaluating compute script for column '{_columnNames![proc.ColumnIndex]}': {ex.Message}", ex);
+                        $"Error evaluating compute script for column '{columns[script].Field.Name}': {ex.Message}", ex);
                 }
             }
         }
 
-        var columns = new IArrowArray[count];
-        try
-        {
-            for (int p = 0; p < count; p++)
-                columns[p] = appenders[p].Build();
-            return columns;
-        }
-        catch
-        {
-            for (int p = 0; p < count; p++)
-                columns[p]?.Dispose();
-            throw;
-        }
+        return ArrowColumnOperations.BuildAll(columns.Length, script => columns[script].Build());
     }
 
-    private const string UndefinedAdvice =
-        "Return a value, or null for an empty one: a body with statements needs an explicit 'return', and a function "
-        + "must be called to give its result.";
-
-    private static void ValidateComputeResult(JsValue result, string columnName)
+    private static void RefuseNotFinite(JsValue result, ProducedColumn column)
     {
-        if (result.IsNumber())
-        {
-            double d = result.AsNumber();
-            if (double.IsInfinity(d) || double.IsNaN(d))
-                throw new InvalidOperationException($"Compute script for column '{columnName}' resulted in {d} (possible division by zero).");
-        }
+        if (result.IsNumber() && !double.IsFinite(result.AsNumber()))
+            throw new InvalidOperationException(
+                $"Compute script for column '{column.Field.Name}' resulted in {result.AsNumber()} (possible division by zero).");
     }
-
-    private CompiledComputeState GetOrCreateState(Engine engine)
-        => _engineCache.GetValue(engine, e =>
-        {
-            var functions = new JsValue[_processors!.Length];
-            for (int i = 0; i < _processors.Length; i++)
-                functions[i] = JsScriptCompiler.CompilePrepared(e, "row", _processors[i].CompiledBody);
-            return CreateState(e, functions);
-        });
-
-    private CompiledComputeState CreateState(Engine engine, JsValue[] functions)
-    {
-        var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
-        return new CompiledComputeState(functions, arrowRowView);
-    }
-
-    private sealed class CompiledComputeState(JsValue[] functions, ArrowRowObjectInstance arrowRowView)
-    {
-        public JsValue[] Functions { get; } = functions;
-        public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] ArrowArg { get; } = [arrowRowView];
-    }
-
-    private sealed record ScriptColumnProcessor(
-        int Index,
-        int ColumnIndex,
-        string CompiledBody,
-        bool IsPure);
 }

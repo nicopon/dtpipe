@@ -5,8 +5,8 @@ using DtPipe.Core.Pipelines;
 namespace DtPipe.Transformers.Abstract;
 
 /// <summary>
-/// F12 — shared scaffolding for transformer factories: component metadata plumbing,
-/// the typed <c>object → TOptions</> dispatch and the per-factory OptionsRegistry.
+/// Shared scaffolding for transformer factories: component metadata plumbing,
+/// the typed <c>object → TOptions</c> dispatch and the per-factory OptionsRegistry.
 /// Subclasses implement only the typed creation surface.
 /// </summary>
 public abstract class TransformerFactoryBase<TOptions> : IDataTransformerFactory
@@ -44,4 +44,8 @@ public abstract class TransformerFactoryBase<TOptions> : IDataTransformerFactory
     public abstract IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration);
 
     public abstract object? CreateOptionsFromYaml(TransformerConfig config);
+
+    /// <summary>The mappings of a step as it was given them: one is split on its first ':' into a key and a value, an expression included.</summary>
+    private protected static string[] Expressions(TransformerConfig config)
+        => [.. (config.Mappings ?? []).Select(mapping => string.IsNullOrEmpty(mapping.Value) ? mapping.Key : $"{mapping.Key}:{mapping.Value}")];
 }

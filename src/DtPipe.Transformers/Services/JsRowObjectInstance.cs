@@ -47,19 +47,17 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
     private readonly Dictionary<string, int> _nameToIndex;
     private readonly bool _hasSameNames;
     private readonly List<JsValue> _cachedKeys;
-    private readonly ErrorConstructor _refErrorCtor;
     private readonly ObjectInstance _objectPrototype;
     private Dictionary<string, JsValue>? _overrides;
     private HashSet<JsValue>? _definedKeys;
     private HashSet<string>? _deletedColumns;
     private Dictionary<string, JsValue>? _wideNumbers;
 
-    protected RowViewObject(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount, ErrorConstructor refErrorCtor)
+    protected RowViewObject(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount)
         : base(engine)
     {
         _objectPrototype = engine.Intrinsics.Object.PrototypeObject;
         Prototype = _objectPrototype;
-        _refErrorCtor = refErrorCtor;
         _columnNames = new string[exposedColumnCount];
         _nameToIndex = new Dictionary<string, int>(exposedColumnCount, StringComparer.Ordinal);
         _cachedKeys = new List<JsValue>(exposedColumnCount);
@@ -154,7 +152,7 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
                 }
             }
 
-            throw new JavaScriptException(_refErrorCtor, $"Column '{name}' not found in schema");
+            throw new JavaScriptException((ErrorConstructor)Engine.GetValue("ReferenceError"), $"Column '{name}' not found in schema");
         }
 
         return base.Get(property, receiver);
@@ -375,14 +373,10 @@ internal abstract class RowViewObject : ObjectInstance, IRowObjectView
 /// Reusable lazy JS object view over a CLR row. Avoids creating a JsObject, copying unused
 /// columns, and evaluating a JavaScript Proxy per row while preserving ReferenceError checks.
 /// </summary>
-internal sealed class JsRowObjectInstance : RowViewObject
+internal sealed class JsRowObjectInstance(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount)
+    : RowViewObject(engine, columnNames, exposedColumnCount)
 {
     private IReadOnlyList<object?> _row = System.Array.Empty<object?>();
-
-    public JsRowObjectInstance(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount, ErrorConstructor refErrorCtor)
-        : base(engine, columnNames, exposedColumnCount, refErrorCtor)
-    {
-    }
 
     /// <summary>
     /// Moves the view to <paramref name="row"/>: the previous row's writes are cleared and its prototype
@@ -401,17 +395,12 @@ internal sealed class JsRowObjectInstance : RowViewObject
 /// Reusable lazy JS object view backed directly by an Arrow RecordBatch at a mutable row cursor.
 /// Column readers are compiled lazily on first property read per column per batch.
 /// </summary>
-internal sealed class ArrowRowObjectInstance : RowViewObject
+internal sealed class ArrowRowObjectInstance(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount)
+    : RowViewObject(engine, columnNames, exposedColumnCount)
 {
-    private readonly Func<int, JsValue>?[] _readers;
+    private readonly Func<int, JsValue>?[] _readers = new Func<int, JsValue>?[exposedColumnCount];
     private RecordBatch? _boundBatch;
     private int _rowIndex;
-
-    public ArrowRowObjectInstance(Engine engine, IReadOnlyList<string> columnNames, int exposedColumnCount, ErrorConstructor refErrorCtor)
-        : base(engine, columnNames, exposedColumnCount, refErrorCtor)
-    {
-        _readers = new Func<int, JsValue>?[exposedColumnCount];
-    }
 
     public void BindBatch(RecordBatch batch)
     {

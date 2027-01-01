@@ -13,13 +13,11 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
 {
 
     public override string ComponentName => "expand";
-    private readonly OptionsRegistry _registry;
     private readonly IJsEngineProvider _jsEngineProvider;
     private readonly IStringContentResolver _resolver;
 
     public ExpandDataTransformerFactory(OptionsRegistry registry, IJsEngineProvider jsEngineProvider, IStringContentResolver? resolver = null)
     {
-        _registry = registry;
         _jsEngineProvider = jsEngineProvider;
         _resolver = resolver ?? DefaultStringContentResolver.Instance;
     }
@@ -63,12 +61,7 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {
-        // BuildTransformerConfigsFromCli splits the expression on its first ':' into a key:value
-        // mapping. Rejoin it to recover the original expression.
-        var expands = (config.Mappings ?? [])
-            .Select(kvp => string.IsNullOrEmpty(kvp.Value) ? kvp.Key : $"{kvp.Key}:{kvp.Value}")
-            .ToArray();
-
+        var expands = Expressions(config);
         if (expands.Length == 0) return null;
 
         var declared = NewDeclarationMap();

@@ -29,9 +29,7 @@ public class ExpandOptions : ITransformerOptions
     /// <remarks>
     /// A key discovered while transforming arrives too late: <c>InitializeAsync</c> fixes the
     /// schema before the first row, so a column the expression invents has to be declared to
-    /// exist at all. Nothing fed this before — no flag, no YAML key — and the expression's new
-    /// keys were dropped, which made the shipped example produce every column but the one it was
-    /// written to show.
+    /// exist at all.
     /// </remarks>
     [ComponentOption("--expand-types", Description = "Explicit type for a column the expression creates, as name:type (type defaults to string). Repeat for several.")]
     public Dictionary<string, string> ExpandTypes { get; init; } = new(StringComparer.OrdinalIgnoreCase);

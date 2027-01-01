@@ -1,6 +1,7 @@
-using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Transformers.Services;
@@ -11,115 +12,63 @@ using Jint.Runtime;
 
 namespace DtPipe.Transformers.Arrow.Filter;
 
-public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Arrow.Filter.FilterOptions>
+/// <summary>Keeps the rows for which every script of <c>--filter</c> returns true.</summary>
+public class FilterDataTransformer(FilterOptions options, IJsEngineProvider jsEngineProvider) : BaseColumnarTransformer, IRequiresOptions<FilterOptions>
 {
-    private readonly FilterOptions _options;
-    private readonly IJsEngineProvider _jsEngineProvider;
-    private readonly ConditionalWeakTable<Engine, CompiledFilterState> _engineCache = new();
+    private readonly string[] _filters = options.Filters ?? [];
+    private StepScripts? _scripts;
 
-    private string[]? _columnNames;
-    private FilterStage[] _stages = [];
-
-    public FilterDataTransformer(FilterOptions options, IJsEngineProvider jsEngineProvider)
-    {
-        _options = options;
-        _jsEngineProvider = jsEngineProvider;
-    }
-
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
         IReadOnlyList<PipeColumnInfo> sourceColumns,
         CancellationToken cancellationToken = default)
     {
-        await base.InitializeAsync(sourceColumns, cancellationToken);
+        if (_filters.Length == 0) return new(sourceColumns);
 
-        if (_options.Filters == null || _options.Filters.Length == 0)
-        {
-            _stages = [];
-            return sourceColumns;
-        }
-
-        _columnNames = sourceColumns.Select(c => c.Name).ToArray();
-        var engine = _jsEngineProvider.GetEngine();
-
-        var stages = new FilterStage[_options.Filters.Length];
-        var initialFunctions = new JsValue[_options.Filters.Length];
-
-        for (int i = 0; i < _options.Filters.Length; i++)
-        {
-            var rawExpr = _options.Filters[i];
-            var (function, compiledBody) = JsScriptCompiler.Compile(engine, "row", rawExpr);
-            initialFunctions[i] = function;
-            stages[i] = new FilterStage(i, rawExpr, compiledBody);
-        }
-
-        _stages = stages;
-        _engineCache.AddOrUpdate(engine, CreateState(engine, initialFunctions));
-
-        return sourceColumns;
+        _scripts = new StepScripts(jsEngineProvider, "row");
+        foreach (var filter in _filters) _scripts.Add(filter);
+        _scripts.SetColumns([.. sourceColumns.Select(c => c.Name)], sourceColumns.Count);
+        return new(sourceColumns);
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_stages.Length == 0 || batch.Length == 0)
-            return new ValueTask<RecordBatch?>(batch);
+        if (_scripts is null || batch.Length == 0) return new(batch);
 
-        int len = batch.Length;
-        var selectionMask = new bool[len];
-        System.Array.Fill(selectionMask, true);
-
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-
-        // A row's stages run together: the cursor moves once per row, so a stage reads what the one before
-        // wrote to 'row', and a row a stage drops reaches no later stage.
-        state.ArrowRowView.BindBatch(batch);
-        for (int i = 0; i < len; i++)
+        var scripts = _scripts.Over(batch);
+        var kept = new List<int>(batch.Length);
+        for (int i = 0; i < batch.Length; i++)
         {
-            state.ArrowRowView.SetRowIndex(i);
-            for (int s = 0; s < _stages.Length; s++)
-            {
-                if (Matches(engine, state, s, state.ArrowArg)) continue;
-                selectionMask[i] = false;
-                break;
-            }
+            // A row's filters run together: the view moves once per row, so a filter reads what the one before wrote to 'row', and
+            // a row that one drops reaches no later filter.
+            var row = scripts.Row(i);
+            int filter = 0;
+            while (filter < _filters.Length && Matches(scripts, filter, row)) filter++;
+            if (filter == _filters.Length) kept.Add(i);
         }
 
-        int selectedCount = 0;
-        for (int i = 0; i < len; i++)
-            if (selectionMask[i]) selectedCount++;
-
-        if (selectedCount == 0) return new ValueTask<RecordBatch?>(result: null);
-        if (selectedCount == len) return new ValueTask<RecordBatch?>(batch);
-
-        return new ValueTask<RecordBatch?>(ArrowColumnOperations.CompactBatch(batch, selectionMask, selectedCount));
+        if (kept.Count == batch.Length) return new(batch);
+        return new(kept.Count == 0 ? null : ArrowTake.Take(batch, CollectionsMarshal.AsSpan(kept)));
     }
 
     /// <summary>
-    /// Whether the stage keeps the row. A null or undefined value used as an object is "no match", on
-    /// purpose; any other error of the script, a timeout or a memory limit included, fails the run naming
-    /// the filter.
+    /// Whether the filter keeps the row. A null or undefined value used as an object is "no match", on purpose; any other error of
+    /// the script, a timeout or a memory limit included, fails the run naming the filter.
     /// </summary>
-    private bool Matches(Engine engine, CompiledFilterState state, int stageIndex, JsValue[] args)
+    private bool Matches(StepScripts.Runner scripts, int filter, JsValue row)
     {
-        var stage = _stages[stageIndex];
         try
         {
-            var result = engine.CallAndSettle(state.Functions[stage.Index], JsValue.Undefined, args);
+            var result = scripts.Run(filter, row);
             return result.IsBoolean() && result.AsBoolean();
         }
         catch (JavaScriptException jsEx) when (IsNullPropertyRead(jsEx))
         {
             return false;
         }
-        catch (JavaScriptException jsEx) when (IsMissingColumn(jsEx))
-        {
-            throw new InvalidOperationException(
-                $"Error evaluating filter '{stage.RawExpression}': {jsEx.Message}. "
-                + "A filter reads its columns off 'row' — write row.<column>.", jsEx);
-        }
         catch (Exception ex)
         {
-            throw new InvalidOperationException($"Error evaluating filter '{stage.RawExpression}': {ex.Message}", ex);
+            var advice = ex is JavaScriptException jsEx && IsMissingColumn(jsEx) ? ". A filter reads its columns off 'row' — write row.<column>." : "";
+            throw new InvalidOperationException($"Error evaluating filter '{_filters[filter]}': {ex.Message}{advice}", ex);
         }
     }
 
@@ -152,32 +101,4 @@ public partial class FilterDataTransformer : BaseColumnarTransformer, IRequiresO
             || (message.StartsWith("Cannot use 'in' operator to search for ", StringComparison.Ordinal)
                 && (message.EndsWith(" in null", StringComparison.Ordinal) || message.EndsWith(" in undefined", StringComparison.Ordinal)));
     }
-
-    private CompiledFilterState GetOrCreateState(Engine engine)
-        => _engineCache.GetValue(engine, e =>
-        {
-            var functions = new JsValue[_stages.Length];
-            for (int i = 0; i < _stages.Length; i++)
-                functions[i] = JsScriptCompiler.CompilePrepared(e, "row", _stages[i].CompiledBody);
-            return CreateState(e, functions);
-        });
-
-    private CompiledFilterState CreateState(Engine engine, JsValue[] functions)
-    {
-        var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
-        return new CompiledFilterState(functions, arrowRowView);
-    }
-
-    private sealed class CompiledFilterState(JsValue[] functions, ArrowRowObjectInstance arrowRowView)
-    {
-        public JsValue[] Functions { get; } = functions;
-        public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] ArrowArg { get; } = [arrowRowView];
-    }
-
-    private sealed record FilterStage(
-        int Index,
-        string RawExpression,
-        string CompiledBody);
 }

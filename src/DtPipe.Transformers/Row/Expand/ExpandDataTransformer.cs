@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
@@ -11,139 +10,90 @@ using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 using Jint;
 using Jint.Native;
+using Jint.Native.Object;
 
 namespace DtPipe.Transformers.Row.Expand;
 
-public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Row.Expand.ExpandOptions>
+/// <summary>
+/// Writes, in place of each row, the rows a script of <c>--expand</c> returns for it. Scripts chain: each reads the rows the one
+/// before it returned.
+/// </summary>
+public class ExpandDataTransformer(ExpandOptions options, IJsEngineProvider jsEngineProvider) : BaseColumnarTransformer, IRequiresOptions<ExpandOptions>
 {
-    private readonly ExpandOptions _options;
-    private readonly IJsEngineProvider _jsEngineProvider;
-    private readonly ConditionalWeakTable<Engine, CompiledExpandState> _engineCache = new();
     private readonly ScriptRows _rows = new(
         "--expand",
         "Map each element onto a row — 'row.tags.map(t => ({ ...row, tag: t }))' — and declare the column it adds with "
           + "--expand-types \"tag:string\".",
+        "Each row object sets every column, null for an empty one: { ...row, tag: t } keeps the ones it does not name.",
         key => $"Declare it with --expand-types \"{key}:string\" to keep it.");
 
-    private string[]? _columnNames;
-    private IReadOnlyList<PipeColumnInfo>? _outputColumns;
-    private int _inputColumnCount;
-    private ExpandStage[] _stages = [];
+    private readonly string[] _expressions = [.. (options.Expand ?? []).Select(expression => expression.Trim())];
+    private StepScripts? _scripts;
+    private PipeColumnInfo[] _outputColumns = [];
     private JsAstAnalyzer.ExpandUnnestPlan? _unnestPlan;
 
-    internal bool UsesNativeFastPath { get; private set; }
+    internal bool UsesNativeFastPath => _expressions.Length == 0 || _unnestPlan is not null;
 
-    public ExpandDataTransformer(ExpandOptions options, IJsEngineProvider jsEngineProvider)
-    {
-        _options = options;
-        _jsEngineProvider = jsEngineProvider;
-    }
-
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(
         IReadOnlyList<PipeColumnInfo> sourceColumns,
         CancellationToken cancellationToken = default)
     {
-        await base.InitializeAsync(sourceColumns, cancellationToken);
+        if (_expressions.Length == 0) return new(sourceColumns);
 
-        if (_options.Expand == null || _options.Expand.Length == 0)
-        {
-            _stages = [];
-            _outputColumns = sourceColumns;
-            UsesNativeFastPath = true;
-            return sourceColumns;
-        }
+        var scripts = new StepScripts(jsEngineProvider, "row");
+        foreach (var expression in _expressions) scripts.Add(expression);
 
-        _inputColumnCount = sourceColumns.Count;
-        var engine = _jsEngineProvider.GetEngine();
-
-        var stages = new ExpandStage[_options.Expand.Length];
-        var initialFunctions = new JsValue[_options.Expand.Length];
-
-        for (int i = 0; i < _options.Expand.Length; i++)
-        {
-            var expandScript = _options.Expand[i];
-            var (function, compiledBody) = JsScriptCompiler.Compile(engine, "row", expandScript);
-            initialFunctions[i] = function;
-            stages[i] = new ExpandStage(i, expandScript.Trim(), compiledBody);
-        }
-
-        var updatedColumns = new List<PipeColumnInfo>(sourceColumns);
-        var retypedInputIndices = new HashSet<int>();
+        var columns = new List<PipeColumnInfo>(sourceColumns);
         var byName = new StepColumns(sourceColumns);
-
-        foreach (var entry in _options.ExpandTypes)
+        var declared = new List<int>();
+        foreach (var (name, hint) in options.ExpandTypes)
         {
-            string col = entry.Key;
-            Type type = ParseDeclaredType(col, entry.Value);
-
-            if (byName.TryFind("--expand-types", col, out var idx))
+            var type = string.IsNullOrWhiteSpace(hint) ? typeof(string) : TypeHelper.RequireTypeHint("--expand-types", name, hint);
+            if (byName.TryFind("--expand-types", name, out var rank))
             {
                 // The script writes the retyped column's values: no width the source declared describes them.
-                updatedColumns[idx] = ProducedValue.Written(updatedColumns[idx], type);
-                if (idx < _inputColumnCount) retypedInputIndices.Add(idx);
+                columns[rank] = ProducedValue.Written(columns[rank], type);
             }
             else
             {
-                byName.Add(col);
-                updatedColumns.Add(new PipeColumnInfo(col, type, IsNullable: true));
+                // Appended, never inserted: a row of a batch is read as the first columns.
+                rank = byName.Add(name);
+                columns.Add(new PipeColumnInfo(name, type, IsNullable: true));
             }
+            declared.Add(rank);
         }
 
-        // Appended, never inserted: the view of a row exposes the first _inputColumnCount names over the
-        // input batch's columns, so a declared column has to sit past the last source column.
-        _columnNames = updatedColumns.Select(c => c.Name).ToArray();
-        _rows.SetColumns(_columnNames);
-        _stages = stages;
-
-        _unnestPlan = stages.Length == 1
-            ? JsAstAnalyzer.TryMatchExpandUnnest(_options.Expand[0], sourceColumns, updatedColumns)
-            : null;
-
-        // If an input column other than the target was explicitly retyped, keep the general builder path.
-        if (_unnestPlan != null && retypedInputIndices.Any(idx => idx != _unnestPlan.TargetColumnIndex))
-            _unnestPlan = null;
-
-        // A declared column the unnest does not fill is one no expression sets: the script path refuses it.
-        if (_unnestPlan != null && Enumerable.Range(_inputColumnCount, updatedColumns.Count - _inputColumnCount).Any(idx => idx != _unnestPlan.TargetColumnIndex))
-            _unnestPlan = null;
+        // The unnest fills the target alone and hands every other column on as it came: it answers for no other one that is declared.
+        _unnestPlan = _expressions.Length == 1
+            && JsAstAnalyzer.TryMatchExpandUnnest(_expressions[0], sourceColumns, columns) is { } plan
+            && declared.TrueForAll(rank => rank == plan.TargetColumnIndex) ? plan : null;
 
         // A script may write a null into any column. The unnest announces the same: what a branch announces never depends on
         // whether its script has the form the fast path reads.
-        for (int i = 0; i < _inputColumnCount; i++)
-            updatedColumns[i] = updatedColumns[i].Nullable();
-        _outputColumns = updatedColumns;
+        _outputColumns = [.. columns.Select(column => column.Nullable())];
 
-        UsesNativeFastPath = _unnestPlan != null;
-        _engineCache.AddOrUpdate(engine, CreateState(engine, initialFunctions));
-
-        return updatedColumns;
+        string[] names = [.. columns.Select(column => column.Name)];
+        _rows.SetColumns(names);
+        scripts.SetColumns(names, sourceColumns.Count);
+        _scripts = scripts;
+        return new(_outputColumns);
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_stages.Length == 0 || _columnNames == null || _outputColumns == null)
-            return new ValueTask<RecordBatch?>(batch);
+        if (_scripts is null) return new(batch);
+        if (batch.Length == 0) return new(result: null);
 
-        if (batch.Length == 0)
-            return new ValueTask<RecordBatch?>(result: null);
-
-        var outFields = _outputColumns.Select(c => c.Field).ToArray();
-        // The unnest hands on the arrays of the columns it does not fill, so they keep the types they came in.
-        for (int c = 0; _unnestPlan is not null && c < _inputColumnCount; c++)
-            if (c != _unnestPlan.TargetColumnIndex)
-                outFields[c] = PipeColumnInfo.WithNullability(batch.Schema.GetFieldByIndex(c), true);
-
-        // Structural columnar unnest when the column is a non-null ListArray whose element field is
-        // exactly the target output field.
+        // The unnest hands the list's values on as they are, so it needs a list without a null whose element is exactly the
+        // column it fills.
         if (_unnestPlan is { } plan
-            && batch.Column(plan.ListColumnIndex) is ListArray listArr
-            && listArr.NullCount == 0
-            && MovesAsIs(((ListType)listArr.Data.DataType).ValueField, outFields[plan.TargetColumnIndex]))
+            && batch.Column(plan.ListColumnIndex) is ListArray { NullCount: 0 } lists
+            && MovesAsIs(((ListType)lists.Data.DataType).ValueField, _outputColumns[plan.TargetColumnIndex].Field))
         {
-            return new ValueTask<RecordBatch?>(ExecuteColumnarUnnest(batch, listArr, plan, outFields));
+            return new(Unnest(batch, lists, plan.TargetColumnIndex));
         }
 
-        return new ValueTask<RecordBatch?>(ExecuteColumnarJint(batch, outFields));
+        return new(RunScripts(batch, _scripts.Over(batch)));
     }
 
     // The unnest hands the list's values over as they are, so the target field must describe them exactly.
@@ -161,216 +111,75 @@ public class ExpandDataTransformer : BaseColumnarTransformer, IRequiresOptions<D
             && ArrowTypeEquality.Same(values.DataType, target.DataType);
     }
 
-    private RecordBatch? ExecuteColumnarUnnest(RecordBatch batch, ListArray listArr, JsAstAnalyzer.ExpandUnnestPlan plan, Field[] outFields)
+    /// <summary>A row per element of <paramref name="lists"/>: the element under <paramref name="target"/>, beside the row that holds the list.</summary>
+    private RecordBatch? Unnest(RecordBatch batch, ListArray lists, int target)
     {
-        int inLen = batch.Length;
-        ReadOnlySpan<int> offsets = listArr.ValueOffsets;
-        int outLen = offsets[inLen] - offsets[0];
+        var offsets = lists.ValueOffsets;
+        int first = offsets[0];
+        int length = offsets[batch.Length] - first;
+        if (length == 0) return null;
 
-        if (outLen == 0)
-            return null;
+        var rows = new int[length];
+        for (int row = 0; row < batch.Length; row++)
+            rows.AsSpan(offsets[row] - first, offsets[row + 1] - offsets[row]).Fill(row);
 
-        int outColCount = outFields.Length;
-        var outArrays = new IArrowArray[outColCount];
-
-        try
-        {
-            for (int c = 0; c < _inputColumnCount; c++)
-            {
-                if (c == plan.TargetColumnIndex) continue;
-
-                if (c == plan.ListColumnIndex)
-                {
-                    outArrays[c] = ArrowColumnOperations.GatherListArray(listArr, offsets, inLen, outLen);
-                }
-                else
-                {
-                    outArrays[c] = ArrowColumnOperations.GatherScalarArray(batch.Column(c), offsets, inLen, outLen);
-                }
-            }
-
-            outArrays[plan.TargetColumnIndex] = ArrowColumnOperations.SliceArray(listArr.Values, offsets[0], outLen);
-
-            return new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, outLen);
-        }
-        catch
-        {
-            for (int i = 0; i < outArrays.Length; i++)
-                outArrays[i]?.Dispose();
-            throw;
-        }
+        // The other columns keep the types they came in.
+        var fields = _outputColumns.Select((column, rank) => rank == target || rank >= batch.ColumnCount
+            ? column.Field
+            : PipeColumnInfo.WithNullability(batch.Schema.GetFieldByIndex(rank), true));
+        var columns = ArrowColumnOperations.BuildAll(_outputColumns.Length, rank => rank == target
+            ? ArrowArrayFactory.SliceShared(lists.Values, first, length)
+            : ArrowTake.Take(batch.Column(rank), rows));
+        return new RecordBatch(new Schema(fields, batch.Schema.Metadata), columns, length);
     }
 
-    private RecordBatch? ExecuteColumnarJint(RecordBatch batch, Field[] outFields)
+    private RecordBatch? RunScripts(RecordBatch batch, StepScripts.Runner scripts)
     {
-        var engine = _jsEngineProvider.GetEngine();
-        var state = GetOrCreateState(engine);
-        state.ArrowRowView.BindBatch(batch);
+        var schema = new Schema(_outputColumns.Select(column => column.Field), batch.Schema.Metadata);
+        var columns = ProducedColumn.For(schema);
+        int written = 0;
+        int last = _expressions.Length - 1;
 
-        int colCount = outFields.Length;
-        var appenders = new ProducedColumn[colCount];
-
-        for (int c = 0; c < colCount; c++)
+        for (int i = 0; i < batch.Length; i++)
         {
-            appenders[c] = ProducedColumn.For(outFields[c]);
+            // What a script before the last returns is held for the next one: the first reads the row of the batch.
+            List<object?[]>? held = null;
+            for (int script = 0; script < last; script++)
+                held = [.. Given(held, i).SelectMany(row => _rows.Read(scripts.Engine, Run(script, row), _expressions[script])).Select(Held)];
+
+            foreach (var row in Given(held, i))
+                written += _rows.Write(scripts.Engine, Run(last, row), _expressions[last], columns);
         }
 
-        int outRowCount = 0;
-        var stage0 = _stages[0];
+        return ProducedColumn.Batch(schema, columns, written);
 
-        for (int rowIdx = 0; rowIdx < batch.Length; rowIdx++)
+        IEnumerable<JsValue> Given(List<object?[]>? held, int row) => held is null ? [scripts.Row(row)] : held.Select(scripts.Row);
+
+        JsValue Run(int script, JsValue row)
         {
-            state.ArrowRowView.SetRowIndex(rowIdx);
-
-            JsValue result0;
             try
             {
-                result0 = engine.CallAndSettle(state.Functions[0], JsValue.Undefined, state.ArrowArg);
+                return scripts.Run(script, row);
             }
             catch (Exception ex)
             {
                 throw new InvalidOperationException(
-                    $"--expand could not evaluate {ScriptRows.Quote(stage0.SourceExpression)}: {ex.Message}. "
+                    $"--expand could not evaluate {ScriptRows.Quote(_expressions[script])}: {ex.Message}. "
                   + "It takes a JavaScript expression over 'row' — a bare column name is not one, "
                   + "write 'row.<column>'.", ex);
             }
-
-            var elements0 = _rows.Elements(engine, result0, stage0.SourceExpression);
-
-            if (_stages.Length == 1)
-            {
-                foreach (var item in elements0)
-                {
-                    var obj = _rows.Row(item, stage0.SourceExpression);
-
-                    for (int c = 0; c < colCount; c++)
-                        JsValueConversion.AppendJsValueToBuilder(appenders[c], _rows.Cell(obj, c), "--expand", UndefinedAdvice);
-
-                    outRowCount++;
-                }
-            }
-            else
-            {
-                var currentRows = ExtractStageObjects(elements0, stage0.SourceExpression);
-
-                for (int e = 1; e < _stages.Length; e++)
-                {
-                    var stage = _stages[e];
-                    bool isLast = e == _stages.Length - 1;
-                    var nextRows = isLast ? null : new List<object?[]>(currentRows.Count);
-
-                    foreach (var r in currentRows)
-                    {
-                        state.IntermediateRowView.SetRow(r);
-                        JsValue res;
-                        try
-                        {
-                            res = engine.CallAndSettle(state.Functions[e], JsValue.Undefined, state.IntermediateArg);
-                        }
-                        catch (Exception ex)
-                        {
-                            throw new InvalidOperationException(
-                                $"--expand could not evaluate {ScriptRows.Quote(stage.SourceExpression)}: {ex.Message}. "
-                              + "It takes a JavaScript expression over 'row' — a bare column name is not one, "
-                              + "write 'row.<column>'.", ex);
-                        }
-
-                        var elems = _rows.Elements(engine, res, stage.SourceExpression);
-
-                        if (isLast)
-                        {
-                            foreach (var item in elems)
-                            {
-                                var obj = _rows.Row(item, stage.SourceExpression);
-                                for (int c = 0; c < colCount; c++)
-                                    JsValueConversion.AppendJsValueToBuilder(appenders[c], _rows.Cell(obj, c), "--expand", UndefinedAdvice);
-                                outRowCount++;
-                            }
-                        }
-                        else
-                        {
-                            nextRows!.AddRange(ExtractStageObjects(elems, stage.SourceExpression));
-                        }
-                    }
-
-                    if (!isLast) currentRows = nextRows!;
-                }
-            }
-        }
-
-        if (outRowCount == 0)
-            return null;
-
-        var outArrays = new IArrowArray[colCount];
-        try
-        {
-            for (int c = 0; c < colCount; c++)
-                outArrays[c] = appenders[c].Build();
-
-            return new RecordBatch(new Schema(outFields, batch.Schema.Metadata), outArrays, outRowCount);
-        }
-        catch
-        {
-            for (int i = 0; i < outArrays.Length; i++)
-                outArrays[i]?.Dispose();
-            throw;
         }
     }
 
-    private const string UndefinedAdvice =
-        "Each row object sets every column, null for an empty one: { ...row, tag: t } keeps the ones it does not name.";
-
-    private List<object?[]> ExtractStageObjects(IEnumerable<JsValue> elements, string expression)
+    // Undefined is held as it is: a later --expand may set the column, and the cell refuses it otherwise.
+    private object?[] Held(ObjectInstance row)
     {
-        var list = new List<object?[]>();
-        foreach (var item in elements)
+        var values = new object?[_outputColumns.Length];
+        for (int column = 0; column < values.Length; column++)
         {
-            var obj = _rows.Row(item, expression);
-            var row = new object?[_columnNames!.Length];
-            for (int c = 0; c < row.Length; c++)
-            {
-                // Undefined goes on as it is: a later --expand may set the column, and the cell refuses it otherwise.
-                var val = _rows.Cell(obj, c);
-                row[c] = val.IsUndefined() ? val : JsValueConversion.JsValueToClr(val);
-            }
-            list.Add(row);
+            var value = _rows.Cell(row, column);
+            values[column] = value.IsUndefined() ? value : JsValueConversion.JsValueToClr(value);
         }
-        return list;
+        return values;
     }
-
-    private static Type ParseDeclaredType(string column, string? hint)
-        => string.IsNullOrWhiteSpace(hint)
-            ? typeof(string)
-            : TypeHelper.RequireTypeHint("--expand-types", column, hint);
-
-    private CompiledExpandState GetOrCreateState(Engine engine)
-        => _engineCache.GetValue(engine, e =>
-        {
-            var functions = new JsValue[_stages.Length];
-            for (int i = 0; i < _stages.Length; i++)
-                functions[i] = JsScriptCompiler.CompilePrepared(e, "row", _stages[i].CompiledBody);
-            return CreateState(e, functions);
-        });
-
-    private CompiledExpandState CreateState(Engine engine, JsValue[] functions)
-    {
-        var refErr = JsValueConversion.GetReferenceErrorConstructor(engine);
-        var intermediateView = new JsRowObjectInstance(engine, _columnNames!, _columnNames!.Length, refErr);
-        var arrowRowView = new ArrowRowObjectInstance(engine, _columnNames!, _inputColumnCount, refErr);
-        return new CompiledExpandState(functions, intermediateView, arrowRowView);
-    }
-
-    private sealed class CompiledExpandState(
-        JsValue[] functions,
-        JsRowObjectInstance intermediateRowView,
-        ArrowRowObjectInstance arrowRowView)
-    {
-        public JsValue[] Functions { get; } = functions;
-        public JsRowObjectInstance IntermediateRowView { get; } = intermediateRowView;
-        public ArrowRowObjectInstance ArrowRowView { get; } = arrowRowView;
-        public JsValue[] IntermediateArg { get; } = [intermediateRowView];
-        public JsValue[] ArrowArg { get; } = [arrowRowView];
-    }
-
-    private sealed record ExpandStage(int Index, string SourceExpression, string CompiledBody);
 }

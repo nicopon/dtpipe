@@ -1,11 +1,12 @@
-using System.Text;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Transformers.Abstract;
-using Apache.Arrow;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Mask;
 
@@ -13,117 +14,50 @@ namespace DtPipe.Transformers.Arrow.Mask;
 /// Masks specified columns using a pattern. # = keep original, any other char = replacement. Without a pattern, or with an empty
 /// one, the whole value is covered whatever its length: a fixed count would leave the end of a longer value in clear.
 /// </summary>
-public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Arrow.Mask.MaskOptions>
+public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<MaskOptions>
 {
     private const char KeepChar = '#';
     private const char CoverChar = '*';
 
-    private readonly Dictionary<string, string> _columnPatterns;
-    private readonly bool _skipNull;
-    private Dictionary<int, string>? _indexPatterns;
+    private readonly Dictionary<string, string> _patterns = new(StringComparer.OrdinalIgnoreCase);
+    private PipeColumnInfo[] _outputColumns = [];
 
-    public MaskDataTransformer(DtPipe.Transformers.Arrow.Mask.MaskOptions options)
+    public MaskDataTransformer(MaskOptions options)
     {
-        _columnPatterns = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        _skipNull = options.SkipNull;
-
         foreach (var mapping in options.Mask)
         {
-            var delimiterChars = new[] { ':', '=' };
-            var delimiterIndex = mapping.IndexOfAny(delimiterChars);
-
-            if (delimiterIndex > 0)
-            {
-                var column = mapping[..delimiterIndex].Trim();
-                var pattern = mapping[(delimiterIndex + 1)..];
-                _columnPatterns[column] = pattern;
-            }
-            else
-            {
-                // No delimiter: the entry is a column name, with no pattern.
-                _columnPatterns[mapping.Trim()] = "";
-            }
+            // An entry with no separator is the name of a column, with no pattern.
+            var separator = mapping.IndexOfAny([':', '=']);
+            var (column, pattern) = separator > 0 ? (mapping[..separator], mapping[(separator + 1)..]) : (mapping, "");
+            _patterns[column.Trim()] = pattern;
         }
     }
 
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        await base.InitializeAsync(columns, ct);
-        if (_columnPatterns.Count == 0)
-        {
-            _indexPatterns = null;
-            return columns;
-        }
+        NamedColumns.RequireAll("--mask", _patterns.Keys, columns);
 
-        NamedColumns.RequireAll("--mask", _columnPatterns.Keys, columns);
-
-        _indexPatterns = new Dictionary<int, string>();
-
-        var outputColumns = new PipeColumnInfo[columns.Count];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            if (_columnPatterns.TryGetValue(columns[i].Name, out var pattern))
-            {
-                _indexPatterns[i] = pattern;
-                // MaskArray always produces StringArray regardless of the original column type.
-                outputColumns[i] = columns[i].Rewritten(ArrowTypeMapper.GetField(columns[i].Name, typeof(string), columns[i].IsNullable));
-            }
-            else
-            {
-                outputColumns[i] = columns[i];
-            }
-        }
-
-        return outputColumns;
+        // A masked value is a text, whatever the type of the column.
+        _outputColumns = [.. columns.Select(column => _patterns.ContainsKey(column.Name)
+            ? column.Rewritten(ArrowTypeMapper.GetField(column.Name, typeof(string), column.IsNullable))
+            : column)];
+        return new(_outputColumns);
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
+        => new(_patterns.Count == 0 ? batch : ArrowColumnOperations.Rewrite(batch, _outputColumns,
+            rank => _patterns.TryGetValue(_outputColumns[rank].Name, out var pattern) ? Masked(batch.Column(rank), batch.Schema.GetFieldByIndex(rank), pattern) : null));
+
+    private static IArrowArray Masked(IArrowArray column, Field field, string pattern)
     {
-        if (_indexPatterns == null) return new ValueTask<RecordBatch?>(batch);
-
-        var arrays = new IArrowArray[batch.Schema.FieldsList.Count];
-        var outputFields = new List<Field>(batch.Schema.FieldsList.Count);
-
-        for (int i = 0; i < arrays.Length; i++)
+        var read = ArrowTypeMap.CompileValueReader(column, field);
+        var masked = new StringArray.Builder();
+        for (int row = 0; row < column.Length; row++)
         {
-            var field = batch.Schema.FieldsList[i];
-            if (_indexPatterns.TryGetValue(i, out var pattern))
-            {
-                arrays[i] = MaskArray(batch.Column(i), field, pattern, batch.Length);
-                outputFields.Add(new Field(field.Name, Apache.Arrow.Types.StringType.Default, field.IsNullable));
-            }
-            else
-            {
-                // Aliased column reused in the output batch — retain so the segment runner can
-                // dispose the input without freeing buffers this output still points at.
-                arrays[i] = ArrowOwnership.RetainArray(batch.Column(i));
-                outputFields.Add(field);
-            }
+            if (column.IsNull(row)) masked.AppendNull();
+            else masked.Append(read(row) is { } value ? Masked(ValueText.Of(value) ?? throw NoTextForm(field, value), pattern) : "");
         }
-
-        var newSchema = new Schema(outputFields, batch.Schema.Metadata);
-        return new ValueTask<RecordBatch?>(new RecordBatch(newSchema, arrays, batch.Length));
-    }
-
-    private IArrowArray MaskArray(IArrowArray original, Field field, string pattern, int length)
-    {
-        var builder = new StringArray.Builder();
-
-        for (int i = 0; i < length; i++)
-        {
-            if (original.IsNull(i))
-            {
-                builder.AppendNull();
-            }
-            else
-            {
-                var val = ArrowTypeMapper.GetValueForField(original, field, i);
-                builder.Append(ApplyMask(val is null ? "" : ValueText.Of(val) ?? throw NoTextForm(field, val), pattern));
-            }
-        }
-
-        return builder.Build();
+        return masked.Build();
     }
 
     private static InvalidCastException NoTextForm(Field field, object value)
@@ -131,25 +65,15 @@ public class MaskDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtP
                "which has no text form: its text would be the name of its type. " +
                "Write it as text first, with --compute, or convert it in the SQL query.");
 
-    private static string ApplyMask(string input, string pattern)
+    private static string Masked(string value, string pattern)
     {
-        if (pattern.Length == 0) return new string(CoverChar, input.Length);
-        if (input.Length == 0) return input;
+        if (pattern.Length == 0) return new string(CoverChar, value.Length);
 
-        return string.Create(input.Length, (input, pattern), (span, state) =>
+        return string.Create(value.Length, (value, pattern), static (masked, of) =>
         {
-            var (inp, pat) = state;
-            for (var i = 0; i < span.Length; i++)
-            {
-                if (i < pat.Length)
-                {
-                    span[i] = pat[i] == KeepChar ? inp[i] : pat[i];
-                }
-                else
-                {
-                    span[i] = inp[i];
-                }
-            }
+            of.value.CopyTo(masked);
+            for (int i = 0; i < masked.Length && i < of.pattern.Length; i++)
+                if (of.pattern[i] != KeepChar) masked[i] = of.pattern[i];
         });
     }
 }

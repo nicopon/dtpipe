@@ -1,424 +1,179 @@
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
-using Apache.Arrow;
-using Apache.Arrow.Types;
-using Apache.Arrow.Serialization.Mapping;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Format;
 
-public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRequiresOptions<DtPipe.Transformers.Arrow.Format.FormatOptions>
+/// <summary>
+/// Writes each column of <c>--format</c> from its template: a placeholder is the value of a column, or, for a column another template
+/// writes, the text written earlier in the row.
+/// </summary>
+public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRequiresOptions<FormatOptions>
 {
     private readonly Dictionary<string, string> _mappings = new(StringComparer.OrdinalIgnoreCase);
     private readonly bool _skipNull;
-    private int[]? _generationOrder;
-    private ColumnProcessor[]? _processors;
-    private StepColumns? _byName;
-    private int _realColumnCount;
 
-    // Unified pattern for {COLUMN} or {COLUMN:format}
+    private PipeColumnInfo[] _outputColumns = [];
+    // Each after those whose column it reads.
+    private Template[] _templates = [];
+    // The input columns some template reads, by rank.
+    private int[] _readColumns = [];
+
+    /// <param name="Column">The rank of the column it writes.</param>
+    /// <param name="Reads">The ranks of the columns its placeholders read.</param>
+    private sealed record Template(int Column, Part[] Parts, int[] Reads);
+
+    /// <summary>A text, or the placeholder of a column.</summary>
+    /// <param name="Placeholder">The placeholder as the template writes it.</param>
+    /// <param name="Format">The composite format of a placeholder that gives one, "{0:spec}".</param>
+    private readonly record struct Part(string? Text, int Column = -1, string? Placeholder = null, string? Format = null);
+
+    /// <summary>{COLUMN} or {COLUMN:format}</summary>
     [GeneratedRegex(@"\{([^{}:]+)(?::([^{}]+))?\}", RegexOptions.Compiled)]
     private static partial Regex PlaceholderPattern();
 
-    public FormatDataTransformer(DtPipe.Transformers.Arrow.Format.FormatOptions options)
+    public FormatDataTransformer(FormatOptions options)
     {
         _skipNull = options.SkipNull;
         foreach (var mapping in options.Format)
         {
             var parts = mapping.Split(':', 2);
-            if (parts.Length == 2)
-            {
-                _mappings[parts[0].Trim()] = parts[1]; // Value is template
-            }
+            if (parts.Length == 2) _mappings[parts[0].Trim()] = parts[1];
         }
     }
 
     public bool HasFormat => _mappings.Count > 0;
 
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        await base.InitializeAsync(columns, ct);
-        if (!HasFormat)
+        if (!HasFormat) return new(columns);
+
+        // A column a template writes is a text; one the input does not have is added, and may be null.
+        var output = columns.Select(column => _mappings.ContainsKey(column.Name)
+            ? new PipeColumnInfo(column.Name, typeof(string), column.IsNullable)
+            : column).ToList();
+        var byName = new StepColumns(columns);
+        foreach (var name in _mappings.Keys.Where(name => !byName.Holds(name)).ToList())
         {
-            return columns;
+            byName.Add(name);
+            output.Add(new PipeColumnInfo(name, typeof(string), true));
         }
 
-        _byName = new StepColumns(columns);
-        // Identify virtual columns (mappings key NOT in input)
-        var virtualColumns = _mappings.Keys.Where(k => !_byName.Holds(k)).ToList();
-        foreach (var name in virtualColumns) _byName.Add(name);
-
-        _realColumnCount = columns.Count;
-        var totalCount = columns.Count + virtualColumns.Count;
-
-        _processors = new ColumnProcessor[totalCount];
-        var targetIndices = new List<int>();
-
-        // Register processors for Input columns (Overwrite)
-        for (int i = 0; i < columns.Count; i++)
+        var templates = new Dictionary<int, Template>();
+        for (int rank = 0; rank < output.Count; rank++)
         {
-            if (_mappings.TryGetValue(columns[i].Name, out var template))
-            {
-                var segments = ParseTemplate(template);
-                var refs = ExtractReferencedColumns(segments);
-                var refIndices = ResolveReferencedIndices(refs, _byName);
-                _processors[i] = new ColumnProcessor(i, segments, refs, refIndices);
-                targetIndices.Add(i);
-            }
+            if (!_mappings.TryGetValue(output[rank].Name, out var text)) continue;
+            var parts = PartsOf(text, byName);
+            templates[rank] = new Template(rank, parts, [.. parts.Where(part => part.Text is null).Select(part => part.Column).Distinct()]);
         }
 
-        // Register processors for Virtual columns (Creation)
-        for (int i = 0; i < virtualColumns.Count; i++)
-        {
-            var name = virtualColumns[i];
-            var template = _mappings[name];
-            var idx = columns.Count + i;
+        _templates = [.. TemplateOrder.Of("format", templates.ToDictionary(t => t.Key, t => t.Value.Reads)).Select(rank => templates[rank])];
+        _readColumns = [.. _templates.SelectMany(template => template.Reads).Where(rank => rank < columns.Count).Distinct().Order()];
 
-            var segments = ParseTemplate(template);
-            var refs = ExtractReferencedColumns(segments);
-            var refIndices = ResolveReferencedIndices(refs, _byName);
-            _processors[idx] = new ColumnProcessor(idx, segments, refs, refIndices);
-            targetIndices.Add(idx);
+        // Under --format-skip-null a template whose every placeholder may read a null may write one: a column another template
+        // writes says so before the templates that read it.
+        foreach (var (column, _, reads) in _templates)
+        {
+            if (_skipNull && reads.Length > 0 && reads.All(rank => output[rank].IsNullable))
+                output[column] = output[column].Nullable();
         }
 
-        // Topological Sort
-        _generationOrder = TopologicalSort(targetIndices, _processors);
-
-        // The input columns some template reads, each read off the batch at the start of a row: a template that writes one
-        // overwrites its cell, and the generation order runs it before every other template that reads it.
-        _readColumns = targetIndices
-            .SelectMany(idx => _processors[idx].ReferencedIndices)
-            .Where(refIdx => refIdx < columns.Count)
-            .Distinct()
-            .Order()
-            .ToArray();
-
-        // Build Output Schema
-        var newColumns = new List<PipeColumnInfo>(totalCount);
-
-        // Add Inputs (changed to string if overwritten)
-        for (int i = 0; i < columns.Count; i++)
-        {
-            if (_mappings.ContainsKey(columns[i].Name))
-            {
-                newColumns.Add(new PipeColumnInfo(columns[i].Name, typeof(string), columns[i].IsNullable));
-            }
-            else
-            {
-                newColumns.Add(columns[i]);
-            }
-        }
-
-        // Add Virtuals (always String, assuming nullable for safety)
-        foreach (var name in virtualColumns)
-        {
-            newColumns.Add(new PipeColumnInfo(name, typeof(string), true));
-        }
-
-        // Under --format-skip-null a template whose every placeholder may read a null may write one. In the generation
-        // order, so a column another template writes already says whether it may be null.
-        foreach (var idx in _generationOrder)
-        {
-            var read = _processors[idx].ReferencedIndices;
-            if (_skipNull && read.Length > 0 && read.All(i => newColumns[i].IsNullable))
-                newColumns[idx] = newColumns[idx].Nullable();
-        }
-
-        _writtenFields = new Field?[totalCount];
-        foreach (var idx in targetIndices)
-            _writtenFields[idx] = ArrowTypeMapper.GetField(newColumns[idx].Name, typeof(string), newColumns[idx].IsNullable);
-        return newColumns;
+        _outputColumns = [.. output];
+        return new(_outputColumns);
     }
 
-    // The field of each column the templates write, by its index in the output; null for a column handed on as it came.
-    private Field?[]? _writtenFields;
-    // The input columns some template reads, by index.
-    private int[] _readColumns = [];
-    // The schema of the batches handed on for the last input schema seen, which every batch of a stream shares.
-    private (Schema In, Schema Out)? _batchSchema;
-
-    /// <summary>
-    /// The schema of the batch made of a batch of <paramref name="input"/>: a column the templates write is text, any other
-    /// keeps the field it arrived in, its unit, zone and extension included, since its cells go on as they are.
-    /// </summary>
-    private Schema BatchSchema(Schema input)
+    private static Part[] PartsOf(string template, StepColumns byName)
     {
-        if (_batchSchema is { } known && ReferenceEquals(known.In, input)) return known.Out;
-
-        var fields = new Field[_processors!.Length];
-        for (int i = 0; i < fields.Length; i++)
-            fields[i] = _processors[i].Segments == null ? input.GetFieldByIndex(i) : _writtenFields![i]!;
-        var output = new Schema(fields, input.Metadata);
-        _batchSchema = (input, output);
-        return output;
+        var parts = new List<Part>();
+        int read = 0;
+        foreach (Match match in PlaceholderPattern().Matches(template))
+        {
+            // A name no column has stays in the text as it is written.
+            if (!byName.TryFind("--format", match.Groups[1].Value, out var rank)) continue;
+            if (match.Index > read) parts.Add(new(template[read..match.Index]));
+            parts.Add(new(null, rank, match.Value, match.Groups[2].Success ? $"{{0:{match.Groups[2].Value}}}" : null));
+            read = match.Index + match.Length;
+        }
+        if (read < template.Length) parts.Add(new(template[read..]));
+        return [.. parts];
     }
 
-    /// <summary>
-    /// Writes each template's column for every row of <paramref name="batch"/>, in the generation order: a placeholder
-    /// reads the cell the batch holds or, for a column another template writes, the text written earlier in the row.
-    /// Every other column is handed on as it came.
-    /// </summary>
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_processors == null || _writtenFields == null || _generationOrder == null)
-            return new ValueTask<RecordBatch?>(batch);
+        if (_templates.Length == 0) return new(batch);
 
-        int rowCount = batch.Length;
-        int totalColumns = _processors.Length;
+        var readers = System.Array.ConvertAll(_readColumns, rank => ArrowTypeMap.CompileValueReader(batch.Column(rank), batch.Schema.GetFieldByIndex(rank)));
+        var written = new StringArray.Builder?[_outputColumns.Length];
+        foreach (var template in _templates) written[template.Column] = new StringArray.Builder();
 
-        var readers = new Func<int, object?>[_readColumns.Length];
-        for (int r = 0; r < _readColumns.Length; r++)
-            readers[r] = ArrowTypeMap.CompileValueReader(batch.Column(_readColumns[r]), batch.Schema.GetFieldByIndex(_readColumns[r]));
-
-        var builders = new StringArray.Builder?[totalColumns];
-        foreach (var idx in _generationOrder)
-            builders[idx] = new StringArray.Builder();
-
-        // The cells of the current row a template may read, by column index: read off the batch, or written by a template.
-        var cells = new object?[totalColumns];
-        var sb = new System.Text.StringBuilder(128);
-
-        for (int row = 0; row < rowCount; row++)
+        // The values of a row a template may read, by rank: those of the batch, then the text of a template in place of its column's.
+        var row = new object?[_outputColumns.Length];
+        var text = new StringBuilder(128);
+        for (int i = 0; i < batch.Length; i++)
         {
-            for (int c = _realColumnCount; c < totalColumns; c++) cells[c] = null;
-            for (int r = 0; r < _readColumns.Length; r++) cells[_readColumns[r]] = readers[r](row);
+            System.Array.Clear(row);
+            for (int c = 0; c < readers.Length; c++) row[_readColumns[c]] = readers[c](i);
 
-            foreach (var idx in _generationOrder)
+            foreach (var template in _templates)
             {
-                var proc = _processors[idx];
-                if (_skipNull && proc.ReferencedIndices.Length > 0 && AllNull(cells, proc.ReferencedIndices))
-                {
-                    cells[idx] = null;
-                    builders[idx]!.AppendNull();
-                    continue;
-                }
-
-                sb.Clear();
-                foreach (var segment in proc.Segments)
-                {
-                    if (segment.IsLiteral)
-                    {
-                        sb.Append(segment.Value);
-                        continue;
-                    }
-
-                    var val = cells[segment.ColumnIndex];
-                    if (val == null) continue;
-                    if (ValueText.HasNone(val)) throw NoTextForm(idx, segment, val);
-                    if (segment.CompositeFormat != null)
-                    {
-                        try
-                        {
-                            sb.AppendFormat(System.Globalization.CultureInfo.InvariantCulture, segment.CompositeFormat, val);
-                        }
-                        catch (FormatException)
-                        {
-                            sb.Append(ValueText.Of(val));
-                        }
-                    }
-                    else
-                    {
-                        sb.Append(ValueText.Of(val));
-                    }
-                }
-
-                var text = sb.ToString();
-                cells[idx] = text;
-                builders[idx]!.Append(text);
+                var value = _skipNull && template.Reads.Length > 0 && ReadsNullsAlone(template, row) ? null : Render(template, row, text);
+                row[template.Column] = value;
+                written[template.Column]!.Append(value);
             }
         }
 
-        var resultArrays = new IArrowArray[totalColumns];
-        for (int colIdx = 0; colIdx < totalColumns; colIdx++)
-        {
-            // A column handed on as it came is reused in the output batch: retained, so the segment runner can dispose
-            // the input without freeing buffers this output still points at.
-            resultArrays[colIdx] = builders[colIdx] is { } builder
-                ? builder.Build()
-                : ArrowOwnership.RetainArray(batch.Column(colIdx));
-        }
-
-        return new ValueTask<RecordBatch?>(new RecordBatch(BatchSchema(batch.Schema), resultArrays, rowCount));
+        return new(ArrowColumnOperations.Rewrite(batch, _outputColumns, rank => written[rank]?.Build()));
     }
 
-    // A template whose every placeholder reads a null writes a null under --format-skip-null.
-    private static bool AllNull(object?[] cells, int[] indices)
+    private static bool ReadsNullsAlone(Template template, object?[] row)
     {
-        foreach (var index in indices)
-            if (cells[index] is not null) return false;
+        foreach (var rank in template.Reads)
+            if (row[rank] is not null) return false;
         return true;
     }
 
-    /// <summary>
-    /// The refusal of a value with no text form under a placeholder: <c>sb.Append</c> would write the name of
-    /// its type. <paramref name="target"/> indexes the produced column, in the output schema.
-    /// </summary>
-    private InvalidCastException NoTextForm(int target, TemplateSegment segment, object value)
+    private string Render(Template template, object?[] row, StringBuilder text)
     {
-        var placeholder = segment.Format is null ? $"{{{segment.SourceColumnName}}}" : $"{{{segment.SourceColumnName}:{segment.Format}}}";
-        return new InvalidCastException(
-            $"Column '{_writtenFields![target]!.Name}' is produced by --format, and the placeholder {placeholder} " +
+        text.Clear();
+        foreach (var part in template.Parts)
+        {
+            if (part.Text is not null)
+            {
+                text.Append(part.Text);
+                continue;
+            }
+
+            if (row[part.Column] is not { } value) continue;
+            if (ValueText.HasNone(value)) throw NoTextForm(template, part, value);
+            if (part.Format is null)
+            {
+                text.Append(ValueText.Of(value));
+                continue;
+            }
+
+            try
+            {
+                text.AppendFormat(CultureInfo.InvariantCulture, part.Format, value);
+            }
+            catch (FormatException)
+            {
+                text.Append(ValueText.Of(value));
+            }
+        }
+        return text.ToString();
+    }
+
+    /// <summary>The refusal of a value with no text form under a placeholder: appended, it would write the name of its type.</summary>
+    private InvalidCastException NoTextForm(Template template, Part part, object value)
+        => new($"Column '{_outputColumns[template.Column].Name}' is produced by --format, and the placeholder {part.Placeholder} " +
             $"reads a value of type {value.GetType().Name}, which has no text form: its text would be the name of its type. " +
             "Write it as text first, with --compute, or convert it in the SQL query.");
-    }
-
-    private TemplateSegment[] ParseTemplate(string template)
-    {
-        var segments = new List<TemplateSegment>();
-        var matches = PlaceholderPattern().Matches(template);
-        int lastIndex = 0;
-
-        foreach (Match match in matches)
-        {
-            if (match.Index > lastIndex)
-            {
-                // Literal before match
-                segments.Add(TemplateSegment.CreateLiteral(template.Substring(lastIndex, match.Index - lastIndex)));
-            }
-
-            var colName = match.Groups[1].Value;
-            var format = match.Groups[2].Success ? match.Groups[2].Value : null;
-
-            if (_byName!.TryFind("--format", colName, out var idx))
-            {
-                segments.Add(TemplateSegment.CreateColumn(idx, format, colName));
-            }
-            else
-            {
-                // Unresolved column -> Treat as literal text (original match)
-                segments.Add(TemplateSegment.CreateLiteral(match.Value));
-            }
-
-            lastIndex = match.Index + match.Length;
-        }
-
-        if (lastIndex < template.Length)
-        {
-            segments.Add(TemplateSegment.CreateLiteral(template.Substring(lastIndex)));
-        }
-
-        return segments.ToArray();
-    }
-
-    private int[] TopologicalSort(List<int> targets, ColumnProcessor[] processors)
-    {
-        // Simple Kahn's algorithm or DFS
-        // Nodes are indices in `targets`.
-        // Dependency: If A refers to B, and B is in `targets`, B -> A (B must be processed before A)
-
-        var visited = new HashSet<int>();
-        var sorted = new List<int>();
-        var recursionStack = new HashSet<int>();
-
-        void Visit(int u)
-        {
-            if (recursionStack.Contains(u)) throw new InvalidOperationException($"Cycle detected in format dependencies for column index {u}");
-            if (visited.Contains(u)) return;
-
-            recursionStack.Add(u);
-
-            // Depends on...
-            if (processors[u].ReferencedColumns != null)
-            {
-                foreach (var refColName in processors[u].ReferencedColumns!)
-                {
-                    if (_byName!.TryFind("--format", refColName, out var refIdx))
-                    {
-                        // If the referenced column is also a target, visit it first
-                        // Ignore self-references (A -> A) as they simply use the original value
-                        if (targets.Contains(refIdx) && refIdx != u)
-                        {
-                            Visit(refIdx);
-                        }
-                    }
-                }
-            }
-
-            recursionStack.Remove(u);
-            visited.Add(u);
-            sorted.Add(u);
-        }
-
-        foreach (var t in targets)
-        {
-            Visit(t);
-        }
-
-        return sorted.ToArray();
-    }
-
-    private static HashSet<string> ExtractReferencedColumns(TemplateSegment[] segments)
-    {
-        var result = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var segment in segments)
-        {
-            // If it has a SourceColumnName (we stored it for dependency resolution)
-            if (!segment.IsLiteral && segment.SourceColumnName != null)
-            {
-                result.Add(segment.SourceColumnName);
-            }
-        }
-        return result;
-    }
-
-    private static int[] ResolveReferencedIndices(HashSet<string> refs, StepColumns byName)
-    {
-        var indices = new List<int>(refs.Count);
-        foreach (var r in refs)
-        {
-            if (byName.TryFind("--format", r, out var idx))
-            {
-                indices.Add(idx);
-            }
-        }
-        return indices.ToArray();
-    }
-
-    // Private helper methods
-
-
-    private readonly struct TemplateSegment
-    {
-        public readonly bool IsLiteral;
-        public readonly string? Value; // Literal text OR Format specifier
-        public readonly int ColumnIndex;
-        public readonly string? SourceColumnName; // For dependency resolution
-        // The composite format of a placeholder's format specifier, "{0:spec}", built once.
-        public readonly string? CompositeFormat;
-        public string? Format => !IsLiteral ? Value : null;
-
-        private TemplateSegment(bool isLiteral, string? value, int columnIndex, string? sourceColumnName)
-        {
-            IsLiteral = isLiteral;
-            Value = value;
-            ColumnIndex = columnIndex;
-            SourceColumnName = sourceColumnName;
-            CompositeFormat = !isLiteral && value != null ? $"{{0:{value}}}" : null;
-        }
-
-        public static TemplateSegment CreateLiteral(string text) => new(true, text, -1, null);
-        public static TemplateSegment CreateColumn(int index, string? format, string colName) => new(false, format, index, colName);
-    }
-
-    private readonly struct ColumnProcessor
-    {
-        public readonly int Index;
-        public readonly TemplateSegment[] Segments;
-        public readonly HashSet<string> ReferencedColumns;
-
-        public readonly int[] ReferencedIndices;
-
-        public ColumnProcessor(int index, TemplateSegment[] segments, HashSet<string> referencedColumns, int[] referencedIndices)
-        {
-            Index = index;
-            Segments = segments;
-            ReferencedColumns = referencedColumns;
-            ReferencedIndices = referencedIndices;
-        }
-    }
 }
