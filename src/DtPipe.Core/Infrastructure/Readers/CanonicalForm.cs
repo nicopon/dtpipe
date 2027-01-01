@@ -127,29 +127,15 @@ public sealed class CanonicalForm
             case TimestampType { Unit: not TimeUnit.Microsecond } t: return With(field, new TimestampType(TimeUnit.Microsecond, t.Timezone));
             case Time32Type or Time64Type { Unit: TimeUnit.Nanosecond }: return With(field, new Time64Type(TimeUnit.Microsecond));
             case DurationType { Unit: not TimeUnit.Microsecond }: return With(field, DurationType.Microsecond);
-            case MapType map:
-                {
-                    var (key, value) = (FormOf(map.KeyField), FormOf(map.ValueField));
-                    return ReferenceEquals(key, map.KeyField) && ReferenceEquals(value, map.ValueField) ? field : With(field, new MapType(key, value, map.KeySorted));
-                }
-            case ListType list:
-                {
-                    var item = FormOf(list.ValueField);
-                    return ReferenceEquals(item, list.ValueField) ? field : With(field, new ListType(item));
-                }
             case LargeListType or ListViewType or LargeListViewType or FixedSizeListType:
                 return With(field, new ListType(FormOf(((NestedType)field.DataType).Fields[0])));
-            case StructType structure:
-                {
-                    var fields = structure.Fields.Select(FormOf).ToList();
-                    return fields.Zip(structure.Fields).All(pair => ReferenceEquals(pair.First, pair.Second)) ? field : With(field, new StructType(fields));
-                }
             default:
-                return field;
+                return With(field, ArrowRetype.With(field.DataType, FormOf));
         }
     }
 
-    private static Field With(Field field, IArrowType type) => new(field.Name, type, field.IsNullable, field.HasMetadata ? field.Metadata : null);
+    private static Field With(Field field, IArrowType type)
+        => ReferenceEquals(type, field.DataType) ? field : new(field.Name, type, field.IsNullable, field.HasMetadata ? field.Metadata : null);
 
     // The field of a type an extension stood for, which its own Arrow type now says.
     private static Field Stored(Field field, IArrowType type)

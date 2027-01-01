@@ -30,28 +30,16 @@ public static class DeltaCheckpoint
 
     public static async IAsyncEnumerable<DeltaAction> ReadAsync(IDeltaStore store, string key, [EnumeratorCancellation] CancellationToken ct)
     {
-        await using var stream = await store.OpenRead(key).OpenReadAsync(ct).ConfigureAwait(false);
-        using var file = new StreamRandomAccessFile(stream);
-        await using var reader = new ParquetFileReader(file, ownsFile: false, ReadOptions);
-
         var column = new ColumnPath(store.Location, key);
         var buffer = new ArrayBufferWriter<byte>();
         using var writer = new Utf8JsonWriter(buffer);
-        var row = 0;
-        await foreach (var batch in reader.ReadAllAsync(cancellationToken: ct).ConfigureAwait(false))
+        await foreach (var (batch, index, row) in RowsAsync(store, key, ct).ConfigureAwait(false))
         {
-            using (batch)
-            {
-                for (var i = 0; i < batch.Length; i++)
-                {
-                    row++;
-                    buffer.Clear();
-                    writer.Reset(buffer);
-                    WriteRow(writer, batch, i, column);
-                    writer.Flush();
-                    yield return DeltaLogJson.ReadAction(buffer.WrittenSpan, key, row);
-                }
-            }
+            buffer.Clear();
+            writer.Reset(buffer);
+            WriteRow(writer, batch, index, column);
+            writer.Flush();
+            yield return DeltaLogJson.ReadAction(buffer.WrittenSpan, key, row);
         }
     }
 
@@ -59,26 +47,28 @@ public static class DeltaCheckpoint
     internal static async IAsyncEnumerable<(ReadOnlyMemory<byte> Line, int Row)> ReadLinesAsync(
         IDeltaStore store, string key, [EnumeratorCancellation] CancellationToken ct)
     {
+        var column = new ColumnPath(store.Location, key);
+        await foreach (var (batch, index, row) in RowsAsync(store, key, ct).ConfigureAwait(false))
+        {
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+                WriteRow(writer, batch, index, column);
+            yield return (buffer.WrittenMemory, row);
+        }
+    }
+
+    // Each row of the checkpoint, by its batch and its index in it, numbered from 1; a batch is disposed once its rows are read.
+    private static async IAsyncEnumerable<(RecordBatch Batch, int Index, int Row)> RowsAsync(
+        IDeltaStore store, string key, [EnumeratorCancellation] CancellationToken ct)
+    {
         await using var stream = await store.OpenRead(key).OpenReadAsync(ct).ConfigureAwait(false);
         using var file = new StreamRandomAccessFile(stream);
         await using var reader = new ParquetFileReader(file, ownsFile: false, ReadOptions);
 
-        var column = new ColumnPath(store.Location, key);
         var row = 0;
         await foreach (var batch in reader.ReadAllAsync(cancellationToken: ct).ConfigureAwait(false))
-        {
             using (batch)
-            {
-                for (var i = 0; i < batch.Length; i++)
-                {
-                    row++;
-                    var buffer = new ArrayBufferWriter<byte>();
-                    using (var writer = new Utf8JsonWriter(buffer))
-                        WriteRow(writer, batch, i, column);
-                    yield return (buffer.WrittenMemory, row);
-                }
-            }
-        }
+                for (var i = 0; i < batch.Length; i++) yield return (batch, i, ++row);
     }
 
     // A row leaves out its null columns, which are the actions it is not.

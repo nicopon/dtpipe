@@ -42,23 +42,8 @@ internal sealed class S3ObjectUri
     public static bool TryParse(string connectionString, out S3ObjectUri? uri)
     {
         uri = null;
-        if (string.IsNullOrWhiteSpace(connectionString)) return false;
+        if (ObjectAddress.Of(connectionString, SupportedSchemes) is not var (scheme, bucket, key) || bucket.Any(char.IsWhiteSpace)) return false;
 
-        var schemeEnd = connectionString.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd <= 0) return false;
-
-        var scheme = connectionString[..schemeEnd];
-        if (!SupportedSchemes.Contains(scheme)) return false;
-
-        var remainder = connectionString[(schemeEnd + 3)..];
-        var slash = remainder.IndexOf('/');
-        // A bucket on its own is not a location: there are no bytes to read or write.
-        if (slash <= 0 || slash == remainder.Length - 1) return false;
-
-        var bucket = remainder[..slash];
-        if (bucket.Any(char.IsWhiteSpace)) return false;
-
-        var key = remainder[(slash + 1)..];
         uri = new S3ObjectUri
         {
             Scheme = scheme,

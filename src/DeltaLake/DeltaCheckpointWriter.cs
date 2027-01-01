@@ -297,36 +297,27 @@ public static partial class DeltaCheckpointWriter
     }
 
     private static Int64Array Longs<T>(T?[] items, Func<T, long?> get) where T : class
-    {
-        var builder = new Int64Array.Builder().Reserve(items.Length);
-        foreach (var item in items)
-        {
-            var value = item is null ? null : get(item);
-            if (value is null) builder.AppendNull(); else builder.Append(value.Value);
-        }
-        return builder.Build();
-    }
+        => Values<T, long, Int64Array, Int64Array.Builder>(items, get, new Int64Array.Builder());
 
     private static Int32Array Ints<T>(T?[] items, Func<T, int?> get) where T : class
-    {
-        var builder = new Int32Array.Builder().Reserve(items.Length);
-        foreach (var item in items)
-        {
-            var value = item is null ? null : get(item);
-            if (value is null) builder.AppendNull(); else builder.Append(value.Value);
-        }
-        return builder.Build();
-    }
+        => Values<T, int, Int32Array, Int32Array.Builder>(items, get, new Int32Array.Builder());
 
     private static BooleanArray Bools<T>(T?[] items, Func<T, bool?> get) where T : class
+        => Values<T, bool, BooleanArray, BooleanArray.Builder>(items, get, new BooleanArray.Builder());
+
+    private static TArray Values<T, TValue, TArray, TBuilder>(T?[] items, Func<T, TValue?> get, TBuilder builder)
+        where T : class
+        where TValue : struct
+        where TArray : IArrowArray
+        where TBuilder : class, IArrowArrayBuilder<TValue, TArray, TBuilder>
     {
-        var builder = new BooleanArray.Builder().Reserve(items.Length);
+        builder.Reserve(items.Length);
         foreach (var item in items)
         {
             var value = item is null ? null : get(item);
             if (value is null) builder.AppendNull(); else builder.Append(value.Value);
         }
-        return builder.Build();
+        return builder.Build(default);
     }
 
     private static ListArray Lists<T>(T?[] items, Func<T, IReadOnlyList<string>?> get) where T : class

@@ -86,23 +86,12 @@ internal sealed class AzureBlobUri
     public static bool TryParse(string connectionString, out AzureBlobUri? uri)
     {
         uri = null;
-        if (string.IsNullOrWhiteSpace(connectionString)) return false;
-
-        var schemeEnd = connectionString.IndexOf("://", StringComparison.Ordinal);
-        if (schemeEnd <= 0) return false;
-
-        var scheme = connectionString[..schemeEnd];
-        if (!SupportedSchemes.Contains(scheme)) return false;
-
-        var remainder = connectionString[(schemeEnd + 3)..];
-        var slash = remainder.IndexOf('/');
-        if (slash <= 0 || slash == remainder.Length - 1) return false;
+        if (ObjectAddress.Of(connectionString, SupportedSchemes) is not var (scheme, authority, key)) return false;
 
         string container;
         string? host = null;
         if (scheme.Equals("abfss", StringComparison.OrdinalIgnoreCase))
         {
-            var authority = remainder[..slash];
             var at = authority.IndexOf('@');
             if (at <= 0 || at == authority.Length - 1 || authority.IndexOf('@', at + 1) >= 0) return false;
             container = authority[..at];
@@ -111,11 +100,10 @@ internal sealed class AzureBlobUri
         }
         else
         {
-            container = remainder[..slash];
+            container = authority;
             if (container.Any(char.IsWhiteSpace)) return false;
         }
 
-        var key = remainder[(slash + 1)..];
         uri = new AzureBlobUri
         {
             Scheme = scheme,

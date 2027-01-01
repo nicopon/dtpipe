@@ -66,8 +66,6 @@ public sealed record ContractChange(string Column, ContractChangeKind Kind, bool
 /// </remarks>
 public static class ContractDiff
 {
-    private const string ExtensionKey = "ARROW:extension:name";
-
     /// <summary>Every change from <paramref name="older"/> to <paramref name="newer"/>.</summary>
     public static IReadOnlyList<ContractChange> Compare(DataContract older, DataContract newer)
         => Compare(older.ToArrowSchema(), newer.ToArrowSchema());
@@ -208,7 +206,7 @@ public static class ContractDiff
         };
 
     private static string? Extension(Field field)
-        => field.Metadata is not null && field.Metadata.TryGetValue(ExtensionKey, out var name) ? name : null;
+        => field.Metadata is not null && field.Metadata.TryGetValue(ArrowExtensionInfo.NameKey, out var name) ? name : null;
 
     /// <summary>
     /// The type as the contract spells it, so a message names what the file says rather than a

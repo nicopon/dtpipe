@@ -40,7 +40,7 @@ public static class ArrowTypeMapper
     /// <see cref="FixedSizeBinaryType"/> always maps to <c>typeof(byte[])</c> regardless of byte width;
     /// use <see cref="GetClrTypeFromField"/> to resolve semantic types via extension metadata (e.g. arrow.uuid → Guid).
     /// </summary>
-    public static Type GetClrType(IArrowType type) => Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetClrType(type);
+    public static Type GetClrType(IArrowType type) => ArrowTypeMap.GetClrType(type);
 
     /// <summary>
     /// Returns the CLR type for a given Arrow <see cref="Field"/>, checking extension metadata first.
@@ -49,7 +49,7 @@ public static class ArrowTypeMapper
     /// <c>ARROW:extension:name = arrow.uuid</c> returns <c>typeof(Guid)</c>.
     /// Falls through to <see cref="GetClrType(IArrowType)"/> for all other types.
     /// </summary>
-    public static Type GetClrTypeFromField(Field field) => Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetClrTypeFromField(field);
+    public static Type GetClrTypeFromField(Field field) => ArrowTypeMap.GetClrTypeFromField(field);
 
     /// <summary>
     /// Extracts the value at <paramref name="index"/> from <paramref name="array"/>,
@@ -85,16 +85,7 @@ public static class ArrowTypeMapper
     /// through it would replace a fail-closed schema error with a reflected shape — a Postgres
     /// 'point' would silently become a struct of Npgsql's internals rather than being refused.
     /// </remarks>
-    public static Apache.Arrow.Serialization.Mapping.ArrowTypeResult GetLogicalType(Type clrType)
-    {
-        if (TryGetCollectionElementType(clrType, out var elementType))
-        {
-            var item = ArrowTypeMap.GetField("item", GetLogicalType(elementType), isNullable: true);
-            return new Apache.Arrow.Serialization.Mapping.ArrowTypeResult(new ListType(item));
-        }
-
-        return ArrowTypeMap.GetLogicalType(clrType);
-    }
+    public static ArrowTypeResult GetLogicalType(Type clrType) => GetLogicalType(clrType, null, null);
 
     /// <summary>
     /// The same mapping, answering instead of throwing, so a reader can ask whether a column type
@@ -106,7 +97,7 @@ public static class ArrowTypeMapper
     /// no Arrow form here, and the adapter that asked renders it as JSON — in the adapter, which
     /// is where such a decision belongs.
     /// </remarks>
-    public static bool TryGetLogicalType(Type clrType, out Apache.Arrow.Serialization.Mapping.ArrowTypeResult result)
+    public static bool TryGetLogicalType(Type clrType, out ArrowTypeResult result)
     {
         if (!TryGetCollectionElementType(clrType, out var elementType))
             return ArrowTypeMap.TryGetLogicalType(clrType, out result);
@@ -117,8 +108,7 @@ public static class ArrowTypeMapper
             return false;
         }
 
-        result = new Apache.Arrow.Serialization.Mapping.ArrowTypeResult(
-            new ListType(ArrowTypeMap.GetField("item", element, isNullable: true)));
+        result = new ArrowTypeResult(new ListType(ArrowTypeMap.GetField("item", element, isNullable: true)));
         return true;
     }
 
@@ -152,8 +142,7 @@ public static class ArrowTypeMapper
         return true;
     }
 
-    public static Apache.Arrow.Field GetField(string name, Type clrType, bool isNullable = true) =>
-        Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetField(name, GetLogicalType(clrType), isNullable);
+    public static Field GetField(string name, Type clrType, bool isNullable = true) => GetField(name, clrType, isNullable, null, null);
 
     /// <summary>
     /// Same field, given what the source declared about a numeric column. Only a decimal reads
@@ -161,18 +150,17 @@ public static class ArrowTypeMapper
     /// CLR type alone. A column whose source declares nothing takes
     /// <see cref="ArrowTypeMap.DefaultDecimalType"/>, marked undeclared.
     /// </summary>
-    public static Apache.Arrow.Field GetField(string name, Type clrType, bool isNullable, int? precision, int? scale) =>
-        Apache.Arrow.Serialization.Mapping.ArrowTypeMap.GetField(
-            name, GetLogicalType(clrType, precision, scale), isNullable);
+    public static Field GetField(string name, Type clrType, bool isNullable, int? precision, int? scale) =>
+        ArrowTypeMap.GetField(name, GetLogicalType(clrType, precision, scale), isNullable);
 
     /// <inheritdoc cref="ArrowTypeMap.GetLogicalType(Type, int?, int?)"/>
-    public static Apache.Arrow.Serialization.Mapping.ArrowTypeResult GetLogicalType(Type clrType, int? precision, int? scale)
+    public static ArrowTypeResult GetLogicalType(Type clrType, int? precision, int? scale)
     {
         // A list's width is its element's.
         if (TryGetCollectionElementType(clrType, out var elementType))
         {
             var item = ArrowTypeMap.GetField("item", GetLogicalType(elementType, precision, scale), isNullable: true);
-            return new Apache.Arrow.Serialization.Mapping.ArrowTypeResult(new ListType(item));
+            return new ArrowTypeResult(new ListType(item));
         }
 
         return ArrowTypeMap.GetLogicalType(clrType, precision, scale);
