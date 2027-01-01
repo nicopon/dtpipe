@@ -56,12 +56,7 @@ public class SecretCommand : Command
 
         var table = new Table();
         table.AddColumn("Alias");
-        table.AddColumn("Preview (First 10 chars)");
-        foreach (var (alias, secret) in secrets)
-        {
-            var preview = secret.Length > 10 ? secret[..10] + "..." : secret;
-            table.AddRow(Markup.Escape(alias), $"[grey]{Markup.Escape(preview)}[/]");
-        }
+        foreach (var (alias, _) in secrets) table.AddRow(Markup.Escape(alias));
         _console.Write(table);
     });
 

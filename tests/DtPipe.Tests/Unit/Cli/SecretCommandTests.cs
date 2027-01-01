@@ -23,8 +23,21 @@ public class SecretCommandTests
         var output = await RunAsync(args);
 
         Assert.Contains(args[0] == "get" ? "'gone[1]' not found" : "db[1]", output);
-        if (args[0] == "list") Assert.Contains("[red]a", output);
         Assert.DoesNotContain("Exception", output);
+    }
+
+    [Fact]
+    public async Task The_List_Names_The_Aliases_And_Shows_No_Part_Of_A_Secret()
+    {
+        _secrets.SetSecret("pg-pass", "hunter2");
+        _secrets.SetSecret("prod-db", "pg:Host=prod;Password=hunter2");
+
+        var output = await RunAsync(["list"]);
+
+        Assert.Contains("pg-pass", output);
+        Assert.Contains("prod-db", output);
+        Assert.DoesNotContain("hunter2", output);
+        Assert.DoesNotContain("pg:Host", output);
     }
 
     [Theory]
