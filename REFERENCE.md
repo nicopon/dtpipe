@@ -1175,6 +1175,9 @@ branch-name:
 
 ### Transformer YAML reference
 
+Each step is an entry of `transformers:` that names its `type`. One that names none is refused, at its
+line: skipped, it would let out as it came the value it was written to hide.
+
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |

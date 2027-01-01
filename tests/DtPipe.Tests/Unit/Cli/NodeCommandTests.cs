@@ -91,15 +91,6 @@ public sealed class NodeCommandTests
     }
 
     [Fact]
-    public void A_Step_The_Reader_Of_A_Job_File_Leaves_Out_Is_Refused_And_One_It_Keeps_Is_Not()
-    {
-        const string Brick = "customers:\n  input: csv:c.csv\n  transformers:\n    - type: null\n      mappings: { email: ~ }\n";
-
-        Assert.Null(NodeBricks.LostStepRefusal(Brick));
-        Assert.Contains("'customers' holds a step that names no type", NodeBricks.LostStepRefusal(Brick + "    - mappings: { name: '' }\n"));
-    }
-
-    [Fact]
     public void A_Credential_Written_As_A_Reference_Passes()
     {
         var (bricks, refusal) = NodeBricks.Read("a:\n  input: \"pg:Host=h;Database=d;Password=${{PW}}\"\nb:\n  output: \"pg:Host=h;Password=keyring://pw\"\n");

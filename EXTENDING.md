@@ -330,16 +330,17 @@ anything beyond what `ComponentCatalog.TryGetComponentName` supplies is skipped 
 
 ### Step 5 — YAML syntax
 
-The YAML key must match `ComponentName`. The `mappings` dictionary structure varies by transformer.
+A step names its transformer by `type`, which is the `ComponentName`; one with no `type` is refused.
+The `mappings` dictionary structure varies by transformer.
 
 ```yaml
 transformers:
-  - my:
-      mappings:
-        ColumnA: ~         # key = column name; value semantics depend on transformer
-        ColumnB: someValue
-      options:
-        my-mode: fast      # matches [ComponentOption] names (hyphenated)
+  - type: my
+    mappings:
+      ColumnA: ~         # key = column name; value semantics depend on transformer
+      ColumnB: someValue
+    options:
+      my-mode: fast      # matches [ComponentOption] names (hyphenated)
 ```
 
 ---

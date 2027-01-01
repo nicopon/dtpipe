@@ -81,7 +81,10 @@ public static class JobFileParser
             // own branch declares, so the union of the branches resolves every token as its own branch would.
             var branches = Branches(content);
             foreach (var (alias, branch) in branches)
+            {
                 if (DtPipe.Cli.Pipeline.RetiredOptions.KeyRefusal(alias, branch) is { } retired) throw new InvalidOperationException(retired);
+                RequireStepTypes(alias, branch);
+            }
             var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
             using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union) : null;
@@ -190,24 +193,21 @@ public static class JobFileParser
             throw new InvalidOperationException("The job file is empty or invalid. A job file must define at least one named branch (DAG format).");
         }
 
-        // Successfully loaded as a DAG. Now handle transformers for each branch.
-        var rootMap = deserializer.Deserialize<Dictionary<string, object>>(content);
-        foreach (var alias in branches.Keys)
-        {
-            if (rootMap != null && rootMap.TryGetValue(alias, out var branchObj) && branchObj is System.Collections.IDictionary branchData)
-            {
-                if (branchData.Contains("transformers") && branchData["transformers"] is System.Collections.IEnumerable transList)
-                {
-                    var yamlTransformers = transList.Cast<object>()
-                        .Select(t => t as System.Collections.IDictionary)
-                        .Where(t => t != null)
-                        .Cast<System.Collections.IDictionary>()
-                        .ToList();
-                    branches[alias] = branches[alias] with { Transformers = ParseTransformers(yamlTransformers) };
-                }
-            }
-        }
         return branches;
+    }
+
+    /// <summary>
+    /// Refuses a step that names no type, at its line: no factory answers for it, and a job that left it out would hand on what the
+    /// step was written to hide, with exit code 0.
+    /// </summary>
+    private static void RequireStepTypes(string alias, YamlDotNet.RepresentationModel.YamlMappingNode branch)
+    {
+        if (!branch.Children.TryGetValue(DtPipe.Jobs.JobKeys.Transformers, out var steps) || steps is not YamlDotNet.RepresentationModel.YamlSequenceNode list) return;
+        foreach (var step in list.Children)
+        {
+            if (step is YamlDotNet.RepresentationModel.YamlMappingNode named && DtPipe.Jobs.JobYaml.Scalar(named, "type") is { Length: > 0 }) continue;
+            throw new YamlException(step.Start, step.End, $"Branch '{alias}' holds a step that names no type, so nothing says what it does: write '- type: …' and its settings beside it.");
+        }
     }
 
     /// <summary>
@@ -345,50 +345,6 @@ public static class JobFileParser
     internal static string InterpolateVariables(string content, DtPipe.Cli.Security.ISecretsManager? secretsManager) =>
         DtPipe.Cli.Expressions.CompositeStringContentResolver.Standard(secretsManager)
             .ResolveAsync(content).GetAwaiter().GetResult() ?? content;
-
-    private static List<TransformerConfig>? ParseTransformers(List<System.Collections.IDictionary>? transformers)
-    {
-        if (transformers is null || transformers.Count == 0)
-            return null;
-
-        var result = new List<TransformerConfig>();
-
-        foreach (var dict in transformers)
-        {
-            if (dict.Contains("type"))
-            {
-                var typeObj = dict["type"];
-                var config = new TransformerConfig { Type = typeObj?.ToString() ?? string.Empty };
-
-                if (dict.Contains("mappings") && dict["mappings"] is System.Collections.IDictionary mDict)
-                    config = config with { Mappings = ParseStringDictionary(mDict) };
-
-                if (dict.Contains("options") && dict["options"] is System.Collections.IDictionary oDict)
-                    config = config with { Options = ParseStringDictionary(oDict) };
-
-                result.Add(config);
-            }
-            else
-            {
-                Console.Error.WriteLine("Warning: Skipping transformer without 'type' property. The legacy 'shortcut' format is no longer supported.");
-            }
-        }
-
-        return result;
-    }
-
-    private static Dictionary<string, string>? ParseStringDictionary(System.Collections.IDictionary? dict)
-    {
-        if (dict is null) return null;
-
-        var result = new Dictionary<string, string>();
-        foreach (System.Collections.DictionaryEntry kvp in dict)
-        {
-            if (kvp.Key != null)
-                result[kvp.Key.ToString()!] = kvp.Value?.ToString() ?? string.Empty;
-        }
-        return result;
-    }
 
     /// <summary>
     /// Resolves <c>${{…}}</c> in every scalar as it is read.
