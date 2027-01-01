@@ -41,7 +41,7 @@ public static class SampleReportBuilder
         {
             compatibility = SchemaCompatibilityAnalyzer.Analyze(finalSchema, inspectedTarget, dialect, conversion);
             if (inspectedTarget.Exists && finalRows.Count > 0)
-                constraintValidation = SampleValidationService.ValidateDataConstraints(finalRows, finalSchema, inspectedTarget, dialect);
+                constraintValidation = SampleValidationService.ValidateDataConstraints(finalRows, finalSchema, inspectedTarget);
         }
 
         if (keyValidator is not null)

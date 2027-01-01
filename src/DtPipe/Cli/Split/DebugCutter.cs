@@ -276,7 +276,7 @@ public sealed class DebugCutter(
         Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent, bool write,
         HashSet<(string Branch, int Level)> watched, Dictionary<string, JobDefinition> result, List<DebugPiece> pieces)
     {
-        EmitPieces(jobs, alias, info, stop, from, key, isTarget, silent, write, watched, result, pieces);
+        EmitPieces(jobs, alias, info, stop, from, key, isTarget, silent, watched, result, pieces);
         if (!write) return;
 
         // The cursor tracks what the writer wrote, and its state file is read as the next run's start: it advances
@@ -292,7 +292,7 @@ public sealed class DebugCutter(
     }
 
     private void EmitPieces(
-        Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent, bool write,
+        Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent,
         HashSet<(string Branch, int Level)> watched, Dictionary<string, JobDefinition> result, List<DebugPiece> pieces)
     {
         var job = info.Job;

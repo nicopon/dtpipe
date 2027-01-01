@@ -21,16 +21,10 @@ public class DryRunCliController
 
     /// <summary>
     /// Renders what a sample run observed. It does not produce the analysis: the run already
-    /// happened, on the real execution path, and this is handed its result. The controller
-    /// having once owned an analyser of its own is what let a second engine live here.
+    /// happened, on the real execution path, and this is handed its result.
     /// </summary>
-    public async Task RenderAsync(
-        SampleReport result,
-        bool isInteractive = true,
-        CancellationToken ct = default)
+    public void Render(SampleReport result, bool isInteractive = true)
     {
-        await Task.CompletedTask;
-
         if (!isInteractive) return;
 
         if (result.Samples.Count == 0)

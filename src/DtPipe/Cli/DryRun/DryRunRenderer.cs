@@ -255,7 +255,7 @@ public class DryRunRenderer
                 Markup.Escape(col.ColumnName),
                 Markup.Escape(col.SourceColumn?.ClrType.Name ?? "—"),
                 BuildTargetTypeDisplay(col.TargetColumn),
-                BuildStatusDisplay(col.Status, col.Message)
+                BuildStatusDisplay(col.Status)
             );
         }
 
@@ -373,7 +373,7 @@ public class DryRunRenderer
         return $"{Markup.Escape(targetColumn.NativeType)}{constraintSuffix}";
     }
 
-    private static string BuildStatusDisplay(CompatibilityStatus status, string? message)
+    private static string BuildStatusDisplay(CompatibilityStatus status)
     {
         return status switch
         {

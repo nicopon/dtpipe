@@ -111,7 +111,7 @@ public static class OptionBinder
         }
 
         foreach (var (prop, values) in accumulated)
-            SetProperty(target, prop, values, strict);
+            SetProperty(target, prop, values);
     }
 
     private static Dictionary<string, PropertyInfo> BuildFlagToPropertyMap(PropertyInfo[] props, Type type)
@@ -340,10 +340,9 @@ public static class OptionBinder
     /// Assigns one CLI token to a property, through the same conversion the YAML surface uses.
     /// </summary>
     /// <remarks>
-    /// The conversion must stay shared. A per-type <c>if</c> chain here listed the types it knew
-    /// and assigned nothing for the rest, in silence: <c>--row-count 1000</c> on a <c>long</c>
-    /// property wrote 100 rows and exited 0, while the same option in YAML wrote 1000. A type
-    /// this routine cannot convert now refuses the value instead of keeping the default.
+    /// The conversion must stay shared. A per-type <c>if</c> chain here would assign nothing for a
+    /// type it does not list, in silence: the option would keep its default on the command line and
+    /// take its value in YAML. A type this routine cannot convert refuses the value.
     /// </remarks>
     private static void SetValue(object target, PropertyInfo prop, string value)
     {
@@ -353,7 +352,7 @@ public static class OptionBinder
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentException or NotSupportedException)
         {
-            throw new InvalidOperationException(DescribeUnbindableValue(prop, value, ex), ex);
+            throw new InvalidOperationException(DescribeUnbindableValue(prop, value), ex);
         }
     }
 
@@ -366,7 +365,7 @@ public static class OptionBinder
     /// something other than what was asked, which is worse than not running. An enum names its
     /// members, since "Requested value 'Banana' was not found" does not say what would have been.
     /// </remarks>
-    private static string DescribeUnbindableValue(PropertyInfo prop, string value, Exception ex)
+    private static string DescribeUnbindableValue(PropertyInfo prop, string value)
     {
         var type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
         var flag = prop.GetCustomAttribute<ComponentOptionAttribute>()?.Name ?? prop.Name;
@@ -378,7 +377,7 @@ public static class OptionBinder
         return $"'{flag}' cannot take the value '{value}'.{accepted}";
     }
 
-    private static void SetProperty(object instance, PropertyInfo prop, List<string> values, bool strict)
+    private static void SetProperty(object instance, PropertyInfo prop, List<string> values)
     {
         var propType = prop.PropertyType;
         var underlying = Nullable.GetUnderlyingType(propType) ?? propType;
@@ -419,7 +418,7 @@ public static class OptionBinder
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentException)
         {
-            throw new InvalidOperationException(DescribeUnbindableValue(prop, values.Last(), ex), ex);
+            throw new InvalidOperationException(DescribeUnbindableValue(prop, values.Last()), ex);
         }
     }
 

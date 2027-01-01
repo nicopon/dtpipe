@@ -44,7 +44,7 @@ internal static class ReadWorker
                     return 2;
                 }
 
-                var response = await RunAsync(request, originalOut, originalError);
+                var response = await RunAsync(request, originalError);
                 await protocol.WriteLineAsync(Line(response));
                 await protocol.FlushAsync(ct);
             }
@@ -115,7 +115,7 @@ internal static class ReadWorker
         }
     }
 
-    private static async Task<ReadWorkerResponse> RunAsync(ReadWorkerRequest request, TextWriter originalOut, TextWriter originalError)
+    private static async Task<ReadWorkerResponse> RunAsync(ReadWorkerRequest request, TextWriter originalError)
     {
         var tail = new TailWriter(StderrTail);
         int exit;

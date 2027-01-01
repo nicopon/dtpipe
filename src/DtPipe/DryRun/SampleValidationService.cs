@@ -6,19 +6,14 @@ namespace DtPipe.DryRun;
 /// <summary>
 /// Checks a sample of the pipeline's final rows against the target's declared constraints:
 /// the primary key the write strategy needs, and the NOT NULL / UNIQUE columns the target
-/// already has.
-///
-/// This is validation, not execution. It was carried by the old dry-run analyser alongside a
-/// second row-walking engine; the engine is gone, and this half moved here unchanged so the
-/// suites that cover it keep covering the same behaviour.
+/// already has. This is validation, not execution: the rows come from the run itself.
 /// </summary>
 public static class SampleValidationService
 {
     public static ConstraintValidationResult ValidateDataConstraints(
         IReadOnlyList<object?[]> finalRows,
         IReadOnlyList<PipeColumnInfo> finalSchema,
-        TargetSchemaInfo targetInfo,
-        ISqlDialect? dialect)
+        TargetSchemaInfo targetInfo)
     {
         var errors = new List<string>();
         var warnings = new List<string>();

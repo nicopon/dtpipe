@@ -103,17 +103,16 @@ public class SpectreConsoleObserver : IExportObserver
         return reporter;
     }
 
-    public async Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default)
+    public Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default)
     {
-        if (report is not DtPipe.DryRun.SampleReport sampleReport) return;
+        if (report is not DtPipe.DryRun.SampleReport sampleReport) return Task.CompletedTask;
 
         // One run, two presentations: a table for a person, and the same report handed to a
-        // caller that wants structure. Producing the second from a separate execution is the
-        // duplication this path exists to remove.
+        // caller that wants structure, which never comes from an execution of its own.
         _sampleReports?.Publish(sampleReport.BranchAlias, sampleReport);
 
-        var controller = new DtPipe.Cli.DryRun.DryRunCliController(_console);
-        await controller.RenderAsync(sampleReport, isInteractive, ct);
+        new DtPipe.Cli.DryRun.DryRunCliController(_console).Render(sampleReport, isInteractive);
+        return Task.CompletedTask;
     }
 
     public void ShowColumnTypeInferenceSuggestion(IReadOnlyDictionary<string, string> suggestions, int sampleCount, bool applied = false)

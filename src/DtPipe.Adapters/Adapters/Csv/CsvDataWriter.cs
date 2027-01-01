@@ -215,7 +215,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
                     : none;
             default:
                 var read = ArrowTypeMap.CompileValueReader(array, field);
-                return r => FormatValue(read(r), column);
+                return r => FormatValue(read(r));
         }
     }
 
@@ -258,7 +258,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
             "Project it to a supported type in your query, for example by casting it to JSON or text.");
     }
 
-    private string? FormatValue(object? value, PipeColumnInfo column)
+    private string? FormatValue(object? value)
     {
         if (value is null)
         {
