@@ -1,15 +1,8 @@
-using System;
 using System.Data;
 using System.Data.Common;
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
-using System.Collections.Generic;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
-using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;

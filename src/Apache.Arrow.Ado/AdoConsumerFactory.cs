@@ -1,5 +1,3 @@
-using System;
-using Apache.Arrow;
 using Apache.Arrow.Types;
 using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Serialization.Mapping;

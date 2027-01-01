@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Cli.Agent;
 
 /// <summary>

@@ -1,6 +1,5 @@
 using DtPipe.Cli.Expressions;
 using DtPipe.Adapters.Shared.Cursor;
-using DtPipe.Core.Cursor;
 using DtPipe.Core.Expressions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;

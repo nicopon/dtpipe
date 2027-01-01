@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace DtPipe.Cli.Pipeline;
 
 public record ParsedPipeline(GlobalOptions Globals, IReadOnlyList<BranchSpec> Branches);

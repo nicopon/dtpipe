@@ -2,14 +2,12 @@ using System.Reflection;
 using System.Text.Json;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DeltaLake;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Parquet;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 

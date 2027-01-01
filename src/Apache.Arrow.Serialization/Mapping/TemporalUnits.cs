@@ -1,4 +1,3 @@
-using System;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Serialization.Mapping;

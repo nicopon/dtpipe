@@ -1,4 +1,3 @@
-using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Processors.DuckDB;

@@ -1,8 +1,5 @@
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Threading;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;

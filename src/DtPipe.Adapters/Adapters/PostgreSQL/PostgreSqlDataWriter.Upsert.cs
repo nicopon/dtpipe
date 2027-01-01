@@ -1,14 +1,6 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
-using Microsoft.Extensions.Logging;
-using Npgsql;
 
 namespace DtPipe.Adapters.PostgreSQL;
 

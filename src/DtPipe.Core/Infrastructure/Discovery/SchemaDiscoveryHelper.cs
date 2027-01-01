@@ -1,5 +1,3 @@
-using System.Collections;
-
 namespace DtPipe.Core.Infrastructure.Discovery;
 
 public static class SchemaDiscoveryHelper

@@ -3,7 +3,6 @@ using System.Runtime.ExceptionServices;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Transformers.Abstract;

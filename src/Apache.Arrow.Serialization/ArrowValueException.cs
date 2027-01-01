@@ -1,5 +1,3 @@
-using System;
-using System.IO;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 

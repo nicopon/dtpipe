@@ -4,7 +4,6 @@ using Apache.Arrow;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using MySqlConnector;

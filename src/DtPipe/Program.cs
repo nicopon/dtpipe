@@ -10,22 +10,9 @@ using DtPipe.Core.Pipelines.Dag;
 using DtPipe.Jobs;
 using DtPipe.Transformers.Services;
 using DtPipe.Observers;
-using DtPipe.Transformers.Arrow.Fake;
-using DtPipe.Transformers.Arrow.Filter;
-using DtPipe.Transformers.Arrow.Format;
-using DtPipe.Transformers.Arrow.Mask;
-using DtPipe.Transformers.Arrow.Null;
-using DtPipe.Transformers.Arrow.Overwrite;
-using DtPipe.Transformers.Arrow.Project;
-using DtPipe.Transformers.Row.Compute;
-using DtPipe.Transformers.Row.Expand;
-using DtPipe.Transformers.Row.Window;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Serilog;
-using System.CommandLine;
-using System.CommandLine.Parsing;
-using System.Linq;
 
 [assembly: InternalsVisibleTo("DtPipe.Tests")]
 // The micro perf gate measures the engine kernel, which is internal.

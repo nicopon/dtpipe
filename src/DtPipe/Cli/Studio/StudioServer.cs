@@ -7,7 +7,6 @@ using DtPipe.Cli.Security;
 using DtPipe.Cli.Split;
 using DtPipe.Core.Security;
 using DtPipe.Jobs;
-using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;

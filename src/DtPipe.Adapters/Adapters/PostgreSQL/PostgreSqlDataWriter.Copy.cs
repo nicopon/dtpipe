@@ -1,14 +1,6 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization;
-using Apache.Arrow.Serialization.Mapping;
-using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using Microsoft.Extensions.Logging;
 using Npgsql;

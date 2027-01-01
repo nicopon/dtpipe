@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
-using System.Xml.Linq;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
@@ -11,7 +10,6 @@ using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Threading.Channels;
 using System.Globalization;
 using DtPipe.Core.Infrastructure.Discovery;
 using DtPipe.Core.Infrastructure.Arrow;

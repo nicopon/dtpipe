@@ -5,7 +5,6 @@ using Oracle.ManagedDataAccess.Client;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using System.Data;
-using System.Text;
 using DtPipe.Adapters.Oracle;
 using Microsoft.Extensions.Logging;
 using DtPipe.Core.Helpers;

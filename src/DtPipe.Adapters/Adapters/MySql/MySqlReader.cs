@@ -1,7 +1,6 @@
 using System.Data;
 using DtPipe.Core.Abstractions;
 using DtPipe.Adapters.Common;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using MySqlConnector;
 

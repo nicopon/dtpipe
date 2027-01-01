@@ -1,6 +1,3 @@
-
-using DtPipe.Core.Options;
-
 namespace DtPipe.Cli.Infrastructure;
 
 public interface ICliContributor

@@ -2,7 +2,6 @@ using System.Threading.Channels;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Models;
 using DtPipe.Core.Abstractions.Dag;
 using Microsoft.Extensions.Logging;
 

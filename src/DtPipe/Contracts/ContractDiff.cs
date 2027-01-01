@@ -3,7 +3,6 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
-using DtPipe.Core.Validation;
 
 namespace DtPipe.Contracts;
 

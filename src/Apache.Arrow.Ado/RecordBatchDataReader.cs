@@ -1,9 +1,6 @@
-using System;
 using System.Collections;
 using System.Data;
 using System.Data.Common;
-using Apache.Arrow;
-using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Mapping;
 
 namespace Apache.Arrow.Ado;

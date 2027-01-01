@@ -1,8 +1,5 @@
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
-using DtPipe.Core.Pipelines;
-using DtPipe.Cli.Infrastructure;
-using DtPipe.Cli;
 using DtPipe.Core.Validation;
 using DtPipe.DryRun;
 using Spectre.Console;

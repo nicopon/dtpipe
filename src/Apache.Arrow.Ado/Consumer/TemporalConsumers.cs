@@ -1,7 +1,4 @@
-using System;
-using System.IO;
 using System.Data.Common;
-using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 

@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Adapters.DuckDB;
 
 public static class DuckDbConnectionHelper

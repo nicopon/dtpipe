@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Adapters.SqlServer;
 
 public static class SqlServerConnectionHelper

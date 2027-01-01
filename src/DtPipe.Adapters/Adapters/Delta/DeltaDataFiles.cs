@@ -4,7 +4,6 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DeltaLake;
 using DtPipe.Adapters.Parquet;
-using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 

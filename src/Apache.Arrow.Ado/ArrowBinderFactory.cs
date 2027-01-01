@@ -1,4 +1,3 @@
-using System;
 using Apache.Arrow.Ado.Binder;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;

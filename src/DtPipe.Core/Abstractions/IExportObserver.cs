@@ -1,7 +1,5 @@
 namespace DtPipe.Core.Abstractions;
 
-using DtPipe.Core.Models;
-using DtPipe.Core.Pipelines;
 public interface IExportObserver
 {
     // Lifecycle / Info

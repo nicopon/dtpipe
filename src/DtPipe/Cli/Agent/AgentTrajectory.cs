@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-
 namespace DtPipe.Cli.Agent;
 
 public class TrajectoryStep

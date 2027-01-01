@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Adapters.PostgreSQL;
 
 public static class PostgreSqlConnectionHelper

@@ -1,6 +1,5 @@
 using Apache.Arrow;
 using Apache.Arrow.Ipc;
-using Apache.Arrow.Types;
 using System.IO.Pipes;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;

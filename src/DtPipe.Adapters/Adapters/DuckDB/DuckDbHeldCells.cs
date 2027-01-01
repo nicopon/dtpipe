@@ -1,11 +1,7 @@
 using Apache.Arrow;
-using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization;
-using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
-using DtPipe.Adapters.Shared.Infrastructure;
-using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.DuckDB;
 

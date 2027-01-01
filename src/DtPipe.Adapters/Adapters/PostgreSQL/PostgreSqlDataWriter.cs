@@ -1,9 +1,5 @@
-using System.Collections.Generic;
 using System.Data;
-using System.Data.Common;
-using System.Text;
 using Apache.Arrow;
-using Apache.Arrow.Arrays;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;

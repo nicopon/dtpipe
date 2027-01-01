@@ -1,10 +1,6 @@
-using System;
-using System.Collections.Generic;
 using Apache.Arrow.Types;
-using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using System.Globalization;
-using System.Linq;
 
 namespace Apache.Arrow.Serialization.Mapping;
 

@@ -1,5 +1,3 @@
-using System;
-
 namespace Apache.Arrow.Serialization.Mapping;
 
 /// <summary>

@@ -1,11 +1,8 @@
 using System.Data;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
-using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
-using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Reflection;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;

@@ -3,7 +3,6 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Serialization.Reflection;
 using Apache.Arrow.Types;
-using DtPipe.Core.Infrastructure.Arrow;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 

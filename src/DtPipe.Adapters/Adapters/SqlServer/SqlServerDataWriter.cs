@@ -1,10 +1,8 @@
 using System.Data;
-using System.Text;
 using Apache.Arrow;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;

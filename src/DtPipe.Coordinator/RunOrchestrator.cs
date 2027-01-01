@@ -1,5 +1,4 @@
 using DtPipe.Coordinator.Contracts;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
 using TransportR.Hub;
 
