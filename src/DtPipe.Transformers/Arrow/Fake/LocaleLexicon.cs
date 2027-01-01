@@ -43,7 +43,8 @@ internal sealed class LocaleLexicon
 {
     private const string English = "en";
 
-    private static readonly ConcurrentDictionary<string, Lazy<LocaleLexicon>> Loaded = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly string[] Locales = [.. Database.GetAllLocales().Order(StringComparer.Ordinal)];
+    private static readonly ConcurrentDictionary<string, Lazy<LocaleLexicon>> Loaded = new();
 
     private readonly string _locale;
 
@@ -64,9 +65,11 @@ internal sealed class LocaleLexicon
     public TextSource? StreetName { get; }
     public TextSource? StreetAddress { get; }
 
-    /// <summary>The lexicon of a locale, loaded once in the process.</summary>
+    /// <summary>The lexicon of a locale, loaded once in the process. A name Bogus holds no data under is refused.</summary>
     public static LocaleLexicon Of(string locale)
-        => Loaded.GetOrAdd(locale, static name => new Lazy<LocaleLexicon>(() => new LocaleLexicon(name))).Value;
+        => Locales.Contains(locale)
+            ? Loaded.GetOrAdd(locale, static name => new Lazy<LocaleLexicon>(() => new LocaleLexicon(name))).Value
+            : throw new InvalidOperationException($"Unknown locale '{locale}' for --fake-locale. Use one of: {string.Join(", ", Locales)}.");
 
     private LocaleLexicon(string locale)
     {

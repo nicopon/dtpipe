@@ -112,6 +112,20 @@ public class FakeDataTransformerTests
         TestBatchBuilder.GetVal(result!, 0, 0).Should().BeOfType<string>();
     }
 
+    /// <summary>A name Bogus holds no data under stops the run before its first row, and the refusal names those it takes.</summary>
+    [Theory]
+    [InlineData("xx")]
+    [InlineData("FR")]
+    [InlineData("en-US")]
+    public async Task InitializeAsync_RefusesAnUnknownLocale_NamingTheOnesItTakes(string locale)
+    {
+        var transformer = new FakeDataTransformer(new FakeOptions { Fake = ["NAME:name.fullName"], Locale = locale });
+
+        var initialize = async () => await transformer.InitializeAsync([new PipeColumnInfo("NAME", typeof(string), true)]);
+
+        await initialize.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*'{locale}'*en_US*, fr, *");
+    }
+
     /// <summary>
     /// An unresolvable value is refused, not written into every row. Accepting it as a constant is
     /// what let a recorded session map four columns to 'firstName', 'lastName', 'safeEmail' and
