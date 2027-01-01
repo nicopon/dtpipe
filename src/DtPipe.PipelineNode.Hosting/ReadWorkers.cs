@@ -16,8 +16,8 @@ internal sealed class ReadWorkerNotStartedException(string message) : Exception(
 /// waits for no place. A worker starts with the first read that needs one, stays between reads, and is retired after
 /// <see cref="IdleStop"/> without one, after <see cref="RecycleRequests"/> requests, or when its working set has grown by
 /// <see cref="RecycleGrowth"/> since its first answer. A read that outlives its bound kills its worker, and the next read starts
-/// another; a worker that dies fails the read it held with what it wrote on its error output. A dtpipe that ran and did not speak
-/// the protocol (it is older, or is no dtpipe) ends the use of workers for the life of the host, said once. A start that fails
+/// another; a worker that dies fails the read it held with what it wrote on its error output, and one that was told to stop answers it
+/// with its exit code, as a child would. A dtpipe that ran and did not speak the protocol (it is older, or is no dtpipe) ends the use of workers for the life of the host, said once. A start that fails
 /// otherwise (the program cannot start) sends that read to a child with a warning, and the next read tries again; a start past the
 /// read's bound fails that read alone. Retiring closes the worker's
 /// stdin, which ends it (<see cref="Retirement"/>), and only then kills it; so does disposing, in <see cref="Shutdown"/>.
@@ -71,6 +71,11 @@ internal sealed class ReadWorkers(
             {
                 // The worker died between two reads, before it took this one: another starts, and the read does not fail.
                 Discard(worker);
+            }
+            catch (WorkerStoppedException e) when (e.ExitCode is { } code && DtPipeCommandResult.IsToldToStop(code))
+            {
+                Discard(worker);
+                return new ReadWorkerResponse(request.Id, code, e.Message, 0);
             }
             catch (TimeoutException)
             {
@@ -221,8 +226,11 @@ internal sealed class ReadWorkers(
         lock (_gate) _alive.Clear();
     }
 
-    private sealed class WorkerStoppedException(string message, bool beforeRequest) : Exception(message)
+    private sealed class WorkerStoppedException(string message, bool beforeRequest, int? exitCode) : Exception(message)
     {
+        /// <summary>Null when it is not known: the worker still ran.</summary>
+        public int? ExitCode { get; } = exitCode;
+
         /// <summary>True when the request could not be written: the worker had already gone, and never saw it.</summary>
         public bool BeforeRequest { get; } = beforeRequest;
     }
@@ -343,12 +351,12 @@ internal sealed class ReadWorkers(
         /// <summary>The failure of a worker that stopped, with its exit code and the last lines it wrote on its error output.</summary>
         private async Task<WorkerStoppedException> StoppedAsync(string what, bool beforeRequest)
         {
-            var code = "unknown";
+            int? code = null;
             try
             {
                 using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                 await _process.WaitForExitAsync(wait.Token);
-                code = _process.ExitCode.ToString();
+                code = _process.ExitCode;
             }
             catch (Exception)
             {
@@ -358,7 +366,7 @@ internal sealed class ReadWorkers(
             string tail;
             lock (_stderr) tail = string.Join('\n', _stderr);
             return new WorkerStoppedException(
-                $"the dtpipe read worker stopped ({what}; exit code {code}){(tail.Length > 0 ? ": " + tail : "")}", beforeRequest);
+                $"the dtpipe read worker stopped ({what}; exit code {code?.ToString() ?? "unknown"}){(tail.Length > 0 ? ": " + tail : "")}", beforeRequest, code);
         }
 
         private async Task PumpStderrAsync()

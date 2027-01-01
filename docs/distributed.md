@@ -58,6 +58,10 @@ write:
 
 A version published to the library runs only once it is deployed.
 
+To update a node without a gap, start its new host, then stop the old one. While both are connected
+and offer different bricks, the pages, the previews and the checks of a publication follow the host
+that arrived last, and a run goes to one that offers the version it was deployed with.
+
 A runner holds no data: it reads and writes only the steps wired to it. Every source and every
 output of a pipeline is therefore a brick. A step that reads or writes through an adapter is
 refused at publication, and the studio marks its card as soon as the job uses a brick. A target

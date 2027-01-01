@@ -8,8 +8,8 @@ namespace DtPipe.Coordinator.Server.Nodes;
 /// <summary>
 /// One host carrying a node's identity, as a page shows it. <see cref="Id"/> is the start of its instance id,
 /// <see cref="Origin"/> the text it gave (untrusted: the page escapes it), <see cref="Bricks"/> a hash of the bricks it
-/// announces, which differs from a sibling's while a rolling update is under way, and <see cref="Runs"/> the runs the
-/// coordinator placed on it. While its connection is dropped, <see cref="AwaySince"/> is when it dropped and
+/// announces (<see cref="ReplicaView.BricksHash"/>), which differs from a sibling's while a rolling update is under way, and
+/// <see cref="Runs"/> the runs the coordinator placed on it. While its connection is dropped, <see cref="AwaySince"/> is when it dropped and
 /// <see cref="GivenUpAt"/> when the coordinator stops waiting for its host to announce again; both are null otherwise.
 /// <see cref="DataPlaneProtection"/> and <see cref="KeyId"/> are what the host announced of its data plane, as the coordinator reads
 /// them (<see cref="DataPlaneProtections"/>): a word it knows, and the fingerprint of a pre-shared key, never the key.
@@ -37,8 +37,8 @@ public sealed record NodeView(
 /// <summary>
 /// The nodes the coordinator knows of, by the name their rights give them, over <see cref="ReplicaRegistry"/>, the one
 /// table of the hosts present. A node is online while any of its replicas is connected. What the node announces is read from
-/// its most recently arrived connected replica (the same host reconnecting does not change which); a node with none keeps
-/// the announcement it last made for as long as its identity exists. <paramref name="admission"/> holds the protection the deployment
+/// its most recently arrived connected replica (the same host reconnecting does not change which), and its bricks are read by the replicas
+/// that offer the same ones; a node with none keeps the announcement it last made for as long as its identity exists. <paramref name="admission"/> holds the protection the deployment
 /// requires, which admission reads too, so that a replica shown as under it is one admission treats so.
 /// </summary>
 public sealed class NodeInventory(ReplicaRegistry registry, AdmissionOptions? admission = null)
@@ -130,16 +130,16 @@ public sealed class NodeInventory(ReplicaRegistry registry, AdmissionOptions? ad
     public string? ClientIdOf(string name) =>
         SubjectNamed(name) is { } subject && registry.Replicas(subject).Any(r => r.Connected) ? subject : null;
 
-    /// <summary>The replica a read of the node goes to: one of its connected replicas, the one with the fewest runs and reads in flight. Null when none is connected.</summary>
+    /// <summary>The replica a read of the node goes to (<see cref="ReplicaRegistry.ReplicaForRead"/>); null when none is connected.</summary>
     public ReplicaView? ReplicaForRead(string name) =>
         SubjectNamed(name) is { } subject ? registry.ReplicaForRead(subject) : null;
 
     /// <summary>
-    /// A place for one read of the node, on the replica with the fewest runs and reads in flight (<see cref="ReplicaRegistry.TakeReadAsync"/>);
-    /// null when the node is unknown or has no connected replica. The place is given back with <see cref="ReleaseRead"/>.
+    /// A place for one read of the node (<see cref="ReplicaRegistry.TakeReadAsync"/>); null when the node is unknown or no replica of it,
+    /// <paramref name="except"/> left out, may take the read. The place is given back with <see cref="ReleaseRead"/>.
     /// </summary>
-    public Task<ReplicaView?> TakeReadAsync(string name, int perReplica, CancellationToken ct) =>
-        SubjectNamed(name) is { } subject ? registry.TakeReadAsync(subject, perReplica, ct) : Task.FromResult<ReplicaView?>(null);
+    public Task<ReplicaView?> TakeReadAsync(string name, int perReplica, CancellationToken ct, ReplicaKey? except = null) =>
+        SubjectNamed(name) is { } subject ? registry.TakeReadAsync(subject, perReplica, ct, except) : Task.FromResult<ReplicaView?>(null);
 
     /// <summary>Gives back the place <see cref="TakeReadAsync"/> counted on <paramref name="replica"/>.</summary>
     public void ReleaseRead(ReplicaKey replica) => registry.ReleaseRead(replica);
@@ -157,11 +157,11 @@ public sealed class NodeInventory(ReplicaRegistry registry, AdmissionOptions? ad
         {
             var replicas = registry.Replicas(n.Key);
             var connected = replicas.Where(r => r.Connected).ToList();
-            var reference = connected.OrderByDescending(r => r.FirstAnnouncedAt).FirstOrDefault();
+            var reference = connected.MaxBy(r => r.FirstAnnouncedAt);
             var announcement = reference?.Announcement ?? n.Value.Announcement;
             var views = replicas.Select(r => new NodeReplica(
                 r.Key.Short, r.FirstAnnouncedAt, r.Announcement.Origin, r.Connected, r.Announcement.DtpipeVersion,
-                BricksHash(r.Announcement.Bricks), r.Announcement.Capabilities ?? [], r.Leases.Count,
+                r.BricksHash, r.Announcement.Capabilities ?? [], r.Leases.Count,
                 r.AwaySince, r.AwaySince + registry.DisconnectGrace, r.DataPlaneProtection, r.KeyId,
                 ProtectionPolicy.IsBelow(r, _required))).ToList();
             return new NodeView(
@@ -224,10 +224,6 @@ public sealed class NodeInventory(ReplicaRegistry registry, AdmissionOptions? ad
         }
         return ProtectionPolicy.Shortfall(replica, _required);
     }
-
-    /// <summary>The start of a hash of the bricks a replica announces: equal on replicas that offer the same, different while one is being updated.</summary>
-    private static string BricksHash(IReadOnlyList<BrickInfo>? bricks) =>
-        ContentHash.Of(string.Join('\n', (bricks ?? []).OrderBy(b => b.Id, StringComparer.Ordinal).Select(b => $"{b.Id}\t{b.Kind}\t{b.Version}")), 8);
 }
 
 /// <summary>

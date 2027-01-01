@@ -10,6 +10,11 @@ internal sealed record DtPipeCommandResult(int ExitCode, byte[] Output, string S
 {
     public bool Succeeded => ExitCode == 0;
 
+    /// <summary>The process was told to stop (SIGINT, SIGTERM) before it was done: its end says nothing of what it was asked.</summary>
+    public bool ToldToStop => IsToldToStop(ExitCode);
+
+    public static bool IsToldToStop(int exitCode) => exitCode is 130 or 143;
+
     public string Stdout => Encoding.UTF8.GetString(Output);
 
     /// <summary>The last non-empty stderr lines: where dtpipe states why it refused.</summary>

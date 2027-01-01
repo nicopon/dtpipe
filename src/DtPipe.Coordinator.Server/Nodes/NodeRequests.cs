@@ -8,7 +8,9 @@ namespace DtPipe.Coordinator.Server.Nodes;
 /// <summary>
 /// Asks a node, over the node channel, to read its own data: a brick preview, a sample, a check. The
 /// server never opens a node's database; a replica of the node that hosts it answers (the one with the fewest runs and reads
-/// in flight), or says why it will not. A read is not tried on a second replica when the first fails: the answer says which was asked.
+/// in flight among those that offer the bricks the node shows), or says why it will not. An answer stands, one that says the read failed
+/// included. A read that had none, because the connection of its replica was lost or its host or its dtpipe was told to stop, is asked once
+/// more of another replica, when there is one: a read changes nothing, so a rolling update costs it time and no failure.
 /// A replica is sent at most <paramref name="readsPerReplica"/> reads at a time: the others wait here, in their order of arrival,
 /// and a read's bound starts when it is sent, never while it waits. A caller may bound the wait itself, apart from the read.
 /// </summary>
@@ -33,30 +35,53 @@ public sealed class NodeRequests(
         return await AskAsync<T>(runner.Name, replica, method, args, bound, ct);
     }
 
+    /// <summary>A replica that gave no answer: its connection was lost, or its host failed the call.</summary>
+    private sealed class NoAnswerException(string message) : ConflictException(message);
+
     /// <summary>
-    /// Takes a place for one read of <paramref name="node"/>, runs <paramref name="read"/> on the replica it names and gives the place
-    /// back. The wait ends with <paramref name="ct"/>, or past <paramref name="wait"/> with a <see cref="TimeoutException"/>; a place
-    /// given as it ends is kept. Throws <see cref="ConflictException"/> when the node is offline.
+    /// Runs <paramref name="read"/> on a replica of <paramref name="node"/> that has a place for it, and once more on another one when the
+    /// first gives no answer. Each time it waits for a place until <paramref name="ct"/> ends, or past <paramref name="wait"/> with a
+    /// <see cref="TimeoutException"/>. Throws <see cref="ConflictException"/> when the node is offline.
     /// </summary>
     private async Task<T> ReadAsync<T>(string node, Func<ReplicaView, Task<T>> read, TimeSpan? wait, CancellationToken ct)
     {
-        ReplicaView? replica;
-        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        var replica = await TakeAsync(node, null, wait, ct) ?? throw new ConflictException($"{node} is offline.");
+        try
         {
-            if (wait is { } limit) waiting.CancelAfter(limit);
-            try
-            {
-                replica = await inventory.TakeReadAsync(node, readsPerReplica, waiting.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    $"{node} had no place for the read within {wait!.Value.TotalSeconds:F0}s: each of its replicas takes {readsPerReplica} at a time, and the reads before it were still running.");
-            }
+            return await HoldingAsync(replica, read);
         }
-        if (replica is null) throw new ConflictException($"{node} is offline.");
+        catch (NoAnswerException)
+        {
+            if (await TakeAsync(node, replica.Key, wait, ct) is not { } other) throw;
+            log?.LogInformation("The read is asked of replica {Replica} of {Node} instead", other.Key.Short, node);
+            return await HoldingAsync(other, read);
+        }
+    }
+
+    /// <summary>Runs <paramref name="read"/> on the replica a place was taken on, and gives the place back.</summary>
+    private async Task<T> HoldingAsync<T>(ReplicaView replica, Func<ReplicaView, Task<T>> read)
+    {
         try { return await read(replica); }
         finally { inventory.ReleaseRead(replica.Key); }
+    }
+
+    /// <summary>
+    /// A place for one read of <paramref name="node"/> on a replica other than <paramref name="except"/>, null when there is none to
+    /// wait for. A place given as the wait ends is kept.
+    /// </summary>
+    private async Task<ReplicaView?> TakeAsync(string node, ReplicaKey? except, TimeSpan? wait, CancellationToken ct)
+    {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (wait is { } limit) waiting.CancelAfter(limit);
+        try
+        {
+            return await inventory.TakeReadAsync(node, readsPerReplica, waiting.Token, except);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException(
+                $"{node} had no place for the read within {wait!.Value.TotalSeconds:F0}s: each of its replicas takes {readsPerReplica} at a time, and the reads before it were still running.");
+        }
     }
 
     /// <summary>
@@ -135,9 +160,10 @@ public sealed class NodeRequests(
         catch (Exception ex) when (ex is IOException or HubException)
         {
             // The hub no longer holds the connection the registry still lists (its close races the registry's own), or the host
-            // failed the call: either way the replica did not answer, which a caller reads as it reads an offline node.
+            // failed the call, as one that is stopping does: either way the replica did not answer, which a caller reads as it reads an
+            // offline node.
             log?.LogWarning(ex, "{Method} to replica {Replica} of {Node} failed", method, replica.Key.Short, node);
-            throw new ConflictException(
+            throw new NoAnswerException(
                 $"{node} did not answer: the connection of its replica {replica.Key.Short} was lost or the replica failed the request. Try again.");
         }
     }

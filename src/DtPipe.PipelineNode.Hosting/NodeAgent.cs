@@ -499,10 +499,12 @@ internal sealed class NodeAgent : BackgroundService
 
     /// <summary>
     /// An orderly stop says so before it closes: the coordinator ends this replica's runs at once, with no grace period to
-    /// wait out, and then every run is thrown away, so no dtpipe child outlives the host.
+    /// wait out, and then every run is thrown away, so no dtpipe child outlives the host. The brick reads in flight are left
+    /// unanswered (<see cref="BrickHost.Stop"/>).
     /// </summary>
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
+        _bricks.Stop();
         await base.StopAsync(cancellationToken);
         if (_hub is { State: HubConnectionState.Connected } hub)
         {
