@@ -77,14 +77,34 @@ public class SqlServerSnapshotIsolationTests : IAsyncLifetime
             ((byte)value!).Should().Be(0, "the premise of this test is a database that refuses Snapshot");
         }
 
-        var reader = new SqlServerReader(DatabaseConnection, "SELECT id FROM snap_rows", new SqlServerReaderOptions());
+        (await ReadAsync(DatabaseConnection, "SELECT id FROM snap_rows")).Should().BeEquivalentTo([1, 2]);
+    }
+
+    [Fact]
+    public async Task A_read_runs_under_snapshot_where_it_is_allowed_and_gives_its_session_back_without_it()
+    {
+        if (_masterConnection == null) return;
+        const string level = "SELECT CAST(transaction_isolation_level AS int) AS level FROM sys.dm_exec_sessions WHERE session_id = @@SPID";
+        const int readCommitted = 2, snapshot = 5;
+        // A pool of its own, of one session.
+        var connection = new SqlConnectionStringBuilder(_masterConnection) { ApplicationName = _database, MaxPoolSize = 1 }.ConnectionString;
+
+        (await ReadAsync(connection, level)).Should().Equal(snapshot);
+
+        await using var next = new SqlConnection(connection);
+        await next.OpenAsync();
+        await using var command = new SqlCommand(level, next);
+        (await command.ExecuteScalarAsync()).Should().Be(readCommitted);
+    }
+
+    private static async Task<List<int>> ReadAsync(string connection, string query)
+    {
+        await using var reader = new SqlServerReader(connection, query, new SqlServerReaderOptions());
         await reader.OpenAsync();
 
-        var rows = new List<object?[]>();
+        var rows = new List<int>();
         await foreach (var batch in reader.ReadAsRowsAsync(100))
-            rows.AddRange(batch.ToArray());
-
-        rows.Select(r => Convert.ToInt32(r[0])).Should().BeEquivalentTo(new[] { 1, 2 });
-        await reader.DisposeAsync();
+            rows.AddRange(batch.ToArray().Select(row => Convert.ToInt32(row[0])));
+        return rows;
     }
 }

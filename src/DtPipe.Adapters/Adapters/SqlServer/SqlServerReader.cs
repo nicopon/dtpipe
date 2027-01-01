@@ -109,7 +109,16 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
             try { await _transaction.RollbackAsync(); } catch { }
             await _transaction.DisposeAsync();
             _transaction = null;
+            try { await RestoreIsolationAsync(); } catch { }
         }
         await base.DisposeAsync();
+    }
+
+    // The level of a transaction outlives it on the session, and the pool hands the session on as it is: the statements of
+    // the next connection would run under snapshot, and be refused where it is not allowed.
+    private async Task RestoreIsolationAsync()
+    {
+        await using var command = new SqlCommand("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", (SqlConnection)Connection!);
+        await command.ExecuteNonQueryAsync();
     }
 }
