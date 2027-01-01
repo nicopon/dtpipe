@@ -32,6 +32,9 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         /// <summary>The file the child writes its refusal of a source in, read before the run's directory goes; null when it was given none.</summary>
         public string? SchemaRefusalPath { get; init; }
 
+        /// <summary>The rule each source is held to by the contract of its launch, by branch (<see cref="FragmentContracts.Arm"/>).</summary>
+        public required IReadOnlyDictionary<string, string> Held { get; init; }
+
         /// <summary>The token the coordinator minted for the launch that started this child, returned in its report.</summary>
         public string LaunchToken { get; } = launchToken;
         public int CompletionStarted;
@@ -208,7 +211,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
         try
         {
             if (spec.Units is not null) (yaml, cursorFiles) = FragmentCursors.Arm(yaml, _jobsDirectory, stem);
-            IReadOnlyList<string> held = [];
+            IReadOnlyDictionary<string, string> held = new Dictionary<string, string>();
             if (contracts is not null) (yaml, held) = FragmentContracts.Arm(yaml, spec.Units!, contracts, request.Parameters, runDirectory);
             await File.WriteAllTextAsync(jobPath, yaml, new UTF8Encoding(false));
             var cursorValue = request.Cursor?.Value;
@@ -234,6 +237,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
             var entry = new Entry(node.Launch(launch, _loggerOf(request.RunId, spec.Fragment)), spec, jobPath, node, request.LaunchToken, cursorFiles)
             {
                 SchemaRefusalPath = launch.SchemaRefusalPath,
+                Held = held,
             };
             if (!_runs.TryAdd(key, entry))
             {
@@ -244,7 +248,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
                 string.Join(", ", spec.Edges.Select(e => $"{e.Direction} {e.Alias}")),
                 request.Cursor is { } start ? $", its source starting from {start.Column} {start.Value}" : "",
                 request.Parameters is { Count: > 0 } given ? $", with {ParameterSets.Show(given)}" : "",
-                held.Count > 0 ? $", holding {string.Join(", ", held)} to the contract observed last" : "");
+                held.Count > 0 ? $", holding {string.Join(", ", held.Keys)} to the contract observed last" : "");
             if (spec.Edges.Count == 0) StartCompletion(key, entry);
             else _ = AbandonIfUnwiredAsync(key, entry);
             return new LaunchResult(true);
@@ -370,7 +374,7 @@ internal sealed class ReplicaRuns : IAsyncDisposable
             var outcome = await entry.Run.CompleteAsync();
             await ReportAsync(ExitOf(
                 key.RunId, key.Fragment, entry.LaunchToken, outcome, outcome.ExitCode == 0 ? FragmentCursors.Read(entry.CursorFiles, _logger) : null,
-                outcome.ExitCode != 0 && entry.SchemaRefusalPath is { } refusal ? FragmentContracts.Read(refusal, _logger) : null));
+                outcome.ExitCode != 0 && entry.SchemaRefusalPath is { } refusal ? FragmentContracts.Read(refusal, entry.Held, _logger) : null));
         }
         catch (Exception ex)
         {

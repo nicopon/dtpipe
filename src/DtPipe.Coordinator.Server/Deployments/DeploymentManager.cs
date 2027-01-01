@@ -12,7 +12,7 @@ using TransportR.Hub;
 namespace DtPipe.Coordinator.Server.Deployments;
 
 /// <summary>A request the server refuses in its current state (HTTP 409).</summary>
-public sealed class ConflictException(string message) : Exception(message);
+public class ConflictException(string message) : Exception(message);
 
 /// <summary><paramref name="Replicas"/>: how many replicas of the node could run the fragment now, which is what a run needs.</summary>
 public sealed record DeployedFragment(string Name, string Node, string Version, int? Replicas = null);

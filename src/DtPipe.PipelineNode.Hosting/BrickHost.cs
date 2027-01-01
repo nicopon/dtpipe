@@ -29,14 +29,41 @@ internal sealed class BrickHost(
 
     private readonly SemaphoreSlim _reads = new(maxReads);
     private readonly TimeSpan _readBound = readBound ?? ReadBound;
+    private volatile bool _stopping;
+
+    /// <summary>A read that has no answer: its call fails, and the coordinator asks another replica.</summary>
+    internal sealed class NoAnswerException(string message) : Exception(message);
+
+    /// <summary>
+    /// The host is stopping: no read is answered any more, and each one in flight fails its call. What stops the host may end its dtpipe
+    /// children too, and the failure such a read would report is not the brick's.
+    /// </summary>
+    public void Stop() => _stopping = true;
+
+    /// <summary>
+    /// A dtpipe command of a read, within what is left before <paramref name="deadline"/>. One that was told to stop leaves the read without
+    /// an answer: a container that stops signals its processes in no order, so the child may end before the host knows that it is stopping.
+    /// </summary>
+    private async Task<DtPipeCommandResult> RunAsync(string[] args, DateTimeOffset deadline, IReadOnlyDictionary<string, string>? childEnvironment = null)
+    {
+        var result = await dtpipe.RunAsync(args, CancellationToken.None, Left(deadline), childEnvironment: childEnvironment);
+        return result.ToldToStop ? throw new NoAnswerException($"{node}: dtpipe was told to stop during the read (exit code {result.ExitCode}).") : result;
+    }
 
     /// <summary>
     /// Runs <paramref name="read"/> once one of the <see cref="DtPipeNodeOptions.MaxBrickReads"/> places is free, with the deadline
     /// its caller's arrival fixed: the wait for a place is part of the bound, never added to it. A read with no place, or too little
     /// time left to start a child, is <paramref name="refused"/> by this node's name. Only the public reads pass here: one that
     /// calls another (a source's preview or check reads its sample) takes its place once, or a bound of 1 would wait on itself.
+    /// Throws <see cref="NoAnswerException"/> once the host is stopping (<see cref="Stop"/>), or when the dtpipe of the read was told to stop.
     /// </summary>
     private async Task<T> GateAsync<T>(Func<DateTimeOffset, Task<T>> read, Func<string, T> refused)
+    {
+        var answer = await PlacedAsync(read, refused);
+        return _stopping ? throw new NoAnswerException($"{node} is stopping: it answers no read.") : answer;
+    }
+
+    private async Task<T> PlacedAsync<T>(Func<DateTimeOffset, Task<T>> read, Func<string, T> refused)
     {
         var deadline = DateTimeOffset.UtcNow + _readBound;
         var worth = TimeSpan.FromTicks(Math.Min(TimeSpan.FromSeconds(1).Ticks, _readBound.Ticks / 4));
@@ -175,12 +202,11 @@ internal sealed class BrickHost(
             if (refusal is not null) return new BrickPreview(null, $"{node}: the output of '{id}': {refusal}");
             (table, refusal) = ParameterValues.Substitute(table, declarations, values);
             if (refusal is not null) return new BrickPreview(null, $"{node}: the table of '{id}': {refusal}");
-            var result = await dtpipe.RunAsync(
-                ["--input", input, "--query", $"SELECT * FROM {table}", "--limit", rows.ToString(), "--output", "csv:-", "--no-stats"],
-                CancellationToken.None, Left(deadline));
+            var result = await RunAsync(
+                ["--input", input, "--query", $"SELECT * FROM {table}", "--limit", rows.ToString(), "--output", "csv:-", "--no-stats"], deadline);
             return result.Succeeded ? new BrickPreview(result.Stdout, null) : new BrickPreview(null, result.Diagnostic);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new BrickPreview(null, ex.Message);
         }
@@ -201,14 +227,14 @@ internal sealed class BrickHost(
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, "preview.arrows");
             await File.WriteAllBytesAsync(file, arrow);
-            var types = await dtpipe.RunAsync(["inspect", "--input", "arrow:" + file, "--format", "json"], CancellationToken.None, Left(deadline));
+            var types = await RunAsync(["inspect", "--input", "arrow:" + file, "--format", "json"], deadline);
             if (!types.Succeeded) return new BrickPreview(null, types.Diagnostic);
-            var read = await dtpipe.RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], CancellationToken.None, Left(deadline));
+            var read = await RunAsync(["--input", "arrow:" + file, "--output", "csv:-", "--no-stats"], deadline);
             return read.Succeeded
                 ? new BrickPreview(read.Stdout, null, JsonSerializer.Deserialize<List<BrickColumn>>(types.Stdout, Json))
                 : new BrickPreview(null, read.Diagnostic);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new BrickPreview(null, ex.Message);
         }
@@ -248,7 +274,7 @@ internal sealed class BrickHost(
                 ? new BrickSample(null, $"{node}: the first {rows} row(s) of '{id}' take {result.Output.Length:N0} bytes, over the {NodeChannel.MaxSampleBytes:N0} a sample may.")
                 : new BrickSample(result.Output, null, contract);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new BrickSample(null, ex.Message);
         }
@@ -277,7 +303,7 @@ internal sealed class BrickHost(
                 ? new BrickObservation(null, null, cause)
                 : new BrickObservation(null, cause);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new BrickObservation(null, ex.Message, TimedOut: ex is TimeoutException);
         }
@@ -314,7 +340,7 @@ internal sealed class BrickHost(
                 return new SourceCheck(SourceVerdicts.Breaking, $"Its contract is no longer the pinned one ({pinned[..12]} → {now[..12]}).\n{report}".TrimEnd());
             return new SourceCheck(compatible.Value ? SourceVerdicts.Compatible : SourceVerdicts.Breaking, report);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new SourceCheck(SourceVerdicts.Unread, ex.Message, TimedOut: ex is TimeoutException);
         }
@@ -337,7 +363,7 @@ internal sealed class BrickHost(
             var (old, current) = (Path.Combine(dir, "pinned.contract.json"), Path.Combine(dir, "now.contract.json"));
             await File.WriteAllTextAsync(old, pinned);
             await File.WriteAllTextAsync(current, now);
-            var result = await dtpipe.RunAsync(["contract", "diff", "--json", old, current], CancellationToken.None, Left(deadline));
+            var result = await RunAsync(["contract", "diff", "--json", old, current], deadline);
             try
             {
                 using var document = JsonDocument.Parse(result.Stdout);
@@ -380,7 +406,7 @@ internal sealed class BrickHost(
                 job => ["contract", "check", "--job", job, "--contract", Path.Combine(Path.GetDirectoryName(job)!, "contract.json")], deadline);
             return new SinkCheck(result.Succeeded, Findings(result.Stderr) ?? result.Tail(12));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not NoAnswerException)
         {
             return new SinkCheck(false, ex.Message, TimedOut: ex is TimeoutException);
         }
@@ -425,7 +451,7 @@ internal sealed class BrickHost(
             var job = Path.Combine(dir, "job.yaml");
             await File.WriteAllTextAsync(job, JobYaml.Serialize(new YamlMappingNode { { "brick", branch } }));
             foreach (var (name, content) in files) await File.WriteAllTextAsync(Path.Combine(dir, name), content);
-            var result = await dtpipe.RunAsync(args(job), CancellationToken.None, Left(deadline), childEnvironment: childEnvironment);
+            var result = await RunAsync(args(job), deadline, childEnvironment);
             return (result, saveContract && File.Exists(saved) ? await File.ReadAllTextAsync(saved) : null);
         }
         finally

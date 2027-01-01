@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DtPipe.Coordinator;
+using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Library;
@@ -96,18 +97,18 @@ public sealed record RunView(
     /// </summary>
     public string? Reason => State switch
     {
-        RunState.Failed when Result is { Cause: { } cause } result => FailureLine(result, cause),
+        RunState.Failed when Result is { Cause: { } cause } result => FailureLine(result, cause, Plan),
         RunState.Refused or RunState.Error => RefusalLine(Refusal),
         _ => null,
     };
 
     /// <summary>
     /// The one line of a failed run's reason. A result that says what its cause names (<see cref="RunResult.CauseKind"/>) is read by
-    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a source that is refused which columns differ, a
+    /// that word: an edge says why it failed, a receiver that it did not acknowledge, a source that is refused why (<see cref="DriftLine"/>), a
     /// message is itself. A result that says nothing of it (kept before the field, or written by an older coordinator) is read as a
     /// fragment is, by guessing from the reports: the cause's own report when it names a fragment that reported, else the cause itself.
     /// </summary>
-    private static string? FailureLine(RunResult result, string cause)
+    private static string? FailureLine(RunResult result, string cause, RunPlan? plan)
     {
         switch (result.CauseKind)
         {
@@ -116,15 +117,29 @@ public sealed record RunView(
             case CauseKinds.MuteReceiver:
                 return $"{cause} stopped acknowledging what it was sent.";
             case CauseKinds.ContractDrift when result.Reports.GetValueOrDefault(cause)?.SchemaRefusal is { } refusal:
-                return $"The source of '{refusal.Brick}' no longer has the schema it is held to: "
-                    + string.Join("; ", refusal.Differences.Take(MaxColumnsNamed).Select(d => $"'{d.Column}' {d.Detail}"))
-                    + (refusal.Differences.Count > MaxColumnsNamed ? $"; and {refusal.Differences.Count - MaxColumnsNamed} more." : ".");
+                return DriftLine(refusal, plan);
             case CauseKinds.Message:
                 return cause;
         }
         if (result.Reports.TryGetValue(cause, out var report))
             return FirstLine(report.FirstFault);
         return result.CauseIsUnresponsive ? $"{cause} stopped answering." : cause;
+    }
+
+    /// <summary>
+    /// Why a source was refused before its first row: the columns that differ and, when the run held it to the mode of its reference
+    /// (<see cref="SchemaRefusal.Rule"/>), that mode, what it accepts and what to do if the change is meant. A source its own brick holds to
+    /// a schema has neither: its node's owner declared it, and publishing the pipeline again changes nothing there.
+    /// </summary>
+    private static string DriftLine(SchemaRefusal refusal, RunPlan? plan)
+    {
+        var refused = $"The source of '{refusal.Brick}' no longer has the schema it is held to";
+        var columns = string.Join("; ", refusal.Differences.Take(MaxColumnsNamed).Select(d => $"'{d.Column}' {d.Detail}"))
+            + (refusal.Differences.Count > MaxColumnsNamed ? $"; and {refusal.Differences.Count - MaxColumnsNamed} more." : ".");
+        if (ContractRules.Known(refusal.Rule) is not { } rule || plan?.Bindings.FirstOrDefault(b => b.Alias == refusal.Brick) is not { } binding)
+            return $"{refused}: {columns}";
+        return $"{refused} in mode '{binding.Mode}', which accepts no {(rule == ContractRules.Same ? "difference" : "change that breaks a consumer")}: {columns}"
+            + " If the change is meant, publish the pipeline again, then deploy it.";
     }
 
     // A line a person reads: the report of the run holds every column.

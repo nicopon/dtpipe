@@ -14,8 +14,8 @@ public sealed record BranchRun(JobDefinition Job)
 {
     public CliJobContext? Context { get; init; }
 
-    /// <summary>The name the run knows the branch by; a branch's failure is recorded under it.</summary>
-    public string? Alias { get; init; }
+    /// <summary>The name the run knows the branch by, in what it says and in the failures it records: <c>main</c> for a command line that names none.</summary>
+    public string Alias { get; init; } = "main";
 
     /// <summary>True for a branch of a DAG, whose alias names its channel and its summary.</summary>
     public bool IsDag { get; init; }

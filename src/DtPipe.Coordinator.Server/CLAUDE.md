@@ -609,8 +609,12 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `AdmissionOptions` that `AddCoordinatorServer` registers, and `NodeInventory` reads the same one: a replica below it is
   `NodeReplica.BelowRequiredProtection` (the level required is `NodeView.RequiredProtection`), is told to the log once per level it
   announces, by replica (`NewProtectionShortfall`), and stays connected, listed and admitted as a replica, eligible for nothing
-  (`src/DtPipe.Coordinator/CLAUDE.md`). A read (a preview, a sample, a source or sink check) goes to one connected
-  replica, the one with the fewest runs and reads in flight, and is not tried on a second when it fails. **A replica is sent at most
+  (`src/DtPipe.Coordinator/CLAUDE.md`). **What answers a read is what the node shows**: a read (a preview, a sample, a source or sink
+  check, a brick's text) goes to one of the connected replicas that offer the bricks of the one that arrived last
+  (`ReplicaRegistry.Readable`), the one with the fewest runs and reads in flight, so during a rolling update a new brick is never asked
+  of the replica that lacks it, and the one on its way out takes no new read. An answer stands, one that says the read failed
+  included; a brick read its replica did not answer (`NoAnswerException`: its connection was lost, or its host was stopping) is asked once
+  more of another of them. A brick's text and a runner's `ValidateJob` are asked once. **A replica is sent at most
   `Coordinator:Nodes:ReadsPerReplica` reads at a time** (default 2, from 1 to 64; the node's own bound is `MaxBrickReads`):
   `NodeRequests` takes a place with `ReplicaRegistry.TakeReadAsync`, which picks the replica and counts the read in one step, serves
   the reads of a node first come first served, and ends a wait with null when no replica is connected; the read's bound starts
@@ -626,7 +630,7 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   nor empties. `Origin`, where a replica says it runs, is untrusted
   text: cut at `Announce`, the ground of no decision; the protection it announces is read through `ReplicaView`, never as text.
   `[CI: NodeChannelHubTests, RequiredProtectionSettingTests, RightsRoutesTests] [local: the lab's smoke.py rights - identity, disabled; tools/campaign.py F3, S7]`
-  `[CI: Coordinator.Tests ReplicaRegistryTests; Server.Tests NodeReadQueueTests — a replica's reads]`
+  `[CI: Coordinator.Tests ReplicaRegistryTests; Server.Tests NodeReadQueueTests, NodeReadReplicaTests — a replica's reads]`
 - **The Nodes page says how each replica protects the data plane, and never judges it.** A replica's chip, in the node's drawer, is the level the server
   reads of its announcement (`NodeReplica.DataPlaneProtection`, with the start of `KeyId` when the level has a key, never a key).
   `core.js` holds the one table of the pages' words for a level, keyed by the words of `DataPlaneProtections`: a word it has no

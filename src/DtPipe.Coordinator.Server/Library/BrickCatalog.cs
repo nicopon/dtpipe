@@ -37,6 +37,26 @@ public sealed class BrickCatalog(NodeInventory inventory)
 
     public BrickView? Find(string key) => Resolve().FirstOrDefault(r => r.View.Key == key)?.View;
 
+    /// <summary>
+    /// What the refusal of a brick <paramref name="node"/> does not offer adds to its name <paramref name="id"/>: the bricks of that node, of
+    /// <paramref name="kind"/> when the refusal knows it, whose name differs by its case or by a <c>-read</c> or <c>-write</c> at its end alone. A
+    /// node image that is given one thing to read and write offers a brick for each side, named so, and none under the bare name.
+    /// Empty when there is none.
+    /// </summary>
+    public string DidYouMean(string node, string? id, BrickKind? kind = null)
+    {
+        var near = List().Where(b => b.Node == node && (kind is null || b.Kind == kind) && string.Equals(Stem(b.Id), Stem(id), StringComparison.OrdinalIgnoreCase))
+            .Select(b => $"'{b.Id}'").Order(StringComparer.Ordinal).ToList();
+        return near.Count == 0 ? "" : $" (did you mean {string.Join(" or ", near)}?)";
+    }
+
+    private static string? Stem(string? id) => id switch
+    {
+        not null when id.EndsWith("-read", StringComparison.OrdinalIgnoreCase) => id[..^"-read".Length],
+        not null when id.EndsWith("-write", StringComparison.OrdinalIgnoreCase) => id[..^"-write".Length],
+        _ => id,
+    };
+
     /// <summary>The reference a job makes to <paramref name="brick"/>: all the coordinator holds of the branch a node composes for it.</summary>
     public YamlMappingNode BranchOf(BrickView brick) => JobYaml.CloneBranch(Resolve().First(r => r.View.Key == brick.Key).Branch);
 

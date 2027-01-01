@@ -332,7 +332,10 @@ none. One node per process, which is one replica of its node's identity; a secon
   `[local: distributed-lab smoke.py replicas — the removal at an orderly stop]`
 - **Stopping says so, then disposes every run before the host exits** (`NodeAgent.StopAsync`): `Leave` ends
   the replica's runs at the coordinator at once, with no grace period to wait out, and no dtpipe child
-  outlives the host. `[local: distributed-lab smoke.py replicas — Leave of an idle replica]` `[unchecked: runs in flight at an orderly stop, children that outlive the host]`
+  outlives the host. From its first step no brick read is answered (`BrickHost.Stop`), and neither is one whose dtpipe was told to stop
+  (exit code 130 or 143), stopping host or not: what stops a container may signal every process in it, in no order, and a read that
+  failed for it says nothing of its brick, so the call fails and the coordinator asks another replica.
+  `[CI: Hosting.Tests BrickReadLimitTests, ReadWorkerPoolTests — the reads]` `[local: distributed-lab smoke.py replicas — Leave of an idle replica]` `[unchecked: runs in flight at an orderly stop, children that outlive the host]`
 - Logs reach the host's own loggers and the coordinator (`NodeLogForwarder`, bounded and lossy: a
   slow coordinator never blocks a relay that logs). The coordinator gets Debug and up, TransportR
   and the framework from Warning, but for the transport's channel to the hub (`LogCategories.TransportChannel`), from Information: the

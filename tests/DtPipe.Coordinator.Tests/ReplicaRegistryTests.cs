@@ -12,6 +12,10 @@ public class ReplicaRegistryTests
     private static NodeAnnouncement Announcement(string name, Guid? instance = null, Guid? client = null, string? origin = null) =>
         new(name, "", [], NodeRole.Runner, [], InstanceId: instance, Origin: origin, DataPlaneClientId: client);
 
+    /// <summary>A replica that offers one brick at <paramref name="version"/>.</summary>
+    private static ReplicaKey Offer(ReplicaRegistry registry, string connection, int instance, string version) =>
+        registry.Announce(connection, "n", Announcement("n", Instance(instance)) with { Bricks = [new BrickInfo("orders", BrickKind.Source, "Orders", "", version)] }, ["g"], () => { });
+
     private static Guid Instance(int n) => Guid.Parse($"00000000-0000-0000-0000-{n:000000000000}");
 
     private static ReplicaKey Announce(ReplicaRegistry registry, string connection, string node, Guid? instance = null, Action? abort = null, Guid? client = null) =>
@@ -307,6 +311,55 @@ public class ReplicaRegistryTests
         registry.Release("run");
         // Idle both: the one that arrived last.
         Assert.Equal("c3", registry.ReplicaForRead("n")?.ConnectionId);
+    }
+
+    [Fact]
+    public async Task While_Replicas_Offer_Different_Bricks_A_Read_Goes_To_One_That_Offers_Those_Of_The_Last_Arrived()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var registry = new ReplicaRegistry();
+        var old = Offer(registry, "c1", 1, "v1");
+        var updated = Offer(registry, "c2", 2, "v2");
+
+        // The updated replica is the busier one, by a run and then by a read: the old one is asked nothing all the same.
+        registry.TryReserve("run", [("f", "n")], (r, _) => r.Key == updated);
+        Assert.Equal(updated, registry.ReplicaForRead("n")!.Key);
+        Assert.Equal(updated, (await registry.TakeReadAsync("n", 2, ct))!.Key);
+        Assert.Equal(updated, (await registry.TakeReadAsync("n", 2, ct))!.Key);
+
+        // A second updated replica shares the reads with the first, and with no one else.
+        var second = Offer(registry, "c3", 3, "v2");
+        Assert.Equal(second, (await registry.TakeReadAsync("n", 2, ct))!.Key);
+
+        // A read that finds no place waits for an updated replica while the old one is idle, and takes the old one once it alone is left.
+        Assert.Equal(second, (await registry.TakeReadAsync("n", 2, ct))!.Key);
+        var waiting = registry.TakeReadAsync("n", 2, ct);
+        Assert.False(waiting.IsCompleted);
+        registry.Leave("c2");
+        Assert.False(waiting.IsCompleted);
+        registry.Leave("c3");
+        Assert.Equal(old, (await waiting)!.Key);
+    }
+
+    [Fact]
+    public async Task A_Read_Asked_Again_Takes_Another_Replica_Or_Ends_Without_One()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var registry = new ReplicaRegistry();
+        var first = Announce(registry, "c1", "n", Instance(1));
+        var second = Announce(registry, "c2", "n", Instance(2));
+
+        // The other one, the busier it may be.
+        registry.TryReserve("run", [("f", "n")], (r, _) => r.Key == second);
+        Assert.Equal(second, (await registry.TakeReadAsync("n", 1, ct, except: first))!.Key);
+
+        // It waits for the other one's place, and for no other: that one gone, nothing is left to wait for.
+        var waiting = registry.TakeReadAsync("n", 1, ct, except: first);
+        Assert.False(waiting.IsCompleted);
+        registry.Leave("c2");
+        Assert.Null(await waiting);
+        Assert.Null(await registry.TakeReadAsync("n", 1, ct, except: first));
+        Assert.Equal(first, (await registry.TakeReadAsync("n", 1, ct))!.Key);
     }
 
     [Fact]

@@ -79,7 +79,7 @@ public sealed class ContractLaunchTests : IDisposable
         }
         Assert.Equal((RunOutcome.Failed, "p@n1", CauseKinds.ContractDrift), (result.Outcome, result.Cause, result.CauseKind));
         var refusal = result.Reports["p@n1"].SchemaRefusal!;
-        Assert.Equal("orders", refusal.Brick);
+        Assert.Equal(("orders", ContractRules.Same), (refusal.Brick, refusal.Rule));
         Assert.Equal("city", Assert.Single(refusal.Differences).Column);
         Assert.False(File.Exists(Copy), "the target was touched");
         Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(_dir, "runs")));

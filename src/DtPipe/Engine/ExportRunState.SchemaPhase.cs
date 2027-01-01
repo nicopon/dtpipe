@@ -63,8 +63,6 @@ internal sealed partial class ExportRunState
         throw new InvalidOperationException(_declaredSchema.Refusal(BranchName, ProviderName, differences));
     }
 
-    private string BranchName => Alias ?? "main";
-
     internal T? FindReaderOption<T>() where T : class
     {
         var inputConn = DtPipe.Cli.Infrastructure.ConnectionRoute.In(Registry)?.Input;

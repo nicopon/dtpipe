@@ -38,6 +38,8 @@ public class ContractDiffTests
 
         Assert.Equal(ContractChangeKind.Added, change.Kind);
         Assert.False(change.Breaking);
+        // The fact alone: a reader that accepts no difference shows this text too, where "a consumer ignores it" would be false.
+        Assert.Equal("new, utf8", change.Detail);
     }
 
     [Fact]

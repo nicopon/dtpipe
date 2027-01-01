@@ -123,7 +123,7 @@ public class ContractCommand : Command
             table.AddRow(
                 Markup.Escape(change.Column),
                 change.Breaking ? $"[red]{change.Kind}[/]" : $"[green]{change.Kind}[/]",
-                Markup.Escape(change.Detail));
+                Markup.Escape(change.Detail + (change.Kind == ContractChangeKind.Added ? " — a consumer ignores what it does not read" : "")));
 
         _console.Write(table);
         _console.WriteLine();

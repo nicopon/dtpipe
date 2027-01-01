@@ -3,6 +3,7 @@ using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Nodes;
+using DtPipe.Coordinator.Server.Runs;
 using DtPipe.Jobs.Coordinator;
 using TransportR.Hub;
 using Xunit;
@@ -133,6 +134,47 @@ public sealed class BindingTests : IDisposable
 
         Assert.Equal((BindingCauses.NotOffered, true), (problem.Cause, problem.Blocking));
         Assert.Contains("node-b", problem.Message);
+    }
+
+    /// <summary>
+    /// A node that reads and writes one thing offers a brick for each side, and none under the bare name: every refusal of that name says
+    /// which brick was meant, of the side the job asks for. Another name is refused alone.
+    /// </summary>
+    [Theory]
+    [InlineData("orders", false, " (did you mean 'orders-read'?)")]
+    [InlineData("orders", true, " (did you mean 'orders-write'?)")]
+    [InlineData("Orders-write", false, " (did you mean 'orders-read'?)")]
+    [InlineData("order", false, "")]
+    public async Task A_Brick_Its_Node_Does_Not_Offer_Is_Refused_With_The_One_Meant(string asked, bool written, string meant)
+    {
+        Announce("node-a", TestBricks.Announced("orders-read", BrickKind.Source, Source), TestBricks.Announced("orders-write", BrickKind.Sink, """{"output":"sqlite:a"}"""));
+        Announce("node-b", TestBricks.Announced("order-read", BrickKind.Source, Source));
+        var job = written
+            ? $"rows:\n  input: brick:node-b/order-read\ncustomers:\n  from: rows\n  output: brick:node-a/{asked}\n"
+            : $"customers:\n  input: brick:node-a/{asked}\n";
+        var catalog = new BrickCatalog(_inventory);
+
+        var check = await new DesignValidator(catalog, null!).ValidateAsync(job, Held(), TestContext.Current.CancellationToken);
+        Assert.Equal($"'customers' references node-a/{asked}, which no node offers as a {(written ? "sink" : "source")}{meant}.", check.Report);
+
+        var problem = Assert.Single(Check(job), p => p.Alias == "customers");
+        Assert.Equal((BindingCauses.NotOffered, $"'customers' references brick '{asked}' on node-a, which that node does not offer{meant}."), (problem.Cause, problem.Message));
+    }
+
+    /// <summary>A brick its owner split in two after a pipeline was armed on it: a launch knows neither side from the other, so it names both.</summary>
+    [Fact]
+    public async Task A_Launch_On_A_Brick_That_Was_Split_Names_Its_Two_Sides()
+    {
+        Announce("node-a", TestBricks.Announced("orders-read", BrickKind.Source, Source), TestBricks.Announced("orders-write", BrickKind.Sink, """{"output":"sqlite:a"}"""));
+        var verifier = new BindingVerifier(new BrickCatalog(_inventory), null!, new EventBus(), new CoordinatorServerOptions
+        {
+            StateDir = Path.Combine(_dir, "verifier"), Authority = "http://idp", Audience = "test", UiClientId = "ui", UiClientSecret = "secret",
+        });
+
+        var verdict = await verifier.VerdictAsync(new Binding("node-a", "orders", "compatible", new BindingPin(Version, "{}")), TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            (BindingVerdicts.Unread, "node-a offers no brick 'orders' (did you mean 'orders-read' or 'orders-write'?)."), (verdict.Verdict, verdict.Report));
     }
 
     [Fact]

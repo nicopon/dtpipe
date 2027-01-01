@@ -36,6 +36,7 @@ public sealed class ReadWorkerPoolTests : IAsyncDisposable
                 echo "$$" >> "$here/starts.log"
                 echo '{"protocol":1}'
                 while IFS= read -r line; do
+                  [ -e "$here/told" ] && kill -TERM $$
                   id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
                   out=$(printf '%s' "$line" | sed 's/.*"--output","csv:\([^"]*\)".*/\1/')
                   printf 'id\n1\n' > "$out"
@@ -76,5 +77,22 @@ public sealed class ReadWorkerPoolTests : IAsyncDisposable
         Assert.Equal("id\n1\n", third.Csv);
         Assert.Equal(2, Starts().Length);
         Assert.NotEqual(first, Starts()[1]);
+    }
+
+    [Fact]
+    public async Task A_Read_Whose_Worker_Was_Told_To_Stop_Fails_Its_Call_And_Another_Worker_Serves_The_Next()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var host = Host();
+        await host.InspectAsync(TestContext.Current.CancellationToken);
+        var told = Path.Combine(_dir, "told");
+        File.WriteAllText(told, "");
+
+        var cut = await Assert.ThrowsAsync<BrickHost.NoAnswerException>(() => host.PreviewAsync("orders-out", 5));
+        Assert.Equal("n1: dtpipe was told to stop during the read (exit code 143).", cut.Message);
+
+        File.Delete(told);
+        Assert.Equal("id\n1\n", (await host.PreviewAsync("orders-out", 5)).Csv);
+        Assert.Equal(2, Starts().Length);
     }
 }
