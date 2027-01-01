@@ -32,7 +32,7 @@ public class YamlTransformerBuilderTests
     [Fact]
     public void An_Option_Reachable_From_The_Cli_Is_Reachable_From_Yaml()
     {
-        var factory = new ComputeDataTransformerFactory(new OptionsRegistry(), _js);
+        var factory = new ComputeDataTransformerFactory(_js);
         var config = Config("compute",
             mappings: new() { ["total"] = "row.a + row.b" },
             options: new() { ["compute-types"] = "total:double" });
@@ -72,7 +72,7 @@ public class YamlTransformerBuilderTests
     [Fact]
     public void The_Renamed_Fake_Option_Still_Names_What_Replaced_It()
     {
-        var factory = new FakeDataTransformerFactory(new OptionsRegistry());
+        var factory = new FakeDataTransformerFactory();
         var config = Config("fake", options: new() { ["deterministic"] = "true" });
 
         var ex = Assert.Throws<ArgumentException>(() => factory.CreateOptionsFromYaml(config));
@@ -87,7 +87,7 @@ public class YamlTransformerBuilderTests
     [Fact]
     public void An_Options_Block_That_Produces_No_Transformer_Is_Refused()
     {
-        var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory(new OptionsRegistry());
+        var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory();
         var config = Config("null", options: new() { ["columns"] = "b" });
 
         var ex = Assert.Throws<InvalidOperationException>(() => YamlTransformerBuilder.Build(factory, config));
@@ -101,7 +101,7 @@ public class YamlTransformerBuilderTests
     [Fact]
     public void An_Empty_Block_Is_Still_Skipped_Quietly()
     {
-        var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory(new OptionsRegistry());
+        var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory();
 
         Assert.Null(YamlTransformerBuilder.Build(factory, Config("null")));
     }

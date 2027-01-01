@@ -55,7 +55,7 @@ public sealed class TransformerYamlTests : IDisposable
     [Fact]
     public void ComputeTransformer_ShouldLoadFromMappings()
     {
-        var options = OptionsOf<ComputeOptions>(new ComputeDataTransformerFactory(new OptionsRegistry(), _engines), """
+        var options = OptionsOf<ComputeOptions>(new ComputeDataTransformerFactory(_engines), """
             main:
               input: dummy
               transformers:

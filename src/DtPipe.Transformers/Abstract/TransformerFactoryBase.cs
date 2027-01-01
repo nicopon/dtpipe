@@ -1,30 +1,16 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Options;
 using DtPipe.Core.Pipelines;
 
 namespace DtPipe.Transformers.Abstract;
 
 /// <summary>
-/// Shared scaffolding for transformer factories: component metadata plumbing,
-/// the typed <c>object → TOptions</c> dispatch and the per-factory OptionsRegistry.
+/// Shared scaffolding for transformer factories: component metadata plumbing and
+/// the typed <c>object → TOptions</c> dispatch.
 /// Subclasses implement only the typed creation surface.
 /// </summary>
 public abstract class TransformerFactoryBase<TOptions> : IDataTransformerFactory
     where TOptions : class, new()
 {
-    protected readonly OptionsRegistry Registry;
-
-    protected TransformerFactoryBase(OptionsRegistry registry)
-    {
-        Registry = registry;
-    }
-
-    /// <summary>For factories that do not consume registry-bound defaults.</summary>
-    protected TransformerFactoryBase()
-    {
-        Registry = null!;
-    }
-
     public abstract string ComponentName { get; }
 
     public abstract string Category { get; }
@@ -40,8 +26,6 @@ public abstract class TransformerFactoryBase<TOptions> : IDataTransformerFactory
 
     /// <summary>Typed creation entry point implemented by each concrete factory.</summary>
     protected abstract IDataTransformer? CreateFromTypedOptions(TOptions options);
-
-    public abstract IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration);
 
     public abstract object? CreateOptionsFromYaml(TransformerConfig config);
 

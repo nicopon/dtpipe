@@ -1,21 +1,18 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Options;
 using DtPipe.Core.Expressions;
 using DtPipe.Transformers.Services;
 using DtPipe.Core.Pipelines;
-
 using DtPipe.Transformers.Abstract;
 
 namespace DtPipe.Transformers.Row.Expand;
 
 public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions>
 {
-
     public override string ComponentName => "expand";
     private readonly IJsEngineProvider _jsEngineProvider;
     private readonly IStringContentResolver _resolver;
 
-    public ExpandDataTransformerFactory(OptionsRegistry registry, IJsEngineProvider jsEngineProvider, IStringContentResolver? resolver = null)
+    public ExpandDataTransformerFactory(IJsEngineProvider jsEngineProvider, IStringContentResolver? resolver = null)
     {
         _jsEngineProvider = jsEngineProvider;
         _resolver = resolver ?? DefaultStringContentResolver.Instance;
@@ -25,8 +22,6 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
 
     public override bool IsDeclarative => false;
 
-
-
     protected override IDataTransformer? CreateFromTypedOptions(ExpandOptions options)
     {
         var resolved = options.Expand?.Select(e =>
@@ -34,27 +29,6 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
         ).ToArray();
         return new ExpandDataTransformer(
             new ExpandOptions { Expand = resolved, ExpandTypes = options.ExpandTypes },
-            _jsEngineProvider);
-    }
-
-    public override IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)
-    {
-        var expands = new List<string>();
-        var declared = NewDeclarationMap();
-
-        foreach (var (option, value) in configuration)
-        {
-            var name = option.TrimStart('-');
-            if (string.Equals(name, "expand", StringComparison.OrdinalIgnoreCase))
-                expands.Add(_resolver.ResolveAsync(value).GetAwaiter().GetResult() ?? value);
-            else if (string.Equals(name, "expand-types", StringComparison.OrdinalIgnoreCase))
-                AddDeclarations(declared, value);
-        }
-
-        if (expands.Count == 0) return new ExpandDataTransformer(new ExpandOptions(), _jsEngineProvider);
-
-        return new ExpandDataTransformer(
-            new ExpandOptions { Expand = expands.ToArray(), ExpandTypes = declared },
             _jsEngineProvider);
     }
 

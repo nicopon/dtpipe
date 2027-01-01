@@ -72,7 +72,7 @@ public class MaskDataTransformerTests
     [InlineData("null")]
     public async Task A_Job_File_Without_A_Pattern_Covers_The_Whole_Value(string pattern)
     {
-        var factory = new MaskDataTransformerFactory(new OptionsRegistry());
+        var factory = new MaskDataTransformerFactory();
         var options = factory.CreateOptionsFromYaml(new TransformerConfig { Type = "mask", Mappings = new() { ["EMAIL"] = pattern } });
 
         (await MaskedAsync(factory.CreateFromOptions(options!)!)).Should().Be(new string('*', Address.Length));

@@ -500,7 +500,7 @@ public class OrderedPipelineTests
         services.AddSingleton(mockObserver.Object);
 
         var serviceProvider = services.BuildServiceProvider();
-        var project = new CliDataTransformerFactory(new DtPipe.Transformers.Arrow.Project.ProjectDataTransformerFactory(registry));
+        var project = new CliDataTransformerFactory(new DtPipe.Transformers.Arrow.Project.ProjectDataTransformerFactory());
 
         var pipelineService = new LinearPipelineService(
             new List<ICliContributor> { project },

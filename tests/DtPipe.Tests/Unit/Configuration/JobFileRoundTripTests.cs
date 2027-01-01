@@ -46,15 +46,11 @@ public class JobFileRoundTripTests
         _lexer = new PipelineLexer(registry);
     }
 
-    private static List<IDataTransformerFactory> TransformerFactories()
-    {
-        var registry = new OptionsRegistry();
-        return new List<IDataTransformerFactory>
-        {
-            new DtPipe.Transformers.Arrow.Fake.FakeDataTransformerFactory(registry),
-            new DtPipe.Transformers.Arrow.Filter.FilterDataTransformerFactory(registry, new DtPipe.Transformers.Services.JsEngineProvider()),
-        };
-    }
+    private static List<IDataTransformerFactory> TransformerFactories() =>
+    [
+        new DtPipe.Transformers.Arrow.Fake.FakeDataTransformerFactory(),
+        new DtPipe.Transformers.Arrow.Filter.FilterDataTransformerFactory(new DtPipe.Transformers.Services.JsEngineProvider()),
+    ];
 
     private Dictionary<string, JobDefinition> RoundTrip(string[] cliArgs, out ParsedPipeline parsed)
     {

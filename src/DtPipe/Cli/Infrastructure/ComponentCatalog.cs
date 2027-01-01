@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Expressions;
-using DtPipe.Core.Options;
 using DtPipe.Transformers.Services;
 
 namespace DtPipe.Cli.Infrastructure;
@@ -76,7 +75,6 @@ public sealed class ComponentCatalog
         var transformers = new List<CatalogEntry>();
         var instances = new Dictionary<Type, object>();
 
-        var previewRegistry = new OptionsRegistry();
         var previewJsProvider = new Lazy<JsEngineProvider>(() => new JsEngineProvider());
         var infraNamespace = typeof(ComponentCatalog).Namespace;
 
@@ -116,7 +114,7 @@ public sealed class ComponentCatalog
                         stream.Add(new CatalogEntry(((IStreamTransformerFactory)NewInstance(type)).ComponentName, type));
                     else if (typeof(IDataTransformerFactory).IsAssignableFrom(type))
                     {
-                        var componentName = TryGetComponentName(type, previewRegistry, previewJsProvider);
+                        var componentName = TryGetComponentName(type, previewJsProvider);
                         if (componentName != null)
                             transformers.Add(new CatalogEntry(componentName, type));
                     }
@@ -147,7 +145,7 @@ public sealed class ComponentCatalog
     /// transformer silently missing from the catalogue. Real construction happens through
     /// <c>ActivatorUtilities</c> at DI resolution time.
     /// </summary>
-    private static string? TryGetComponentName(Type type, OptionsRegistry registry, Lazy<JsEngineProvider> jsProvider)
+    private static string? TryGetComponentName(Type type, Lazy<JsEngineProvider> jsProvider)
     {
         var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
             .OrderByDescending(c => c.GetParameters().Length);
@@ -161,9 +159,7 @@ public sealed class ComponentCatalog
             for (int i = 0; i < parameters.Length; i++)
             {
                 var p = parameters[i];
-                if (p.ParameterType == typeof(OptionsRegistry))
-                    args[i] = registry;
-                else if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
+                if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
                     args[i] = jsProvider.Value;
                 else if (p.ParameterType == typeof(IStringContentResolver))
                     args[i] = null;

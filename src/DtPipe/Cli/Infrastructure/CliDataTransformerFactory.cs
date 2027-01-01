@@ -20,9 +20,6 @@ public class CliDataTransformerFactory : IDataTransformerFactory, ICliContributo
 
     public bool CanHandle(string connectionString) => _inner.CanHandle(connectionString);
 
-    public IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)
-        => _inner.CreateFromConfiguration(configuration);
-
     public object? CreateOptionsFromYaml(TransformerConfig config)
         => _inner.CreateOptionsFromYaml(config);
 

@@ -283,14 +283,13 @@ shows that its boxed value costs too much, with a test that it reads the cell as
 ### Step 3 — IDataTransformerFactory
 
 Derive from `TransformerFactoryBase<TOptions>` (`DtPipe.Transformers.Abstract`), which supplies
-`CanHandle` and `CreateFromOptions`. Four members remain:
+`CanHandle` and `CreateFromOptions`. Three members remain:
 
 - `IsDeclarative` — `true` when the options say all the step does: it evaluates no code and reads
   nothing but the rows it receives. Answer `false` for a step that takes a script or a file. A data
   node lets a source brick carry a step only on this answer, so there is no default.
 - `CreateFromTypedOptions(options)` — a transformer from options already bound, whether they came
   from the command line or a job file.
-- `CreateFromConfiguration(...)` — the `(flag, value)` pairs of one step, in the order written.
 - `CreateOptionsFromYaml(TransformerConfig)` — the options a job file's `mappings:` describe, or
   `null` when there is nothing to build. The caller binds the block's `options:` onto the object
   you return, by property name.
@@ -308,14 +307,6 @@ public class MyTransformerFactory : TransformerFactoryBase<MyTransformerOptions>
 
     protected override IDataTransformer? CreateFromTypedOptions(MyTransformerOptions options) =>
         new MyTransformer(options);
-
-    public override IDataTransformer CreateFromConfiguration(
-        IEnumerable<(string Option, string Value)> configuration) =>
-        new MyTransformer(new MyTransformerOptions
-        {
-            Columns = configuration.Where(x => x.Option == "--my-column")
-                                   .Select(x => x.Value).ToArray()
-        });
 
     public override object? CreateOptionsFromYaml(TransformerConfig config) =>
         config.Mappings is { Count: > 0 }
