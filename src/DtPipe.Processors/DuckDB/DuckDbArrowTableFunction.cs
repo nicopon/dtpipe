@@ -30,6 +30,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
     private readonly DuckDBNativeConnection _connection;
     private readonly string _alias;
+    private readonly string _functionName;
     private readonly bool _isRef;
     private readonly string[] _fieldNames;
     private readonly DuckDbArrowColumn[] _columns;
@@ -45,93 +46,50 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
     private volatile bool _refBatchesDisposed;
     private bool _disposed;
 
-    private DuckDbArrowTableSource(
+    /// <summary>
+    /// Registers <paramref name="functionName"/> over the batches of a <c>--ref</c>, which a plan may scan again, or
+    /// over the <c>--from</c> <paramref name="stream"/>, which it scans once: one of the two is null. The batches are
+    /// the source's from here on, and released with it, or at once when it cannot be registered.
+    /// </summary>
+    public DuckDbArrowTableSource(
         DuckDBNativeConnection connection,
+        string functionName,
         string alias,
-        Schema sourceSchema,
+        Schema schema,
         IReadOnlyList<RecordBatch>? refBatches,
-        ChannelReader<RecordBatch>? channelReader,
+        ChannelReader<RecordBatch>? stream,
         CancellationToken ct,
         ILogger? logger)
     {
         _connection = connection;
+        _functionName = functionName;
         _alias = alias;
         _isRef = refBatches is not null;
         _refBatches = refBatches;
-        _channelReader = channelReader;
+        _refTotalRows = (ulong)(refBatches?.Sum(b => (long)b.Length) ?? 0);
+        _channelReader = stream;
         _ct = ct;
-
-        if (refBatches is not null)
-        {
-            long rows = 0;
-            for (var i = 0; i < refBatches.Count; i++) rows += refBatches[i].Length;
-            _refTotalRows = (ulong)rows;
-        }
-
-        var count = sourceSchema.FieldsList.Count;
-        _fieldNames = new string[count];
-        _columns = new DuckDbArrowColumn[count];
+        _fieldNames = [.. schema.FieldsList.Select(f => f.Name)];
+        _columns = new DuckDbArrowColumn[_fieldNames.Length];
 
         try
         {
-            for (var i = 0; i < count; i++)
-            {
-                var field = sourceSchema.FieldsList[i];
-                _fieldNames[i] = field.Name;
-                _columns[i] = new DuckDbArrowColumn(connection, field, logger);
-            }
+            for (var i = 0; i < _columns.Length; i++)
+                _columns[i] = new DuckDbArrowColumn(connection, schema.FieldsList[i], logger);
 
             _selfHandle = GCHandle.Alloc(this);
+            Register();
         }
         catch
         {
-            DisposeNativeResources();
+            Dispose();
             throw;
         }
     }
 
-    public static DuckDbArrowTableSource RegisterRef(
-        DuckDBNativeConnection connection,
-        string functionName,
-        string alias,
-        Schema schema,
-        IReadOnlyList<RecordBatch> batches,
-        ILogger? logger = null)
-    {
-        var source = new DuckDbArrowTableSource(connection, alias, schema, batches, channelReader: null, CancellationToken.None, logger);
-        try
-        {
-            source.Register(functionName);
-            return source;
-        }
-        catch
-        {
-            source.Dispose();
-            throw;
-        }
-    }
+    public string Alias => _alias;
 
-    public static DuckDbArrowTableSource RegisterStream(
-        DuckDBNativeConnection connection,
-        string functionName,
-        string alias,
-        Schema schema,
-        ChannelReader<RecordBatch> reader,
-        CancellationToken ct,
-        ILogger? logger = null)
-    {
-        var source = new DuckDbArrowTableSource(connection, alias, schema, refBatches: null, reader, ct, logger);
-        try
-        {
-            source.Register(functionName);
-            return source;
-        }
-        catch
-        {
-            source.Dispose();
-            throw;
-        }
-    }
+    public string FunctionName => _functionName;
 
     /// <summary>
     /// Scopes prepare-time bind counting on a streaming (--from) source so duplicate query references
@@ -141,12 +99,12 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
 
     public void EndPrepare() => _inPrepare = false;
 
-    private void Register(string functionName)
+    private void Register()
     {
         var tf = NativeMethods.TableFunction.DuckDBCreateTableFunction();
         try
         {
-            NativeMethods.TableFunction.DuckDBTableFunctionSetName(tf, functionName);
+            NativeMethods.TableFunction.DuckDBTableFunctionSetName(tf, _functionName);
             NativeMethods.TableFunction.DuckDBTableFunctionSupportsProjectionPushdown(tf, true);
             NativeMethods.TableFunction.DuckDBTableFunctionSetExtraInfo(tf, GCHandle.ToIntPtr(_selfHandle), null);
             NativeMethods.TableFunction.DuckDBTableFunctionSetBind(tf, &BindCallback);
@@ -154,7 +112,7 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
             NativeMethods.TableFunction.DuckDBTableFunctionSetFunction(tf, &ExecCallback);
 
             if (NativeMethods.TableFunction.DuckDBRegisterTableFunction(_connection, tf) != DuckDBState.Success)
-                throw new InvalidOperationException($"Failed to register DuckDB table function '{functionName}' for '{_alias}'.");
+                throw new InvalidOperationException($"Failed to register DuckDB table function '{_functionName}' for '{_alias}'.");
         }
         finally
         {
@@ -414,15 +372,11 @@ internal sealed unsafe class DuckDbArrowTableSource : IDisposable
         if (_selfHandle.IsAllocated)
             _selfHandle.Free();
 
-        DisposeNativeResources();
-
-        ReleaseRefBatches();
-    }
-
-    private void DisposeNativeResources()
-    {
+        // A source that could not be made has not made every column.
         foreach (var column in _columns)
             column?.Dispose();
+
+        ReleaseRefBatches();
     }
 
     private sealed class ScanState : IDisposable

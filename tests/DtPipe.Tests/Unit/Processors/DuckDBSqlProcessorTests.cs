@@ -336,6 +336,56 @@ public class DuckDBSqlProcessorTests
     }
 
     /// <summary>
+    /// A --ref of a type DuckDB does not read fails the open, and its batches are released with those of the
+    /// reference registered before it and of the one that waits behind it.
+    /// </summary>
+    [Fact]
+    public async Task OpenAsync_RefOfATypeDuckDbDoesNotRead_ReleasesEveryRefsBatches()
+    {
+        var registry = new Mock<IMemoryChannelRegistry>();
+        var aliases = new[] { "r0", "r1", "r2" };
+        var pools = aliases.ToDictionary(a => a, _ => new TrackingMemoryPool());
+        foreach (var alias in aliases)
+        {
+            var unread = alias == "r1";
+            var schema = new Schema([new Field("v", unread ? HalfFloatType.Default : Int64Type.Default, nullable: false)], null);
+            IArrowArray cells = unread
+                ? new HalfFloatArray.Builder().Append((Half)1).Build(pools[alias])
+                : new Int64Array.Builder().Append(1).Build(pools[alias]);
+            var channel = Channel.CreateUnbounded<RecordBatch>();
+            channel.Writer.TryWrite(new RecordBatch(schema, [cells], 1));
+            channel.Writer.Complete();
+            registry.Setup(r => r.WaitForArrowChannelSchemaAsync(alias, It.IsAny<CancellationToken>())).ReturnsAsync(schema);
+            registry.Setup(r => r.GetArrowChannel(alias)).Returns((channel, schema));
+        }
+
+        var processor = new DuckDBSqlProcessor(
+            registry.Object, "SELECT 1 FROM r0, r1, r2", "", "", aliases, aliases,
+            NullLogger<DuckDBSqlProcessor>.Instance);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => processor.OpenAsync());
+        Assert.Equal(0, pools["r1"].ActiveAllocations);
+        await processor.DisposeAsync();
+
+        Assert.All(aliases, alias => Assert.Equal(0, pools[alias].ActiveAllocations));
+    }
+
+    /// <summary>DuckDB reads names without their case: two columns it could not tell apart are refused, by name.</summary>
+    [Fact]
+    public async Task OpenAsync_ColumnsDifferingByCaseAlone_AreRefusedByName()
+    {
+        var schema = new Schema([new Field("id", Int32Type.Default, true), new Field("ID", Int32Type.Default, true)], null);
+        await using var processor = new DuckDBSqlProcessor(
+            BuildRegistry("src", schema, []), "SELECT 1 FROM src", "src", "src",
+            refAliases: [], refChannelAliases: [],
+            NullLogger<DuckDBSqlProcessor>.Instance);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => processor.OpenAsync());
+
+        Assert.EndsWith("stream 'src': 'id' vs 'ID'", ex.Message);
+    }
+
+    /// <summary>
     /// Two sources that carry a column of the same name are scanned with their own projections: the ref
     /// is read for <c>Name</c> alone, and is never handed the <c>GenerateIndex</c> the main side reads.
     /// A scan given a column the plan did not ask for takes it as the next one, here an integer as text,
