@@ -70,9 +70,9 @@ sub-namespace.
   takes a new `PipeColumnInfo` (`Rewritten`) whose field describes what it writes; a column a script
   writes keeps no width the source declared (`ProducedValue.Written`). `[CI: StepConformanceTests]`
 - **A step that hides a column or vouches for it refuses, from `InitializeAsync`, one its input lacks** (`NamedColumns.RequireAll`:
-  `--mask`, `--null`, `--not-null`), so it stops on no row as on many: passed over, the value leaves in clear in code 0. `--fake`
+  `--mask`, `--null`, `--drop`, `--not-null`), so it stops on no row as on many: passed over, the value leaves in clear in code 0. `--fake`
   and `--overwrite` write a column, so they create one that is missing.
-  `[CI: MaskDataTransformerTests, NullDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
+  `[CI: MaskDataTransformerTests, NullDataTransformerTests, ProjectDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
   `[unchecked: a new step that hides a column]`
 - **A step finds a column by its name through `StepColumns`**, which takes the one spelled so, else the one that differs by
   case alone, and refuses a name several columns bear; a row view refuses it when a script reads it. Never a dictionary of names

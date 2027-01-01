@@ -470,7 +470,7 @@ when each value is written as one, and a `string` when not, so a number is never
 |:---|:---|:---|
 | `--rename` | `"OldName:NewName"` | Rename a column |
 | `--project` | `"Id,Name,Email"` | Keep only these columns (whitelist) |
-| `--drop` | `"InternalId"` | Remove a column (blacklist) |
+| `--drop` | `"InternalId"` | Remove a column (blacklist). A column the incoming rows do not have is refused |
 
 ### Collection columns
 
@@ -1194,7 +1194,7 @@ came the value it was written to hide.
 | `filter` | `mappings: {expression: ~}` | JS boolean expression, carried by the key |
 | `expand` | `mappings: {expression: ~}` | Carried by the key; must return an array of objects |
 | `window` | `options: {count: N, script: "..."}` | Mapping values are taken as script lines when no `script` option is set |
-| `project` | `options: {project: "a,b", drop: "c", rename: "Old:New"}` | One transformer covers all three; `--export-job` emits this shape |
+| `project` | `options: {project: "a,b", drop: "c", rename: "Old:New"}` | One transformer covers all three; `--export-job` emits this shape; a column to keep or to drop the incoming rows do not have is refused |
 
 An `options:` key is the **property name**, which is not always the command-line flag: the compute
 output type is `--compute-types` on the command line and `compute-types` in YAML, but DuckDB's init
