@@ -197,6 +197,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     /// <summary>
     /// What the COPY answers to <paramref name="call"/>. When the run stops waiting for it, cancelled or past its limit,
     /// Npgsql only leaves the connection, and the server sees that when it next writes into it: it is told to stop the query.
+    /// A connection whose COPY fails, whatever the cause, is closed with the reader and serves no other.
     /// </summary>
     /// <remarks>
     /// It is told while the call still waits too: the exporter reads a cell synchronously, where the token does not reach it,
@@ -209,15 +210,21 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         {
             return await InterruptibleCall.RunAsync(cancel, call, ct);
         }
-        catch (Exception fault) when (ct.IsCancellationRequested || fault.InnerException is TimeoutException)
+        catch (Exception fault)
         {
-            try
+            // Npgsql may lose its place in an answer that ends on an error, and gives the connection back to its pool all the same:
+            // the next query it served would fail on what is left there.
+            NpgsqlConnection.ClearPool(_connection!);
+            if (ct.IsCancellationRequested || fault.InnerException is TimeoutException)
             {
-                cancel();
-            }
-            catch (Exception)
-            {
-                // The run reports why it stopped waiting, not why the server could not be told.
+                try
+                {
+                    cancel();
+                }
+                catch (Exception)
+                {
+                    // The run reports why it stopped waiting, not why the server could not be told.
+                }
             }
             throw;
         }

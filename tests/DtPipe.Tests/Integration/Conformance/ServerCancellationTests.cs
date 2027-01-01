@@ -126,6 +126,48 @@ public sealed class ServerCancellationTests
         running.Should().Be(0, "the server must not run a query the run has left");
     }
 
+    // The driver may lose its place in an answer that ends on an error, and the next query of that connection fails on what is left.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_Connection_Of_PostgreSql_Whose_Read_Did_Not_End_Serves_No_Other(bool cancelled)
+    {
+        // A pool of its own: a connection another test left would be served first.
+        var connection = $"{Connection("pg")};Application Name=left_{Guid.NewGuid():N}";
+        var rows = "SELECT pg_backend_pid() AS n FROM generate_series(1, 50000) i";
+        var query = cancelled
+            ? $"{rows} UNION ALL SELECT count(*)::int FROM generate_series(1, 200000) a, generate_series(1, 2000000) b WHERE (a + b) % 7 = 3"
+            : $"{rows} WHERE 1 / (50000 - i) >= 0";
+
+        var left = new List<int>();
+        using var stop = new CancellationTokenSource();
+        await using (var reader = new PostgreSqlReader(connection, query) { BatchSize = 1000 })
+        {
+            if (cancelled) stop.CancelAfter(TimeSpan.FromSeconds(1));
+            var read = async () => await ReadProcessesAsync(reader, left, stop.Token);
+            await read.Should().ThrowAsync<Exception>().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        var served = new List<int>();
+        for (var i = 0; i < 3; i++)
+        {
+            await using var next = new PostgreSqlReader(connection, "SELECT pg_backend_pid() AS n");
+            await ReadProcessesAsync(next, served, TestContext.Current.CancellationToken);
+        }
+        left.Should().NotBeEmpty();
+        served.Should().HaveCount(3).And.NotContain(left[0]);
+    }
+
+    private static async Task ReadProcessesAsync(PostgreSqlReader reader, List<int> processes, CancellationToken ct)
+    {
+        await reader.OpenAsync(ct);
+        await foreach (var batch in reader.ReadRecordBatchesAsync(ct))
+        {
+            processes.Add(((Int32Array)batch.Column(0)).GetValue(0)!.Value);
+            batch.Dispose();
+        }
+    }
+
     [Fact]
     public async Task A_Hook_Of_SqlServer_Stops()
     {

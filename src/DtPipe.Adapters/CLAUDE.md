@@ -70,6 +70,11 @@ cell synchronously. `PostgreSqlReader.CancelOnTheServer` asks the server with `p
 as well as the process: behind a pooler the number the driver knows may be another session's.
 `[local: validate_type_conformance.sh — ServerCancellationTests]`
 
+**A connection whose COPY failed is closed, never reused** (`NpgsqlConnection.ClearPool`, the one way Npgsql gives): closing
+an exporter after an error, Npgsql may step back past the start of its buffer, and the next read of the process that takes the
+connection from the pool fails with an `IndexOutOfRangeException`. A host that reads more than once is the one that pays: a
+node's read worker, the MCP server, the studio. `[local: validate_type_conformance.sh — ServerCancellationTests]`
+
 ## A reader stopped before its end cancels its command
 
 - **A reader stopped before its end cancels its command before releasing it.** A driver that closes a reader
