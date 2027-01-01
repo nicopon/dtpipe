@@ -225,10 +225,11 @@ MAX column through `GetStream` and `GetTextReader` and cast a value that is not 
 
 ## A table that does not exist is created
 
-**No strategy means `Append`, and a database writer creates the missing table under every strategy, with its `--key`.** A
-writer's dispatch names the strategies that empty or drop the table and sends the rest, an absent `--strategy` included, through
-`ApplyAppendStrategyAsync`; `Upsert` and `Ignore` resolve their keys after it. A dispatch that lists `Append` as one more case
-leaves a null strategy with none, and the run fails at its first row on a table nobody created.
+**No strategy means `Append`, and a database writer creates the missing table under every strategy, with its `--key`.** The one
+dispatch is `BaseSqlDataWriter.ApplyWriteStrategyAsync`, off the name `GetWriteStrategy` gives: it names the strategies that empty
+or drop the table and sends the rest, an absent `--strategy` included, through `ApplyAppendStrategyAsync`; `Upsert` and `Ignore`
+resolve their keys after it (`ResolveKeysAsync`). DuckDB's writer, which the base does not hold, has its own. A dispatch that lists
+`Append` as one more case leaves a null strategy with none, and the run fails at its first row on a table nobody created.
 `[local: validate_upsert_dialect.sh — no strategy, Upsert and Ignore into a missing table, on every engine]`
 
 ## A table name reaches its table or is refused

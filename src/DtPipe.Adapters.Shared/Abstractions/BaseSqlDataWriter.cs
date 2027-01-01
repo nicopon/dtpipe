@@ -2,7 +2,6 @@ using System.Data;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Models;
 using DtPipe.Core.Helpers;
-using System.Text;
 using DtPipe.Core.Abstractions;
 
 namespace DtPipe.Adapters.Shared.Abstractions;
@@ -25,7 +24,8 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
         _connectionString = connectionString;
     }
 
-    public abstract bool RequiresTargetInspection { get; }
+    /// <summary>A strategy that makes the table again takes nothing from the one that is there.</summary>
+    public virtual bool RequiresTargetInspection => GetWriteStrategy() != nameof(WriteStrategyDescriptions.Recreate);
 
     #region ISchemaInspector Implementation
     private TargetSchemaInfo? _cachedSchema;
@@ -105,6 +105,10 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     #endregion
 
     #region IKeyValidator Implementation
+    /// <summary>
+    /// The strategy's name, a member of <see cref="WriteStrategyDescriptions"/>: what this class does to the target before the
+    /// first row, and whether it needs a key, follow from it.
+    /// </summary>
     public virtual string? GetWriteStrategy() => "Unknown";
 
     /// <summary>
@@ -127,7 +131,8 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     /// </summary>
     protected virtual string? GetRequestedTableSpec() => null;
 
-    public virtual bool RequiresPrimaryKey() => false;
+    public virtual bool RequiresPrimaryKey()
+        => GetWriteStrategy() is nameof(WriteStrategyDescriptions.Upsert) or nameof(WriteStrategyDescriptions.Ignore);
     #endregion
 
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
@@ -326,7 +331,7 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     /// 1. Reads PK from target schema introspection
     /// 2. Falls back to user-specified --key option
     /// 3. Throws if strategy requires PK and none found
-    /// Derived classes should call this during ApplyWriteStrategyAsync when strategy is Upsert/Ignore.
+    /// Derived classes call this once the strategy is applied, when it <see cref="RequiresPrimaryKey"/>.
     /// </summary>
     protected async Task<List<string>> ResolveKeysAsync(List<string> keyColumns, CancellationToken ct)
     {
@@ -357,10 +362,17 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
     }
 
     /// <summary>
-    /// Applies the write strategy. Derived classes must override to provide their strategy enum
-    /// and any adapter-specific behavior. The base provides the common orchestration.
+    /// Leaves the target as the strategy wants it before the first row. The strategies that empty or drop the table are named; the
+    /// others, and none at all, keep its rows and create it when it does not exist.
     /// </summary>
-    protected abstract Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct);
+    protected virtual Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
+        => GetWriteStrategy() switch
+        {
+            nameof(WriteStrategyDescriptions.Recreate) => ApplyRecreateStrategyAsync(ct),
+            nameof(WriteStrategyDescriptions.Truncate) => ApplyTruncateStrategyAsync(ct),
+            nameof(WriteStrategyDescriptions.DeleteThenInsert) => ApplyDeleteThenInsertStrategyAsync(ct),
+            _ => ApplyAppendStrategyAsync(ct),
+        };
 
     /// <summary>
     /// Common Recreate strategy implementation: Introspect → Warn if the target differs → Drop →
@@ -484,43 +496,36 @@ public abstract class BaseSqlDataWriter : IDataWriter, ISchemaInspector, IKeyVal
         }
     }
 
-    protected abstract ValueTask DisposeResourcesAsync();
+    /// <summary>Releases what the writer holds beside the connection.</summary>
+    protected virtual ValueTask DisposeResourcesAsync() => ValueTask.CompletedTask;
 
-    // Abstract SQL Generators
-    // SQL Generators (GetCreateTableSql is now implemented here, derived classes can override if needed)
+    /// <summary>The statement that creates a table of <paramref name="columns"/>, its primary key the one <c>--key</c> names.</summary>
     protected virtual string GetCreateTableSql(string tableName, IEnumerable<PipeColumnInfo> columns)
     {
-        var colList = columns.ToList();
-        var sb = new StringBuilder();
-        sb.Append($"CREATE TABLE {tableName} (");
+        var all = columns.ToList();
+        var keys = ColumnHelper.ResolveKeyColumns(string.Join(",", GetRequestedPrimaryKeys() ?? []), all)
+            .Select(key => all.First(c => c.Name == key)).ToList();
 
-        for (int i = 0; i < colList.Count; i++)
+        var parts = all.Select(c => $"{SafeName(c)} {TypeOf(c)}").ToList();
+        if (keys.Count > 0) parts.Add($"PRIMARY KEY ({string.Join(", ", keys.Select(SafeName))})");
+        return $"CREATE TABLE {tableName} ({string.Join(", ", parts)})";
+
+        string SafeName(PipeColumnInfo column) => SqlIdentifierHelper.GetSafeIdentifier(Dialect, column);
+        string TypeOf(PipeColumnInfo column)
         {
-            if (i > 0) sb.Append(", ");
-            var col = colList[i];
-            var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            var nativeType = GetTypeMapper().NativeTypeOf(col.Field);
-            sb.Append($"{safeName} {nativeType}");
+            var native = GetTypeMapper().NativeTypeOf(column.Field);
+            return keys.Contains(column) ? KeyTypeOf(native) : native;
         }
-
-        var requestedKeys = GetRequestedPrimaryKeys();
-        if (requestedKeys != null && requestedKeys.Count > 0)
-        {
-            var resolvedKeys = ColumnHelper.ResolveKeyColumns(string.Join(",", requestedKeys), colList);
-            var safeKeys = resolvedKeys.Select(keyName =>
-            {
-                var col = colList.First(c => c.Name == keyName);
-                return SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            });
-            sb.Append($", PRIMARY KEY ({string.Join(", ", safeKeys)})");
-        }
-
-        sb.Append(")");
-        return sb.ToString();
     }
 
-    protected abstract string GetTruncateTableSql(string tableName);
-    protected abstract string GetDropTableSql(string tableName);
+    /// <summary>
+    /// What a created table declares a key column of <paramref name="nativeType"/> as, where the engine cannot index that type.
+    /// </summary>
+    protected virtual string KeyTypeOf(string nativeType) => nativeType;
+
+    protected virtual string GetTruncateTableSql(string tableName) => $"TRUNCATE TABLE {tableName}";
+    protected virtual string GetDropTableSql(string tableName) => $"DROP TABLE {tableName}";
+
     /// <summary>
     /// The DDL keyword used for adding a column. Default: "ADD COLUMN".
     /// SQL Server and Oracle override this to "ADD" (no COLUMN keyword).

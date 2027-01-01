@@ -157,7 +157,9 @@ target is, from the native type and the width its catalog reports.
 
 A writer that extends `BaseSqlDataWriter` describes the columns of its target with them
 (`TargetColumnInfo`). It then receives each batch read as those columns: a value is converted, or
-refused naming its record and its column, in a run and under `--dry-run` alike.
+refused naming its record and its column, in a run and under `--dry-run` alike. It names the
+strategy it was given (`GetWriteStrategy`), and the base drops, empties or creates the table before
+the first row; where the engine cannot index the type of a key column, `KeyTypeOf` gives another.
 
 ### Step 6 — Tests
 

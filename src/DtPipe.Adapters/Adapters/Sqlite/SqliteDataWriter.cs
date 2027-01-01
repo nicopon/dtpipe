@@ -16,7 +16,6 @@ namespace DtPipe.Adapters.Sqlite;
 
 public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
 {
-
     /// <summary>
     /// A column the type table has no row for is refused (<see cref="SqliteColumns.Refusal"/>). A date and a time of day are
     /// written as the ISO text SQLite's date functions read.
@@ -87,12 +86,10 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     private readonly SqliteWriterOptions _options;
     private readonly ILogger<SqliteDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
-    private List<string> _keyColumns = new();
+    private readonly List<string> _keyColumns = new();
 
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.Sqlite.SqliteDialect();
+    private readonly ISqlDialect _dialect = new SqliteDialect();
     public override ISqlDialect Dialect => _dialect;
-
-    public override bool RequiresTargetInspection => _options.Strategy != SqliteWriteStrategy.Recreate;
 
     protected override ITypeMapper GetTypeMapper() => _typeMapper;
 
@@ -116,54 +113,26 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     protected override bool HasSchemas => false;
     protected override Task<string?> OwnDatabaseAsync(CancellationToken ct) => Task.FromResult<string?>("main");
 
-    protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
+    protected override async ValueTask OnInitializedAsync(CancellationToken ct)
     {
-        TargetSchemaInfo? result = null;
-        if (_options.Strategy == SqliteWriteStrategy.Recreate)
-        {
-            result = await base.ApplyRecreateStrategyAsync(ct);
-        }
-        else if (_options.Strategy == SqliteWriteStrategy.Truncate)
-        {
-            result = await base.ApplyTruncateStrategyAsync(ct);
-        }
-        else if (_options.Strategy == SqliteWriteStrategy.DeleteThenInsert)
-        {
-            result = await base.ApplyDeleteThenInsertStrategyAsync(ct);
-        }
-        else
-        {
-            result = await base.ApplyAppendStrategyAsync(ct);
-        }
-
-        await InitKeysAsync(ct);
-        return result;
+        if (RequiresPrimaryKey()) await ResolveKeysAsync(_keyColumns, ct);
     }
 
+    // Asked on the writer's own connection: the inspection opens another, which sees no table of a database held in memory.
     protected override async Task EnsureTableExistsBaseAsync(CancellationToken ct)
     {
-        if (!await TableExistsAsync(ct))
-        {
-            var createTableSql = GetCreateTableSql(_quotedTargetTableName, _columns!);
-            await ExecuteNonQueryAsync(createTableSql, ct);
-            InvalidateSchemaCache();
-        }
-    }
-
-    private async Task InitKeysAsync(CancellationToken ct)
-    {
-        if (_options.Strategy == SqliteWriteStrategy.Upsert || _options.Strategy == SqliteWriteStrategy.Ignore)
-        {
-            await base.ResolveKeysAsync(_keyColumns, ct);
-        }
-    }
-
-    private async Task<bool> TableExistsAsync(CancellationToken ct)
-    {
         var (_, table) = await PlaceRequestedTableAsync(ct);
-        using var existsCmd = (DbCommand)_connection!.CreateCommand();
-        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{table.Replace("'", "''")}'";
-        return await existsCmd.ExecuteScalarAsync(ct) != null;
+        if (await ExistsAsync((SqliteConnection)_connection!, table, ct)) return;
+
+        await ExecuteNonQueryAsync(GetCreateTableSql(_quotedTargetTableName, _columns!), ct);
+        InvalidateSchemaCache();
+    }
+
+    private static async Task<bool> ExistsAsync(SqliteConnection connection, string table, CancellationToken ct)
+    {
+        using var cmd = connection.CreateCommand();
+        cmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{table.Replace("'", "''")}'";
+        return await cmd.ExecuteScalarAsync(ct) != null;
     }
 
     /// <summary>
@@ -195,23 +164,9 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         using var cmd = (SqliteCommand)_connection.CreateCommand();
         cmd.Transaction = (SqliteTransaction)transaction;
 
-        var sql = new StringBuilder();
-        if (_options.Strategy == SqliteWriteStrategy.Ignore)
-        {
-            sql.Append($"INSERT OR IGNORE INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
-        }
-        else if (_options.Strategy == SqliteWriteStrategy.Upsert)
-        {
-            // F9: conflict-clause shape is dialect-owned; VALUES stay writer-side params.
-            sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames}) ");
-            sql.Append(_dialect.BuildParameterizedConflictClause(_keyColumns, columns));
-        }
-        else
-        {
-            sql.Append($"INSERT INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames})");
-        }
-
-        cmd.CommandText = sql.ToString();
+        var insert = _options.Strategy == SqliteWriteStrategy.Ignore ? "INSERT OR IGNORE" : "INSERT";
+        var onConflict = _options.Strategy == SqliteWriteStrategy.Upsert ? " " + _dialect.BuildParameterizedConflictClause(_keyColumns, columns) : "";
+        cmd.CommandText = $"{insert} INTO {_quotedTargetTableName} ({columnNames}) VALUES ({paramNames}){onConflict}";
         for (var i = 0; i < columns.Count; i++)
         {
             cmd.Parameters.Add(new SqliteParameter($"@p{i}", null));
@@ -229,12 +184,6 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         await transaction.CommitAsync(ct);
     }
 
-
-    protected override ValueTask DisposeResourcesAsync()
-    {
-        return ValueTask.CompletedTask;
-    }
-
     protected override async Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct = default)
     {
         await using var connection = new SqliteConnection(_connectionString);
@@ -248,12 +197,7 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         var (_, tableName) = await PlaceRequestedTableAsync(ct);
         var quotedName = Dialect.Quote(tableName);
 
-        // Check if table exists
-        using var existsCmd = connection.CreateCommand();
-        existsCmd.CommandText = $"SELECT name FROM sqlite_master WHERE type='table' AND name='{tableName.Replace("'", "''")}'";
-        var exists = await existsCmd.ExecuteScalarAsync(ct) != null;
-
-        if (!exists) return new TargetSchemaInfo([], false, null, null, null);
+        if (!await ExistsAsync(connection, tableName, ct)) return new TargetSchemaInfo([], false, null, null, null);
 
         // Get columns using PRAGMA table_info
         using var columnsCmd = connection.CreateCommand();
@@ -320,15 +264,10 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
         return null;
     }
 
-    protected override string GetTruncateTableSql(string tableName) => $"DELETE FROM {tableName}"; // VACUUM is handled outside usually
+    // SQLite has no TRUNCATE.
+    protected override string GetTruncateTableSql(string tableName) => $"DELETE FROM {tableName}";
 
-    protected override string GetDropTableSql(string tableName) => $"DROP TABLE {tableName}";
-
-
-    // IKeyValidator Override
     public override string? GetWriteStrategy() => _options.Strategy.ToString();
     protected override string? GetRequestedKeySpec() => _options.Key;
-
     protected override string? GetRequestedTableSpec() => _options.Table;
-    public override bool RequiresPrimaryKey() => _options.Strategy is SqliteWriteStrategy.Upsert or SqliteWriteStrategy.Ignore;
 }

@@ -15,14 +15,13 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
 {
     /// <summary>A column the type table has no row for is refused (<see cref="MySqlColumns.Refusal"/>).</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.Collect(schema, f =>
-            DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.WideInteger(f) ?? MySqlColumns.Refusal(f));
+        => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? MySqlColumns.Refusal(f));
 
     private readonly MySqlWriterOptions _options;
     private readonly ILogger<MySqlDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
 
-    private readonly ISqlDialect _dialect = new DtPipe.Adapters.MySql.MySqlDialect();
+    private readonly ISqlDialect _dialect = new MySqlDialect();
     public override ISqlDialect Dialect => _dialect;
 
     private readonly List<string> _keyColumns = new();
@@ -36,8 +35,6 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// target, so without this the clause is a silent no-op that inserts duplicates.
     /// </summary>
     private bool _constraintVerified;
-
-    public override bool RequiresTargetInspection => _options.Strategy != MySqlWriteStrategy.Recreate;
 
     protected override ITypeMapper GetTypeMapper() => _typeMapper;
 
@@ -59,23 +56,11 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// </summary>
     protected override Task<(string Schema, string Table)> ResolveTargetTableAsync(CancellationToken ct) => PlaceRequestedTableAsync(ct);
 
-    protected override async Task<TargetSchemaInfo?> ApplyWriteStrategyAsync(string resolvedSchema, string resolvedTable, CancellationToken ct)
+    protected override async ValueTask OnInitializedAsync(CancellationToken ct)
     {
-        var result = _options.Strategy switch
-        {
-            MySqlWriteStrategy.Recreate => await ApplyRecreateStrategyAsync(ct),
-            MySqlWriteStrategy.Truncate => await ApplyTruncateStrategyAsync(ct),
-            MySqlWriteStrategy.DeleteThenInsert => await ApplyDeleteThenInsertStrategyAsync(ct),
-            _ => await ApplyAppendStrategyAsync(ct),
-        };
-
-        if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
-        {
-            await ResolveKeysAsync(_keyColumns, ct);
-            await VerifyKeyConstraintAsync(ct);
-        }
-
-        return result;
+        if (!RequiresPrimaryKey()) return;
+        await ResolveKeysAsync(_keyColumns, ct);
+        await VerifyKeyConstraintAsync(ct);
     }
 
     /// <summary>
@@ -85,18 +70,9 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// </summary>
     private async Task VerifyKeyConstraintAsync(CancellationToken ct)
     {
-        _constraintVerified = false;
-        if (_keyColumns.Count == 0) return;
-
         var wanted = new HashSet<string>(_keyColumns, StringComparer.OrdinalIgnoreCase);
-        foreach (var index in await LoadUniqueIndexesAsync(ct))
-        {
-            if (index.Value.Count == wanted.Count && wanted.SetEquals(index.Value))
-            {
-                _constraintVerified = true;
-                return;
-            }
-        }
+        _constraintVerified = (await LoadUniqueIndexesAsync(ct)).Values.Any(index => index.Count == wanted.Count && wanted.SetEquals(index));
+        if (_constraintVerified) return;
 
         _logger.LogWarning(
             "MySQL: target table {Table} has no PRIMARY KEY or UNIQUE index matching the key columns ({Keys}). " +
@@ -120,7 +96,7 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
                 ? (destination, token) => BulkCopyAsync(destination, conversion, batch, token)
                 : (destination, token) => InsertAsync(destination, conversion, batch, token);
 
-            if (_options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore)
+            if (RequiresPrimaryKey())
                 await WriteViaStagingAsync(conversion, load, ct);
             else
                 await load(_quotedTargetTableName, ct);
@@ -207,7 +183,8 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     /// <summary>
     /// Batched multi-row INSERT, used when LOAD DATA LOCAL INFILE is unavailable. Statements are
     /// capped by placeholder count rather than row count: MySQL's protocol limit is on the number
-    /// of parameters, so the safe row count depends on how wide the table is.
+    /// of parameters, so the safe row count depends on how wide the table is. An exit before the commit
+    /// disposes the transaction, which rolls the batch back.
     /// </summary>
     private async Task InsertAsync(string destination, TargetConversion conversion, RecordBatch batch, CancellationToken ct)
     {
@@ -217,42 +194,36 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         var rowsPerStatement = Math.Max(1, MaxPlaceholdersPerStatement / cells.Length);
         var columnList = string.Join(", ", conversion.Columns.Select(c => _dialect.Quote(c.Target.Name)));
 
-        await using var transaction = await ((MySqlConnection)_connection!).BeginTransactionAsync(ct);
-        try
+        var connection = (MySqlConnection)_connection!;
+        await using var transaction = await connection.BeginTransactionAsync(ct);
+
+        for (var offset = 0; offset < batch.Length; offset += rowsPerStatement)
         {
-            for (var offset = 0; offset < batch.Length; offset += rowsPerStatement)
+            var count = Math.Min(rowsPerStatement, batch.Length - offset);
+
+            var sql = new StringBuilder($"INSERT INTO {destination} ({columnList}) VALUES ");
+            using var cmd = connection.CreateCommand();
+            cmd.Transaction = transaction;
+
+            for (var r = 0; r < count; r++)
             {
-                var count = Math.Min(rowsPerStatement, batch.Length - offset);
-
-                var sql = new StringBuilder($"INSERT INTO {destination} ({columnList}) VALUES ");
-                using var cmd = (MySqlCommand)_connection.CreateCommand();
-                cmd.Transaction = (MySqlTransaction)transaction;
-
-                for (var r = 0; r < count; r++)
+                if (r > 0) sql.Append(", ");
+                sql.Append('(');
+                for (var c = 0; c < cells.Length; c++)
                 {
-                    if (r > 0) sql.Append(", ");
-                    sql.Append('(');
-                    for (var c = 0; c < cells.Length; c++)
-                    {
-                        if (c > 0) sql.Append(", ");
-                        var name = $"@p{r}_{c}";
-                        sql.Append(name);
-                        cmd.Parameters.AddWithValue(name, cells[c](offset + r) ?? DBNull.Value);
-                    }
-                    sql.Append(')');
+                    if (c > 0) sql.Append(", ");
+                    var name = $"@p{r}_{c}";
+                    sql.Append(name);
+                    cmd.Parameters.AddWithValue(name, cells[c](offset + r) ?? DBNull.Value);
                 }
-
-                cmd.CommandText = sql.ToString();
-                await cmd.ExecuteNonQueryAsync(ct);
+                sql.Append(')');
             }
 
-            await transaction.CommitAsync(ct);
+            cmd.CommandText = sql.ToString();
+            await cmd.ExecuteNonQueryAsync(ct);
         }
-        catch
-        {
-            await transaction.RollbackAsync(ct);
-            throw;
-        }
+
+        await transaction.CommitAsync(ct);
     }
 
     /// <summary>
@@ -314,59 +285,13 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
     // ── DDL ──────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// MySQL cannot index a LONGTEXT column without a prefix length, so a string column that takes
-    /// part in the PRIMARY KEY is narrowed to VARCHAR. Non-key string columns keep LONGTEXT.
-    /// Same shape as the SQL Server writer's NVARCHAR(MAX) → NVARCHAR(450) substitution.
+    /// MySQL cannot index a LONGTEXT column without a prefix length, so a string column of the PRIMARY KEY is a VARCHAR. A member
+    /// of the key cannot be null there: MySQL makes it NOT NULL whatever the statement says, so the statement says it.
     /// </summary>
-    protected override string GetCreateTableSql(string tableName, IEnumerable<PipeColumnInfo> columns)
-    {
-        var requestedKeys = GetRequestedPrimaryKeys();
-        var keySet = requestedKeys != null
-            ? new HashSet<string>(requestedKeys, StringComparer.OrdinalIgnoreCase)
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    protected override string KeyTypeOf(string nativeType)
+        => (nativeType.Equals("LONGTEXT", StringComparison.OrdinalIgnoreCase) ? MySqlTypeConverter.KeyStringType : nativeType) + " NOT NULL";
 
-        var colList = columns.ToList();
-        var sb = new StringBuilder();
-        sb.Append($"CREATE TABLE {tableName} (");
-
-        for (var i = 0; i < colList.Count; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            var col = colList[i];
-            var safeName = SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            var nativeType = GetTypeMapper().NativeTypeOf(col.Field);
-            if (keySet.Contains(col.Name) && nativeType.Equals("LONGTEXT", StringComparison.OrdinalIgnoreCase))
-                nativeType = MySqlTypeConverter.KeyStringType;
-            // A PRIMARY KEY member cannot be nullable in MySQL; it would be silently coerced to
-            // NOT NULL anyway, so stating it keeps the DDL and the resulting schema in agreement.
-            var nullability = keySet.Contains(col.Name) ? " NOT NULL" : "";
-            sb.Append($"{safeName} {nativeType}{nullability}");
-        }
-
-        if (requestedKeys != null && requestedKeys.Count > 0)
-        {
-            var resolvedKeys = ColumnHelper.ResolveKeyColumns(string.Join(",", requestedKeys), colList);
-            var safeKeys = resolvedKeys.Select(keyName =>
-            {
-                var col = colList.First(c => c.Name == keyName);
-                return SqlIdentifierHelper.GetSafeIdentifier(Dialect, col);
-            });
-            sb.Append($", PRIMARY KEY ({string.Join(", ", safeKeys)})");
-        }
-
-        sb.Append(')');
-        return sb.ToString();
-    }
-
-    protected override string GetTruncateTableSql(string tableName) => $"TRUNCATE TABLE {tableName}";
-    protected override string GetDropTableSql(string tableName) => $"DROP TABLE {tableName}";
-
-    protected override ValueTask DisposeResourcesAsync() => ValueTask.CompletedTask;
-
-    // IKeyValidator
     public override string? GetWriteStrategy() => _options.Strategy.ToString();
     protected override string? GetRequestedKeySpec() => _options.Key;
-
     protected override string? GetRequestedTableSpec() => _options.Table;
-    public override bool RequiresPrimaryKey() => _options.Strategy is MySqlWriteStrategy.Upsert or MySqlWriteStrategy.Ignore;
 }
