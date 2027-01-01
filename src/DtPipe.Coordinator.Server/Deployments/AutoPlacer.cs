@@ -118,11 +118,13 @@ public sealed class AutoPlacer(BrickCatalog bricks, NodeInventory inventory, Pla
             return new(alias, BindingCauses.UnknownNode, $"'{alias}' references {bound}, whose identity is disabled.", true);
         if (!nodes.TryGetValue(reference.Node, out var view))
             return new(alias, BindingCauses.Offline, $"'{alias}' references {bound}, which has no connected replica.", false);
+        var kind = reference.IsSink ? BrickKind.Sink : BrickKind.Source;
         if (bricks.Find(reference.Key) is not { } brick)
             return view.Online
-                ? new(alias, BindingCauses.NotOffered, $"'{alias}' references {bound}, which that node does not offer.", true)
+                ? new(alias, BindingCauses.NotOffered,
+                    $"'{alias}' references {bound}, which that node does not offer{bricks.DidYouMean(reference.Node, reference.Brick, kind)}.", true)
                 : new(alias, BindingCauses.Offline, $"'{alias}' references {bound}, which has no connected replica.", false);
-        if (brick.Kind != (reference.IsSink ? BrickKind.Sink : BrickKind.Source))
+        if (brick.Kind != kind)
             return new(alias, BindingCauses.NotABrick,
                 $"'{alias}' references {bound}, which is {(reference.IsSink ? "not a sink: only a sink is written" : "not a source: only a source is read")} by reference.", true);
         if (mode != BindingModes.Strict) return CheckHeld(alias, binding!, bound, mode, view);

@@ -44,10 +44,11 @@ public class DesignValidator(BrickCatalog bricks, NodeRequests nodes)
             // A reference is the node's to compose, and dtpipe does not read it: one that names no source brick is refused here by name,
             // never copied into the runner's dry-run.
             if (BrickRef.Misuse(alias, branch) is { } misuse) { refusals.Add(misuse); continue; }
-            if (BrickRef.Of(alias, branch) is { } named
-                && BrickOf(alias, branch)?.Kind != (named.IsSink ? BrickKind.Sink : BrickKind.Source))
+            var named = BrickRef.Of(alias, branch);
+            var kind = named is { IsSink: true } ? BrickKind.Sink : BrickKind.Source;
+            if (named is not null && BrickOf(alias, branch)?.Kind != kind)
             {
-                refusals.Add($"'{alias}' references {named.Key}, which no node offers as a {(named.IsSink ? "sink" : "source")}.");
+                refusals.Add($"'{alias}' references {named.Key}, which no node offers as a {BrickCatalog.KindOf(kind)}{bricks.DidYouMean(named.Node, named.Brick, kind)}.");
                 continue;
             }
             switch (BrickOf(alias, branch))

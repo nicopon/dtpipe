@@ -97,7 +97,7 @@ public class BindingVerifier(BrickCatalog bricks, NodeRequests nodes, EventBus b
         var mode = Bindings.ModeOf(binding);
         if (mode == BindingModes.Strict && binding.Pin?.Contract is null) return new BindingVerdict(BindingVerdicts.Exact);
         if (bricks.Find($"{binding.Node}/{binding.Brick}") is not { } brick)
-            return new BindingVerdict(BindingVerdicts.Unread, $"{binding.Node} offers no brick '{binding.Brick}'.");
+            return new BindingVerdict(BindingVerdicts.Unread, $"{binding.Node} offers no brick '{binding.Brick}'{bricks.DidYouMean(binding.Node, binding.Brick)}.");
         if (binding.Pin is not { } pin)
             return new BindingVerdict(BindingVerdicts.Unread, "No check has pinned this binding.");
         if (mode == BindingModes.Tolerant || pin.Contract is null)
