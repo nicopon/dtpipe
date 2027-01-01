@@ -85,7 +85,7 @@ public static class JobFileParser
                 if (DtPipe.Cli.Pipeline.RetiredOptions.KeyRefusal(alias, branch) is { } retired) throw new InvalidOperationException(retired);
             var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
-            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;
+            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union) : null;
             var keys = interpolate ? CursorKeys(content, state, branches, declared, run) : null;
             // Each scalar is resolved with its place in the text noted, so a cursor token is known by the branches that carry it.
             using var cursors = interpolate ? DtPipe.Cli.Incremental.CursorInterpolator.Record(keys) : null;

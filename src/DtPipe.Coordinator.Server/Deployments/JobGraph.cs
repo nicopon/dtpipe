@@ -17,9 +17,6 @@ public sealed record BranchView(
 
 public static class JobGraph
 {
-    public static IReadOnlyList<BranchView> Describe(YamlMappingNode root) =>
-        JobYaml.Branches(root).Select(b => Describe(b.Alias, b.Branch)).ToList();
-
     public static BranchView Describe(string alias, YamlMappingNode branch)
     {
         var providerOptions = JobYaml.Mapping(branch, JobKeys.ProviderOptions);

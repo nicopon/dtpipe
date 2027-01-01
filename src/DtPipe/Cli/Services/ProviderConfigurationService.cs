@@ -124,12 +124,7 @@ public class ProviderConfigurationService
         }
 
         // Propagate global --key default to any writer that did not receive a per-branch key
-        string? globalKey = null;
-        if (globals?.AllFlags.TryGetValue("--key", out var keyVal) == true)
-            globalKey = keyVal?.ToString();
-        else if (globals?.AllFlags.TryGetValue("-k", out var kVal) == true)
-            globalKey = kVal?.ToString();
-        PropagateKey(globalKey);
+        PropagateKey(globals?.AllFlags.GetValueOrDefault("--key")?.ToString());
     }
 
     /// <summary>

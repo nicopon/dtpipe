@@ -173,7 +173,7 @@ public class JobService : IRunHost
     void IRunHost.ShowResults(IReadOnlyList<DtPipe.Feedback.BranchSummary> results, JobDagDefinition dag, int exitCode)
     {
         _console.WriteLine();
-        DagRenderer.PrintUnifiedResultsTable(results.ToList(), dag, isDag: true, _console, exitCode);
+        DagRenderer.PrintUnifiedResultsTable(results, dag, _console, exitCode);
     }
 
     void IRunHost.ShowRefusal(RunRefusal refusal, IEnumerable<string> errors)

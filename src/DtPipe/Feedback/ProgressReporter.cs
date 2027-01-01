@@ -136,34 +136,8 @@ public sealed class ProgressReporter : IExportProgress
         table.AddColumn(new TableColumn("Rows").RightAligned());
         table.AddColumn(new TableColumn("Speed").RightAligned());
 
-        // Reading
-        var readSpeed = elapsed > 0 ? _readCount / elapsed : 0;
-        table.AddRow("[grey]▸ Reading[/]", $"[white]{_readCount:N0}[/]", $"[grey]{FormatSpeed(readSpeed)}[/]");
-
-        // Transformers
-        for (int i = 0; i < _transformerNames.Count; i++)
-        {
-            var name = _transformerNames[i];
-            var count = Volatile.Read(ref _transformerCountsByIndex[i]);
-            var speed = elapsed > 0 ? count / elapsed : 0;
-            table.AddRow($"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(speed)}[/]");
-        }
-
-        // Writing
-        var writeSpeed = elapsed > 0 ? _writeCount / elapsed : 0;
-        table.AddRow("[grey]▸ Writing[/]", $"[white]{_writeCount:N0}[/]", $"[grey]{FormatSpeed(writeSpeed)}[/]");
-
+        table.AddStages(branch: null, ReadCount, _transformerNames, _transformerCountsByIndex, WriteCount, elapsed);
         return table;
-    }
-
-    private static string FormatSpeed(double rowsPerSec)
-    {
-        return rowsPerSec switch
-        {
-            >= 1_000_000 => $"{rowsPerSec / 1_000_000:F1}M/s",
-            >= 1_000 => $"{rowsPerSec / 1_000:F1}K/s",
-            _ => $"{rowsPerSec:F0}/s"
-        };
     }
 
     public void Abandon() => StopDisplay();

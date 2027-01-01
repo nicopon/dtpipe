@@ -130,9 +130,6 @@ public static class Bindings
     private static Binding Kept(Binding binding) =>
         binding with { Mode = ModeOf(binding), Pin = binding.Pin is { Hash: not null } pin ? pin with { Contract = null } : binding.Pin };
 
-    /// <summary>The hash of one binding as it is kept, which a verdict cached for it is keyed by.</summary>
-    public static string ShaOf(Binding binding) => PipelineLibrary.Sha(JsonSerializer.Serialize(Kept(binding), Json));
-
     public static string Serialize(IReadOnlyDictionary<string, Binding> bindings) =>
         JsonSerializer.Serialize(
             new SortedDictionary<string, Binding>(bindings.ToDictionary(b => b.Key, b => Kept(b.Value)), StringComparer.Ordinal), Json);

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using DtPipe.Engine;
 
 namespace DtPipe.DryRun;
 
@@ -44,23 +45,17 @@ public sealed class RunReports
 /// calling run armed with <see cref="Begin"/>, and drops the report when none is armed, so an
 /// ordinary run collects nothing and keeps no rows alive.
 ///
-/// The armed collection follows the run's own async flow, branches included: two runs at once each
-/// read their own, and neither needs the other to wait.
+/// Two runs at once each read their own collection (<see cref="RunScoped{T}"/>), and neither needs the other to wait.
 /// </summary>
 public sealed class SampleReportCollector
 {
-    private readonly AsyncLocal<RunReports?> _current = new();
+    private readonly RunScoped<RunReports> _current = new();
 
-    /// <summary>
-    /// Arms a collection for the calling flow. Call it from a frame that encloses the whole run: a value
-    /// set inside an <c>async</c> method is gone once that method returns.
-    /// </summary>
+    /// <summary>Arms a collection for the calling flow. Call it from a frame that encloses the whole run.</summary>
     public RunScope Begin()
     {
         var run = new RunReports();
-        var scope = new RunScope(this, run, _current.Value);
-        _current.Value = run;
-        return scope;
+        return new RunScope(run, _current.Arm(run));
     }
 
     /// <summary>Names the one branch of a linear run; ignored when no run armed a collection.</summary>
@@ -78,10 +73,10 @@ public sealed class SampleReportCollector
     /// <summary>Notes the checkpoint a branch committed; ignored when no run armed a collection.</summary>
     public void RecordCheckpoint(string? branchAlias, string key) => _current.Value?.RecordCheckpoint(branchAlias, key);
 
-    public sealed class RunScope(SampleReportCollector owner, RunReports run, RunReports? previous) : IDisposable
+    public sealed class RunScope(RunReports run, IDisposable armed) : IDisposable
     {
         public RunReports Run => run;
 
-        public void Dispose() => owner._current.Value = previous;
+        public void Dispose() => armed.Dispose();
     }
 }

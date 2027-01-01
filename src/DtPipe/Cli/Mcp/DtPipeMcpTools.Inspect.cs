@@ -25,18 +25,12 @@ public partial class DtPipeMcpTools
 
     [McpServerTool(Name = "inspect")]
     [System.ComponentModel.Description("Inspect the schema of a data source. For database sources (e.g. 'sqlite:file.db', 'pg:Host=...'), if no query/table is passed, it automatically discovers and lists available tables and views in the database.")]
-    public async Task<string> Inspect(
+    public Task<string> Inspect(
         [System.ComponentModel.Description("Connection string or file path with provider prefix")] string input,
         [System.ComponentModel.Description("Optional SQL query for database sources")] string? query = null,
-        CancellationToken ct = default)
-    {
-        try
+        CancellationToken ct = default) =>
+        OnSourceAsync(input, query, async (factory, registry) =>
         {
-            var registry = _serviceProvider.GetRequiredService<OptionsRegistry>();
-            var factory = ResolveReader(registry, _serviceProvider.GetRequiredService<IEnumerable<IStreamReaderFactory>>(), input, query);
-            if (factory == null)
-                return JsonSerializer.Serialize(new { error = "No provider found for the given input." });
-
             // A database given no query answers with the tables and views it holds.
             var isTableDiscovery = factory.RequiresQuery && string.IsNullOrWhiteSpace(query);
             if (isTableDiscovery)
@@ -72,33 +66,17 @@ public partial class DtPipeMcpTools
                     c.IsNullable
                 }),
                 new JsonSerializerOptions { WriteIndented = true });
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            return JsonSerializer.Serialize(new { error = ex.Message });
-        }
-        catch (Exception ex)
-        {
-            return JsonSerializer.Serialize(new { error = DtPipe.Core.Security.ConnectionStringSanitizer.Sanitize(ex.Message) });
-        }
-    }
-
+        });
 
     [McpServerTool(Name = "preview-data")]
     [System.ComponentModel.Description("Preview data from a source (up to 10 rows, with automatic masking of sensitive columns). Example input: 'csv:file.csv' or 'pg:Host=localhost;Database=prod;Username=postgres'")]
-    public async Task<string> PreviewData(
+    public Task<string> PreviewData(
         [System.ComponentModel.Description("Connection string or file path with provider prefix")] string input,
         [System.ComponentModel.Description("Optional SQL query for database sources")] string? query = null,
         [System.ComponentModel.Description("Number of rows to return (max 10)")] int? limit = 5,
-        CancellationToken ct = default)
-    {
-        try
+        CancellationToken ct = default) =>
+        OnSourceAsync(input, query, async (factory, registry) =>
         {
-            var registry = _serviceProvider.GetRequiredService<OptionsRegistry>();
-            var factory = ResolveReader(registry, _serviceProvider.GetRequiredService<IEnumerable<IStreamReaderFactory>>(), input, query);
-            if (factory == null)
-                return JsonSerializer.Serialize(new { error = "No provider found for the given input." });
-
             if (factory.RequiresQuery && string.IsNullOrWhiteSpace(query))
                 return JsonSerializer.Serialize(new { error = $"A query is required for provider '{factory.ComponentName}'." });
 
@@ -129,6 +107,21 @@ public partial class DtPipeMcpTools
             }
 
             return JsonSerializer.Serialize(rowsList, new JsonSerializerOptions { WriteIndented = true });
+        });
+
+    /// <summary>
+    /// What <paramref name="answer"/> says of the source <paramref name="input"/> names, its query set; an input no provider takes, a
+    /// path outside the workspace and any failure are the error the tool answers.
+    /// </summary>
+    private async Task<string> OnSourceAsync(string input, string? query, Func<IStreamReaderFactory, OptionsRegistry, Task<string>> answer)
+    {
+        try
+        {
+            var registry = _serviceProvider.GetRequiredService<OptionsRegistry>();
+            var factory = ResolveReader(registry, _serviceProvider.GetRequiredService<IEnumerable<IStreamReaderFactory>>(), input, query);
+            return factory is null
+                ? JsonSerializer.Serialize(new { error = "No provider found for the given input." })
+                : await answer(factory, registry);
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -139,7 +132,6 @@ public partial class DtPipeMcpTools
             return JsonSerializer.Serialize(new { error = DtPipe.Core.Security.ConnectionStringSanitizer.Sanitize(ex.Message) });
         }
     }
-
 
     /// <summary>
     /// The rows of the reader's batches, each cell read through its column's reading, as a writer reads it. A batch is disposed once its

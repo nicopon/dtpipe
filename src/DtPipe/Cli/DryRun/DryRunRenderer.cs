@@ -60,8 +60,7 @@ public class DryRunRenderer
                     var schema = stage.Schema;
                     var values = stage.Values;
 
-                    int idx = -1;
-                    for (int k = 0; k < schema.Count; k++) if (schema[k].Name == col.Name) { idx = k; break; }
+                    int idx = IndexOf(schema, col.Name);
 
                     if (values != null && idx >= 0 && idx < values.Length)
                     {
@@ -71,8 +70,7 @@ public class DryRunRenderer
                     }
                 }
 
-                int finalIdx = -1;
-                for (int k = 0; k < finalSchema.Count; k++) if (finalSchema[k].Name == col.Name) { finalIdx = k; break; }
+                int finalIdx = IndexOf(finalSchema, col.Name);
 
                 if (finalIdx >= 0 && finalStage.Values != null)
                 {
@@ -148,7 +146,8 @@ public class DryRunRenderer
         foreach (var col in finalSchema)
         {
             var rowMarkup = new List<string> { Markup.Escape(col.Name) };
-            string lastValue = "";
+            // The text the column held at the stage before; null where it held none.
+            string? before = null;
 
             for (int stageIdx = 0; stageIdx < trace.Stages.Count; stageIdx++)
             {
@@ -156,47 +155,29 @@ public class DryRunRenderer
                 var schema = stage.Schema;
                 var values = stage.Values;
 
-                int idx = -1;
-                for (int k = 0; k < schema.Count; k++) if (schema[k].Name == col.Name) { idx = k; break; }
-
-                string displayVal;
-                string rawVal;
+                int idx = IndexOf(schema, col.Name);
+                string? now = null;
+                string shown;
 
                 if (values == null || idx == -1 || idx >= values.Length)
                 {
-                    displayVal = values == null ? "[dim]Filtered[/]" : "";
-                    rawVal = "N/A_NOT_EXIST";
+                    shown = values == null ? "[dim]Filtered[/]" : "";
                 }
                 else
                 {
                     var v = values[idx];
-                    rawVal = v?.ToString() ?? "";
-                    var typeSuffix = $" [{ColorDim}]({Markup.Escape(v?.GetType().Name ?? "null")})[/]";
-                    displayVal = v is null ? $"[{ColorNull}]null[/]" : Markup.Escape(rawVal) + typeSuffix;
+                    now = v?.ToString() ?? "";
+                    shown = v is null ? $"[{ColorNull}]null[/]" : $"{Markup.Escape(now)} [{ColorDim}]({Markup.Escape(v.GetType().Name)})[/]";
+                    if (stageIdx > 0 && now != before) shown = $"[{(before is null ? ColorNewValue : ColorModifiedValue)}]{shown}[/]";
                 }
 
-                if (stageIdx > 0 && rawVal != "N/A_NOT_EXIST")
-                {
-                    bool isNew = idx != -1 && lastValue == "N/A_NOT_EXIST";
-                    bool isMod = idx != -1 && !isNew && rawVal != lastValue;
-
-                    if (isNew) displayVal = $"[{ColorNewValue}]{displayVal}[/]";
-                    else if (isMod) displayVal = $"[{ColorModifiedValue}]{displayVal}[/]";
-
-                    lastValue = idx != -1 ? rawVal : "N/A_NOT_EXIST";
-                }
-                else
-                {
-                    lastValue = idx != -1 ? rawVal : "N/A_NOT_EXIST";
-                }
-
-                rowMarkup.Add(displayVal);
+                rowMarkup.Add(shown);
+                before = now;
             }
 
             // Final Output Column
             {
-                int finalIdx = -1;
-                for (int k = 0; k < finalSchema.Count; k++) if (finalSchema[k].Name == col.Name) { finalIdx = k; break; }
+                int finalIdx = IndexOf(finalSchema, col.Name);
 
                 if (finalIdx >= 0 && finalStage.Values != null)
                 {
@@ -250,6 +231,12 @@ public class DryRunRenderer
         }
 
         return table;
+    }
+
+    private static int IndexOf(IReadOnlyList<PipeColumnInfo> schema, string name)
+    {
+        for (int k = 0; k < schema.Count; k++) if (schema[k].Name == name) return k;
+        return -1;
     }
 
     public void RenderCompatibilityReport(SchemaCompatibilityReport report, IAnsiConsole console)
@@ -360,7 +347,7 @@ public class DryRunRenderer
         {
             var estimateSuffix = report.TargetInfo.IsRowCountEstimate ? " [dim](estimate)[/]" : "";
             var rowInfo = report.TargetInfo.RowCount.HasValue ? $"{report.TargetInfo.RowCount:N0} rows{estimateSuffix}" : "unknown rows";
-            var sizeInfo = report.TargetInfo.SizeBytes.HasValue ? $" • {FormatSize(report.TargetInfo.SizeBytes.Value)}" : "";
+            var sizeInfo = report.TargetInfo.SizeBytes.HasValue ? $" • {ByteSize.Format(report.TargetInfo.SizeBytes.Value)}" : "";
             var statusColor = report.TargetInfo.RowCount > 0 ? "yellow" : "green";
             var statusIcon = report.TargetInfo.RowCount > 0 ? "⚠️" : "✅";
 
@@ -404,14 +391,6 @@ public class DryRunRenderer
             CompatibilityStatus.NullabilityConflict => "[yellow]⚠️ Nullability conflict[/]",
             _ => "[grey]Unknown[/]"
         };
-    }
-
-    private static string FormatSize(long bytes)
-    {
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        if (bytes < 1024 * 1024 * 1024) return $"{bytes / (1024.0 * 1024):F1} MB";
-        return $"{bytes / (1024.0 * 1024 * 1024):F1} GB";
     }
 
     public void RenderConstraintValidation(ConstraintValidationResult? validation, IAnsiConsole console)

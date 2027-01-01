@@ -26,6 +26,34 @@ public class PipelineLexer
     /// <summary>Coarse execution stage currently being lexed; mirrors BuildBranch's slicing.</summary>
     private enum LexStage { Reader, Pipeline, Writer }
 
+    /// <summary>The branch being lexed: its flags and tokens so far, the stage it reached and what it was already given.</summary>
+    private sealed class OpenBranch
+    {
+        private readonly Dictionary<string, HashSet<LexStage>> _stagesOf = new(StringComparer.OrdinalIgnoreCase);
+
+        public Dictionary<string, List<string>> Flags { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<string> Args { get; } = [];
+        public LexStage Stage { get; set; } = LexStage.Reader;
+
+        /// <summary>The flags of the whole branch, each with the value it was first given.</summary>
+        public Dictionary<string, string?> Given { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Notes <paramref name="flag"/> at <paramref name="stage"/>; false when that stage was already given it.</summary>
+        public bool TakeOnceAt(LexStage stage, string flag)
+        {
+            if (!_stagesOf.TryGetValue(flag, out var stages)) _stagesOf[flag] = stages = [];
+            return stages.Add(stage);
+        }
+
+        public void Add(string flag, string token, string? value)
+        {
+            if (!Flags.TryGetValue(flag, out var values)) Flags[flag] = values = [];
+            values.Add(value ?? "true");
+            Args.Add(token);
+            if (value != null) Args.Add(value);
+        }
+    }
+
     private readonly FlagRegistry _registry;
 
     public PipelineLexer(FlagRegistry registry)
@@ -38,16 +66,10 @@ public class PipelineLexer
         var globalDict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var branches = new List<BranchSpec>();
 
-        var currentBranchFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        var currentBranchArgs = new List<string>();
+        var branch = new OpenBranch();
 
-        // Duplicate-detection state, per branch and cleared on branch split: (branch flag → the
-        // value it was first given) and (other flag → stages where it was already consumed); plus
-        // one process-wide map (global scalar flag → the value it was first given).
-        var seenPerBranch = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        var seenPerStage = new Dictionary<string, HashSet<LexStage>>(StringComparer.OrdinalIgnoreCase);
+        // The global scalar flags of the line, each with the value it was first given.
         var seenGlobalScalars = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
-        LexStage currentStage = LexStage.Reader;
 
         // The unrecognised flag last seen, if it was the immediately preceding token. An unknown
         // flag does not consume a value (it is kept as a boolean in RawArgs for OptionBinder), so
@@ -73,9 +95,8 @@ public class PipelineLexer
                 string? value = null;
                 if (def.ConsumesNextToken)
                 {
-                    // F8 arity-driven consumption: scalar/repeatable flags always take the
-                    // next token as their value — even dash-leading ones ("-5", "-###-").
-                    // This is the same rule OptionBinder.BindCli applies to raw args.
+                    // The flag's arity decides, never the shape of the token: a dash-leading one
+                    // ("-5", "-###-") is a value too, as in OptionBinder.BindCli.
                     if (i + 1 < args.Length)
                         value = args[++i];
                     else if (!def.BooleanValued)
@@ -100,29 +121,20 @@ public class PipelineLexer
                     lastSwitch = token;
                 }
 
-                // Implicit branch-split: one pure function decides (F6). State is read
-                // from the flags accumulated so far in the current branch.
-                var state = new BranchSplitState(
-                    HasInput: currentBranchFlags.ContainsKey("--input") || currentBranchFlags.ContainsKey("-i"),
-                    HasFrom: currentBranchFlags.ContainsKey("--from"));
-
+                var state = new BranchSplitState(HasInput: branch.Flags.ContainsKey("--input"), HasFrom: branch.Flags.ContainsKey("--from"));
                 if (BranchSplitDecision.Decide(state, def.Name) != SplitDecision.Stay)
                 {
-                    branches.Add(BuildBranch(currentBranchFlags, currentBranchArgs));
-                    currentBranchFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-                    currentBranchArgs = new List<string>();
-                    seenPerBranch.Clear();
-                    seenPerStage.Clear();
-                    currentStage = LexStage.Reader;
+                    branches.Add(BuildBranch(branch));
+                    branch = new OpenBranch();
                 }
 
                 // Stage transition — mirrors BuildBranch's writer/pipeline boundary detection:
                 // first -o/--output opens the writer stage; the first exact-Pipeline flag opens
                 // the transformer stage (only while still in the reader stage).
                 if (def.Name == "--output")
-                    currentStage = LexStage.Writer;
-                else if (def.Stage == FlagStage.Pipeline && currentStage == LexStage.Reader)
-                    currentStage = LexStage.Pipeline;
+                    branch.Stage = LexStage.Writer;
+                else if (def.Stage == FlagStage.Pipeline && branch.Stage == LexStage.Reader)
+                    branch.Stage = LexStage.Pipeline;
 
                 // Global flags go to globalDict only.
                 // Per-branch flags go to both globalDict (for global defaults) and the current branch.
@@ -150,32 +162,23 @@ public class PipelineLexer
                     // A branch flag has one value for the whole branch, wherever it is written. -o
                     // opens the writer stage, not a branch, so a second occurrence would replace
                     // the first in silence.
-                    if (seenPerBranch.TryGetValue(def.Name, out var first))
+                    if (branch.Given.TryGetValue(def.Name, out var first))
                         throw new InvalidOperationException(
                             $"Flag '{token}' is given twice in this branch"
                           + (def.ConsumesNextToken ? $": '{first}' and '{value}'. " : ". ")
                           + "It applies to the whole branch, whichever stage it is written in, so it is given once: "
                           + "-o opens the writer stage, not a new branch." + AliasListHint(def.Name));
-                    seenPerBranch[def.Name] = value;
+                    branch.Given[def.Name] = value;
                 }
-                else if (def.Arity != FlagArity.Repeatable && !IsMultiInstanceOption(def))
+                else if (def.Arity != FlagArity.Repeatable && !IsMultiInstanceOption(def) && !branch.TakeOnceAt(branch.Stage, def.Name))
                 {
-                    if (!seenPerStage.TryGetValue(def.Name, out var stages))
-                    {
-                        stages = new HashSet<LexStage>();
-                        seenPerStage[def.Name] = stages;
-                    }
-                    if (!stages.Add(currentStage))
-                        throw new InvalidOperationException(
-                            $"Flag '{token}' appears more than once in the same branch stage ({currentStage.ToString().ToLowerInvariant()}). " +
-                            "Each non-repeatable flag may appear once per stage: reader flags before transformers, " +
-                            "writer flags after -o." + AliasListHint(def.Name));
+                    throw new InvalidOperationException(
+                        $"Flag '{token}' appears more than once in the same branch stage ({branch.Stage.ToString().ToLowerInvariant()}). " +
+                        "Each non-repeatable flag may appear once per stage: reader flags before transformers, " +
+                        "writer flags after -o." + AliasListHint(def.Name));
                 }
 
-                if (!currentBranchFlags.ContainsKey(def.Name)) currentBranchFlags[def.Name] = new List<string>();
-                currentBranchFlags[def.Name].Add(value ?? "true");
-                currentBranchArgs.Add(token);
-                if (value != null) currentBranchArgs.Add(value);
+                branch.Add(def.Name, token, value);
             }
             else
             {
@@ -195,17 +198,10 @@ public class PipelineLexer
                     lastUnknownFlag = token;
                     firstUnknownFlag ??= token;
                     globalDict[token] = "true";
-                    if (!seenPerStage.TryGetValue(token, out var unknownStages))
-                    {
-                        unknownStages = new HashSet<LexStage>();
-                        seenPerStage[token] = unknownStages;
-                    }
-                    if (!unknownStages.Add(currentStage))
+                    if (!branch.TakeOnceAt(branch.Stage, token))
                         throw new InvalidOperationException(
-                            $"Flag '{token}' appears more than once in the same branch stage ({currentStage.ToString().ToLowerInvariant()}).");
-                    if (!currentBranchFlags.ContainsKey(token)) currentBranchFlags[token] = new List<string>();
-                    currentBranchFlags[token].Add("true");
-                    currentBranchArgs.Add(token);
+                            $"Flag '{token}' appears more than once in the same branch stage ({branch.Stage.ToString().ToLowerInvariant()}).");
+                    branch.Add(token, token, value: null);
                 }
                 else
                 {
@@ -226,35 +222,22 @@ public class PipelineLexer
 
                     // Positional token (SQL query without --sql flag).
                     // Split the reader into its own branch before the SQL processor branch.
-                    if (currentBranchArgs.Count > 0 && !currentBranchFlags.ContainsKey("--from"))
+                    if (branch.Args.Count > 0 && !branch.Flags.ContainsKey("--from"))
                     {
-                        branches.Add(BuildBranch(currentBranchFlags, currentBranchArgs));
-                        currentBranchFlags = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-                        currentBranchArgs = new List<string>();
-                        seenPerBranch.Clear();
-                        seenPerStage.Clear();
-                        currentStage = LexStage.Reader;
+                        branches.Add(BuildBranch(branch));
+                        branch = new OpenBranch();
                     }
-                    if (currentBranchFlags.ContainsKey("--sql") ||
-                        (seenPerStage.TryGetValue("--sql", out var sqlStages) && !sqlStages.Add(LexStage.Pipeline)))
-                    {
+                    if (!branch.TakeOnceAt(LexStage.Pipeline, "--sql"))
                         throw new InvalidOperationException(
                             "SQL query provided more than once in the same branch: a positional query cannot be " +
                             "combined with --sql. Provide a single --sql \"<query>\".");
-                    }
-                    if (!seenPerStage.ContainsKey("--sql"))
-                        seenPerStage["--sql"] = new HashSet<LexStage>();
-                    seenPerStage["--sql"].Add(LexStage.Pipeline);
-                    if (!currentBranchFlags.ContainsKey("--sql")) currentBranchFlags["--sql"] = new List<string>();
-                    currentBranchFlags["--sql"].Add(token);
-                    currentBranchArgs.Add("--sql");
-                    currentBranchArgs.Add(token);
+                    branch.Add("--sql", "--sql", token);
                 }
             }
         }
 
-        if (currentBranchArgs.Count > 0)
-            branches.Add(BuildBranch(currentBranchFlags, currentBranchArgs));
+        if (branch.Args.Count > 0)
+            branches.Add(BuildBranch(branch));
 
         // Judged here, the one place that reads the whole line: a component's binder sees the tokens of its own stage,
         // and none of a line that runs a job file.
@@ -264,12 +247,11 @@ public class PipelineLexer
                 $"Unrecognized flag '{firstUnknownFlag}': no component and no command declares it. Check its spelling "
               + "(see 'dtpipe --help'), or leave --strict-bindings out to have unknown flags ignored.");
 
-        var jobFile = globalDict.TryGetValue("--job", out var job) ? job?.ToString() : null;
-        foreach (var branch in branches)
+        foreach (var spec in branches)
         {
-            if (jobFile is not null) RejectBranchFlagsBesideAJobFile(branch, jobFile);
-            RejectOrphanBranch(branch);
-            RejectReaderFlagsWithoutAReader(branch);
+            if (globals.JobFile is { } jobFile) RejectBranchFlagsBesideAJobFile(spec, jobFile);
+            RejectOrphanBranch(spec);
+            RejectReaderFlagsWithoutAReader(spec);
         }
 
         return new ParsedPipeline(globals, branches);
@@ -298,7 +280,7 @@ public class PipelineLexer
                 $"Flag '{token}' cannot be combined with --job: the job file '{jobFile}' is the source of the "
               + "branches, so a flag of a branch on the command line would be dropped. Change the file, or leave "
               + "--job out and give the whole pipeline on the command line. Beside --job, only the engine controls "
-              + $"that override the job ({string.Join(", ", EngineOverrideFlags.All.Where(f => f.StartsWith("--")))}) "
+              + $"that override the job ({string.Join(", ", EngineOverrideFlags.All)}) "
               + "and the flags of the whole command line (such as --no-stats) are accepted.");
         }
     }
@@ -367,63 +349,46 @@ public class PipelineLexer
             ? throw new InvalidOperationException($"Flag '{flag}' needs a file name, and its value is blank.")
             : value;
 
-    private GlobalOptions MapGlobals(Dictionary<string, object?> dict)
+    private static GlobalOptions MapGlobals(Dictionary<string, object?> dict)
     {
+        string? Value(string flag) => dict.GetValueOrDefault(flag)?.ToString();
+
         return new GlobalOptions
         {
-            DryRunCount = GetDryRun(dict),
+            DryRunCount = GetDryRun(Value("--dry-run")),
             NoStats = dict.ContainsKey("--no-stats"),
             StrictBindings = dict.ContainsKey("--strict-bindings"),
-            LogPath = dict.TryGetValue("--log", out var logVal) ? logVal?.ToString() : null,
-            JobFile = dict.TryGetValue("--job", out var jobVal) ? jobVal?.ToString()
-                          : dict.TryGetValue("-j", out var jVal) ? jVal?.ToString() : null,
-            ExportJobFile = dict.TryGetValue("--export-job", out var ejVal) ? NamedFile("--export-job", ejVal?.ToString()) : null,
-            Session = dict.TryGetValue("--session", out var sessVal) ? sessVal?.ToString() : null,
-            BindInput = dict.TryGetValue("--bind-input", out var biVal) ? biVal?.ToString() : null,
-            BindOutput = dict.TryGetValue("--bind-output", out var boVal) ? boVal?.ToString() : null,
-            BindCompression = dict.TryGetValue("--bind-compression", out var bcVal) ? bcVal?.ToString() : null,
-            BindCompressionLevel = dict.TryGetValue("--bind-compression-level", out var bclVal) ? bclVal?.ToString() : null,
+            LogPath = Value("--log"),
+            JobFile = Value("--job"),
+            ExportJobFile = NamedFile("--export-job", Value("--export-job")),
+            Session = Value("--session"),
+            BindInput = Value("--bind-input"),
+            BindOutput = Value("--bind-output"),
+            BindCompression = Value("--bind-compression"),
+            BindCompressionLevel = Value("--bind-compression-level"),
             EdgesOnly = dict.ContainsKey("--edges-only"),
-            SchemaRefusal = dict.TryGetValue("--schema-refusal", out var srVal) ? NamedFile("--schema-refusal", srVal?.ToString()) : null,
+            SchemaRefusal = NamedFile("--schema-refusal", Value("--schema-refusal")),
             IgnoreNulls = dict.ContainsKey("--ignore-nulls"),
-            CursorFrom = dict.TryGetValue("--cursor-from", out var cfVal) ? cfVal?.ToString() : null,
-            Params = dict.TryGetValue("--params", out var paramsVal) ? paramsVal?.ToString() : null,
+            CursorFrom = Value("--cursor-from"),
+            Params = Value("--params"),
             AllFlags = dict
         };
     }
 
     // A row count of 1 or more: a value that is not one is refused rather than read as 1, which
     // would hide a typo and run a sample of a size nobody asked for.
-    private static int GetDryRun(Dictionary<string, object?> dict)
+    private static int GetDryRun(string? given)
     {
-        foreach (var name in new[] { "--dry-run", "-dr" })
-        {
-            if (!dict.TryGetValue(name, out var val)) continue;
-            if (val is string s && int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var rows)
-                && rows > 0)
-                return rows;
-            throw new InvalidOperationException(
-                $"Flag '{name}' takes a number of source rows, 1 or more, not '{val}'.");
-        }
-        return 0;
+        if (given is null) return 0;
+        if (int.TryParse(given, NumberStyles.None, CultureInfo.InvariantCulture, out var rows) && rows > 0) return rows;
+        throw new InvalidOperationException($"Flag '--dry-run' takes a number of source rows, 1 or more, not '{given}'.");
     }
 
-    private BranchSpec BuildBranch(Dictionary<string, List<string>> flags, List<string> rawArgs)
+    private BranchSpec BuildBranch(OpenBranch branch)
     {
-        string? GetSingle(params string[] keys)
-        {
-            foreach (var k in keys)
-                if (flags.TryGetValue(k, out var list)) return list.LastOrDefault();
-            return null;
-        }
-
-        string[] GetList(params string[] keys)
-        {
-            var result = new List<string>();
-            foreach (var k in keys)
-                if (flags.TryGetValue(k, out var list)) result.AddRange(list);
-            return result.ToArray();
-        }
+        var rawArgs = branch.Args;
+        string? Last(string flag) => branch.Flags.GetValueOrDefault(flag)?[^1];
+        List<string> Aliases(string flag) => [.. branch.Flags.GetValueOrDefault(flag, []).SelectMany(v => v.Split(',', StringSplitOptions.TrimEntries))];
 
         // ── Stage-scoped arg splitting ─────────────────────────────────────────────
         // writer boundary: first -o / --output
@@ -456,18 +421,18 @@ public class PipelineLexer
 
         return new BranchSpec
         {
-            Input = GetSingle("--input", "-i"),
-            Output = GetSingle("--output", "-o"),
-            Alias = GetSingle("--alias"),
-            From = GetList("--from").SelectMany(s => s.Split(',')).Select(s => s.Trim()).ToList(),
-            Ref = GetList("--ref").SelectMany(s => s.Split(',')).Select(s => s.Trim()).ToList(),
+            Input = Last("--input"),
+            Output = Last("--output"),
+            Alias = Last("--alias"),
+            From = Aliases("--from"),
+            Ref = Aliases("--ref"),
 
             ReaderArgs = readerArgs,
             PipelineArgs = pipelineArgs,
             WriterArgs = writerArgs,
 
             RawArgs = rawArgs.ToArray(),
-            Flags = flags
+            Flags = branch.Flags
         };
     }
 

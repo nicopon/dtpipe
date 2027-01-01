@@ -1,3 +1,5 @@
+using DtPipe.Engine;
+
 namespace DtPipe.Cli.Expressions;
 
 /// <summary>
@@ -15,15 +17,10 @@ public static class RunInputs
         public readonly List<string> Pending = [];
     }
 
-    private static readonly AsyncLocal<Lines?> Armed = new();
+    private static readonly RunScoped<Lines> Armed = new();
 
     /// <summary>Keeps every line noted inside the returned scope, its branches included, until it is taken.</summary>
-    public static IDisposable Arm()
-    {
-        var previous = Armed.Value;
-        Armed.Value = new Lines();
-        return new Restorer(previous);
-    }
+    public static IDisposable Arm() => Armed.Arm(new Lines());
 
     internal static void Note(string line)
     {
@@ -41,18 +38,6 @@ public static class RunInputs
             var taken = lines.Pending.ToList();
             lines.Pending.Clear();
             return taken;
-        }
-    }
-
-    private sealed class Restorer(Lines? previous) : IDisposable
-    {
-        private bool _disposed;
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Armed.Value = previous;
         }
     }
 }

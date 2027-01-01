@@ -27,7 +27,7 @@ public class DagRendererVerdictTests
             ColorSystem = ColorSystemSupport.NoColors,
             Out = new AnsiConsoleOutput(writer),
         });
-        DagRenderer.PrintUnifiedResultsTable(results, dag, isDag: true, console, exitCode);
+        DagRenderer.PrintUnifiedResultsTable(results, dag, console, exitCode);
         return writer.ToString();
     }
 

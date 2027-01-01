@@ -4,6 +4,7 @@ using DtPipe.Core.Cursor;
 using DtPipe.Core.Expressions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
+using DtPipe.Engine;
 using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Incremental;
@@ -21,7 +22,7 @@ public sealed class CursorInterpolator : IStringInterpolator
     private const string Scheme = "cursor://";
 
     /// <summary>The scope <see cref="Record"/> or <see cref="Probe"/> opened around the tokens resolved now; null outside it.</summary>
-    private static readonly AsyncLocal<Recording?> Current = new();
+    private static readonly RunScoped<Recording> Current = new();
 
     /// <summary>True inside <see cref="Probe"/>, whose reading resolves what it can and refuses nothing.</summary>
     internal static bool IsProbing => Current.Value is { Probing: true };
@@ -224,7 +225,7 @@ public sealed class CursorInterpolator : IStringInterpolator
     /// </summary>
     internal sealed class Recording : IDisposable
     {
-        private readonly Recording? _previous = Current.Value;
+        private readonly IDisposable _scope;
         private readonly List<KeptCursor> _kept = [];
         private readonly List<(long At, string Path)> _cited = [];
         private readonly Dictionary<string, IReadOnlyDictionary<string, string>> _keys = new(StringComparer.OrdinalIgnoreCase);
@@ -234,7 +235,7 @@ public sealed class CursorInterpolator : IStringInterpolator
             Probing = probing;
             foreach (var (path, key) in keys ?? new Dictionary<string, IReadOnlyDictionary<string, string>>())
                 _keys[FullPath(path)] = key;
-            Current.Value = this;
+            _scope = Current.Arm(this);
         }
 
         /// <summary>True inside <see cref="Probe"/>: a token cites its file and reads nothing.</summary>
@@ -258,6 +259,6 @@ public sealed class CursorInterpolator : IStringInterpolator
 
         internal void Keep(KeptCursor start) => _kept.Add(start);
 
-        public void Dispose() => Current.Value = _previous;
+        public void Dispose() => _scope.Dispose();
     }
 }

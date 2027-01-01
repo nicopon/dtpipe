@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using DtPipe.Configuration;
 using DtPipe.Cli.Infrastructure;
@@ -61,8 +62,8 @@ public static class PipelineToJobConverter
 
             var job = MapToJobDefinition(parsed.Globals, branchSpec);
 
-            // F3 round-trip fidelity: reconstruct transformers and provider options so that
-            // CLI → YAML (--export-job) → run (--job) preserves the full pipeline semantics.
+            // The job carries its transformers and provider options too, so that --export-job writes a file
+            // that --job runs as the command line did.
             var processor = processorFactories?.FirstOrDefault(f => f.IsApplicable(branchSpec.RawArgs));
             job = job with
             {
@@ -115,52 +116,41 @@ public static class PipelineToJobConverter
         DtPipe.Cli.Security.ISecretsManager? secretsManager,
         bool interpolate)
     {
-        // --export-job writes the job as written, so the export path reads it as written. A
-        // ${{…}} is a reference its author placed to keep a value out of a file; resolving it
-        // here and serialising the result puts that value INTO one — and an exported job is
-        // bound for a repository, which is the whole point of exporting it.
-        //
-        // The two entry points had drifted apart on exactly this. From a command line nothing
-        // interpolates before the writer, so a reference survived; through a job file every
-        // scalar was resolved, so an env var and a keyring alias that RESOLVED were both written
-        // out in clear, in a -rw-r--r-- file. An alias that did not resolve survived, which is
-        // what made the leak look like it was not there.
-        var flags = parsed.Globals.AllFlags;
+        // --export-job writes the job as written, so it reads it as written: a ${{…}} keeps a value out of a
+        // file, and resolving it here would write that value into one bound for a repository.
+        var globals = parsed.Globals;
         // The loader sets --state on every branch itself: it judges a cursor its tokens read against
         // the branch that keeps the file, before anything reads or writes.
         var jobs = JobFileParser.Parse(
-            parsed.Globals.JobFile!,
+            globals.JobFile!,
             secretsManager,
-            interpolate: interpolate && string.IsNullOrEmpty(parsed.Globals.ExportJobFile),
-            state: GetString(flags, "--state"));
+            interpolate: interpolate && string.IsNullOrEmpty(globals.ExportJobFile),
+            state: OnTheLine(globals, "--state"));
 
         // Apply the other engine controls of the line to every loaded job. The lexer lets a flag of a branch
         // through beside --job only if EngineOverrideFlags.All lists it, so a control read here is listed
         // there: a value is applied only when it is above zero or not empty.
-        int? limitOverride = GetInt(flags, "--limit");
-        int? batchOverride = GetInt(flags, "--batch-size", "-b");
-        long? maxBatchBytesOverride = GetLong(flags, "--max-batch-bytes");
-        string? metricsOverride = GetString(flags, "--metrics-path");
-        string? prefixOverride = GetString(flags, "--prefix", "-p");
-        string? cursorOverride = GetString(flags, "--cursor");
-        double? samplingRateOverride = GetDouble(flags, "--sampling-rate", "--sample-rate");
-        int? samplingSeedOverride = GetNullableInt(flags, "--sampling-seed", "--sample-seed");
+        var limit = Number<int>(OnTheLine(globals, "--limit"));
+        var batchSize = Number<int>(OnTheLine(globals, "--batch-size"));
+        var maxBatchBytes = Number<long>(OnTheLine(globals, "--max-batch-bytes"));
+        var samplingRate = Number<double>(OnTheLine(globals, "--sampling-rate"));
+        var samplingSeed = Number<int>(OnTheLine(globals, "--sampling-seed"));
+        string? Text(string flag, string? written) => OnTheLine(globals, flag) is { Length: > 0 } given ? given : written;
 
-        foreach (var alias in jobs.Keys.ToList())
-        {
-            var job = jobs[alias];
-            if (parsed.Globals.DryRunCount > 0) job = job with { DryRunCount = parsed.Globals.DryRunCount };
-            if (limitOverride is > 0) job = job with { Limit = limitOverride.Value };
-            if (batchOverride is > 0) job = job with { BatchSize = batchOverride.Value };
-            if (maxBatchBytesOverride is > 0) job = job with { MaxBatchBytes = maxBatchBytesOverride.Value };
-            if (!string.IsNullOrEmpty(metricsOverride)) job = job with { MetricsPath = metricsOverride };
-            if (!string.IsNullOrEmpty(prefixOverride)) job = job with { Prefix = prefixOverride };
-            if (!string.IsNullOrEmpty(cursorOverride)) job = job with { Cursor = cursorOverride };
-            if (!string.IsNullOrEmpty(parsed.Globals.Session)) job = job with { Session = parsed.Globals.Session };
-            if (samplingRateOverride is > 0) job = job with { SamplingRate = samplingRateOverride.Value };
-            if (samplingSeedOverride.HasValue) job = job with { SamplingSeed = samplingSeedOverride.Value };
-            jobs[alias] = job;
-        }
+        foreach (var (alias, job) in jobs.ToList())
+            jobs[alias] = job with
+            {
+                DryRunCount = globals.DryRunCount > 0 ? globals.DryRunCount : job.DryRunCount,
+                Limit = limit > 0 ? limit.Value : job.Limit,
+                BatchSize = batchSize > 0 ? batchSize.Value : job.BatchSize,
+                MaxBatchBytes = maxBatchBytes > 0 ? maxBatchBytes.Value : job.MaxBatchBytes,
+                SamplingRate = samplingRate > 0 ? samplingRate.Value : job.SamplingRate,
+                SamplingSeed = samplingSeed ?? job.SamplingSeed,
+                MetricsPath = Text("--metrics-path", job.MetricsPath),
+                Prefix = Text("--prefix", job.Prefix),
+                Cursor = Text("--cursor", job.Cursor),
+                Session = string.IsNullOrEmpty(globals.Session) ? job.Session : globals.Session,
+            };
 
         var branches = jobs
             .Select(kv => BranchDefinition.FromJob(kv.Key, kv.Value, streamTransformerFactories))
@@ -171,9 +161,6 @@ public static class PipelineToJobConverter
 
     private static JobDefinition MapToJobDefinition(GlobalOptions globals, BranchSpec branch)
     {
-        // F7 single derivation point for engine controls (global defaults overlaid by
-        // branch-local flags); provider-level fields stay on the job.
-        var engine = DeriveEngineSettings(globals, branch.Flags);
         var job = new JobDefinition
         {
             Input = branch.Input,
@@ -191,67 +178,46 @@ public static class PipelineToJobConverter
             Transformers = null,
             ProviderOptions = null
         };
-        return engine.ApplyTo(job);
+        return DeriveEngineSettings(globals, branch.Flags).ApplyTo(job);
     }
 
-    internal static BranchEngineSettings DeriveEngineSettings(GlobalOptions globals, IReadOnlyDictionary<string, List<string>> branchFlags)
+    /// <summary>The engine controls of a branch: its own flag, else the last one given on the line.</summary>
+    private static BranchEngineSettings DeriveEngineSettings(GlobalOptions globals, IReadOnlyDictionary<string, List<string>> branchFlags)
     {
-        int batchSize = GetInt(branchFlags, "--batch-size", "-b")
-                     ?? GetInt(globals.AllFlags, "--batch-size", "-b")
-                     ?? PipelineOptions.DefaultBatchSize;
-        long maxBatchBytes = GetLong(branchFlags, "--max-batch-bytes")
-                          ?? GetLong(globals.AllFlags, "--max-batch-bytes")
-                          ?? 0;
-        int limit = GetInt(branchFlags, "--limit")
-                 ?? GetInt(globals.AllFlags, "--limit")
-                 ?? 0;
-        double samplingRate = GetDouble(branchFlags, "--sampling-rate", "--sample-rate")
-                           ?? GetDouble(globals.AllFlags, "--sampling-rate", "--sample-rate")
-                           ?? 1.0;
-        int? samplingSeed = GetNullableInt(branchFlags, "--sampling-seed", "--sample-seed")
-                         ?? GetNullableInt(globals.AllFlags, "--sampling-seed", "--sample-seed");
-        string? metricsPath = GetString(branchFlags, "--metrics-path")
-                           ?? GetString(globals.AllFlags, "--metrics-path");
-        string? prefix = GetString(branchFlags, "--prefix", "-p")
-                      ?? GetString(globals.AllFlags, "--prefix", "-p");
-        string? cursor = GetString(branchFlags, "--cursor")
-                      ?? GetString(globals.AllFlags, "--cursor");
-        string? state = GetString(branchFlags, "--state")
-                     ?? GetString(globals.AllFlags, "--state");
-        string? checkpoint = GetString(branchFlags, "--checkpoint")
-                          ?? GetString(globals.AllFlags, "--checkpoint");
-        string? fromCheckpoint = GetString(branchFlags, "--from-checkpoint")
-                              ?? GetString(globals.AllFlags, "--from-checkpoint");
-        string? contractSave = GetString(branchFlags, "--contract-save")
-                            ?? GetString(globals.AllFlags, "--contract-save");
-        string? fromContract = GetString(branchFlags, "--from-contract")
-                            ?? GetString(globals.AllFlags, "--from-contract");
+        string? Own(string flag) => branchFlags.GetValueOrDefault(flag)?.LastOrDefault();
+        string? Text(string flag) => Own(flag) ?? OnTheLine(globals, flag);
+        T? Value<T>(string flag) where T : struct, IParsable<T> => Number<T>(Own(flag)) ?? Number<T>(OnTheLine(globals, flag));
 
         return new BranchEngineSettings(
-            Limit: limit,
-            BatchSize: batchSize,
-            MaxBatchBytes: maxBatchBytes,
-            SamplingRate: samplingRate,
-            SamplingSeed: samplingSeed,
+            Limit: Value<int>("--limit") ?? 0,
+            BatchSize: Value<int>("--batch-size") ?? PipelineOptions.DefaultBatchSize,
+            MaxBatchBytes: Value<long>("--max-batch-bytes") ?? 0,
+            SamplingRate: Value<double>("--sampling-rate") ?? 1.0,
+            SamplingSeed: Value<int>("--sampling-seed"),
             DryRunCount: globals.DryRunCount,
             NoStats: globals.NoStats,
-            MetricsPath: metricsPath,
-            Prefix: prefix,
-            Cursor: cursor,
-            State: state,
-            Checkpoint: checkpoint,
-            FromCheckpoint: fromCheckpoint,
-            ContractSave: contractSave,
-            FromContract: fromContract)
+            MetricsPath: Text("--metrics-path"),
+            Prefix: Text("--prefix"),
+            Cursor: Text("--cursor"),
+            State: Text("--state"),
+            Checkpoint: Text("--checkpoint"),
+            FromCheckpoint: Text("--from-checkpoint"),
+            ContractSave: Text("--contract-save"),
+            FromContract: Text("--from-contract"))
         {
             // The branch's own flags alone: a schema describes one source, so none is a default for the others.
-            SchemaLoad = GetString(branchFlags, "--" + DtPipe.Contracts.DeclaredSchema.Key),
-            SchemaLoadMode = GetString(branchFlags, "--" + DtPipe.Contracts.DeclaredSchema.ModeKey),
+            SchemaLoad = Own("--" + DtPipe.Contracts.DeclaredSchema.Key),
+            SchemaLoadMode = Own("--" + DtPipe.Contracts.DeclaredSchema.ModeKey),
         };
     }
 
+    /// <summary>The value the line gave <paramref name="flag"/> last, on whichever branch.</summary>
+    private static string? OnTheLine(GlobalOptions globals, string flag) => globals.AllFlags.GetValueOrDefault(flag)?.ToString();
 
-    // ── F3 round-trip reconstruction helpers ────────────────────────────────
+    private static T? Number<T>(string? text) where T : struct, IParsable<T>
+        => T.TryParse(text, CultureInfo.InvariantCulture, out var value) ? value : null;
+
+    // ── What an exported job carries beside its engine controls ─────────────
 
     /// <summary>
     /// Rebuilds the YAML transformer configs from a branch's pipeline args using the same
@@ -308,32 +274,9 @@ public static class PipelineToJobConverter
         if (readerFactory != null && writerFactories?.Any(w => w.ComponentName.Equals(readerFactory.ComponentName, StringComparison.OrdinalIgnoreCase)) == true)
             readerKey += "-reader";
 
-        var writerFactory2 = ResolveFactory(outputForLookup, writerFactories);
-        if (readerFactory != null && readerArgs is { Length: > 0 } && readerKey != null)
-        {
-            var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var optType in readerFactory.OptionTypesFor(inputForLookup))
-            {
-                var entry = BindToOptionDictionary(optType, readerArgs, readerFactory.ComponentName, lineFlags);
-                if (entry == null) continue;
-                foreach (var kvp in entry) merged[kvp.Key] = kvp.Value;
-            }
-            if (merged.Count > 0)
-                result[readerKey] = merged;
-        }
-
-        if (writerFactory2 != null && writerArgs is { Length: > 0 })
-        {
-            var merged = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-            foreach (var optType in writerFactory2.OptionTypesFor(outputForLookup))
-            {
-                var entry = BindToOptionDictionary(optType, writerArgs, writerFactory2.ComponentName, lineFlags);
-                if (entry == null) continue;
-                foreach (var kvp in entry) merged[kvp.Key] = kvp.Value;
-            }
-            if (merged.Count > 0)
-                result[writerFactory2.ComponentName + "-writer"] = merged;
-        }
+        if (readerFactory != null) Add(readerKey!, readerFactory, inputForLookup, readerArgs);
+        if (ResolveFactory(outputForLookup, writerFactories) is { } writerFactory)
+            Add(writerFactory.ComponentName + "-writer", writerFactory, outputForLookup, writerArgs);
 
         if (processor != null && branchRawArgs != null)
         {
@@ -343,34 +286,28 @@ public static class PipelineToJobConverter
         }
 
         return result.Count > 0 ? result : null;
+
+        void Add(string key, IDataFactory component, string? endpoint, string[] args)
+        {
+            if (args.Length == 0) return;
+            var options = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var type in component.OptionTypesFor(endpoint))
+                foreach (var (name, value) in BindToOptionDictionary(type, args, component.ComponentName, lineFlags) ?? [])
+                    options[name] = value;
+            if (options.Count > 0) result[key] = options;
+        }
     }
 
     /// <summary>
-    /// Expands a bare <c>keyring://alias</c> so the component behind it can be identified.
-    /// An unresolved indirection matches no <see cref="ComponentSelector"/> prefix and no
-    /// <c>CanHandle</c>, so <see cref="ResolveFactory"/> returned null and every reader option —
-    /// the query included — was dropped from the exported job file, which then died on
-    /// "A query is required for provider 'mssql'". <c>LinearPipelineService</c> resolves the run's
-    /// input and output against the same gate before it binds; this is the export side of it.
-    /// The expansion stays inside factory lookup: the job keeps the keyring reference.
-    /// </summary>
-    /// <summary>
-    /// A stage flag the branch's component does not carry binds to nothing, and dropping it in
-    /// silence is a run that did not do what the line said: <c>--query</c> on a <c>csv:</c> source
-    /// copied the whole file and exited 0, and <c>--strategy Append</c> on a <c>.parquet</c> target
-    /// replaced the file.
+    /// Refuses a stage flag the branch's component does not carry: dropped in silence, <c>--query</c> on a
+    /// <c>csv:</c> source would copy the whole file, and <c>--strategy Append</c> on a <c>.parquet</c> target
+    /// would replace it.
     /// </summary>
     /// <remarks>
-    /// The flag registry is global — every database reader contributes <c>--query</c> through
-    /// <c>QueryableReaderOptions</c>, every database writer contributes <c>--strategy</c> — so the
-    /// token is legal whatever the branch reads or writes, and the capability interface that
-    /// decides whether it applies was acting as a silent filter. <c>666987eb</c> refused the
-    /// neighbouring case, a reader flag in a branch with no reader at all; this is the same fact
-    /// about a branch whose component simply has no such option.
-    /// <para>
-    /// Core and engine flags are never candidates: they belong to the engine, not to a component,
-    /// so they are absent from the catalogue built here.
-    /// </para>
+    /// The flag registry is global — every database reader contributes <c>--query</c>, every database writer
+    /// <c>--strategy</c> — so the token is legal whatever the branch reads or writes, and only its component says
+    /// whether it applies. Core and engine flags are never candidates: they belong to no component, so they are
+    /// absent from the catalogue built here.
     /// </remarks>
     private static void RejectFlagsThatBindToNothing(
         string? inputForLookup, string[] readerArgs, IEnumerable<IStreamReaderFactory>? readerFactories,
@@ -380,25 +317,19 @@ public static class PipelineToJobConverter
         var writer = ResolveFactory(outputForLookup, writerFactories);
         if (reader == null && writer == null) return;
 
-        var componentFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
-        {
-            foreach (var optionType in f.AllOptionTypes)
-                foreach (var name in FlagNamesOf(optionType))
-                    componentFlags.Add(name);
-        }
-
         // Arity has to come from the full catalogue, structural and engine flags included: without
         // it, the value of a flag this check does not judge would be read as a flag of its own.
         var arity = new FlagRegistry();
         CoreFlagRegistry.RegisterCoreFlags(arity);
         foreach (var def in new PipelineOptionsCliContributor().GetFlagDefs())
             arity.Register(def);
-        foreach (var f in (readerFactories ?? Enumerable.Empty<IDataFactory>()).Concat(writerFactories ?? Enumerable.Empty<IDataFactory>()))
+
+        IEnumerable<IDataFactory> components = [.. readerFactories ?? [], .. writerFactories ?? []];
+        var componentFlags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var def in components.SelectMany(c => c.AllOptionTypes).SelectMany(type => CliOptionBuilder.GenerateFlagDefsForType(type)))
         {
-            foreach (var optionType in f.AllOptionTypes)
-                foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionType))
-                    arity.Register(def);
+            arity.Register(def);
+            componentFlags.UnionWith([def.Name, .. def.Aliases]);
         }
 
         if (reader != null) RejectStage(reader, inputForLookup, readerArgs, "reader", writer, outputForLookup, "writer", componentFlags, arity);
@@ -411,9 +342,7 @@ public static class PipelineToJobConverter
         HashSet<string> componentFlags, FlagRegistry arity)
     {
         var owned = FlagNamesOf(target.OptionTypesFor(targetConnection));
-        var counterpartOwned = counterpart != null
-            ? FlagNamesOf(counterpart.OptionTypesFor(counterpartConnection))
-            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var counterpartOwned = FlagNamesOf(counterpart?.OptionTypesFor(counterpartConnection) ?? []);
 
         for (int i = 0; i < stageArgs.Length; i++)
         {
@@ -438,24 +367,18 @@ public static class PipelineToJobConverter
         }
     }
 
-    /// <summary>Every flag spelling an options type binds, canonical names and aliases alike.</summary>
-    private static HashSet<string> FlagNamesOf(Type optionsType)
-        => FlagNamesOf([optionsType]);
-
+    /// <summary>Every flag spelling the option types bind, canonical names and aliases alike.</summary>
     private static HashSet<string> FlagNamesOf(IEnumerable<Type> optionsTypes)
-    {
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var optionsType in optionsTypes)
-        {
-            foreach (var def in CliOptionBuilder.GenerateFlagDefsForType(optionsType))
-            {
-                names.Add(def.Name);
-                foreach (var alias in def.Aliases) names.Add(alias);
-            }
-        }
-        return names;
-    }
+        => optionsTypes.SelectMany(type => CliOptionBuilder.GenerateFlagDefsForType(type))
+            .SelectMany(def => def.Aliases.Prepend(def.Name))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Expands a bare <c>keyring://alias</c> so the component behind it can be identified: the reference itself
+    /// matches no <see cref="ComponentSelector"/> prefix and no <c>CanHandle</c>, and without its component every
+    /// option of that side, the query included, would be missing from the exported job. The expansion stays
+    /// inside factory lookup: the job keeps the keyring reference.
+    /// </summary>
     private static string? ForFactoryLookup(string? connectionString, DtPipe.Cli.Security.ISecretsManager? secretsManager)
     {
         const string keyringPrefix = "keyring://";
@@ -514,63 +437,5 @@ public static class PipelineToJobConverter
 
         OptionBinder.BindCli(instance, args, registry, lineFlags: lineFlags);
         return OptionObjectExporter.CollectChanged(instance);
-    }
-
-    // ── Helpers to extract typed values from flag dictionaries ──────────────
-
-    private static string? GetString(IReadOnlyDictionary<string, List<string>> flags, params string[] keys)
-    {
-        foreach (var k in keys)
-            if (flags.TryGetValue(k, out var list) && list.Count > 0) return list.Last();
-        return null;
-    }
-
-    private static string? GetString(IReadOnlyDictionary<string, object?> flags, params string[] keys)
-    {
-        foreach (var k in keys)
-            if (flags.TryGetValue(k, out var val)) return val?.ToString();
-        return null;
-    }
-
-    private static int? GetInt(IReadOnlyDictionary<string, List<string>> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && int.TryParse(s, out var v) ? v : null;
-    }
-
-    private static int? GetInt(IReadOnlyDictionary<string, object?> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && int.TryParse(s, out var v) ? v : null;
-    }
-
-    private static int? GetNullableInt(IReadOnlyDictionary<string, List<string>> flags, params string[] keys)
-        => GetInt(flags, keys);
-
-    private static int? GetNullableInt(IReadOnlyDictionary<string, object?> flags, params string[] keys)
-        => GetInt(flags, keys);
-
-    private static double? GetDouble(IReadOnlyDictionary<string, List<string>> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && double.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
-    }
-
-    private static double? GetDouble(IReadOnlyDictionary<string, object?> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && double.TryParse(s, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
-    }
-
-    private static long? GetLong(IReadOnlyDictionary<string, List<string>> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && long.TryParse(s, out var v) ? v : null;
-    }
-
-    private static long? GetLong(IReadOnlyDictionary<string, object?> flags, params string[] keys)
-    {
-        var s = GetString(flags, keys);
-        return s != null && long.TryParse(s, out var v) ? v : null;
     }
 }

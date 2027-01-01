@@ -13,15 +13,6 @@ namespace DtPipe.Cli.Agent;
 
 public class OllamaClient : ILlmClient, IStreamingLlmClient
 {
-    private static readonly SocketsHttpHandler SharedHandler = new()
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-    };
-
-    private static readonly HttpClient SharedHttp = Unbounded(new HttpClient(SharedHandler, disposeHandler: false));
-
     private readonly HttpClient _http;
     private readonly TimeSpan _chatTimeout;
     private readonly int _maxOutputTokens;
@@ -30,7 +21,7 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
     {
         _chatTimeout = chatTimeout ?? AgentOptions.DefaultLlmTimeout;
         _maxOutputTokens = maxOutputTokens ?? TurnLimits.DefaultMaxOutputTokens;
-        _http = SharedHttp;
+        _http = LlmHttp.Shared;
     }
 
     /// <summary>Test seam: inject a handler to exercise the timeout / connection-failure paths.</summary>
@@ -38,72 +29,13 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
     {
         _chatTimeout = chatTimeout;
         _maxOutputTokens = maxOutputTokens ?? TurnLimits.DefaultMaxOutputTokens;
-        _http = Unbounded(new HttpClient(handler));
-    }
-
-    /// <summary>
-    /// Hands the deadline to <see cref="_chatTimeout"/> alone.
-    ///
-    /// <para>
-    /// HttpClient's own default is 100 s and whichever expires first wins, so without this line
-    /// <c>--llm-timeout</c> silently stops mattering above 100 s while the failure still reports
-    /// the flag's value. A measurement run recorded turns dying after 122 s and being told they
-    /// had waited 420.
-    /// </para>
-    /// </summary>
-    private static HttpClient Unbounded(HttpClient http)
-    {
-        http.Timeout = System.Threading.Timeout.InfiniteTimeSpan;
-        return http;
+        _http = LlmHttp.Unbounded(handler);
     }
 
     public string ProviderName => "ollama";
 
-    public record OllamaModelInfo(string Name, long Size, DateTime ModifiedAt);
-
-    public async Task<List<string>> ListModelsAsync(string baseUrl, CancellationToken ct = default)
-    {
-        var models = await GetAvailableModelsAsync(baseUrl, ct);
-        return models.Select(m => m.Name).ToList();
-    }
-
-    public async Task<List<OllamaModelInfo>> GetAvailableModelsAsync(string baseUrl, CancellationToken ct = default)
-    {
-        try
-        {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            cts.CancelAfter(TimeSpan.FromSeconds(10));
-
-            var url = baseUrl.TrimEnd('/') + "/api/tags";
-            using var response = await _http.GetAsync(url, cts.Token);
-            if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException($"{url} answered {(int)response.StatusCode}.");
-
-            var json = await response.Content.ReadAsStringAsync(ct);
-            using var doc = JsonDocument.Parse(json);
-            var models = new List<OllamaModelInfo>();
-
-            if (doc.RootElement.TryGetProperty("models", out var modelsArray) && modelsArray.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var el in modelsArray.EnumerateArray())
-                {
-                    var name = el.GetProperty("name").GetString() ?? "";
-                    var size = el.TryGetProperty("size", out var s) ? s.GetInt64() : 0;
-                    var modifiedAt = el.TryGetProperty("modified_at", out var m) && DateTime.TryParse(m.GetString(), out var dt) ? dt : DateTime.MinValue;
-                    if (!string.IsNullOrEmpty(name))
-                    {
-                        models.Add(new OllamaModelInfo(name, size, modifiedAt));
-                    }
-                }
-            }
-
-            return models;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new HttpRequestException("no answer in time");
-        }
-    }
+    public Task<List<string>> ListModelsAsync(string baseUrl, CancellationToken ct = default)
+        => _http.ListModelsAsync(baseUrl.TrimEnd('/') + "/api/tags", list: "models", name: "name", key: null, ct);
 
     private record ToolFunction(string Name, string Description, JsonElement Parameters);
     private record OllamaToolDefinition(string Type, ToolFunction Function);
@@ -172,11 +104,8 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
         double temperature = 0.7,
         int? seed = null,
         CancellationToken ct = default)
-        // One transport, one meaning for --llm-timeout. The blocking call reads the same streamed
-        // response and simply has nobody watching it: the flag is an IDLE ceiling on both paths,
-        // reset by every line the model sends, rather than a total call deadline here and an idle
-        // one there. It was the second: a 12B model generating a long YAML was cut off mid-answer
-        // and told it had been silent, which is a claim about the model that was not true.
+        // The blocking call reads the same streamed response with nobody watching it, so --llm-timeout means one thing on both
+        // paths: the longest silence tolerated, never a budget for the answer.
         => ChatStreamAsync(baseUrl, model, messages, tools, NullLlmStreamObserver.Instance,
                            numCtx, temperature, seed, ct);
 
@@ -194,28 +123,7 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
         var url = baseUrl.TrimEnd('/') + "/api/chat";
         var requestJson = BuildRequestJson(model, MapMessages(messages), MapTools(tools), numCtx, temperature, seed, stream: true, _maxOutputTokens);
 
-        // Two bounds, and they answer different questions. The deadline asks "is this call ever
-        // going to end"; the idle ceiling below asks "is anything still coming". Only the second is
-        // reset per line, so a model that keeps producing is never cut off as silent — and is no
-        // longer unbounded either.
-        var deadline = TurnLimits.CallDeadline(_chatTimeout);
-
-        // Which bound tripped is captured the instant it fires, not read off a flag afterwards.
-        // Both are armed from the same moment and the idle ceiling is a fraction of the deadline,
-        // so by the time the idle ceiling's exception was observed on a loaded machine the
-        // deadline's flag was set too, and a stalled endpoint was told it had been "producing
-        // output the whole time" — the wrong knob, which is exactly what telling the two apart is
-        // for. The two sources are independent for the same reason: a linked child cannot say
-        // which of the two elapsed.
-        int tripped = 0;                            // 1 = idle ceiling, 2 = call deadline
-        using var deadlineCts = new CancellationTokenSource(deadline);
-        using var idleCts = new CancellationTokenSource(_chatTimeout);
-        deadlineCts.Token.Register(() => Interlocked.CompareExchange(ref tripped, 2, 0));
-        idleCts.Token.Register(() => Interlocked.CompareExchange(ref tripped, 1, 0));
-
-        // The token the request actually runs under: the caller's, plus both bounds.
-        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, deadlineCts.Token, idleCts.Token);
-
+        using var bounds = new CallBounds(_chatTimeout, ct);
         var acc = new AccumulatingLlmStreamObserver(observer);
         var splitter = new ThinkTagSplitter();
         List<OllamaToolCall>? toolCalls = null;
@@ -229,27 +137,27 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
             {
                 Content = new StringContent(requestJson, Encoding.UTF8, "application/json")
             };
-            using var response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token);
+            using var response = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, bounds.Token);
 
             if (!response.IsSuccessStatusCode)
             {
-                var body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-                return new LlmResponse(new ChatMessage("assistant", null), true, ExtractError(body, (int)response.StatusCode));
+                var body = await response.Content.ReadAsStringAsync(bounds.Token);
+                return LlmResponse.Failed(ExtractError(body, (int)response.StatusCode));
             }
 
-            using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
+            using var stream = await response.Content.ReadAsStreamAsync(bounds.Token);
             using var reader = new StreamReader(stream, Encoding.UTF8);
 
-            while (await reader.ReadLineAsync(timeoutCts.Token) is { } line)
+            while (await reader.ReadLineAsync(bounds.Token) is { } line)
             {
-                idleCts.CancelAfter(_chatTimeout);      // a line arrived — a live stream is not a stall
+                bounds.Heard();
                 if (line.Length == 0) continue;
 
                 using var doc = JsonDocument.Parse(line);
                 var root = doc.RootElement;
 
                 if (root.TryGetProperty("error", out var errEl) && errEl.ValueKind == JsonValueKind.String)
-                    return new LlmResponse(new ChatMessage("assistant", null), true, errEl.GetString());
+                    return LlmResponse.Failed(errEl.GetString());
 
                 if (root.TryGetProperty("message", out var msgEl) && msgEl.ValueKind == JsonValueKind.Object)
                 {
@@ -284,11 +192,7 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
                              && string.Equals(rEl.GetString(), "length", StringComparison.OrdinalIgnoreCase);
                 }
 
-                // The text it looped on is the whole evidence: a trace that records only the
-                // verdict says a run died of repetition without saying on what.
-                if (acc.RepetitionDetected)
-                    return new LlmResponse(new ChatMessage("assistant", acc.ContentOrNull), true,
-                        RepetitionGuard.DetectedMessage, null, acc.ThinkingOrNull);
+                if (acc.RepetitionDetected) return acc.Stopped(RepetitionGuard.DetectedMessage);
             }
 
             splitter.Flush(acc);
@@ -300,7 +204,7 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
             // would end the turn on it and report a plan the model never finished writing; the tool
             // call case is left alone, since a parsed call is usable whatever followed it.
             if (truncated && assistant.ToolCalls is null)
-                return new LlmResponse(assistant, true, TurnLimits.OutputCeilingMessage, usage, acc.ThinkingOrNull);
+                return acc.Stopped(TurnLimits.OutputCeilingMessage, usage);
 
             return new LlmResponse(assistant, true, null, usage, acc.ThinkingOrNull);
         }
@@ -308,23 +212,18 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
         {
             throw;
         }
-        catch (OperationCanceledException) when (Volatile.Read(ref tripped) == 2)
+        catch (OperationCanceledException) when (bounds.PastDeadline)
         {
-            // Still producing when it was stopped: "sent no output" would be false here, and a
-            // false claim about the model sends the reader to the wrong knob.
-            return new LlmResponse(new ChatMessage("assistant", acc.ContentOrNull), true,
-                TurnLimits.CallDeadlineMessage(deadline), null, acc.ThinkingOrNull);
+            return acc.Stopped(TurnLimits.CallDeadlineMessage(bounds.Deadline));
         }
         catch (OperationCanceledException)
         {
-            return new LlmResponse(new ChatMessage("assistant", null), true,
-                $"Ollama at {baseUrl} sent no output for {_chatTimeout.TotalSeconds:F0}s. " +
+            return LlmResponse.Failed($"Ollama at {baseUrl} sent no output for {_chatTimeout.TotalSeconds:F0}s. " +
                 "The model may be stuck — retry, pick a smaller model, or raise --llm-timeout.");
         }
         catch (Exception ex)
         {
-            return new LlmResponse(new ChatMessage("assistant", null), true,
-                $"Ollama request to {baseUrl} failed: {ex.Message}");
+            return LlmResponse.Failed($"Ollama request to {baseUrl} failed: {ex.Message}");
         }
     }
 

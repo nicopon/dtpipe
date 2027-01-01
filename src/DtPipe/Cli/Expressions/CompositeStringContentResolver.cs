@@ -4,6 +4,7 @@ using DtPipe.Jobs;
 using DtPipe.Cli.Incremental;
 using DtPipe.Cli.Security;
 using DtPipe.Core.Expressions;
+using DtPipe.Engine;
 
 namespace DtPipe.Cli.Expressions;
 
@@ -134,7 +135,7 @@ public interface IHostInterpolator : IStringInterpolator
 /// </summary>
 public static class EdgesOnlyScope
 {
-    private static readonly AsyncLocal<bool> Armed = new();
+    private static readonly RunScoped<bool> Armed = new();
 
     public const string FileRefusal = "A file of the host (an @file value, a cursor's state file) is refused under --edges-only: the run reads its arrow:- edges and nothing else.";
 
@@ -145,15 +146,5 @@ public static class EdgesOnlyScope
     internal static bool IsArmed => Armed.Value;
 
     /// <summary>Refuses every file and every host variable resolved inside the returned scope.</summary>
-    public static IDisposable Arm()
-    {
-        var previous = Armed.Value;
-        Armed.Value = true;
-        return new Restorer(previous);
-    }
-
-    private sealed class Restorer(bool previous) : IDisposable
-    {
-        public void Dispose() => Armed.Value = previous;
-    }
+    public static IDisposable Arm() => Armed.Arm(true);
 }
