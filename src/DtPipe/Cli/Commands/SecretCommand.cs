@@ -26,150 +26,83 @@ public class SecretCommand : Command
 
     private Command CreateSetCommand()
     {
-        var cmd = new Command("set", "Store a secret");
-        var aliasArg = new Argument<string>("alias") { Description = "Name of the secret (e.g. prod-db)" };
-        var valueArg = new Argument<string>("value") { Description = "Connection string or secret value" };
-
-        cmd.Arguments.Add(aliasArg);
-        cmd.Arguments.Add(valueArg);
-
-        cmd.SetAction((parseResult) =>
+        var value = new Argument<string>("value") { Description = "Connection string or secret value" };
+        var cmd = OfAlias("set", "Store a secret", "Name of the secret (e.g. prod-db)", (alias, parsed) =>
         {
-            var alias = parseResult.GetValue(aliasArg);
-            var value = parseResult.GetValue(valueArg);
-            if (string.IsNullOrEmpty(alias) || string.IsNullOrEmpty(value)) return;
+            if (parsed.GetValue(value) is not { Length: > 0 } secret) return;
+            _secretsManager.Value.SetSecret(alias, secret);
+            _console.MarkupLine($"[green]Secret '{Markup.Escape(alias)}' stored successfully.[/]");
+        });
+        cmd.Arguments.Add(value);
+        return cmd;
+    }
+
+    private Command CreateGetCommand() => OfAlias("get", "Retrieve a secret (for verification)", "Name of the secret", (alias, _) =>
+    {
+        if (_secretsManager.Value.GetSecret(alias) is { } secret)
+            Console.Out.WriteLine(secret);
+        else
+            _console.MarkupLine($"[red]Secret '{Markup.Escape(alias)}' not found.[/]");
+    });
+
+    private Command CreateListCommand() => Of("list", "List all stored secret aliases", _ =>
+    {
+        var secrets = ReservedAliases.Visible(_secretsManager.Value.ListSecrets()).ToList();
+        if (secrets.Count == 0)
+        {
+            _console.MarkupLine("[yellow]No secrets found in keyring.[/]");
+            return;
+        }
+
+        var table = new Table();
+        table.AddColumn("Alias");
+        table.AddColumn("Preview (First 10 chars)");
+        foreach (var (alias, secret) in secrets)
+        {
+            var preview = secret.Length > 10 ? secret[..10] + "..." : secret;
+            table.AddRow(Markup.Escape(alias), $"[grey]{Markup.Escape(preview)}[/]");
+        }
+        _console.Write(table);
+    });
+
+    private Command CreateDeleteCommand() => OfAlias("delete", "Delete a specific secret", "Name of the secret", (alias, _) =>
+    {
+        _secretsManager.Value.DeleteSecret(alias);
+        _console.MarkupLine($"[green]Secret '{Markup.Escape(alias)}' deleted (if it existed).[/]");
+    });
+
+    private Command CreateNukeCommand() => Of("nuke", "Delete ALL secrets (removes container)", _ =>
+    {
+        if (!_console.Confirm("Are you sure you want to delete ALL secrets?", false)) return;
+        _secretsManager.Value.Nuke();
+        _console.MarkupLine("[green]All secrets nuked.[/]");
+    });
+
+    // A subcommand that reports what its action throws, the keyring above all.
+    private Command Of(string name, string description, Action<ParseResult> act)
+    {
+        var cmd = new Command(name, description);
+        cmd.SetAction(parsed =>
+        {
+            try { act(parsed); }
+            catch (Exception ex) { Report(ex); }
+        });
+        return cmd;
+    }
+
+    // A subcommand over one alias, refused when it is one of the studio's.
+    private Command OfAlias(string name, string description, string aliasDescription, Action<string, ParseResult> act)
+    {
+        var argument = new Argument<string>("alias") { Description = aliasDescription };
+        var cmd = Of(name, description, parsed =>
+        {
+            if (parsed.GetValue(argument) is not { Length: > 0 } alias) return;
             if (ReservedAliases.IsReserved(alias))
-            {
                 _console.MarkupLine($"[red]Secret alias '{Markup.Escape(alias)}' is reserved for dtpipe studio.[/]");
-                return;
-            }
-
-            try
-            {
-                _secretsManager.Value.SetSecret(alias, value);
-                _console.MarkupLine($"[green]Secret '{alias}' stored successfully.[/]");
-            }
-            catch (Exception ex)
-            {
-                Report(ex);
-            }
+            else
+                act(alias, parsed);
         });
-
-        return cmd;
-    }
-
-    private Command CreateGetCommand()
-    {
-        var cmd = new Command("get", "Retrieve a secret (for verification)");
-        var aliasArg = new Argument<string>("alias") { Description = "Name of the secret" };
-        cmd.Arguments.Add(aliasArg);
-
-        cmd.SetAction((parseResult) =>
-        {
-            var alias = parseResult.GetValue(aliasArg);
-            if (string.IsNullOrEmpty(alias)) return;
-            if (ReservedAliases.IsReserved(alias))
-            {
-                _console.MarkupLine($"[red]Secret alias '{Markup.Escape(alias)}' is reserved for dtpipe studio.[/]");
-                return;
-            }
-
-            try
-            {
-                var secret = _secretsManager.Value.GetSecret(alias);
-                if (secret == null)
-                    _console.MarkupLine($"[red]Secret '{alias}' not found.[/]");
-                else
-                    Console.Out.WriteLine(secret);
-            }
-            catch (Exception ex)
-            {
-                Report(ex);
-            }
-        });
-
-        return cmd;
-    }
-
-    private Command CreateListCommand()
-    {
-        var cmd = new Command("list", "List all stored secret aliases");
-        cmd.SetAction((parseResult) =>
-        {
-            try
-            {
-                var secrets = ReservedAliases.Visible(_secretsManager.Value.ListSecrets()).ToList();
-                if (secrets.Count == 0)
-                {
-                    _console.MarkupLine("[yellow]No secrets found in keyring.[/]");
-                    return;
-                }
-
-                var table = new Table();
-                table.AddColumn("Alias");
-                table.AddColumn("Preview (First 10 chars)");
-
-                foreach (var kvp in secrets)
-                {
-                    var preview = kvp.Value.Length > 10 ? kvp.Value.Substring(0, 10) + "..." : kvp.Value;
-                    table.AddRow(kvp.Key, $"[grey]{preview}[/]");
-                }
-
-                _console.Write(table);
-            }
-            catch (Exception ex)
-            {
-                Report(ex);
-            }
-        });
-        return cmd;
-    }
-
-    private Command CreateDeleteCommand()
-    {
-        var cmd = new Command("delete", "Delete a specific secret");
-        var aliasArg = new Argument<string>("alias") { Description = "Name of the secret" };
-        cmd.Arguments.Add(aliasArg);
-
-        cmd.SetAction((parseResult) =>
-        {
-            var alias = parseResult.GetValue(aliasArg);
-            if (string.IsNullOrEmpty(alias)) return;
-            if (ReservedAliases.IsReserved(alias))
-            {
-                _console.MarkupLine($"[red]Secret alias '{Markup.Escape(alias)}' is reserved for dtpipe studio.[/]");
-                return;
-            }
-
-            try
-            {
-                _secretsManager.Value.DeleteSecret(alias);
-                _console.MarkupLine($"[green]Secret '{alias}' deleted (if it existed).[/]");
-            }
-            catch (Exception ex)
-            {
-                Report(ex);
-            }
-        });
-        return cmd;
-    }
-
-    private Command CreateNukeCommand()
-    {
-        var cmd = new Command("nuke", "Delete ALL secrets (removes container)");
-        cmd.SetAction((parseResult) =>
-        {
-            if (!_console.Confirm("Are you sure you want to delete ALL secrets?", false)) return;
-            try
-            {
-                _secretsManager.Value.Nuke();
-                _console.MarkupLine("[green]All secrets nuked.[/]");
-            }
-            catch (Exception ex)
-            {
-                Report(ex);
-            }
-        });
+        cmd.Arguments.Add(argument);
         return cmd;
     }
 

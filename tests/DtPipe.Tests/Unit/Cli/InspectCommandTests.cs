@@ -14,6 +14,22 @@ public class InspectCommandTests
     [Fact]
     public async Task The_Header_Shows_The_Source_Without_Its_Password()
     {
+        var output = await InspectAsync("-i", "duck:Data Source=:memory:;Password=not-a-real-secret", "-q", "select 1 as a");
+
+        Assert.DoesNotContain("not-a-real-secret", output);
+        Assert.Contains("Schema for duck:Data Source=:memory:;Password=***", output);
+    }
+
+    [Fact]
+    public async Task A_Column_Whose_Type_Is_An_Array_Is_Shown()
+    {
+        var output = await InspectAsync("-i", "duck::memory:", "-q", "select 'ab'::blob as bin");
+
+        Assert.Contains("Byte[]", output);
+    }
+
+    private static async Task<string> InspectAsync(params string[] args)
+    {
         var services = new ServiceCollection();
         Program.ConfigureServices(services);
 
@@ -29,14 +45,9 @@ public class InspectCommandTests
         services.AddSingleton<IAnsiConsole>(console);   // last registration wins
 
         var jobService = services.BuildServiceProvider().GetRequiredService<JobService>();
-        var exit = await jobService.BuildSubcommand("inspect")
-            .Parse(["inspect", "-i", "duck:Data Source=:memory:;Password=not-a-real-secret", "-q", "select 1 as a"])
-            .InvokeAsync();
+        Assert.Equal(0, await jobService.BuildSubcommand("inspect").Parse(["inspect", .. args]).InvokeAsync());
 
         // A CI environment (GITHUB_ACTIONS) makes the command write styling sequences into the header whatever the test's console asks for.
-        var output = Regex.Replace(text.ToString(), "\u001b\\[[0-9;]*m", "");
-        Assert.Equal(0, exit);
-        Assert.DoesNotContain("not-a-real-secret", output);
-        Assert.Contains("Schema for duck:Data Source=:memory:;Password=***", output);
+        return Regex.Replace(text.ToString(), "\u001b\\[[0-9;]*m", "");
     }
 }

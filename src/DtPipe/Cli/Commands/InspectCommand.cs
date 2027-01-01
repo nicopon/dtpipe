@@ -136,7 +136,7 @@ public class InspectCommand : Command
                 table.AddRow(
                     (i + 1).ToString(),
                     Markup.Escape(col.Name),
-                    col.ClrType?.Name ?? "[dim]unknown[/]",
+                    col.ClrType is { } type ? Markup.Escape(type.Name) : "[dim]unknown[/]",
                     col.IsNullable ? "[green]✓[/]" : "[red]✗[/]");
             }
 
