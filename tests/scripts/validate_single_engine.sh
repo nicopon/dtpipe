@@ -5,8 +5,8 @@ set -e
 # One engine, not two.
 #
 # A dry-run is the real execution on a sample with the writer neutralised. A second engine
-# that walks rows through IDataTransformer.Transform disagrees with PipelineExecutor, which
-# uses TransformMany and Flush; this guard keeps one from being written.
+# that runs the steps itself disagrees with PipelineExecutor; this guard keeps one from being
+# written.
 #
 # --------------------------------------------------------------------------
 # Scope — this is a grep
@@ -17,10 +17,6 @@ set -e
 #
 # The behavioural guard is SampleModeEquivalenceTests (CI), which asserts that what a sample
 # run reports is what a real run writes.
-#
-# Not checked: IDataTransformer.Flush(). A grep cannot tell it from Stream.Flush() or
-# TextWriter.Flush(), which the adapters call legitimately; a check with known false
-# positives gets ignored.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
@@ -42,19 +38,21 @@ if [ -f "$PROJECT_ROOT/src/DtPipe/DryRun/DryRunAnalyzer.cs" ]; then
 fi
 pass "the second engine's file is absent"
 
-# 2. Only the executor drives transformers.
-#    TransformMany has exactly one legitimate caller: the row segment runner. A second one is
-#    a second engine, whatever it is called.
-TM_HITS=$(grep -rn "\.TransformMany(" "$PROJECT_ROOT/src/" --include="*.cs" 2>/dev/null \
-    | grep -v "/obj/" \
-    | grep -v "/bin/" \
-    | grep -v "src/DtPipe.Transformers/" \
-    | grep -v "src/DtPipe/Engine/PipelineExecutor.cs" || true)
-if [ -n "$TM_HITS" ]; then
-    echo "$TM_HITS"
-    fail "IMultiRowTransformer.TransformMany called outside PipelineExecutor — a second row engine"
-fi
-pass "transformer rows are driven from one place"
+# 2. Only the executor drives the steps.
+#    The two members a step runs through have one caller. A second one is a second engine,
+#    whatever it is called. The executor must call both: a renamed member would leave this check
+#    looking for nothing.
+EXECUTOR="$PROJECT_ROOT/src/DtPipe/Engine/PipelineExecutor.cs"
+for MEMBER in TransformBatchAsync FlushBatchAsync; do
+    grep -q "\.$MEMBER(" "$EXECUTOR" || fail "PipelineExecutor no longer calls $MEMBER — point this check at what it calls"
+    HITS=$(grep -rn "\.$MEMBER(" "$PROJECT_ROOT/src/" --include="*.cs" 2>/dev/null \
+        | grep -v "/obj/" | grep -v "/bin/" | grep -vF "$EXECUTOR:" || true)
+    if [ -n "$HITS" ]; then
+        echo "$HITS"
+        fail "$MEMBER called outside PipelineExecutor — a second engine"
+    fi
+done
+pass "the steps are driven from one place"
 
 # 3. The reporting side never reads the source.
 #    A renderer that fetches its own rows is how the two paths drifted apart the first time:

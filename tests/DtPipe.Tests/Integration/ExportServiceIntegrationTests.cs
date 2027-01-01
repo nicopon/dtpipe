@@ -39,7 +39,6 @@ public class ExportServiceIntegrationTests
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
 
         services.AddSingleton<ExportService>();
 

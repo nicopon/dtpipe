@@ -186,7 +186,7 @@ public class DagOrchestrator : IDagOrchestrator
                 );
 
                 var actualFromAlias = actualStreamingAliases.Length > 0 ? actualStreamingAliases[0] : null;
-                var task = ExecuteBranchAsync(dag, updatedBranch, actualFromAlias, broadcastSubAliases, branchExecutor, bCts.Token, branchCtx);
+                var task = ExecuteBranchAsync(updatedBranch, actualFromAlias, branchExecutor, bCts.Token, branchCtx);
                 taskToMetadata[task] = metadata;
                 tasks.Add(task);
                 started.Add(task);
@@ -342,10 +342,8 @@ public class DagOrchestrator : IDagOrchestrator
     }
 
     private async Task<int> ExecuteBranchAsync(
-        JobDagDefinition dag,
         BranchDefinition branch,
         string? resolvedFromAlias,
-        Dictionary<string, List<string>> broadcastSubAliases,
         Func<BranchDefinition, BranchChannelContext, CancellationToken, Task<int>> branchExecutor,
         CancellationToken ct,
         BranchChannelContext ctx)

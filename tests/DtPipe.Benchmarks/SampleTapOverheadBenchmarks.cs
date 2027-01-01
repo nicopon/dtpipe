@@ -29,8 +29,6 @@ public class SampleTapOverheadBenchmarks
 
     private static readonly IExportProgress Progress = new DtPipe.Feedback.NullExportProgress();
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     private List<IDataTransformer> _columnarChain = null!;
     private IReadOnlyList<PipeColumnInfo> _columns = null!;
 
@@ -67,14 +65,11 @@ public class SampleTapOverheadBenchmarks
     private async Task<long> RunColumnarAsync(ISampleTap? tap)
     {
         var writer = new NullColumnarWriter();
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(_columnarChain);
-        foreach (var s in segments) { s.InputSchema = _columns; s.OutputSchema = _columns; }
 
         using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            new IntReader(Rows), writer, segments, _columns,
-            new PipelineOptions { BatchSize = BatchSize },
-            Progress, cts, cts.Token, tap);
+        await PipelineExecutor.ExecuteAsync(
+            new IntReader(Rows), writer, _columnarChain, new PipelineOptions { BatchSize = BatchSize },
+            Progress, cts.Token, tap);
         return writer.Rows;
     }
 

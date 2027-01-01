@@ -374,7 +374,6 @@ public class OrderedPipelineTests
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
 
         var mockProgress = new Mock<IExportProgress>();
@@ -440,7 +439,6 @@ public class OrderedPipelineTests
             services.AddSingleton<HookExecutor>();
             services.AddSingleton<MetricsService>();
             services.AddSingleton<SchemaValidationService>();
-            services.AddSingleton<PipelineExecutor>();
             services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
             services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(System.Array.Empty<IStreamTransformerFactory>());
             var mockProgress = new Mock<IExportProgress>();
@@ -493,7 +491,6 @@ public class OrderedPipelineTests
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
         services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(System.Array.Empty<IStreamTransformerFactory>());
 

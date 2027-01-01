@@ -152,7 +152,6 @@ public sealed class ScanPushdownEngineTests : IDisposable
             new HookExecutor(observer.Object, NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, NullLogger<MetricsService>.Instance),
             new SchemaValidationService(observer.Object, NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor(NullLogger<PipelineExecutor>.Instance),
             ChannelRegistry: null,
             Reports: null,
             Resolver: null);
@@ -205,7 +204,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         var writer = new CollectingWriter();
         var factory = new CliStreamReaderFactory(descriptor, registry, new ServiceCollection().BuildServiceProvider());
         var state = new ExportRunState(
-            CreateRunServices(), options, engine, "out", [],
+            CreateRunServices(), options, engine, [],
             factory, CollectingWriterFactory(writer), registry, null, null, true, false);
         await state.RunAsync(CancellationToken.None);
 
@@ -241,7 +240,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         var registry = new OptionsRegistry();
         registry.Register(options);
         var state = new ExportRunState(
-            CreateRunServices(), options, "stub", "out", [],
+            CreateRunServices(), options, "stub", [],
             BoundCapturingFactory(new ConfigurableCountingReader(1000), isSource, handed),
             CollectingWriterFactory(new CollectingWriter()),
             registry, alias: null, resultsCollector: null, silenceInternal: true, outputIsStdio: false);
@@ -353,7 +352,7 @@ public sealed class ScanPushdownEngineTests : IDisposable
         registry.Register(options);
         var writer = new CollectingWriter();
         var state = new ExportRunState(
-            CreateRunServices(), options, "duck", "out", [],
+            CreateRunServices(), options, "duck", [],
             new CliStreamReaderFactory(new DuckDbReaderDescriptor(), registry, new ServiceCollection().BuildServiceProvider()),
             CollectingWriterFactory(writer), registry, null, null, true, false);
 

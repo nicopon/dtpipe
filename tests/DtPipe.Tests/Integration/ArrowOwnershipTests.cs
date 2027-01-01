@@ -41,10 +41,9 @@ public class ArrowOwnershipTests
     }
 
     [Fact]
-    public async Task ApplyColumnarSegmentAsync_DisposesEveryInput_ThroughAnAliasingTransformer()
+    public async Task ApplyStepsAsync_DisposesEveryInput_ThroughAnAliasingTransformer()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         // Project with a rename returns a NEW batch that aliases every input column — the exact
         // case the ownership contract targets (transformer retains, segment runner disposes input).
@@ -68,7 +67,7 @@ public class ArrowOwnershipTests
         pool.ActiveAllocations.Should().Be(0);
 
         long lastId = -1;
-        await foreach (var outBatch in executor.ApplyColumnarSegmentAsync(
+        await foreach (var outBatch in PipelineExecutor.ApplyStepsAsync(
             Source(), new List<IDataTransformer> { project }, Mock.Of<IExportProgress>(), default))
         {
             outBatch.Schema.FieldsList[0].Name.Should().Be("ident");
@@ -91,7 +90,6 @@ public class ArrowOwnershipTests
     public async Task Limit_CutsTheBatchAsAView_ThePoolIsHeldUntilTheWriterDisposesIt()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         async IAsyncEnumerable<RecordBatch> Source()
         {
@@ -119,9 +117,7 @@ public class ArrowOwnershipTests
 
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), true), new("val", typeof(double), true) };
         using var linkedCts = new CancellationTokenSource();
-        await executor.ExecuteSegmentedPipelineAsync(
-            reader.Object, writer.Object, new List<PipelineSegment> { new(new List<IDataTransformer>()) },
-            columns, new PipelineOptions { Limit = 40 }, Mock.Of<IExportProgress>(), linkedCts, default);
+        await PipelineExecutor.ExecuteAsync(reader.Object, writer.Object, [], new PipelineOptions { Limit = 40 }, Mock.Of<IExportProgress>(), default);
 
         heldWhileWriting.Select(h => h.Rows).Should().Equal(32, 8);
         heldWhileWriting[1].Active.Should().BeGreaterThan(0, "the cut shares the reader's buffers, so the pool is held until the writer disposes it");
@@ -137,7 +133,6 @@ public class ArrowOwnershipTests
     public async Task Sampling_ADictionaryColumn_SharesItsValuesWithTheWriter_ThePoolEndsAtZero()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
         var tagType = new DictionaryType(Int32Type.Default, StringType.Default, false);
         var schema = new Schema([new Field("id", Int32Type.Default, false), new Field("tag", tagType, true)], null);
 
@@ -174,9 +169,9 @@ public class ArrowOwnershipTests
 
         var columns = new List<PipeColumnInfo> { new("id", typeof(int), false), new("tag", typeof(string), true) };
         using var linkedCts = new CancellationTokenSource();
-        await executor.ExecuteSegmentedPipelineAsync(
-            reader.Object, writer.Object, new List<PipelineSegment>(),
-            columns, new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 11 }, Mock.Of<IExportProgress>(), linkedCts, default);
+        await PipelineExecutor.ExecuteAsync(
+            reader.Object, writer.Object, [], new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 11 },
+            Mock.Of<IExportProgress>(), default);
 
         written.Count.Should().BeInRange(1, 95, "the sample keeps some rows and drops others");
         written.Should().AllSatisfy(row => row.Tag.Should().Be(row.Id % 2 == 0 ? "even" : "odd"));
@@ -328,10 +323,8 @@ public class ArrowOwnershipTests
                 new("name", typeof(string), true),
             });
 
-            var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
-
             var seen = 0;
-            await foreach (var outBatch in executor.ApplyColumnarSegmentAsync(
+            await foreach (var outBatch in PipelineExecutor.ApplyStepsAsync(
                 reader.ReadRecordBatchesAsync(), new List<IDataTransformer> { project },
                 Mock.Of<IExportProgress>(), default))
             {

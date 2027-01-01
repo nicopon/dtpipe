@@ -8,8 +8,8 @@ sub-namespace.
   so a step that gains a script or a file changes its answer in the same commit. `[CI: ProvidersCommandTests — a factory handed the
   JavaScript engine or the file resolver]` `[unchecked: a factory that reaches code or a file another way]`
 - **A columnar transformer that returns a new `RecordBatch` reusing any input column must wrap that
-  column in `ArrowOwnership.RetainArray(...)`.** The segment runner disposes the input after the
-  chain; without the retain the output points at freed buffers. Returning the *same* reference is
+  column in `ArrowOwnership.RetainArray(...)`.** The engine disposes the input after the
+  step; without the retain the output points at freed buffers. Returning the *same* reference is
   pass-through and needs nothing. `git grep RetainArray` shows the idiom; full ownership rules in
   `src/DtPipe.Core/CLAUDE.md`. `[unchecked]`
 - A transformer that aggregates returns `null` from `TransformBatchAsync` for a batch it holds no

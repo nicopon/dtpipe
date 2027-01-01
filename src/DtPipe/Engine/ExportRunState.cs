@@ -28,7 +28,6 @@ internal sealed partial class ExportRunState
     private readonly ExportRunServices _svc;
     internal readonly PipelineOptions Options;
     internal readonly string ProviderName;
-    internal readonly string OutputPath;
     internal readonly List<IDataTransformer> Pipeline;
     internal readonly IStreamReaderFactory ReaderFactory;
     internal readonly IDataWriterFactory WriterFactory;
@@ -46,7 +45,6 @@ internal sealed partial class ExportRunState
     internal DtPipe.Core.Cursor.ICursorTracker? CursorTracker;
     internal IReadOnlyList<PipeColumnInfo> CurrentSchema = System.Array.Empty<PipeColumnInfo>();
     internal Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)> TransformerSchemas = new();
-    internal List<PipelineSegment> Segments = new();
     internal IExportProgress Progress = null!;
     internal DtPipe.Core.Options.IHookAware? WriterHooks;
     internal CancellationTokenSource LinkedCts = null!;
@@ -99,7 +97,6 @@ internal sealed partial class ExportRunState
         ExportRunServices svc,
         PipelineOptions options,
         string providerName,
-        string outputPath,
         List<IDataTransformer> pipeline,
         IStreamReaderFactory readerFactory,
         IDataWriterFactory writerFactory,
@@ -112,7 +109,6 @@ internal sealed partial class ExportRunState
         _svc = svc;
         Options = options;
         ProviderName = providerName;
-        OutputPath = outputPath;
         Pipeline = pipeline;
         ReaderFactory = readerFactory;
         WriterFactory = writerFactory;
@@ -228,10 +224,8 @@ internal sealed partial class ExportRunState
             Observer.ShowColumnTypeInferenceSuggestion(autoCapable.AutoAppliedTypes, autoCapable.MaxSample, applied: true);
 
         // ── Schema ─────────────────────────────────────────────────────────
-        Logger.LogDebug("[Schema] initializing transformers and segmenting pipeline");
+        Logger.LogDebug("[Schema] initializing transformers");
         await InitializeTransformersAsync(ct);
-        Segments = PipelineSegmenter.GetSegments(Pipeline);
-        FillSegmentSchemas();
         await InferAdvisoryAsync(ct);
 
         // ── Execution ──────────────────────────────────────────────────────

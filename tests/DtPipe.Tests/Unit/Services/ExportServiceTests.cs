@@ -34,9 +34,6 @@ public class ExportServiceTests
         _mockReaderFactory.Setup(f => f.OptionTypesFor(It.IsAny<string?>()))
                           .Returns(() => new[] { _mockReaderFactory.Object.OptionsType });
 
-        var readerFactoryList = new List<IStreamReaderFactory> { _mockReaderFactory.Object };
-        var writerFactoryList = new List<IDataWriterFactory> { _mockWriterFactory.Object };
-
         _mockObserver.Setup(x => x.CreateProgressReporter(It.IsAny<bool>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
                      .Returns(_mockProgress.Object);
 
@@ -46,19 +43,13 @@ public class ExportServiceTests
         var hookExecutor = new HookExecutor(_mockObserver.Object, new Mock<ILogger<HookExecutor>>().Object);
         var metricsService = new MetricsService(_mockObserver.Object, new Mock<ILogger<MetricsService>>().Object);
         var schemaValidator = new SchemaValidationService(_mockObserver.Object, new Mock<ILogger<SchemaValidationService>>().Object);
-        var pipelineExecutor = new PipelineExecutor(new Mock<ILogger<PipelineExecutor>>().Object);
 
         _service = new ExportService(
-            readerFactoryList,
-            writerFactoryList,
-            new List<IDataTransformerFactory>(),
-            new OptionsRegistry(),
             _mockObserver.Object,
             _mockLogger.Object,
             hookExecutor,
             metricsService,
-            schemaValidator,
-            pipelineExecutor
+            schemaValidator
         );
     }
 
@@ -395,16 +386,11 @@ public class PipelinePhaseOrderTests
                         It.IsAny<bool>(), It.IsAny<string?>(), It.IsAny<bool>()))
                 .Returns(new StubExportProgress());
         return new ExportService(
-            new List<IStreamReaderFactory> { readerFactory },
-            new List<IDataWriterFactory> { writerFactory },
-            new List<IDataTransformerFactory>(),
-            registry,
             observer.Object,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<ExportService>.Instance,
             new HookExecutor(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<HookExecutor>.Instance),
             new MetricsService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<MetricsService>.Instance),
-            new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance),
-            new PipelineExecutor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance));
+            new SchemaValidationService(observer.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<SchemaValidationService>.Instance));
     }
 
     private static void TryDeleteDirectory(string d)
@@ -455,7 +441,6 @@ internal sealed class MarkerWriter(string outputPath) : IDataWriter
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
-
 internal sealed class RecordingWriterFactory(List<string> calls, bool failsToStart = false) : IDataWriterFactory
 {
     public string ComponentName => "csv";
@@ -488,7 +473,6 @@ internal sealed class RecordingWriter(List<string> calls, bool failsToStart) : I
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) { calls.Add(command); return ValueTask.CompletedTask; }
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
-
 
 internal sealed class StubExportProgress : IExportProgress
 {

@@ -19,20 +19,17 @@ namespace DtPipe.Tests.Unit.Services;
 
 public class PipelineExecutorTests
 {
-    private readonly PipelineExecutor _executor;
-
     public PipelineExecutorTests()
     {
-        _executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
     }
 
     [Fact]
-    public async Task ApplyColumnarSegmentAsync_SequentialExecution()
+    public async Task ApplyStepsAsync_SequentialExecution()
     {
         var transformers = new List<IDataTransformer> { new Int32Step(v => v + 1), new Int32Step(v => v * 2) };
         var mockProgress = new Mock<IExportProgress>();
 
-        var result = await _executor.ApplyColumnarSegmentAsync(
+        var result = await PipelineExecutor.ApplyStepsAsync(
             new[] { Int32Batch(1) }.ToAsyncEnumerable(), transformers, mockProgress.Object, default).ToListAsync();
 
         var batch = Assert.Single(result);
@@ -41,12 +38,12 @@ public class PipelineExecutorTests
     }
 
     [Fact]
-    public async Task ApplyColumnarSegmentAsync_DropsWhatAStepDrops()
+    public async Task ApplyStepsAsync_DropsWhatAStepDrops()
     {
         var transformers = new List<IDataTransformer> { new Int32Step(_ => null) };
         var mockProgress = new Mock<IExportProgress>();
 
-        var result = await _executor.ApplyColumnarSegmentAsync(
+        var result = await PipelineExecutor.ApplyStepsAsync(
             new[] { Int32Batch(1) }.ToAsyncEnumerable(), transformers, mockProgress.Object, default).ToListAsync();
 
         Assert.Empty(result);
@@ -72,7 +69,7 @@ public class PipelineExecutorTests
     }
 
     [Fact]
-    public async Task ApplyColumnarSegmentAsync_FlushesStatefulTransformers()
+    public async Task ApplyStepsAsync_FlushesStatefulTransformers()
     {
         var mockT1 = new Mock<IColumnarTransformer>();
         var emptyBatch = new RecordBatch(new Schema(new List<Field>(), null), new IArrowArray[0], 0);
@@ -89,7 +86,7 @@ public class PipelineExecutorTests
 
         var source = new[] { emptyBatch }.ToAsyncEnumerable();
 
-        var result = await _executor.ApplyColumnarSegmentAsync(source, transformers, mockProgress.Object, default).ToListAsync();
+        var result = await PipelineExecutor.ApplyStepsAsync(source, transformers, mockProgress.Object, default).ToListAsync();
 
         Assert.Equal(2, result.Count); // 1 transformed, 1 flushed
         Assert.Equal(0, result[0].Length);
@@ -97,33 +94,7 @@ public class PipelineExecutorTests
     }
 
     [Fact]
-    public async Task DirectColumnarTransferAsync_RespectsLimitAndSlices()
-    {
-        var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
-        var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 10)).Build();
-        var batch = new RecordBatch(schema, new[] { array }, 10);
-        var batches = new List<RecordBatch> { batch }.ToAsyncEnumerable();
-
-        var mockWriter = new Mock<IDataWriter>();
-        RecordBatch? writtenBatch = null;
-        mockWriter.Setup(w => w.WriteRecordBatchAsync(It.IsAny<RecordBatch>(), It.IsAny<CancellationToken>()))
-                  .Callback<RecordBatch, CancellationToken>((b, _) => writtenBatch = b)
-                  .Returns(new ValueTask());
-
-        var mockProgress = new Mock<IExportProgress>();
-
-        await _executor.DirectColumnarTransferAsync(batches, mockWriter.Object, 3, mockProgress.Object, default);
-
-        Assert.NotNull(writtenBatch);
-        Assert.Equal(3, writtenBatch.Length);
-        var values = (Int32Array)writtenBatch.Column(0);
-        Assert.Equal(1, values.GetValue(0));
-        Assert.Equal(2, values.GetValue(1));
-        Assert.Equal(3, values.GetValue(2));
-    }
-
-    [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_ColumnarPath_RespectsLimitAndSlices()
+    public async Task ExecuteAsync_ColumnarPath_RespectsLimitAndSlices()
     {
         var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
         var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 10)).Build();
@@ -140,21 +111,13 @@ public class PipelineExecutorTests
                   .Callback<RecordBatch, CancellationToken>((b, _) => writtenBatch = b)
                   .Returns(new ValueTask());
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer>()) };
+        var steps = new List<IDataTransformer>();
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Value", typeof(int), true, false) };
         var options = new PipelineOptions { Limit = 3 };
         var mockProgress = new Mock<IExportProgress>();
         using var linkedCts = new CancellationTokenSource();
 
-        await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object,
-            mockWriter.Object,
-            segments,
-            columns,
-            options,
-            mockProgress.Object,
-            linkedCts,
-            default);
+        await PipelineExecutor.ExecuteAsync(mockReader.Object, mockWriter.Object, steps, options, mockProgress.Object, default);
 
         Assert.NotNull(writtenBatch);
         Assert.Equal(3, writtenBatch.Length);
@@ -170,7 +133,7 @@ public class PipelineExecutorTests
     /// disagree exactly here.
     /// </summary>
     [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_LimitBoundsRowsRead_NotRowsWritten()
+    public async Task ExecuteAsync_LimitBoundsRowsRead_NotRowsWritten()
     {
         var schema = new Schema.Builder().Field(f => f.Name("Value").DataType(Int32Type.Default)).Build();
         var array = new Int32Array.Builder().AppendRange(Enumerable.Range(1, 100)).Build();
@@ -190,13 +153,13 @@ public class PipelineExecutorTests
         // Keeps only even values: of the first 10 rows read, 5 survive.
         var dropOdds = new Int32Step(v => v % 2 == 0 ? v : null);
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer> { dropOdds }) };
+        var steps = new List<IDataTransformer> { dropOdds };
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Value", typeof(int), true, false) };
         using var linkedCts = new CancellationTokenSource();
 
-        await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, mockWriter.Object, segments, columns,
-            new PipelineOptions { Limit = 10 }, new Mock<IExportProgress>().Object, linkedCts, default);
+        await PipelineExecutor.ExecuteAsync(
+            mockReader.Object, mockWriter.Object, steps, new PipelineOptions { Limit = 10 },
+            new Mock<IExportProgress>().Object, default);
 
         Assert.Equal(5, writtenRows);
     }
@@ -207,7 +170,7 @@ public class PipelineExecutorTests
     /// the cut is a view, and it keeps the dictionary alive after the batch it came from is disposed.
     /// </summary>
     [Fact]
-    public async Task ExecuteSegmentedPipelineAsync_ColumnarPath_LimitCutsADictionaryColumn()
+    public async Task ExecuteAsync_ColumnarPath_LimitCutsADictionaryColumn()
     {
         var pool = new TrackingMemoryPool();
         var dictionaryType = new DictionaryType(Int32Type.Default, StringType.Default, false);
@@ -234,13 +197,13 @@ public class PipelineExecutorTests
                   })
                   .Returns(new ValueTask());
 
-        var segments = new List<PipelineSegment> { new PipelineSegment(new List<IDataTransformer>()) };
+        var steps = new List<IDataTransformer>();
         var columns = new List<PipeColumnInfo> { new PipeColumnInfo("Tag", typeof(string), true, false) };
         using var linkedCts = new CancellationTokenSource();
 
-        await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, mockWriter.Object, segments, columns,
-            new PipelineOptions { Limit = 3 }, new Mock<IExportProgress>().Object, linkedCts, default);
+        await PipelineExecutor.ExecuteAsync(
+            mockReader.Object, mockWriter.Object, steps, new PipelineOptions { Limit = 3 },
+            new Mock<IExportProgress>().Object, default);
 
         Assert.Equal(new[] { "a", "b", "a" }, tags);
         Assert.Equal(0, pool.ActiveAllocations);
@@ -255,7 +218,7 @@ public class PipelineExecutorTests
     [InlineData("timestamp[ns]")]
     [InlineData("decimal128(38,0)")]
     [InlineData("decimal256(76,0)")]
-    public async Task ExecuteSegmentedPipelineAsync_ColumnarSampling_KeepsEachSampledRowAsStored(string typeName)
+    public async Task ExecuteAsync_ColumnarSampling_KeepsEachSampledRowAsStored(string typeName)
     {
         const int rows = 64;
         var type = StoredValues.Named(typeName);
@@ -284,9 +247,9 @@ public class PipelineExecutorTests
         var columns = new List<PipeColumnInfo> { new("Id", typeof(int), false, false), new("Value", typeof(object), true, false) };
         using var linkedCts = new CancellationTokenSource();
 
-        await _executor.ExecuteSegmentedPipelineAsync(
-            mockReader.Object, mockWriter.Object, new List<PipelineSegment>(), columns,
-            new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 7 }, new Mock<IExportProgress>().Object, linkedCts, default);
+        await PipelineExecutor.ExecuteAsync(
+            mockReader.Object, mockWriter.Object, [], new PipelineOptions { SamplingRate = 0.5, SamplingSeed = 7 },
+            new Mock<IExportProgress>().Object, default);
 
         Assert.InRange(written.Count, 1, rows - 1); // the sample keeps some rows and drops others
         Assert.All(written, row => Assert.Equal(expected[row.Id], row.Stored));

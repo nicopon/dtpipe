@@ -114,8 +114,6 @@ public class EngineInvariantsTests
     // Harness — a minimal branch executor mirroring JobExecutor's wiring
     // ─────────────────────────────────────────────────────────────────────────
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     private static async Task<int> RunLinearBranchAsync(
         IStreamReaderFactory readerFactory,
         IDataWriterFactory writerFactory,
@@ -132,9 +130,7 @@ public class EngineInvariantsTests
         if (writer is not IDataWriter)
             throw new InvalidOperationException("Expected a writer of batches in these tests.");
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, new List<DtPipe.Core.Pipelines.PipelineSegment>(), columns, new PipelineOptions { BatchSize = 5 },
-            Mock.Of<IExportProgress>(), linkedCts, ct);
+        await PipelineExecutor.ExecuteAsync(reader, writer, [], new PipelineOptions { BatchSize = 5 }, Mock.Of<IExportProgress>(), ct);
         await writer.CompleteAsync(ct);
         return 0;
     }

@@ -21,9 +21,8 @@ public class CheckpointKeyTests
         int? seed = 42,
         int limit = 0,
         int batchSize = 32768,
-        long maxBytes = 0,
-        int segment = 0)
-        => CheckpointKey.Compute(component, conn, query, transformers ?? ["mask:email"], definition, rate, seed, limit, batchSize, maxBytes, segment);
+        long maxBytes = 0)
+        => CheckpointKey.Compute(component, conn, query, transformers ?? ["mask:email"], definition, rate, seed, limit, batchSize, maxBytes);
 
     [Fact]
     public void The_Same_Definition_Gives_The_Same_Key()
@@ -45,16 +44,15 @@ public class CheckpointKeyTests
         { "the sampling seed",   Key(seed: 43) },
         { "the sampling rate",   Key(rate: 0.5) },
         { "the limit",           Key(limit: 100) },
-        { "the segment",         Key(segment: 1) },
     };
 
     [Fact]
     public void A_Password_Never_Enters_The_Key()
     {
         var withSecret = CheckpointKey.Compute(
-            "pg", "pg:Host=db;Username=app;Password=hunter2", "SELECT 1", null, null, 1.0, null, 0, 1, 0, 0);
+            "pg", "pg:Host=db;Username=app;Password=hunter2", "SELECT 1", null, null, 1.0, null, 0, 1, 0);
         var withOther = CheckpointKey.Compute(
-            "pg", "pg:Host=db;Username=app;Password=different", "SELECT 1", null, null, 1.0, null, 0, 1, 0, 0);
+            "pg", "pg:Host=db;Username=app;Password=different", "SELECT 1", null, null, 1.0, null, 0, 1, 0);
 
         withSecret.Should().Be(withOther,
             "the connection is sanitised before hashing — a credential must not sit in a directory name");
@@ -63,11 +61,18 @@ public class CheckpointKeyTests
     [Fact]
     public void Adjacent_Parts_Cannot_Be_Confused_For_One_Another()
     {
-        var a = CheckpointKey.Compute(null, "ab", "c", null, null, 1.0, null, 0, 1, 0, 0);
-        var b = CheckpointKey.Compute(null, "a", "bc", null, null, 1.0, null, 0, 1, 0, 0);
+        var a = CheckpointKey.Compute(null, "ab", "c", null, null, 1.0, null, 0, 1, 0);
+        var b = CheckpointKey.Compute(null, "a", "bc", null, null, 1.0, null, 0, 1, 0);
 
         a.Should().NotBe(b, "parts are length-prefixed, so a boundary cannot be moved unnoticed");
     }
+
+    /// <summary>A key names a file a user kept: what it hashes, and how, stays readable from one version to the next.</summary>
+    [Theory]
+    [InlineData(null, "5ac4e66f020023f5ecf39675c9b47437")]
+    [InlineData("Mask", "3be7ad25baefb022c7ea1c3200024d47")]
+    public void A_Stored_Checkpoint_Keeps_Its_Key(string? transformer, string stored)
+        => CheckpointKey.Compute("csv", null, null, transformer is null ? [] : [transformer], "def", 1.0, null, 0, 32768, 0).Should().Be(stored);
 
     [Fact]
     public void A_Key_Is_Usable_As_A_Directory_Name()

@@ -55,8 +55,7 @@ public static class CheckpointKey
         int? samplingSeed,
         int limit,
         int batchSize,
-        long maxBatchBytes,
-        int segmentIndex)
+        long maxBatchBytes)
     {
         var sb = new StringBuilder();
         Append(sb, "component", component ?? "");
@@ -73,7 +72,8 @@ public static class CheckpointKey
         Append(sb, "limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Append(sb, "batch", batchSize.ToString(System.Globalization.CultureInfo.InvariantCulture));
         Append(sb, "bytes", maxBatchBytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Append(sb, "segment", segmentIndex.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        // Says what the steps above already say. A key names a stored file: without this part, every checkpoint kept so far would be lost.
+        Append(sb, "segment", index > 0 ? "1" : "0");
 
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()));
         return Convert.ToHexStringLower(hash)[..Length];

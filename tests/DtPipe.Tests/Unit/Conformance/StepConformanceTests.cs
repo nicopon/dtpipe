@@ -291,20 +291,13 @@ public sealed class StepConformanceTests
             schemas[transformer] = (inColumns, columns);
         }
 
-        var segments = PipelineSegmenter.GetSegments(pipeline);
-        foreach (var segment in segments)
-        {
-            segment.InputSchema = schemas[segment.Transformers[0]].In;
-            segment.OutputSchema = schemas[segment.Transformers[^1]].Out;
-        }
-
         var writer = new KeepingWriter();
         using var cts = new CancellationTokenSource();
-        var executor = Services.GetRequiredService<PipelineExecutor>();
         try
         {
-            await executor.ExecuteSegmentedPipelineAsync(
-                reader, writer, segments, columns, new PipelineOptions { BatchSize = 1024 }, Mock.Of<IExportProgress>(), cts, cts.Token);
+            await PipelineExecutor.ExecuteAsync(
+                reader, writer, pipeline, new PipelineOptions { BatchSize = 1024 },
+                Mock.Of<IExportProgress>(), cts.Token);
         }
         catch
         {

@@ -6,7 +6,7 @@ Mechanics for editing Core. The rules themselves are in the root `CLAUDE.md` and
 
 `DagOrchestrator` spawns one concurrent `Task` per branch; a linear run goes through it once too.
 Each branch runs in the engine, which lives in the CLI's assembly (`src/DtPipe/CLAUDE.md`, "The
-engine and its host"); its kernel is `PipelineExecutor.ExecuteSegmentedPipelineAsync`. What the
+engine and its host"); its kernel is `PipelineExecutor.ExecuteAsync`. What the
 orchestrator reports is a `DagLogEvent` of plain text, never markup. Branches communicate through
 `IMemoryChannelRegistry` (Arrow `Channel<RecordBatch>`).
 Fan-out (broadcast/tee) resolves through `BranchChannelContext.AliasMap` — logical alias → physical
@@ -33,9 +33,8 @@ exception that arrives after the verdict without changing the verdict.
 ## Transformer pipeline
 
 `IDataTransformer`: `InitializeAsync` (schema); `IColumnarTransformer`: `TransformBatchAsync`,
-`FlushBatchAsync` (end of stream). Every step runs on batches: `PipelineSegmenter` hands the engine one
-segment of every step, and `PipelineExecutor.InitializeStepAsync` refuses a step that is not an
-`IColumnarTransformer`. A writer takes the batches the chain ends in.
+`FlushBatchAsync` (end of stream). Every step runs on batches: `PipelineExecutor.InitializeStepAsync` refuses a
+step that is not an `IColumnarTransformer`. A writer takes the batches the chain ends in.
 
 ## RecordBatch ownership
 
@@ -43,10 +42,10 @@ Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an u
 `RecordBatch` is native memory the GC cannot see, reclaimed only when its finalizer runs.
 
 - A **reader** produces batches and hands each one to its consumer.
-- `PipelineExecutor.ApplyColumnarSegmentAsync` owns every batch it pulls and disposes that input
-  after the transformer chain — **unless the transformer returned the same reference**
+- `PipelineExecutor.ApplyStepsAsync` owns every batch it pulls and disposes the input of each step
+  after it — **unless the transformer returned the same reference**
   (`ReferenceEquals`: pass-through, the one object is still live). It never disposes what it yields;
-  the next segment or the writer owns that.
+  the writer owns that.
 - An `IColumnarTransformer` returning a **new** `RecordBatch` that reuses an input column buffer
   **must** wrap that column in `ArrowOwnership.RetainArray(...)`, or the input's dispose frees
   buffers the output still points at. `git grep RetainArray` shows the idiom.
@@ -61,7 +60,7 @@ Arrow buffers are off-heap (`NativeMemoryAllocator`) and reference-counted: an u
   `ArrowOwnership.RetainAll` (a refcount bump, not a deep `Clone`), then disposes its reference.
   Each consumer disposes what it received.
 - **A cut is a view.** `PipelineExecutor.CutHead` is the one truncation (`--limit`, ahead of the
-  transformers and at the writer): a `SliceShared` slice, the input disposed at once, the slice
+  transformers): a `SliceShared` slice, the input disposed at once, the slice
   owned by whoever receives it. Never rebuild a batch to shorten it: a rebuild needs a builder for
   each column type, and not every type has one.
 

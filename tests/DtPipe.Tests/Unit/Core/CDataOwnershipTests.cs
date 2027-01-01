@@ -149,10 +149,9 @@ public class CDataOwnershipTests
     /// keeps the same buffers alive, so the callback fires on the consumer's dispose, once.
     /// </summary>
     [Fact]
-    public async Task ApplyColumnarSegmentAsync_ReleasesEveryImportedBatch_ThroughAnAliasingTransformer()
+    public async Task ApplyStepsAsync_ReleasesEveryImportedBatch_ThroughAnAliasingTransformer()
     {
         using var probe = new CDataReleaseProbe();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var project = new ProjectDataTransformer(new ProjectOptions { Rename = new[] { "id:ident" } });
         await project.InitializeAsync(Columns());
@@ -160,7 +159,7 @@ public class CDataOwnershipTests
         var sources = Enumerable.Range(0, 4).Select(b => MakeBatch(32, b * 32));
 
         long lastId = -1;
-        await foreach (var outBatch in executor.ApplyColumnarSegmentAsync(
+        await foreach (var outBatch in PipelineExecutor.ApplyStepsAsync(
             probe.ImportAllAsync(sources, TestContext.Current.CancellationToken),
             new List<IDataTransformer> { project },
             Mock.Of<IExportProgress>(),
@@ -183,21 +182,19 @@ public class CDataOwnershipTests
     /// the same release.
     /// </summary>
     [Fact]
-    public async Task DrainColumnarSourceAsync_ReleasesEveryImportedBatch_IncludingTheSlicedOne()
+    public async Task ExecuteAsync_ReleasesEveryImportedBatch_IncludingTheSlicedOne()
     {
         using var probe = new CDataReleaseProbe();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var writer = new RecordingColumnarWriter();
         var sources = Enumerable.Range(0, 3).Select(b => MakeBatch(10, b * 10));
 
-        await executor.DrainColumnarSourceAsync(
-            probe.ImportAllAsync(sources, TestContext.Current.CancellationToken),
-            writer,
-            limit: 15,
-            Mock.Of<IExportProgress>(),
-            reportReads: true,
-            TestContext.Current.CancellationToken);
+        var reader = new Mock<IStreamReader>();
+        reader.Setup(r => r.ReadRecordBatchesAsync(It.IsAny<CancellationToken>()))
+            .Returns(probe.ImportAllAsync(sources, TestContext.Current.CancellationToken));
+
+        await PipelineExecutor.ExecuteAsync(
+            reader.Object, writer, [], new PipelineOptions { Limit = 15 }, Mock.Of<IExportProgress>(), TestContext.Current.CancellationToken);
 
         writer.Ids.Should().HaveCount(15).And.EndWith(new[] { 14 });
         probe.Imported.Should().Be(2, "the limit stops the source after the second batch");

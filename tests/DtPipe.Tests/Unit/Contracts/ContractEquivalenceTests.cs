@@ -37,8 +37,6 @@ public class ContractEquivalenceTests
     private const int Rows = 40;
     private const int SampleSize = 10;
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     public static TheoryData<string> Pipelines() => new()
     {
         "passthrough",   // the schema the reader published, unchanged
@@ -138,13 +136,6 @@ public class ContractEquivalenceTests
         var schema = reader.Columns!;
         foreach (var t in transformers) schema = await t.InitializeAsync(schema, CancellationToken.None);
 
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(transformers);
-        foreach (var s in segments)
-        {
-            s.InputSchema = reader.Columns!;
-            s.OutputSchema = schema;
-        }
-
         var real = new CapturingWriter();
         IDataWriter writer = sampleMode ? SampleModeSink.Wrap(real) : real;
 
@@ -154,11 +145,9 @@ public class ContractEquivalenceTests
             : new PipelineOptions { BatchSize = 8 };
 
         using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, segments, schema, options,
-            Mock.Of<IExportProgress>(), cts, cts.Token,
-            tap: null,
-            materialise: src => tee.TeeAsync(src, cts.Token));
+        await PipelineExecutor.ExecuteAsync(
+            reader, writer, transformers, options,
+            Mock.Of<IExportProgress>(), cts.Token, tap: null, materialise: src => tee.TeeAsync(src, cts.Token));
 
         return tee.CapturedSchema;
     }

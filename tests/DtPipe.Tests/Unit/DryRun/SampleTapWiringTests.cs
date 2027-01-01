@@ -21,8 +21,6 @@ namespace DtPipe.Tests.Unit.DryRun;
 /// </summary>
 public class SampleTapWiringTests
 {
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     private static readonly IReadOnlyList<PipeColumnInfo> IdSchema = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
 
     [Fact]
@@ -66,13 +64,10 @@ public class SampleTapWiringTests
             tap.OnStageSchema(i + 1, pipeline[i].GetType().Name, schema);
         }
 
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(pipeline);
-        foreach (var s in segments) { s.InputSchema = reader.Columns!; s.OutputSchema = schema; }
-
         using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, segments, schema, new PipelineOptions { BatchSize = 2 },
-            Mock.Of<IExportProgress>(), cts, cts.Token, tap);
+        await PipelineExecutor.ExecuteAsync(
+            reader, writer, pipeline, new PipelineOptions { BatchSize = 2 },
+            Mock.Of<IExportProgress>(), cts.Token, tap);
 
         return tap.Build(0, 0);
     }

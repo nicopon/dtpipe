@@ -19,29 +19,21 @@ namespace DtPipe.Engine;
 public class ExportService
 {
     private readonly ILogger<ExportService> _logger;
-    private readonly IExportObserver _observer;
     private readonly ExportRunServices _runServices;
     internal const int HookTimeoutSeconds = 30;
 
     public ExportService(
-        IEnumerable<IStreamReaderFactory> readerFactories,
-        IEnumerable<IDataWriterFactory> writerFactories,
-        IEnumerable<IDataTransformerFactory> transformerFactories,
-        OptionsRegistry optionsRegistry,
         IExportObserver observer,
         ILogger<ExportService> logger,
         HookExecutor hookExecutor,
         MetricsService metricsService,
         SchemaValidationService schemaValidator,
-        PipelineExecutor pipelineExecutor,
         IMemoryChannelRegistry? channelRegistry = null,
         DtPipe.DryRun.SampleReportCollector? reports = null,
         DtPipe.Core.Expressions.IStringContentResolver? resolver = null)
     {
         _logger = logger;
-        _observer = observer;
-        _runServices = new ExportRunServices(observer, logger, hookExecutor, metricsService, schemaValidator,
-            pipelineExecutor, channelRegistry, reports, resolver);
+        _runServices = new ExportRunServices(observer, logger, hookExecutor, metricsService, schemaValidator, channelRegistry, reports, resolver);
     }
 
     public async Task RunExportAsync(
@@ -67,7 +59,7 @@ public class ExportService
         bool silenceInternal = quiet;
         bool outputIsStdio = string.Equals(outputPath, "-", StringComparison.Ordinal);
 
-        var state = new ExportRunState(_runServices, options, providerName, outputPath, pipeline, readerFactory, writerFactory,
+        var state = new ExportRunState(_runServices, options, providerName, pipeline, readerFactory, writerFactory,
             registry, alias, resultsCollector, silenceInternal, outputIsStdio);
         await state.RunAsync(ct);
     }

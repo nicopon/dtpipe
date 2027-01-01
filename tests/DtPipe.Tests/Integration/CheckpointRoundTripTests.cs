@@ -44,8 +44,6 @@ public class CheckpointRoundTripTests : IDisposable
         if (Directory.Exists(_tmp)) Directory.Delete(_tmp, recursive: true);
     }
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     [Fact]
     public async Task A_Tee_Does_Not_Change_What_The_Writer_Receives()
     {
@@ -171,7 +169,7 @@ public class CheckpointRoundTripTests : IDisposable
     public void The_Sampling_Seed_Is_Part_Of_The_Checkpoint_Identity()
     {
         string Key(int? seed) => DtPipe.Sessions.CheckpointKey.Compute(
-            "csv", "csv:in.csv", "SELECT *", null, null, 0.5, seed, 0, 1024, 0, 0);
+            "csv", "csv:in.csv", "SELECT *", null, null, 0.5, seed, 0, 1024, 0);
 
         Key(42).Should().NotBe(Key(1234));
         Key(42).Should().Be(Key(42));
@@ -206,19 +204,15 @@ public class CheckpointRoundTripTests : IDisposable
         var schema = columns;
         foreach (var t in pipeline) schema = (List<PipeColumnInfo>)await t.InitializeAsync(schema);
 
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(pipeline);
-        foreach (var s in segments) { s.InputSchema = columns; s.OutputSchema = schema; }
-
         var columnarWriter = new CollectingColumnarWriter();
 
         Func<IAsyncEnumerable<RecordBatch>, IAsyncEnumerable<RecordBatch>>? materialise =
             checkpointKey is null ? null : src => CheckpointTee.TeeAsync(src, _store, checkpointKey);
 
         using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, columnarWriter, segments, schema,
-            new PipelineOptions { BatchSize = 3, SamplingRate = samplingRate, SamplingSeed = samplingSeed },
-            Mock.Of<IExportProgress>(), cts, cts.Token, null, materialise);
+        await PipelineExecutor.ExecuteAsync(
+            reader, columnarWriter, pipeline, new PipelineOptions { BatchSize = 3, SamplingRate = samplingRate, SamplingSeed = samplingSeed },
+            Mock.Of<IExportProgress>(), cts.Token, null, materialise);
 
         return columnarWriter.Ids;
     }

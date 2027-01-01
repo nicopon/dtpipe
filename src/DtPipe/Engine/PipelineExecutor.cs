@@ -1,149 +1,60 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Runtime.CompilerServices;
-using System.Threading;
-using System.Threading.Tasks;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 using DtPipe.Core.Models;
-using DtPipe.Core.Options;
-using DtPipe.Core.Pipelines;
-using DtPipe.Services;
-using Microsoft.Extensions.Logging;
 
 namespace DtPipe.Engine;
 
-public sealed class PipelineExecutor
+/// <summary>
+/// Runs a branch: the batches of its reader, through its steps in order, to its writer. A branch with no step takes the same
+/// path as any other, so a rule of the path holds for both.
+/// </summary>
+internal static class PipelineExecutor
 {
-    private readonly ILogger<PipelineExecutor> _logger;
-
-    public PipelineExecutor(ILogger<PipelineExecutor> logger)
-    {
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-    }
-
-    /// <summary>Stage 0 for <see cref="ISampleTap"/>: the reader's own output.</summary>
+    /// <summary>Stage 0 for <see cref="ISampleTap"/>: the reader's own output. The steps are numbered from 1, in order.</summary>
     private const int ReaderStage = 0;
 
-    /// <summary>
-    /// Offers each batch to the tap on its way past. Not owned here: the batch is yielded on
-    /// to whoever owns it, and the tap is contractually forbidden from disposing or keeping it.
-    /// Returns the source unchanged when there is no tap, so an ordinary run pays nothing.
-    /// </summary>
-    private static IAsyncEnumerable<RecordBatch> TapBatchesAsync(
-        IAsyncEnumerable<RecordBatch> source, ISampleTap? tap, int stageIndex, CancellationToken ct)
-        => tap is null ? source : TapBatchesCoreAsync(source, tap, stageIndex, ct);
+    // What hands a batch over at the reader stage, as a refusal names it.
+    private const string Source = "the source";
 
-    private static async IAsyncEnumerable<RecordBatch> TapBatchesCoreAsync(
-        IAsyncEnumerable<RecordBatch> source, ISampleTap tap, int stageIndex,
-        [EnumeratorCancellation] CancellationToken ct)
-    {
-        await foreach (var batch in source.WithCancellation(ct))
-        {
-            if (tap.WantsMore) tap.OnBatch(stageIndex, batch);
-            yield return batch;
-        }
-    }
-
-    internal async Task DrainColumnarSourceAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        IDataWriter writer,
-        int limit,
-        IExportProgress progress,
-        bool reportReads,
-        CancellationToken ct)
-    {
-        long rowCount = 0;
-        await foreach (var batch in source.WithCancellation(ct))
-        {
-            var batchToWriter = limit > 0 && rowCount + batch.Length > limit
-                ? CutHead(batch, (int)(limit - rowCount))
-                : batch;
-
-            if (reportReads) progress.ReportRead(batchToWriter.Length);
-            // The writer takes ownership of batchToWriter and disposes it.
-            await writer.WriteRecordBatchAsync(batchToWriter, ct);
-            progress.ReportWrite(batchToWriter.Length);
-            rowCount += batchToWriter.Length;
-
-            if (limit > 0 && rowCount >= limit) break;
-        }
-    }
-
-    internal async Task DirectColumnarTransferAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        IDataWriter writer,
-        int limit,
-        IExportProgress progress,
-        CancellationToken ct)
-    {
-        await DrainColumnarSourceAsync(source, writer, limit, progress, reportReads: true, ct);
-    }
-
-    internal async Task ExecuteSegmentedPipelineAsync(
+    /// <param name="reader">The open source of the branch.</param>
+    /// <param name="writer">The initialised target, which owns each batch it is handed.</param>
+    /// <param name="steps">The steps, each initialised by <see cref="InitializeStepAsync"/>.</param>
+    /// <param name="options">What bounds and samples the read.</param>
+    /// <param name="progress">Told the rows read, left by each step, and written.</param>
+    /// <param name="ct">Stops the run.</param>
+    /// <param name="tap">Offered each batch on its way past in a sample; null in a run, which then pays nothing for it.</param>
+    /// <param name="materialise">
+    /// What keeps the stream the writer receives (a checkpoint, a contract). It sits at the end of the chain, so what is kept
+    /// replays the rows that were written.
+    /// </param>
+    internal static async Task ExecuteAsync(
         IStreamReader reader,
         IDataWriter writer,
-        List<PipelineSegment> segments,
-        IReadOnlyList<PipeColumnInfo> columns,
+        IReadOnlyList<IDataTransformer> steps,
         PipelineOptions options,
         IExportProgress progress,
-        CancellationTokenSource linkedCts,
         CancellationToken ct,
         ISampleTap? tap = null,
         Func<IAsyncEnumerable<RecordBatch>, IAsyncEnumerable<RecordBatch>>? materialise = null)
     {
+        var batches = DescribedAsync(reader.ReadRecordBatchesAsync(ct), ct);
+        if (options.SamplingRate is > 0 and < 1.0)
+            batches = ApplySamplingAsync(batches, options.SamplingRate, options.SamplingSeed is { } seed ? new Random(seed) : Random.Shared, ct);
+        if (options.Limit > 0) batches = ApplyLimitAsync(batches, options.Limit, ct);
+        batches = ReportReadAsync(batches, progress, tap, ct);
+        if (steps.Count > 0) batches = ApplyStepsAsync(batches, steps, progress, ct, tap);
+        if (materialise is not null) batches = materialise(batches);
 
-        if (segments.Count == 0)
+        await foreach (var batch in batches.WithCancellation(ct))
         {
-            // No step: the reader's batches go straight to the writer.
-            var source = DescribedAsync(reader.ReadRecordBatchesAsync(ct), Source, ct);
-            if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
-            {
-                var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
-                source = ApplySamplingAsync(source, options.SamplingRate, sampler, ct);
-            }
-            // The bound sits ahead of the tap, as it does in the segmented path: the reader stage
-            // reports what the run read, not the whole batch the limit then cut.
-            if (options.Limit > 0) source = ApplyLimitAsync(source, options.Limit, ct);
-            source = TapBatchesAsync(source, tap, ReaderStage, ct);
-            if (materialise is not null) source = materialise(source);
-            await DirectColumnarTransferAsync(source, writer, options.Limit, progress, ct);
-            return;
+            var rows = batch.Length;
+            // The writer takes ownership of the batch and disposes it.
+            await writer.WriteRecordBatchAsync(batch, ct);
+            progress.ReportWrite(rows);
         }
-
-        var batches = DescribedAsync(reader.ReadRecordBatchesAsync(ct), Source, ct);
-        if (options.SamplingRate > 0 && options.SamplingRate < 1.0)
-        {
-            var sampler = options.SamplingSeed.HasValue ? new Random(options.SamplingSeed.Value) : Random.Shared;
-            batches = ApplySamplingAsync(batches, options.SamplingRate, sampler, ct);
-        }
-        if (options.Limit > 0)
-            batches = ApplyLimitAsync(batches, options.Limit, ct);
-        batches = ReportColumnarReadAsync(batches, progress, ct);
-        batches = TapBatchesAsync(batches, tap, ReaderStage, ct);
-
-        // Stage numbering for the tap: 0 is the reader, then the transformers in pipeline
-        // order. Each segment consumes as many stage numbers as it holds transformers.
-        int stageBase = ReaderStage;
-        foreach (var segment in segments)
-        {
-            batches = ApplyColumnarSegmentAsync(batches, segment.Transformers, progress, ct, tap, stageBase);
-            stageBase += segment.Transformers.Count;
-        }
-
-        // The materialisation point sits at the end of the chain, so a checkpoint holds exactly what
-        // the writer receives — which is what makes resuming from it replay the same rows rather than
-        // an earlier approximation of them.
-        if (materialise is not null)
-            batches = materialise(batches);
-
-        // Limit 0: the bound is the source's, applied once at its entry. Re-applying it here would
-        // cap rows WRITTEN, which is a different question from the rows read that --limit asks
-        // about, and the two disagree behind a filter.
-        await ConsumeColumnarStreamAsync(batches, writer, limit: 0, progress, ct);
     }
 
     /// <summary>
@@ -159,85 +70,62 @@ public sealed class PipelineExecutor
         return step.InitializeAsync(columns, ct);
     }
 
-    internal async IAsyncEnumerable<RecordBatch> ApplyColumnarSegmentAsync(
+    /// <summary>
+    /// The batches of <paramref name="source"/> as the last step leaves them, then what each step still held at the end of the
+    /// stream, through the steps after it. It owns every batch it pulls (see .claude/rules/engine-invariants.md › "RecordBatch
+    /// ownership") and never disposes one it yields.
+    /// </summary>
+    internal static async IAsyncEnumerable<RecordBatch> ApplyStepsAsync(
         IAsyncEnumerable<RecordBatch> source,
-        List<IDataTransformer> transformers,
+        IReadOnlyList<IDataTransformer> steps,
         IExportProgress progress,
         [EnumeratorCancellation] CancellationToken ct,
-        ISampleTap? tap = null,
-        int stageBase = 0)
+        ISampleTap? tap = null)
     {
-        // Ownership (see .claude/rules/engine-invariants.md › "RecordBatch ownership"): this method owns every batch it
-        // pulls from `source`. It disposes each input once the transformer chain has consumed it —
-        // a transformer that returns a new batch reusing input columns has retained them, so the
-        // dispose is safe. A transformer returning the same reference is pure pass-through; that
-        // one object stays live and is disposed downstream, not here.
         await foreach (var batch in source.WithCancellation(ct))
         {
-            RecordBatch? currentBatch = batch;
-
-            for (int i = 0; i < transformers.Count; i++)
-            {
-                var t = transformers[i];
-                var transCol = (IColumnarTransformer)t;
-                var res = await transCol.TransformBatchAsync(currentBatch!, ct);
-                if (!ReferenceEquals(res, currentBatch))
-                    currentBatch!.Dispose();
-                currentBatch = res;
-                if (currentBatch == null) break;
-                RefuseUndescribed(currentBatch, t);
-                progress.ReportTransform(stageBase + i + 1, currentBatch.Length);
-                if (tap?.WantsMore == true) tap.OnBatch(stageBase + i + 1, currentBatch);
-            }
-            if (currentBatch != null)
-            {
-                yield return currentBatch;
-            }
+            if (await RunStepsAsync(batch, steps, 0, progress, tap, ct) is { } result) yield return result;
         }
 
-        // Process final flush from stateful transformers. A flushed batch is owned here; run it
-        // through the downstream transformers with the same dispose-the-input rule.
-        for (int i = 0; i < transformers.Count; i++)
+        for (var i = 0; i < steps.Count; i++)
         {
-            var t = (IColumnarTransformer)transformers[i];
-            await foreach (var flushedBatch in t.FlushBatchAsync(ct))
+            await foreach (var held in ((IColumnarTransformer)steps[i]).FlushBatchAsync(ct))
             {
-                if (flushedBatch == null) continue;
-                RecordBatch? current = flushedBatch;
-                RefuseUndescribed(current, transformers[i]);
-
-                if (tap?.WantsMore == true) tap.OnBatch(stageBase + i + 1, current);
-
-                for (int j = i + 1; j < transformers.Count && current != null; j++)
-                {
-                    var nextT = (IColumnarTransformer)transformers[j];
-                    var res = await nextT.TransformBatchAsync(current, ct);
-                    if (!ReferenceEquals(res, current))
-                        current.Dispose();
-                    current = res;
-                    if (current != null)
-                    {
-                        RefuseUndescribed(current, transformers[j]);
-                        progress.ReportTransform(stageBase + j + 1, current.Length);
-                        if (tap?.WantsMore == true) tap.OnBatch(stageBase + j + 1, current);
-                    }
-                }
-
-                if (current != null) yield return current;
+                if (held is null) continue;
+                RefuseUndescribed(held, steps[i]);
+                if (tap?.WantsMore == true) tap.OnBatch(i + 1, held);
+                if (await RunStepsAsync(held, steps, i + 1, progress, tap, ct) is { } result) yield return result;
             }
         }
     }
 
-    // What hands a batch over at the reader stage, as a refusal names it.
-    private const string Source = "the source";
+    // The batch through the steps from the one at `from`, null when one of them holds it back or drops every row. A step that
+    // returns the batch it was given hands on the one live object; any other result has retained what it reuses, so the input
+    // is disposed.
+    private static async ValueTask<RecordBatch?> RunStepsAsync(
+        RecordBatch batch, IReadOnlyList<IDataTransformer> steps, int from, IExportProgress progress, ISampleTap? tap, CancellationToken ct)
+    {
+        for (var i = from; i < steps.Count; i++)
+        {
+            var result = await ((IColumnarTransformer)steps[i]).TransformBatchAsync(batch, ct);
+            if (!ReferenceEquals(result, batch)) batch.Dispose();
+            if (result is null) return null;
 
-    /// <summary>The batches of <paramref name="source"/>, each refused, and disposed, when its schema is not its arrays.</summary>
+            batch = result;
+            RefuseUndescribed(batch, steps[i]);
+            progress.ReportTransform(i + 1, batch.Length);
+            if (tap?.WantsMore == true) tap.OnBatch(i + 1, batch);
+        }
+        return batch;
+    }
+
+    /// <summary>The batches of the source, each refused, and disposed, when its schema is not its arrays.</summary>
     private static async IAsyncEnumerable<RecordBatch> DescribedAsync(
-        IAsyncEnumerable<RecordBatch> source, string producer, [EnumeratorCancellation] CancellationToken ct)
+        IAsyncEnumerable<RecordBatch> source, [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var batch in source.WithCancellation(ct))
         {
-            Refuse(batch, producer);
+            Refuse(batch, Source);
             yield return batch;
         }
     }
@@ -260,44 +148,42 @@ public sealed class PipelineExecutor
         }
     }
 
-    private async Task ConsumeColumnarStreamAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        IDataWriter writer,
-        int limit,
-        IExportProgress progress,
-        CancellationToken ct)
+    // The tap only looks: the batch goes on to its owner, and the tap neither disposes nor keeps it.
+    private static async IAsyncEnumerable<RecordBatch> ReportReadAsync(
+        IAsyncEnumerable<RecordBatch> source, IExportProgress progress, ISampleTap? tap, [EnumeratorCancellation] CancellationToken ct)
     {
-        await DrainColumnarSourceAsync(source, writer, limit, progress, reportReads: false, ct);
+        await foreach (var batch in source.WithCancellation(ct))
+        {
+            progress.ReportRead(batch.Length);
+            if (tap?.WantsMore == true) tap.OnBatch(ReaderStage, batch);
+            yield return batch;
+        }
     }
 
     /// <summary>
     /// Bounds a columnar stream to <paramref name="limit"/> source rows, then stops pulling.
     /// </summary>
     /// <remarks>
-    /// The bound belongs at the source. It is the only position where it stops work instead of
+    /// The bound belongs at the source, once. It is the only position where it stops work instead of
     /// discarding work already done, and the only one that answers the question <c>--limit</c> asks
     /// — how many rows to READ — the same way whatever sits downstream, a sample included, which never
-    /// reads more than it shows.
+    /// reads more than it shows. Applied again at the writer, it would count the rows a filter kept.
     /// </remarks>
-    private async IAsyncEnumerable<RecordBatch> ApplyLimitAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        int limit,
-        [EnumeratorCancellation] CancellationToken ct)
+    private static async IAsyncEnumerable<RecordBatch> ApplyLimitAsync(
+        IAsyncEnumerable<RecordBatch> source, int limit, [EnumeratorCancellation] CancellationToken ct)
     {
-        long seen = 0;
+        long remaining = limit;
         await foreach (var batch in source.WithCancellation(ct))
         {
-            var remaining = limit - seen;
-            if (batch.Length <= remaining)
+            if (batch.Length > remaining)
             {
-                seen += batch.Length;
-                yield return batch;
-                if (seen >= limit) yield break;
-                continue;
+                yield return CutHead(batch, (int)remaining);
+                yield break;
             }
 
-            yield return CutHead(batch, (int)remaining);
-            yield break;
+            remaining -= batch.Length;
+            yield return batch;
+            if (remaining == 0) yield break;
         }
     }
 
@@ -314,58 +200,29 @@ public sealed class PipelineExecutor
         return head;
     }
 
-    private async IAsyncEnumerable<RecordBatch> ApplySamplingAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        double rate,
-        Random sampler,
-        [EnumeratorCancellation] CancellationToken ct)
+    // The kept rows are gathered buffer by buffer, so a sampled value is the value the source holds.
+    private static async IAsyncEnumerable<RecordBatch> ApplySamplingAsync(
+        IAsyncEnumerable<RecordBatch> source, double rate, Random sampler, [EnumeratorCancellation] CancellationToken ct)
     {
         await foreach (var batch in source.WithCancellation(ct))
         {
-            var sampled = SampleBatch(batch, rate, sampler);
-            if (ReferenceEquals(sampled, batch))
+            var kept = new int[batch.Length];
+            var count = 0;
+            for (var i = 0; i < batch.Length; i++)
+                if (sampler.NextDouble() <= rate) kept[count++] = i;
+
+            if (count == 0)
             {
-                yield return sampled;
+                batch.Dispose();
                 continue;
             }
-            // SampleBatch built a new batch (or an empty one): the input is ours to dispose.
-            batch.Dispose();
-            if (sampled.Length > 0)
-                yield return sampled;
-            else
-                sampled.Dispose();
+            yield return count == batch.Length ? batch : TakeRows(batch, kept.AsSpan(0, count));
         }
     }
 
-    private async IAsyncEnumerable<RecordBatch> ReportColumnarReadAsync(
-        IAsyncEnumerable<RecordBatch> source,
-        IExportProgress progress,
-        [EnumeratorCancellation] CancellationToken ct)
+    // The rows of a batch the caller owned and no longer does, as CutHead.
+    private static RecordBatch TakeRows(RecordBatch batch, ReadOnlySpan<int> rows)
     {
-        await foreach (var batch in source.WithCancellation(ct))
-        {
-            progress.ReportRead(batch.Length);
-            yield return batch;
-        }
-    }
-
-    // The kept rows are gathered buffer by buffer, so a sampled value is the value the source holds.
-    private static RecordBatch SampleBatch(RecordBatch batch, double rate, Random sampler)
-    {
-        var kept = new int[batch.Length];
-        int sampledCount = 0;
-        for (int i = 0; i < batch.Length; i++)
-        {
-            if (sampler.NextDouble() <= rate)
-                kept[sampledCount++] = i;
-        }
-
-        if (sampledCount == 0)
-            return new RecordBatch(batch.Schema, System.Array.Empty<IArrowArray>(), 0);
-
-        if (sampledCount == batch.Length)
-            return batch;
-
-        return ArrowTake.Take(batch, kept.AsSpan(0, sampledCount));
+        using (batch) return ArrowTake.Take(batch, rows);
     }
 }

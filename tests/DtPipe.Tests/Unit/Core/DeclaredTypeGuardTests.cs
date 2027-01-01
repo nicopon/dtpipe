@@ -72,11 +72,9 @@ public sealed class DeclaredTypeGuardTests
     [Fact]
     public async Task A_Step_That_Hands_On_A_Batch_Its_Schema_Does_Not_Describe_Is_Refused_Naming_It()
     {
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
-
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
         {
-            await foreach (var batch in executor.ApplyColumnarSegmentAsync(
+            await foreach (var batch in PipelineExecutor.ApplyStepsAsync(
                 One(Described()), [new MislabellingDataTransformer()], Mock.Of<IExportProgress>(), default))
                 batch.Dispose();
         });
@@ -87,12 +85,12 @@ public sealed class DeclaredTypeGuardTests
     [Fact]
     public async Task A_Source_That_Hands_Over_A_Batch_Its_Schema_Does_Not_Describe_Is_Refused()
     {
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
         var reader = new MislabellingReader();
         using var cts = new CancellationTokenSource();
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteSegmentedPipelineAsync(
-            reader, Mock.Of<IDataWriter>(), [], reader.Columns!, new PipelineOptions(), Mock.Of<IExportProgress>(), cts, cts.Token));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => PipelineExecutor.ExecuteAsync(
+            reader, Mock.Of<IDataWriter>(), [], new PipelineOptions(),
+            Mock.Of<IExportProgress>(), cts.Token));
 
         Assert.Contains("Column 'v' is declared timestamp[ms] and the source hands it over", ex.Message);
     }

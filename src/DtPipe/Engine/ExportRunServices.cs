@@ -15,7 +15,6 @@ internal sealed record ExportRunServices(
     HookExecutor Hooks,
     MetricsService Metrics,
     SchemaValidationService SchemaValidator,
-    PipelineExecutor PipelineExecutor,
     IMemoryChannelRegistry? ChannelRegistry,
     DtPipe.DryRun.SampleReportCollector? Reports,
     DtPipe.Core.Expressions.IStringContentResolver? Resolver);

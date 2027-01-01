@@ -170,16 +170,11 @@ public class LinearPipelineServiceTests
     {
         var observer = Mock.Of<IExportObserver>();
         var exportService = new ExportService(
-            readerFactories: new List<IStreamReaderFactory> { readerFactory },
-            writerFactories: new List<IDataWriterFactory> { writerFactoryOverride ?? new NullWriterFactory() },
-            transformerFactories: new List<IDataTransformerFactory>(),
-            optionsRegistry: new OptionsRegistry(),
             observer: observer,
             logger: NullLogger<ExportService>.Instance,
             hookExecutor: new HookExecutor(observer, NullLogger<HookExecutor>.Instance),
             metricsService: new MetricsService(observer, NullLogger<MetricsService>.Instance),
             schemaValidator: new SchemaValidationService(observer, NullLogger<SchemaValidationService>.Instance),
-            pipelineExecutor: new PipelineExecutor(NullLogger<PipelineExecutor>.Instance),
             channelRegistry: new MemoryChannelRegistry());
 
         var services = new ServiceCollection();
