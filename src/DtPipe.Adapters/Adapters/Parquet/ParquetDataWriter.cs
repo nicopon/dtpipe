@@ -235,9 +235,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
     private async ValueTask DiscardFileAsync()
     {
-        await _output.AbandonAsync();
-        if (_writer != null) { await _writer.DisposeAsync(); _writer = null; }
-        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        await DisposeAsync();
         _output.Discard();
     }
 

@@ -1,5 +1,6 @@
-using System.Text.Json;
 using System.Collections;
+using System.Globalization;
+using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
@@ -199,21 +200,21 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
             case uint u32: writer.WriteNumberValue(u32); break;
             case ulong u64: writer.WriteNumberValue(u64); break;
             // A JSON number has no width; the writer has no overload past 64 bits, so the digits go raw.
-            case Int128 i128: writer.WriteRawValue(i128.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
-            case UInt128 u128: writer.WriteRawValue(u128.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
+            case Int128 i128: writer.WriteRawValue(i128.ToString(CultureInfo.InvariantCulture)); break;
+            case UInt128 u128: writer.WriteRawValue(u128.ToString(CultureInfo.InvariantCulture)); break;
             case double d:
-                if (!double.IsFinite(d)) RefuseNonFinite(column, "double", d.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!double.IsFinite(d)) RefuseNonFinite(column, "double", d.ToString(CultureInfo.InvariantCulture));
                 writer.WriteNumberValue(d);
                 break;
             case decimal dec: writer.WriteNumberValue(dec); break;
             case float f:
-                if (!float.IsFinite(f)) RefuseNonFinite(column, "float", f.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!float.IsFinite(f)) RefuseNonFinite(column, "float", f.ToString(CultureInfo.InvariantCulture));
                 writer.WriteNumberValue(f);
                 break;
             case DateTime dt: writer.WriteStringValue(dt.ToString("O")); break;
             case DateTimeOffset dto: writer.WriteStringValue(dto.ToString("O")); break;
-            case DateOnly date: writer.WriteStringValue(date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)); break;
-            case TimeOnly time: writer.WriteStringValue(time.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture)); break;
+            case DateOnly date: writer.WriteStringValue(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)); break;
+            case TimeOnly time: writer.WriteStringValue(time.ToString("HH:mm:ss.ffffff", CultureInfo.InvariantCulture)); break;
             // Before IEnumerable: bytes are one value, written as the base64 text System.Text.Json reads back.
             case byte[] bytes: writer.WriteBase64StringValue(bytes); break;
             case IDictionary dict:
@@ -260,28 +261,20 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        if (_rowsInBuffer > 0)
-        {
-            await FlushBufferToFileAsync(ct);
-        }
-
-        if (_outputStream != null)
-        {
-            await _outputStream.FlushAsync(ct);
-        }
-
-        if (_memoryStream != null)
-        {
-            await _memoryStream.DisposeAsync();
-            _memoryStream = null;
-        }
-
+        await FlushBufferToFileAsync(ct);
         await _output.CommitAsync(ct);
+        await CloseAsync();
+    }
 
-        if (_outputStream != null)
+    private async ValueTask CloseAsync()
+    {
+        try
         {
-            await _outputStream.DisposeAsync();
-            _outputStream = null;
+            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        }
+        finally
+        {
+            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
         }
     }
 
@@ -292,15 +285,7 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
 
     public async ValueTask DisposeAsync()
     {
-        // An output nothing committed is abandoned before the encoder is torn down.
         await _output.AbandonAsync();
-        try
-        {
-            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
-        }
-        finally
-        {
-            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
-        }
+        await CloseAsync();
     }
 }
