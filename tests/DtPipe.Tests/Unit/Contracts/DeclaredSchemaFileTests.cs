@@ -15,7 +15,10 @@ public sealed class DeclaredSchemaFileTests : IDisposable
 
     private string NamedPath => Path.Combine(".dtpipe", "schemas", _name + ".dtschema");
 
-    public void Dispose() => File.Delete(NamedPath);
+    public void Dispose()
+    {
+        if (File.Exists(NamedPath)) File.Delete(NamedPath);
+    }
 
     /// <summary>A <c>.dtschema</c> a person already holds is read by its name, with or without its extension; nothing writes one.</summary>
     [Theory]

@@ -14,7 +14,7 @@ public class SchemaMigrationTests
     [Fact]
     public async Task AutoMigrate_AddsMissingColumn_In_Sqlite()
     {
-        var dbPath = $"migration_test_{Guid.NewGuid()}.db";
+        var dbPath = Path.Combine(Path.GetTempPath(), $"migration_test_{Guid.NewGuid()}.db");
         var connectionString = $"Data Source={dbPath}";
 
         try

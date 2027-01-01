@@ -46,7 +46,7 @@ public class TypeMappingIntegrationTests
     [Fact]
     public async Task Sqlite_TypeMapping_RoundTrip()
     {
-        var dbPath = $"type_test_sqlite_{Guid.NewGuid()}.db";
+        var dbPath = Path.Combine(Path.GetTempPath(), $"type_test_sqlite_{Guid.NewGuid()}.db");
         var connectionString = $"Data Source={dbPath}";
         try
         {
@@ -92,7 +92,7 @@ public class TypeMappingIntegrationTests
     [Fact]
     public async Task DuckDb_TypeMapping_RoundTrip()
     {
-        var dbPath = $"type_test_duck_{Guid.NewGuid()}.db";
+        var dbPath = Path.Combine(Path.GetTempPath(), $"type_test_duck_{Guid.NewGuid()}.db");
         var connectionString = $"Data Source={dbPath}";
         try
         {
