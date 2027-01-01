@@ -86,11 +86,14 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         foreach (var rank in written)
             output[rank] = ProducedValue.Written(output[rank], output[rank].ClrType);
 
-        // A type hint describes what a script writes: a column no script writes keeps the cells it came with.
+        // A type hint describes what a script writes: a column no script writes keeps the cells it came with, so a type for it is refused.
         foreach (var (name, type) in _typeHints)
         {
-            if (byName.TryFind("--compute-types", name, out var rank) && written.Contains(rank))
-                output[rank] = ProducedValue.Written(output[rank], type);
+            if (!byName.TryFind("--compute-types", name, out var rank) || !written.Contains(rank))
+                throw new InvalidOperationException(
+                    $"--compute-types gives a type to '{name}', which no --compute of its step writes. It writes: {string.Join(", ", written.Select(byName.NameOf))}. "
+                    + $"To convert a column, write it: --compute \"{name}:row['{name}']\".");
+            output[rank] = ProducedValue.Written(output[rank], type);
         }
 
         _scripts = scripts;

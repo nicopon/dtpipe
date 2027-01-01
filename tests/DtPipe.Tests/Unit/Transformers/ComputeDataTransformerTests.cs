@@ -275,6 +275,21 @@ public class ComputeDataTransformerTests : IDisposable
         newCol.ClrType.Should().Be(typeof(double));
     }
 
+    /// <summary>A type given to a column no script of the step writes changed nothing, in code 0: the column asked for as a number stayed a text.</summary>
+    [Theory]
+    [InlineData("nope")]
+    [InlineData("NUM")]
+    public async Task A_Type_For_A_Column_No_Script_Writes_Is_Refused(string column)
+    {
+        var transformer = new ComputeDataTransformer(
+            new ComputeOptions { Compute = ["a:row.NUM"], ComputeTypes = new() { [column] = "double" } }, _jsEngineProvider);
+
+        var initialize = async () => await transformer.InitializeAsync([new("NUM", typeof(int), false)]);
+
+        (await initialize.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("--compute-types").And.Contain($"'{column}'").And.Contain("It writes: a");
+    }
+
     [Fact]
     public async Task Transform_CanAccessColumns_UsingDictionarySyntax()
     {
