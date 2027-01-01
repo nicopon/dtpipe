@@ -159,7 +159,7 @@ public sealed class FakeDataTransformer : BaseColumnarTransformer, IRequiresOpti
         if (_outputSchema is null || !ReferenceEquals(_inputSchema, input))
         {
             _inputSchema = input;
-            _outputSchema = new Schema(_columns.Select((column, rank) => column?.Written ?? input.GetFieldByIndex(rank)), null);
+            _outputSchema = new Schema(_columns.Select((column, rank) => column?.Written ?? input.GetFieldByIndex(rank)), input.Metadata);
         }
         return _outputSchema;
     }

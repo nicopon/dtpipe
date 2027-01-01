@@ -156,6 +156,25 @@ public sealed class StepConformanceTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
+    /// <summary>A step hands on what a source says of its schema as a whole: an Arrow file writes it back.</summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Keeps_The_Metadata_Of_The_Schema(string step)
+    {
+        var spec = Steps[step];
+        foreach (var args in new[] { spec.LeavesV, spec.RewritesV }.OfType<string[]>())
+        {
+            using var input = new RecordBatch(
+                new Schema([new Field("o", Int32Type.Default, true), new Field("v", StringType.Default, true)], new Dictionary<string, string> { ["owner"] = "sales" }),
+                [new Int32Array.Builder().Append(1).Append(2).Build(), new StringArray.Builder().Append("a").Append("b").Build()], 2);
+            var (output, _) = await RunAsync(input, args);
+            Assert.NotEmpty(output);
+            foreach (var batch in output)
+                using (batch)
+                    Assert.Equal("sales", batch.Schema.Metadata?.GetValueOrDefault("owner"));
+        }
+    }
+
     /// <summary>A text <c>v</c> declared never null, beside a number and a list that each hold a NULL.</summary>
     private static RecordBatch NeverNullBatch()
     {
