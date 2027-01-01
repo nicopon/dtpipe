@@ -137,4 +137,15 @@ public class DynamicSerializationTests
         names.IsNull(1).Should().BeTrue();
         names.GetString(2).Should().Be("ignore-case");
     }
+
+    /// <summary>A call's columns are its own items' keys: kept by the type, the next call's cells found none of theirs and were lost.</summary>
+    [Fact]
+    public void Each_Call_Takes_The_Columns_Of_Its_Own_Items()
+    {
+        using var first = ArrowSerializer.Serialize(new[] { new Dictionary<string, object?> { ["a"] = 1 } });
+        using var second = ArrowSerializer.Serialize(new[] { new Dictionary<string, object?> { ["b"] = "x" } });
+
+        second.Schema.FieldsList.Select(f => f.Name).Should().Equal("b");
+        ((StringArray)second.Column(0)).GetString(0).Should().Be("x");
+    }
 }

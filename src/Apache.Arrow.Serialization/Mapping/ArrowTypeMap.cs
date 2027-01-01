@@ -232,7 +232,7 @@ public static class ArrowTypeMap
     public static Type GetClrType(IArrowType type)
     {
         // Before FixedSizeBinaryType, which every decimal type derives from.
-        if (type is Decimal128Type or Decimal256Type or Decimal64Type or Decimal32Type) return typeof(decimal);
+        if (DecimalShape(type) is not null) return typeof(decimal);
         if (type is FixedSizeBinaryType) return typeof(byte[]);
         // TimestampType: no-timezone → DateTime (local/unspecified); with timezone → DateTimeOffset
         if (type is TimestampType ts)
@@ -253,14 +253,11 @@ public static class ArrowTypeMap
             ArrowTypeId.Double => typeof(double),
             ArrowTypeId.String => typeof(string),
             ArrowTypeId.Binary => typeof(byte[]),
-            ArrowTypeId.Timestamp => typeof(DateTimeOffset), // fallback, covered by TimestampType check above
             // The inverse of GetLogicalType: a date is a DateOnly and a time of day a TimeOnly, so a
             // writer can tell them from a timestamp and a number.
             ArrowTypeId.Date32 => typeof(DateOnly),
             ArrowTypeId.Time32 or ArrowTypeId.Time64 => typeof(TimeOnly),
             ArrowTypeId.Date64 => typeof(DateTime),
-            ArrowTypeId.Decimal128 => typeof(decimal),
-            ArrowTypeId.Decimal256 => typeof(decimal),
             ArrowTypeId.Duration => typeof(TimeSpan),
             ArrowTypeId.Struct => typeof(Dictionary<string, object?>),
             // Typed on the element, not List<object?>: a writer builds its column schema from this

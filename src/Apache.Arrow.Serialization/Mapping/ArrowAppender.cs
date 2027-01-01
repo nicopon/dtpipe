@@ -304,39 +304,35 @@ public sealed class ArrowAppender : IArrowArrayBuilder
         if (children.Length != type.Fields.Count) return null;
 
         var names = type.Fields.Select(f => f.Name).ToArray();
+        return Struct(field, type, children, (value, cells) =>
+        {
+            switch (value)
+            {
+                case IDictionary<string, object?> map:
+                    for (var i = 0; i < cells.Length; i++) cells[i] = map.TryGetValue(names[i], out var cell) ? cell : null;
+                    break;
+                case IReadOnlyDictionary<string, object?> map:
+                    for (var i = 0; i < cells.Length; i++) cells[i] = map.TryGetValue(names[i], out var cell) ? cell : null;
+                    break;
+                default:
+                    Refuse<object>(field, value);
+                    break;
+            }
+        });
+    }
+
+    /// <summary>A struct whose value <paramref name="read"/> gives the cells of, in the order of its fields.</summary>
+    internal static ArrowAppender Struct(Field field, StructType type, ArrowAppender[] children, Action<object, object?[]> read)
+    {
+        var cells = new object?[children.Length];
         var validity = new ArrowBuffer.BitmapBuilder();
         var nulls = 0;
-
-        void AppendChildren(Func<string, object?> child)
-        {
-            for (var i = 0; i < children.Length; i++)
-            {
-                try
-                {
-                    children[i].Append(child(names[i]));
-                }
-                catch (ArrowValueException fault)
-                {
-                    throw fault.Under(field.Name);
-                }
-            }
-        }
 
         return new ArrowAppender(field,
             v =>
             {
-                switch (v)
-                {
-                    case IDictionary<string, object?> map:
-                        AppendChildren(name => map.TryGetValue(name, out var value) ? value : null);
-                        break;
-                    case IReadOnlyDictionary<string, object?> map:
-                        AppendChildren(name => map.TryGetValue(name, out var value) ? value : null);
-                        break;
-                    default:
-                        Refuse<object>(field, v);
-                        break;
-                }
+                read(v, cells);
+                for (var i = 0; i < children.Length; i++) AppendUnder(field, children[i], cells[i]);
                 validity.Append(true);
             },
             () =>
@@ -355,9 +351,53 @@ public sealed class ArrowAppender : IArrowArrayBuilder
     }
 
     private static ArrowAppender? List(Field field, ListType type)
-    {
-        if (Resolve(type.ValueField) is not { } item) return null;
+        => Resolve(type.ValueField) is { } item ? List(field, type, item) : null;
 
+    /// <summary>A list whose elements <paramref name="item"/> writes.</summary>
+    internal static ArrowAppender List(Field field, ListType type, ArrowAppender item)
+        => Repeated(field, v =>
+            {
+                // A text is a sequence of chars to .NET: read as one, "x" would write the list [120].
+                if (v is string || v is not IEnumerable items)
+                {
+                    Refuse<object>(field, v);
+                    return;
+                }
+                foreach (var element in items) AppendUnder(field, item, element);
+            },
+            () => item.Length,
+            (length, offsets, validity, nulls) => new ListArray(type, length, offsets, item.Build(), validity, nulls));
+
+    /// <summary>
+    /// A map whose entries <paramref name="key"/> and <paramref name="value"/> write, from an <see cref="IDictionary"/>. Only the
+    /// serializer asks for it: <see cref="Supports"/> names no map, so no step writes one from a value.
+    /// </summary>
+    internal static ArrowAppender Map(Field field, MapType type, ArrowAppender key, ArrowAppender value)
+        => Repeated(field, v =>
+            {
+                if (v is not IDictionary entries)
+                {
+                    Refuse<object>(field, v);
+                    return;
+                }
+                foreach (DictionaryEntry entry in entries)
+                {
+                    AppendUnder(field, key, entry.Key);
+                    AppendUnder(field, value, entry.Value);
+                }
+            },
+            () => key.Length,
+            (length, offsets, validity, nulls) =>
+            {
+                var (keys, values) = (key.Build(), value.Build());
+                var entries = new StructArray(new StructType([type.KeyField, type.ValueField]), keys.Length, [keys, values], ArrowBuffer.Empty, 0);
+                return new MapArray(type, length, offsets, entries, validity, nulls);
+            });
+
+    // A cell that holds a run of child cells: what a value appends to the children, and how many they hold, give its offsets.
+    private static ArrowAppender Repeated(Field field, Action<object> appendChildren, Func<int> childLength,
+        Func<int, ArrowBuffer, ArrowBuffer, int, IArrowArray> build)
+    {
         var offsets = new ArrowBuffer.Builder<int>();
         var validity = new ArrowBuffer.BitmapBuilder();
         var nulls = 0;
@@ -366,40 +406,35 @@ public sealed class ArrowAppender : IArrowArrayBuilder
         return new ArrowAppender(field,
             v =>
             {
-                // A text is a sequence of chars to .NET: read as one, "x" would write the list [120].
-                if (v is string || v is not IEnumerable items)
-                {
-                    Refuse<object>(field, v);
-                    return;
-                }
-
-                foreach (var element in items)
-                {
-                    try
-                    {
-                        item.Append(element);
-                    }
-                    catch (ArrowValueException fault)
-                    {
-                        throw fault.Under(field.Name);
-                    }
-                }
-                offsets.Append(item.Length);
+                appendChildren(v);
+                offsets.Append(childLength());
                 validity.Append(true);
             },
             () =>
             {
-                offsets.Append(item.Length);
+                offsets.Append(childLength());
                 validity.Append(false);
                 nulls++;
             },
-            () =>
-            {
-                var length = validity.Length;
-                return new ListArray(type, length, offsets.Build(), item.Build(), validity.Build(), nulls);
-            },
+            () => build(validity.Length, offsets.Build(), validity.Build(), nulls),
             () => validity.Length);
     }
+
+    private static void AppendUnder(Field parent, ArrowAppender child, object? value)
+    {
+        try
+        {
+            child.Append(value);
+        }
+        catch (ArrowValueException fault)
+        {
+            throw fault.Under(parent.Name);
+        }
+    }
+
+    /// <summary>The same column, each value given as <paramref name="convert"/> makes it.</summary>
+    internal ArrowAppender Of(Func<object, object> convert)
+        => new(Field, v => _append(convert(v)), _appendNull, _build, _length) { _reserve = _reserve };
 
     private static double ToDouble(Field field, object value) => value switch
     {

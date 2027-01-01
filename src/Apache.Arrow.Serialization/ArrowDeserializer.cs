@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Types;
+using Apache.Arrow.Serialization.Internal;
 using Apache.Arrow.Serialization.Mapping;
 using System;
 using System.Collections;
@@ -155,7 +156,7 @@ public static class ArrowDeserializer
     {
         var items = type.IsArray ? type.GetElementType()
             : type.IsGenericType && type.GetGenericTypeDefinition() == typeof(HashSet<>) ? type.GetGenericArguments()[0]
-            : Enumerated(type) is { } e && type.IsAssignableFrom(typeof(List<>).MakeGenericType(e)) ? e
+            : CollectionTypes.ElementOf(type) is { } e && type.IsAssignableFrom(typeof(List<>).MakeGenericType(e)) ? e
             : null;
         if (items is null) throw Unfit(column, field, type);
 
@@ -168,10 +169,7 @@ public static class ArrowDeserializer
 
     private static Func<object, object?> Map(Type type, Field field, MapType mapType, string column)
     {
-        var entry = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IDictionary<,>)
-            ? type
-            : type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>));
-        var arguments = entry?.GetGenericArguments();
+        var arguments = CollectionTypes.EntryOf(type);
         if (arguments is null || !type.IsAssignableFrom(typeof(Dictionary<,>).MakeGenericType(arguments)))
             throw Unfit(column, field, type);
 
@@ -188,14 +186,6 @@ public static class ArrowDeserializer
         return value => value is null
             ? throw new ArrowValueException(column, field.DataType, $"a null under {type.Name}")
             : convert(value);
-    }
-
-    private static Type? Enumerated(Type type)
-    {
-        var enumerable = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>)
-            ? type
-            : type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>));
-        return enumerable?.GetGenericArguments()[0];
     }
 
     private static bool HoldsNull(Type type) => !type.IsValueType || Nullable.GetUnderlyingType(type) is not null;

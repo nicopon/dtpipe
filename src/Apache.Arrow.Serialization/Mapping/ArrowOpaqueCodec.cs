@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Numerics;
@@ -28,25 +29,24 @@ public static class ArrowOpaqueCodec
     /// <summary>Decodes one opaque payload, or returns null when the payload does not have the layout of its type.</summary>
     internal delegate object? Decoder(ReadOnlySpan<byte> payload);
 
+    // What each type of DuckDB decodes to, and how.
+    private static readonly Dictionary<string, (Type Clr, Decoder Decode)> DuckDb = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["hugeint"] = (typeof(Int128), static payload => payload.Length == 16 ? BinaryPrimitives.ReadInt128LittleEndian(payload) : null),
+        ["uhugeint"] = (typeof(UInt128), static payload => payload.Length == 16 ? BinaryPrimitives.ReadUInt128LittleEndian(payload) : null),
+        ["time_tz"] = (typeof(string), DecodeTimeTz),
+        ["bit"] = (typeof(string), DecodeBit),
+        ["bignum"] = (typeof(string), DecodeBignum),
+    };
+
+    private static (Type Clr, Decoder Decode)? Row(string vendorName, string typeName)
+        => string.Equals(vendorName, "DuckDB", StringComparison.OrdinalIgnoreCase) && DuckDb.TryGetValue(typeName, out var row) ? row : null;
+
     /// <summary>
     /// The decoder of a vendor/type pair, or null when the pair is unknown. A reader that decodes a
     /// column resolves it once and calls it per cell, so no cell pays the vendor and type lookup.
     /// </summary>
-    internal static Decoder? Resolve(string vendorName, string typeName)
-    {
-        if (!string.Equals(vendorName, "DuckDB", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        return typeName.ToLowerInvariant() switch
-        {
-            "hugeint" => static payload => payload.Length == 16 ? BinaryPrimitives.ReadInt128LittleEndian(payload) : null,
-            "uhugeint" => static payload => payload.Length == 16 ? BinaryPrimitives.ReadUInt128LittleEndian(payload) : null,
-            "time_tz" => DecodeTimeTz,
-            "bit" => DecodeBit,
-            "bignum" => DecodeBignum,
-            _ => null
-        };
-    }
+    internal static Decoder? Resolve(string vendorName, string typeName) => Row(vendorName, typeName)?.Decode;
 
     /// <summary>
     /// Decodes an opaque payload into the value it holds, or null when the pair is unknown.
@@ -62,19 +62,7 @@ public static class ArrowOpaqueCodec
         => Resolve(vendorName, typeName)?.Invoke(payload);
 
     /// <summary>The CLR type a vendor/type pair decodes to, or null when it has none; used to type the column.</summary>
-    public static Type? DecodedType(string vendorName, string typeName)
-    {
-        if (!string.Equals(vendorName, "DuckDB", StringComparison.OrdinalIgnoreCase))
-            return null;
-
-        return typeName.ToLowerInvariant() switch
-        {
-            "hugeint" => typeof(Int128),
-            "uhugeint" => typeof(UInt128),
-            "time_tz" or "bit" or "bignum" => typeof(string),
-            _ => null
-        };
-    }
+    public static Type? DecodedType(string vendorName, string typeName) => Row(vendorName, typeName)?.Clr;
 
     /// <summary>The 16-byte payload of a 128-bit integer, little-endian as DuckDB stores it.</summary>
     public static byte[] Encode(Int128 value)
