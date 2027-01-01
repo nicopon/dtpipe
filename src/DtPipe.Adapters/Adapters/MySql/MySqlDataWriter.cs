@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text;
 using Apache.Arrow;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -45,7 +46,8 @@ public sealed partial class MySqlDataWriter : BaseSqlDataWriter, IColumnTypeGate
         _typeMapper = typeMapper;
     }
 
-    protected override IDbConnection CreateConnection(string connectionString) => new MySqlConnection(connectionString);
+    protected override IDbConnection CreateConnection(string connectionString)
+        => new MySqlConnection(StatementTimeLimit.ApplyTo(new MySqlConnectionStringBuilder(connectionString), "Default Command Timeout"));
 
     /// <summary>
     /// MySQL has no schema layer below the database, so "schema" here means the database name.

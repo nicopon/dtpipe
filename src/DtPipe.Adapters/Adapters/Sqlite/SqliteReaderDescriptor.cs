@@ -20,6 +20,6 @@ public class SqliteReaderDescriptor : IProviderDescriptor<IStreamReader>, IState
     public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (SqliteReaderOptions)options;
-        return new SqliteReader(SqliteConnectionHelper.ToDataSourceConnectionString(connectionString), statement, 0);
+        return new SqliteReader(SqliteConnectionHelper.ToDataSourceConnectionString(connectionString), statement, opt.QueryTimeout);
     }
 }

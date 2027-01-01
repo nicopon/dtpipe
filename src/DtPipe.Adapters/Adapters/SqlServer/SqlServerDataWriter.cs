@@ -1,5 +1,6 @@
 using System.Data;
 using Apache.Arrow;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -34,9 +35,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     }
 
     protected override IDbConnection CreateConnection(string connectionString)
-    {
-        return new SqlConnection(connectionString);
-    }
+        => new SqlConnection(StatementTimeLimit.ApplyTo(new SqlConnectionStringBuilder(connectionString), "Command Timeout"));
 
     protected override async Task<string?> OwnDatabaseAsync(CancellationToken ct)
     {
@@ -113,14 +112,6 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         }
     }
 
-    public override async ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
-    {
-        await EnsureConnectionOpenAsync(ct);
-        using var cmd = new SqlCommand(command, (SqlConnection)_connection!);
-        cmd.CommandTimeout = 0; // Disable timeout for maintenance commands
-        await InterruptibleCall.RunAsync(cmd.Cancel, () => cmd.ExecuteNonQueryAsync(ct), ct);
-    }
-
     protected override ValueTask DisposeResourcesAsync()
     {
         if (_bulkCopy is IDisposable d) d.Dispose();
@@ -186,7 +177,7 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     protected override async Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct = default)
     {
         // A connection of its own: the writer's may hold a transaction, or a bulk copy.
-        await using var connection = new SqlConnection(_connectionString);
+        await using var connection = (SqlConnection)CreateConnection(_connectionString);
         await connection.OpenAsync(ct);
 
         var resolved = await ResolveTableNativeAsync(connection, _options.Table, ct);

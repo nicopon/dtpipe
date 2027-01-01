@@ -20,6 +20,6 @@ public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IS
     public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (PostgreSqlReaderOptions)options;
-        return new PostgreSqlReader(connectionString, statement, 0);
+        return new PostgreSqlReader(connectionString, statement, opt.QueryTimeout);
     }
 }

@@ -95,6 +95,9 @@ everywhere. `--prefix staging_` prefixes every table name in the run.
 
 ## Pitfalls
 
+- **A statement has no time limit.** A delete, a merge or a hook runs as long as it needs, and waits
+  for a table another session has locked. To bound it, set `Command Timeout` in the target's
+  connection string (`Default Command Timeout` on MySQL), in seconds.
 - **Upsert needs a unique index on exactly the key columns.** MySQL without one falls back to a
   slower path, and warns: see [MySQL](../connections/mysql.md).
 - **Rows bypass the application.** Validation, audit columns or events that a service enforces in

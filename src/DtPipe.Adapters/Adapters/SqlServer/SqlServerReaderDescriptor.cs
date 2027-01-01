@@ -20,6 +20,6 @@ public class SqlServerReaderDescriptor : IProviderDescriptor<IStreamReader>, ISt
     public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (SqlServerReaderOptions)options;
-        return new SqlServerReader(connectionString, statement, opt, 0);
+        return new SqlServerReader(connectionString, statement, opt, opt.QueryTimeout);
     }
 }

@@ -1,5 +1,6 @@
 using System.Data;
 using Apache.Arrow;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Abstractions;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
@@ -46,9 +47,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
     }
 
     protected override IDbConnection CreateConnection(string connectionString)
-    {
-        return new NpgsqlConnection(connectionString);
-    }
+        => new NpgsqlConnection(StatementTimeLimit.ApplyTo(new NpgsqlConnectionStringBuilder(connectionString), "Command Timeout"));
 
     protected override async Task<string?> OwnDatabaseAsync(CancellationToken ct)
     {
@@ -172,7 +171,7 @@ public sealed partial class PostgreSqlDataWriter : BaseSqlDataWriter, IColumnTyp
 
     protected override async Task<TargetSchemaInfo?> InspectTargetInternalAsync(CancellationToken ct = default)
     {
-        await using var connection = new NpgsqlConnection(_connectionString);
+        await using var connection = (NpgsqlConnection)CreateConnection(_connectionString);
         await connection.OpenAsync(ct);
 
         var resolved = await ResolveTableNativeAsync(connection, _options.Table, ct);

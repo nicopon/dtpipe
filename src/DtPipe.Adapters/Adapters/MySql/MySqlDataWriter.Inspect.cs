@@ -13,7 +13,7 @@ public sealed partial class MySqlDataWriter
 
         // A separate connection, as the other SQL writers do: introspection must not disturb the
         // state (or open transaction) of the connection the write path is using.
-        await using var connection = new MySqlConnection(_connectionString);
+        await using var connection = (MySqlConnection)CreateConnection(_connectionString);
         await connection.OpenAsync(ct);
 
         var columns = new List<TargetColumnInfo>();
@@ -126,7 +126,7 @@ public sealed partial class MySqlDataWriter
     private async Task<Dictionary<string, List<string>>> LoadUniqueIndexesAsync(CancellationToken ct)
     {
         var (schema, table) = await PlaceRequestedTableAsync(ct);
-        await using var connection = new MySqlConnection(_connectionString);
+        await using var connection = (MySqlConnection)CreateConnection(_connectionString);
         await connection.OpenAsync(ct);
         return await LoadUniqueIndexesAsync(connection, schema, table, ct);
     }

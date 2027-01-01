@@ -1,5 +1,6 @@
 using Apache.Arrow;
 using AwesomeAssertions;
+using DtPipe.Adapters.Common;
 using DtPipe.Adapters.MySql;
 using DtPipe.Adapters.Oracle;
 using DtPipe.Adapters.PostgreSQL;
@@ -7,6 +8,7 @@ using DtPipe.Adapters.SqlServer;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Oracle.ManagedDataAccess.Client;
 using Xunit;
@@ -15,8 +17,9 @@ namespace DtPipe.Tests.Integration.Conformance;
 
 /// <summary>
 /// A statement a server still runs stops when the run is cancelled, and ends as a cancellation: a fault in the driver's
-/// words ends the run with exit 1. <c>tests/scripts/validate_type_conformance.sh</c> plays it with the endpoints of the
-/// test infrastructure; without them each case is skipped.
+/// words ends the run with exit 1. It stops at the limit of <c>--query-timeout</c> too, which is such a fault.
+/// <c>tests/scripts/validate_type_conformance.sh</c> plays it with the endpoints of the test infrastructure; without them
+/// each case is skipped.
 /// </summary>
 [Collection("console-serial")]
 public sealed class ServerCancellationTests
@@ -54,6 +57,36 @@ public sealed class ServerCancellationTests
             await reader.OpenAsync(ct);
             await foreach (var batch in reader.ReadRecordBatchesAsync(ct)) batch.Dispose();
         });
+    }
+
+    [Theory]
+    [InlineData("pg")]
+    [InlineData("mysql")]
+    [InlineData("mssql")]
+    [InlineData("ora")]
+    public async Task A_Read_That_Waits_Past_Its_Limit_Ends(string server)
+    {
+        IProviderDescriptor<IStreamReader> descriptor = server switch
+        {
+            "pg" => new PostgreSqlReaderDescriptor(),
+            "mysql" => new MySqlReaderDescriptor(),
+            "mssql" => new SqlServerReaderDescriptor(),
+            _ => new OracleReaderDescriptor(),
+        };
+        var options = (QueryableReaderOptions)Activator.CreateInstance(descriptor.OptionsType)!;
+        // ODP.NET bounds the wait for the first row alone.
+        options.Query = server == "ora" ? RowsThenNone(server).Split("UNION ALL ")[1] : RowsThenNone(server);
+        options.QueryTimeout = 2;
+        await using var reader = descriptor.Create(Connection(server), options, new ServiceCollection().BuildServiceProvider());
+
+        var read = async () =>
+        {
+            await reader.OpenAsync(TestContext.Current.CancellationToken);
+            await foreach (var batch in reader.ReadRecordBatchesAsync(TestContext.Current.CancellationToken)) batch.Dispose();
+        };
+
+        var ended = await read.Should().ThrowAsync<Exception>().WaitAsync(TimeSpan.FromSeconds(40));
+        ended.Which.Should().NotBeAssignableTo<OperationCanceledException>();
     }
 
     [Fact]

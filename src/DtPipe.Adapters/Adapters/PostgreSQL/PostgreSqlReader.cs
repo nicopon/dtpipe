@@ -63,7 +63,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         else
             csb.Options = "-c default_transaction_read_only=on";
 
-        _sessionConnectionString = csb.ConnectionString;
+        // The COPY takes its limit from the connection, as the schema command does.
+        _sessionConnectionString = StatementTimeLimit.ApplyTo(csb, "Command Timeout", _timeout);
         _connection = new NpgsqlConnection(_sessionConnectionString);
         await _connection.OpenAsync(ct);
 
@@ -72,7 +73,6 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         var (dbColumns, accepted) = await BoundedStatement.RunAsync(_statement, async sql =>
         {
             using var schemaCommand = new NpgsqlCommand(sql, _connection);
-            if (_timeout > 0) schemaCommand.CommandTimeout = _timeout;
             using var schemaReader = await schemaCommand.ExecuteReaderAsync(CommandBehavior.SchemaOnly, ct);
             return (await schemaReader.GetColumnSchemaAsync(ct)).Cast<Npgsql.Schema.NpgsqlDbColumn>().ToList();
         }, BoundedStatement.IsRefusal, ct);

@@ -43,7 +43,15 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
     {
         await Connection!.OpenAsync(ct);
 
-        Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
+        try
+        {
+            Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
+        }
+        catch (OperationCanceledException fault) when (!ct.IsCancellationRequested)
+        {
+            // ODP.NET ends a command at its limit as a cancelled task.
+            throw new TimeoutException($"The query gave no row within {Command!.CommandTimeout} seconds, the limit of --query-timeout.", fault);
+        }
         Publish(ExtractColumns((OracleDataReader)Reader));
     }
 

@@ -299,7 +299,7 @@ strings:
 | Flag | Example | Description |
 |:---|:---|:---|
 | `--connection-timeout` | `30` | Connection timeout in seconds |
-| `--query-timeout` | `0` | Query timeout in seconds (0 = no timeout) |
+| `--query-timeout` | `60` | Seconds a query of a database server may leave the run without an answer before the run ends in an error (default: `0`, no limit). Oracle: the wait for the first row. SQLite: the wait for a locked database. DuckDB has no limit |
 | `--unsafe-query` | | Allow non-SELECT queries (stored procs, etc.) |
 | `--csv-separator` | `","` | CSV field separator |
 | `--csv-has-header` | `false` | Whether the CSV has a header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
