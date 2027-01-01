@@ -57,6 +57,18 @@ public class SqlTransformerFactoryTests
         Assert.Throws<ArgumentException>(() =>
             f.CreateFromJob(job, new BranchChannelContext(), new ServiceCollection().BuildServiceProvider()));
     }
+
+    [Fact]
+    public void CreateFromJob_Sql_SeveralStreamingSources_NamesTheWayOut()
+    {
+        var job = new JobDefinition { From = "a, b,c", ProviderOptions = new() { ["sql"] = new() { ["query"] = "SELECT 1" } } };
+
+        var refusal = Assert.Throws<ArgumentException>(() =>
+            _factory.CreateFromJob(job, new BranchChannelContext(), new ServiceCollection().BuildServiceProvider()));
+
+        Assert.Contains("--from a --ref b,c", refusal.Message);
+        Assert.Contains("'from: a' and 'ref: [b, c]'", refusal.Message);
+    }
 }
 
 public class MergeTransformerFactoryTests

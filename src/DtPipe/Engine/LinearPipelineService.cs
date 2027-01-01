@@ -157,17 +157,13 @@ public class LinearPipelineService
     private InternalChannelTransports Channels => _serviceProvider.GetRequiredService<InternalChannelTransports>();
 
     /// <summary>
-    /// The processor (SQL, merge, …) of the branch: a typed branch says it by its arguments, a YAML one by its job. Each factory
-    /// answers for both forms, so nothing here knows a processor.
+    /// The processor (SQL, merge, …) of the branch. Its job names it, whichever surface wrote the branch: the flags of a command
+    /// line are in the job's provider options (<see cref="IStreamTransformerFactory.ExportToProviderOptions"/>).
     /// </summary>
     private IStreamTransformer? ProcessorOf(JobDefinition job, BranchRun run)
-    {
-        var factories = _serviceProvider.GetRequiredService<IEnumerable<IStreamTransformerFactory>>();
-        var channels = run.Channels ?? new BranchChannelContext();
-        return run.Context?.Arguments is { Length: > 0 } args
-            ? factories.FirstOrDefault(f => f.IsApplicable(args))?.Create(args, channels, _serviceProvider)
-            : factories.FirstOrDefault(f => f.IsApplicable(job))?.CreateFromJob(job, channels, _serviceProvider);
-    }
+        => _serviceProvider.GetRequiredService<IEnumerable<IStreamTransformerFactory>>()
+            .FirstOrDefault(f => f.IsApplicable(job))
+            ?.CreateFromJob(job, run.Channels ?? new BranchChannelContext(), _serviceProvider);
 
     /// <summary>The options every branch has, whatever it reads and writes; those of a provider are in the registry.</summary>
     private static PipelineOptions OptionsOf(JobDefinition job, BranchRun run) => new()

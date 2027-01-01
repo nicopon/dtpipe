@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Services;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -319,7 +318,7 @@ public class LinearPipelineServiceTests
             streamTransformerFactory: new ProbeTransformerFactory(transformer));
         transformer.Probe = () => registry.Has<DtPipe.Core.Models.PipelineOptions>();
 
-        await service.ExecuteAsync(new BranchRun(new JobDefinition { Input = "stub:x", Output = "null:" }) { Context = new CliJobContext(null, null, null, new[] { "--stubproc" }) }, CancellationToken.None);
+        await service.ExecuteAsync(new BranchRun(new JobDefinition { Output = "null:", ProviderOptions = new() { ["probe"] = new() } }), CancellationToken.None);
 
         // The flag being evaluated at all proves execution reached OpenAsync;
         // it must hold by then (writerless branch may still end with a non-zero exit).

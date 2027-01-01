@@ -51,24 +51,14 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
             ?? BranchArgParser.GetPositionalQuery(branchArgs)
             ?? throw new ArgumentException("--sql <query> or a positional SQL query is required for DuckDBSqlTransformer");
 
-        var mainAlias = BranchArgParser.ExtractValue(branchArgs, "--from") ?? "";
-
-        // Only one source streams into a SQL branch; the others are materialized through --ref.
-        // Without this the comma reached the channel registry as part of the alias, and the run
-        // failed on "no channel named 'a,b'" — a name the user never wrote.
-        if (mainAlias.Contains(','))
-            throw new ArgumentException(
-                $"--sql takes a single streaming source, but --from names several ('{mainAlias}'). " +
-                $"Keep one on --from and pass the others to --ref: --from {mainAlias.Split(',')[0].Trim()} " +
-                $"--ref {string.Join(",", mainAlias.Split(',').Skip(1).Select(a => a.Trim()))}.");
-
+        var from = BranchArgParser.ExtractValue(branchArgs, "--from") ?? "";
         var refAliases = BranchArgParser.ExtractAllValues(branchArgs, "--ref")
             .SelectMany(r => r.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .ToArray();
 
         var initSql = BranchArgParser.ExtractValue(branchArgs, "--duck-init");
 
-        return CreateFromOptions(query, mainAlias, refAliases, initSql, ctx, serviceProvider);
+        return CreateFromOptions(query, from, refAliases, initSql, ctx, serviceProvider);
     }
 
     public IStreamTransformer CreateFromJob(JobDefinition job, BranchChannelContext ctx, IServiceProvider serviceProvider)
@@ -78,18 +68,27 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
         if (string.IsNullOrEmpty(query))
             throw new ArgumentException("provider-options.sql.query is required for the SQL stream processor.");
 
-        var mainAlias = job.From ?? "";
+        var from = job.From ?? "";
         var refAliases = job.Ref;
         var initSql = sqlOpts?.GetValueOrDefault("duck-init") as string;
 
-        return CreateFromOptions(query, mainAlias, refAliases, initSql, ctx, serviceProvider);
+        return CreateFromOptions(query, from, refAliases, initSql, ctx, serviceProvider);
     }
 
     // Shared convergence point for the CLI (Create) and YAML (CreateFromJob) surfaces.
     private static IStreamTransformer CreateFromOptions(
-        string query, string mainAlias, string[] refAliases, string? initSql,
+        string query, string from, string[] refAliases, string? initSql,
         BranchChannelContext ctx, IServiceProvider serviceProvider)
     {
+        // Only one source streams into a SQL branch; the others are materialized through 'ref'.
+        var sources = from.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (sources.Length > 1)
+            throw new ArgumentException(
+                $"A SQL query takes a single streaming source, but 'from' names several ('{from}'). Keep one there and give " +
+                $"the others to 'ref': --from {sources[0]} --ref {string.Join(",", sources[1..])} on the command line, " +
+                $"'from: {sources[0]}' and 'ref: [{string.Join(", ", sources[1..])}]' in a job file.");
+
+        var mainAlias = sources.FirstOrDefault() ?? "";
         var mainChannelAlias = ctx.AliasMap.GetValueOrDefault(mainAlias, mainAlias);
         var refChannelAliases = refAliases
             .Select(a => ctx.AliasMap.GetValueOrDefault(a, a))

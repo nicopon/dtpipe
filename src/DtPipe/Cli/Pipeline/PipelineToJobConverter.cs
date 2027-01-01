@@ -274,12 +274,9 @@ public static class PipelineToJobConverter
         if (ResolveFactory(outputForLookup, writerFactories) is { } writerFactory)
             Add(writerFactory.ComponentName + "-writer", writerFactory, outputForLookup, writerArgs);
 
+        // The run finds the processor by this key, so one with no option of its own has it too.
         if (processor != null && branchRawArgs != null)
-        {
-            var payload = processor.ExportToProviderOptions(branchRawArgs);
-            if (payload != null)
-                result[processor.ComponentName] = payload;
-        }
+            result[processor.ComponentName] = processor.ExportToProviderOptions(branchRawArgs) ?? [];
 
         return result.Count > 0 ? result : null;
 
