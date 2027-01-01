@@ -64,14 +64,8 @@ public sealed class FakerRegistry
     }
 
     /// <summary>
-    /// One value the path actually produces, so a caller can judge whether the faker fits the
-    /// column before writing a pipeline around it. A recorded session rebuilt shoe brands by hand
-    /// in JavaScript without ever learning what 'commerce.product' yields.
-    ///
-    /// <para>
-    /// Seeded once and shared, so the same build always prints the same listing — a help text that
-    /// changed on every call would read as instability rather than as sampling.
-    /// </para>
+    /// One value the path produces, so that a caller judges whether the faker fits the column before writing a pipeline around it.
+    /// The source is seeded, so a build always prints the same listing.
     /// </summary>
     public string? Sample(string path)
     {

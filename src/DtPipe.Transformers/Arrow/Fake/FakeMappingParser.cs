@@ -8,14 +8,14 @@ namespace DtPipe.Transformers.Arrow.Fake;
 /// </summary>
 public sealed partial class FakeMappingParser
 {
-    private readonly DtPipe.Transformers.Arrow.Fake.FakerRegistry _registry;
+    private readonly FakerRegistry _registry;
     private readonly Dictionary<string, string> _mappings = new(StringComparer.OrdinalIgnoreCase);
 
-    // Regex to match {COLUMN_NAME} patterns - unified syntax
-    [GeneratedRegex(@"\{([^{}]+)\}", RegexOptions.Compiled)]
-    private static partial Regex TemplatePattern();
+    /// <summary>A column named in braces.</summary>
+    [GeneratedRegex(@"\{([^{}]+)\}")]
+    internal static partial Regex TemplatePattern();
 
-    public FakeMappingParser(DtPipe.Transformers.Arrow.Fake.FakerRegistry registry)
+    public FakeMappingParser(FakerRegistry registry)
     {
         _registry = registry;
     }
@@ -31,12 +31,8 @@ public sealed partial class FakeMappingParser
     public bool HasMappings => _mappings.Count > 0;
 
     /// <summary>
-    /// Parses a mapping string in format COLUMN:value.
-    /// </summary>
-    /// <summary>
-    /// The dataset the caller already named, spelled out. Pointing at a listing instead names a
-    /// surface that has to exist on every side the transformer is reachable from — the message
-    /// sent people to '--fake-list', which is not a flag of this binary and never was.
+    /// A method the dataset lacks, refused with those it has: the message is read from the CLI, the MCP tools and the Studio alike,
+    /// so it points at no listing only one of them has.
     /// </summary>
     private InvalidOperationException UnknownMethod(string path, string datasetName)
     {
@@ -53,20 +49,17 @@ public sealed partial class FakeMappingParser
     }
 
     /// <summary>
-    /// A value this transformer cannot resolve to a generator is refused rather than written into
-    /// every row. Silence made a Bogus method name given without its dataset — 'firstName' for
-    /// 'name.firstName' — fill the column with that word, and a recorded session shipped four
-    /// columns of 'firstName', 'lastName', 'safeEmail' and 'membership' as anonymised data.
-    /// Writing a constant is another transformer's job.
+    /// A value that names no generator, refused rather than written into every row: a method given without its dataset
+    /// ('firstName' for 'name.firstName') would pass for anonymised data. Writing a constant is another transformer's job.
     /// </summary>
     private InvalidOperationException UnknownPath(string path) =>
         new($"Unknown faker path '{path}'. A 'fake' mapping value is '<dataset>.<method>' "
           + "(e.g. 'name.firstName'), optionally suffixed '#variant', or a '{Column}' template. "
           + $"Datasets: {string.Join(", ", _registry.ListAll().Select(g => g.Dataset))}.");
 
+    /// <summary>Parses a mapping: <c>COLUMN:dataset.method</c>, or <c>COLUMN:</c> and a template.</summary>
     public void Parse(string mapping)
     {
-        // Format: COLUMN:dataset.method or COLUMN:{OTHER_COLUMN} template
         var separatorIndex = mapping.IndexOf(':');
         var column = separatorIndex < 0 ? "" : mapping[..separatorIndex].Trim();
         var value = mapping[(separatorIndex + 1)..].Trim();
@@ -121,19 +114,7 @@ public sealed partial class FakeMappingParser
         throw UnknownPath(baseFakerPath);
     }
 
-    /// <summary>
-    /// Parses multiple mappings.
-    /// </summary>
-    /// <summary>
-    /// Parses every mapping and reports every one it rejects, not the first.
-    ///
-    /// <para>
-    /// Stopping at the first cost a round trip per wrong path. A recorded session spent five of its
-    /// eleven iterations discovering faker paths one dataset at a time — seven mappings, five of
-    /// them wrong — and answered the fifth refusal by abandoning 'fake' for JavaScript, which
-    /// accepts anything.
-    /// </para>
-    /// </summary>
+    /// <summary>Parses every mapping and reports every one it refuses, not the first alone: one round trip corrects them all.</summary>
     public void ParseAll(IEnumerable<string>? mappings)
     {
         if (mappings is null) return;

@@ -1,78 +1,72 @@
-using System.Buffers;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
-using Apache.Arrow.Types;
-using Bogus;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Transformers.Services;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Transformers.Abstract;
+using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
 /// <summary>
-/// Transforms data rows by replacing or creating columns using stateless UTF-8/primitive
-/// generators backed by <see cref="Bogus.Database"/> lexicons with a zero-cache Bogus fallback.
-/// Supports column references using {COLUMN_NAME} syntax for composing values.
+/// Replaces or creates columns: a mapping names the generator of a column's values (<see cref="NativeFakeGenerators"/>), or is a
+/// template over other columns, each read by its name in braces.
 /// </summary>
-public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequiresOptions<FakeOptions>
+public sealed class FakeDataTransformer : BaseColumnarTransformer, IRequiresOptions<FakeOptions>
 {
-    private FakeColumnProcessor[]? _processors;
+    // Below this many rows, making the columns in parallel costs more than it saves.
+    private const int ParallelRows = 4096;
+
     private readonly FakerRegistry _fakerRegistry;
     private readonly FakeMappingParser _mappingParser;
-    private readonly FakeOptions _options;
     private readonly string _locale;
-
-    // Seed mode fields
     private readonly IReadOnlyList<string> _seedColumns;
-    private readonly bool _seedRow;
+    private readonly bool _isSeeded;
     private readonly bool _skipNull;
-    private readonly ulong _globalSeed64;
-    private int[]? _seedColumnIndices;
+    private readonly ulong _globalSeed;
+
+    // What each column of the output takes, null for one handed on as it came.
+    private FakeColumn?[] _columns = [];
+    private StepColumns _byName = new([]);
+    // The ranks of the columns generators make, and of the templates, each after those it reads.
+    private int[] _generated = [];
+    private int[] _templates = [];
+    private int[] _seedRanks = [];
     private long _rowCounter;
 
-    // State initialized in InitializeAsync
-    private int[] _nonTemplateColumns = [];
-    private int[] _templateColumns = [];
-    private bool[] _hasFakeForCol = [];
-    private StepColumns? _byName;
-    private readonly List<string> _virtualColumns = [];
-    private int _realColumnCount;
-    // The field of each column the generators write, by its index in the output; null for a column handed on as it came,
-    // or written into the field it came in when its type has no field of its own (a struct, a map).
-    private Field?[]? _writtenFields;
-    private Schema? _lastInputSchema;
-    private Schema? _cachedBatchSchema;
+    private ulong[] _rowKeys = [];
+    private bool[] _hasRowKey = [];
+    private Schema? _inputSchema;
+    private Schema? _outputSchema;
 
-    // Regex for template substitution
-    [GeneratedRegex(@"\{([^{}]+)\}", RegexOptions.Compiled)]
-    private static partial Regex TemplatePattern();
+    /// <param name="Written">The field of what is made; null for a column whose type has no field of its own (a struct, a map), made into the field it came in.</param>
+    /// <param name="Generator">Null for a template.</param>
+    /// <param name="Template">The parts of a template: a text, or the rank of the column whose value stands there.</param>
+    private sealed record FakeColumn(Field? Written, IFakeColumnGenerator? Generator, ulong Salt, (string? Text, int Column)[] Template)
+    {
+        public Utf8ColumnWriter Text { get; } = new();
+    }
 
     public FakeDataTransformer(FakeOptions options)
     {
-        _options = options;
         _fakerRegistry = new FakerRegistry();
         _mappingParser = new FakeMappingParser(_fakerRegistry);
         _locale = options.Locale;
         _seedColumns = options.SeedColumn;
-        _seedRow = options.SeedRow;
+        _isSeeded = options.SeedRow || _seedColumns.Count > 0;
         _skipNull = options.SkipNull;
+        _globalSeed = options.Seed is { } seed ? SplitMix64.Mix64(unchecked((ulong)seed) ^ 0x517CC1B727220A95UL)
+            : _isSeeded ? 0UL
+            : unchecked((ulong)Random.Shared.NextInt64());
 
-        bool deterministicMode = _seedRow || _seedColumns.Count > 0;
-        _globalSeed64 = options.Seed.HasValue
-            ? SplitMix64.Mix64(unchecked((ulong)options.Seed.Value) ^ 0x517CC1B727220A95UL)
-            : (deterministicMode ? 0UL : unchecked((ulong)Random.Shared.NextInt64()));
-
-        if (_seedRow && _seedColumns.Count > 0)
-        {
+        if (options.SeedRow && _seedColumns.Count > 0)
             throw new ArgumentException("Options --fake-seed-row and --fake-seed-column cannot be used together.");
-        }
 
         _mappingParser.ParseAll(options.Fake);
     }
@@ -80,403 +74,198 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
     public bool HasFake => _mappingParser.HasMappings;
     public FakerRegistry Registry => _fakerRegistry;
 
-    public override async ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
+    public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        await base.InitializeAsync(columns, ct);
-        if (!HasFake)
-        {
-            _processors = null;
-            _nonTemplateColumns = [];
-            _templateColumns = [];
-            _hasFakeForCol = [];
-            _lastInputSchema = null;
-            _cachedBatchSchema = null;
-            return columns;
-        }
+        _columns = [];
+        _inputSchema = null;
+        if (!HasFake) return new(columns);
 
-        // Load lexicon once per locale (also warms Bogus.Database before any parallel fallback).
-        var lexicon = LocaleLexiconCache.Get(_locale);
-
+        var lexicon = LocaleLexicon.Of(_locale);
+        var mappings = _mappingParser.Mappings;
+        var output = new List<PipeColumnInfo>(columns);
         _byName = new StepColumns(columns);
-        _realColumnCount = columns.Count;
-
-        _virtualColumns.Clear();
-        foreach (var colName in _mappingParser.Mappings.Keys)
+        foreach (var (name, mapping) in mappings)
         {
-            if (!_byName.Holds(colName))
+            if (_byName.Holds(name)) continue;
+            _byName.Add(name);
+            output.Add(new PipeColumnInfo(name, TypeOf(mapping), true));
+        }
+
+        _seedRanks = [.. _seedColumns.Select(name => _byName.TryFind("--fake-seed-column", name, out var rank) ? rank
+            : throw new InvalidOperationException($"Seed column '{name}' not found in result set."))];
+
+        _columns = new FakeColumn?[output.Count];
+        for (int rank = 0; rank < output.Count; rank++)
+        {
+            var column = output[rank];
+            if (!mappings.TryGetValue(column.Name, out var mapping)) continue;
+
+            // The values are made for the type of the column, at the width it declares, and not for the field it came in.
+            Field? written = null;
+            if (ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
             {
-                _byName.Add(colName);
-                _virtualColumns.Add(colName);
+                written = ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale);
+                output[rank] = column.Rewritten(written);
             }
+            _columns[rank] = FakeMappingParser.IsTemplate(mapping)
+                ? new FakeColumn(written, null, 0, PartsOf(mapping))
+                : new FakeColumn(written, GeneratorOf(mapping, lexicon), SaltOf(mapping, rank), []);
         }
 
-        var totalColumns = _realColumnCount + _virtualColumns.Count;
-
-        // Resolve seed column indices before building processors so salt mode is known.
-        if (_seedColumns.Count > 0)
-        {
-            var indices = new int[_seedColumns.Count];
-            for (var s = 0; s < _seedColumns.Count; s++)
-            {
-                var col = _seedColumns[s];
-                if (!_byName.TryFind("--fake-seed-column", col, out var idx))
-                {
-                    throw new InvalidOperationException($"Seed column '{col}' not found in result set.");
-                }
-                indices[s] = idx;
-            }
-            _seedColumnIndices = indices;
-        }
-        else
-        {
-            _seedColumnIndices = null;
-        }
-
-        bool deterministicMode = _seedRow || _seedColumnIndices is not null;
-
-        var processors = new FakeColumnProcessor[totalColumns];
-        var templateTargets = new List<int>();
-        var nonTemplateColumns = new List<int>();
-        var hasFakeForCol = new bool[totalColumns];
-
-        for (var i = 0; i < columns.Count; i++)
-        {
-            var colName = columns[i].Name;
-            if (!_mappingParser.Mappings.TryGetValue(colName, out var value))
-                continue;
-
-            RegisterColumnProcessor(i, colName, value, deterministicMode, lexicon, processors, nonTemplateColumns, templateTargets);
-            hasFakeForCol[i] = true;
-        }
-
-        for (var v = 0; v < _virtualColumns.Count; v++)
-        {
-            var virtualCol = _virtualColumns[v];
-            var virtualIndex = _realColumnCount + v;
-            var value = _mappingParser.Mappings[virtualCol];
-
-            RegisterColumnProcessor(virtualIndex, virtualCol, value, deterministicMode, lexicon, processors, nonTemplateColumns, templateTargets);
-            hasFakeForCol[virtualIndex] = true;
-        }
-
-        _processors = processors;
-        _nonTemplateColumns = nonTemplateColumns.ToArray();
-        _templateColumns = TopologicalSortTemplates(templateTargets, processors);
-        _hasFakeForCol = hasFakeForCol;
-        _lastInputSchema = null;
-        _cachedBatchSchema = null;
-
-        // A column the generators write takes the field its type maps to, at the width it declares: the values are made
-        // for that type. A type with no field of its own (a struct, a map) keeps the field the column had.
-        var outputColumns = new List<PipeColumnInfo>(columns);
-        for (var i = 0; i < columns.Count; i++)
-        {
-            var column = columns[i];
-            if (hasFakeForCol[i] && ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
-                outputColumns[i] = column.Rewritten(ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale));
-        }
-        foreach (var virtualColName in _virtualColumns)
-        {
-            var fakerPath = _mappingParser.Mappings[virtualColName];
-            Type colType = typeof(string);
-
-            if (!FakeMappingParser.IsTemplate(fakerPath))
-            {
-                var hashIndex = fakerPath.IndexOf('#');
-                var basePath = hashIndex >= 0 ? fakerPath[..hashIndex] : fakerPath;
-                colType = _fakerRegistry.GetReturnType(basePath) ?? typeof(string);
-            }
-
-            outputColumns.Add(new PipeColumnInfo(virtualColName, colType, true));
-        }
-
-        _writtenFields = new Field?[outputColumns.Count];
-        for (var i = 0; i < outputColumns.Count; i++)
-        {
-            var column = outputColumns[i];
-            if (hasFakeForCol[i] && ArrowTypeMapper.TryGetLogicalType(column.ClrType, out _))
-                _writtenFields[i] = ArrowTypeMapper.GetField(column.Name, column.ClrType, column.IsNullable, column.Precision, column.Scale);
-        }
-        return outputColumns;
+        _generated = [.. Enumerable.Range(0, _columns.Length).Where(rank => _columns[rank] is { Generator: not null })];
+        _templates = TemplateOrder.Of("fake template", Enumerable.Range(0, _columns.Length).Where(rank => _columns[rank] is { Generator: null })
+            .ToDictionary(rank => rank, rank => _columns[rank]!.Template.Where(part => part.Text is null).Select(part => part.Column).ToArray()));
+        return new(output);
     }
 
-    private void RegisterColumnProcessor(
-        int colIdx,
-        string colName,
-        string value,
-        bool deterministicMode,
-        LocaleLexicon lexicon,
-        FakeColumnProcessor[] processors,
-        List<int> nonTemplateColumns,
-        List<int> templateTargets)
+    // A '#variant' after the path of a faker tells two columns of the same faker apart, and names no other faker.
+    private static string PathOf(string mapping) => mapping.Split('#', 2)[0];
+
+    private Type TypeOf(string mapping)
+        => FakeMappingParser.IsTemplate(mapping) ? typeof(string) : _fakerRegistry.GetReturnType(PathOf(mapping))!;
+
+    private IFakeColumnGenerator GeneratorOf(string mapping, LocaleLexicon lexicon)
     {
-        if (FakeMappingParser.IsTemplate(value))
-        {
-            var (segments, refIndices) = CompileTemplate(value);
-            processors[colIdx] = new FakeColumnProcessor(colIdx, segments, refIndices);
-            templateTargets.Add(colIdx);
-            return;
-        }
-
-        var pathSalt = StableHash.Compute64CaseInsensitive(value);
-        // Deterministic seed modes derive salt solely from fakerPath (including any #variant) so adding,
-        // reordering, or renaming target columns across tables preserves identical outputs.
-        // Non-deterministic mode mixes column index so two columns with the same path differ.
-        ulong colSalt = deterministicMode
-            ? pathSalt
-            : StableHash.Combine64(pathSalt, colIdx, 0x9E3779B97F4A7C15UL);
-
-        var generator = BuildColumnGenerator(value, colName, lexicon);
-        processors[colIdx] = new FakeColumnProcessor(colIdx, generator, colSalt);
-        nonTemplateColumns.Add(colIdx);
+        var path = PathOf(mapping);
+        return NativeFakeGenerators.TryCreate(path, lexicon) ?? new BogusFallbackGenerator(_locale, _fakerRegistry.GetGenerator(path)!);
     }
 
-    private IFakeColumnGenerator BuildColumnGenerator(string fakerPath, string colName, LocaleLexicon lexicon)
+    // A seeded column depends on its mapping alone: its values stay the same under another name, at another place, in another table.
+    // Otherwise its rank counts too, so that two columns of one faker differ.
+    private ulong SaltOf(string mapping, int rank)
     {
-        var hashIndex = fakerPath.IndexOf('#');
-        var basePath = hashIndex >= 0 ? fakerPath[..hashIndex] : fakerPath;
-
-        var bogusDelegate = _fakerRegistry.GetGenerator(basePath);
-        if (bogusDelegate is not null)
-        {
-            var native = NativeFakeGenerators.TryCreate(
-                basePath,
-                lexicon,
-                static () => DateTime.UtcNow.Date);
-
-            if (native is not null)
-                return native;
-
-            var returnType = _fakerRegistry.GetReturnType(basePath) ?? typeof(string);
-            return new BogusFallbackGenerator(_locale, bogusDelegate, returnType);
-        }
-
-        var dotIndex = basePath.IndexOf('.');
-        if (dotIndex > 0)
-        {
-            var datasetName = basePath[..dotIndex];
-            if (_fakerRegistry.HasDataset(datasetName))
-            {
-                throw new ArgumentException($"Unknown fake provider: '{basePath}' for column '{colName}'. " +
-                    $"Dataset '{datasetName}' exists but method '{basePath[(dotIndex + 1)..]}' was not found.");
-            }
-        }
-
-        return NativeFakeGenerators.CreateLiteralConstant(fakerPath);
+        var salt = StableHash.Compute64CaseInsensitive(mapping);
+        return _isSeeded ? salt : StableHash.Combine64(salt, rank, 0x9E3779B97F4A7C15UL);
     }
 
-    private (FakeTemplateSegment[] Segments, int[] RefIndices) CompileTemplate(string template)
+    private (string? Text, int Column)[] PartsOf(string template)
     {
-        var segments = new List<FakeTemplateSegment>();
-        var refIndices = new HashSet<int>();
-        int lastIndex = 0;
-
-        foreach (Match match in TemplatePattern().Matches(template))
+        var parts = new List<(string?, int)>();
+        int read = 0;
+        foreach (Match match in FakeMappingParser.TemplatePattern().Matches(template))
         {
-            if (match.Index > lastIndex)
-                segments.Add(FakeTemplateSegment.CreateLiteral(template[lastIndex..match.Index]));
-
-            var refName = match.Groups[1].Value;
-            if (_byName!.TryFind("--fake", refName, out var refIdx))
-            {
-                segments.Add(FakeTemplateSegment.CreateColumn(refIdx));
-                refIndices.Add(refIdx);
-            }
-            else
-            {
-                segments.Add(FakeTemplateSegment.CreateLiteral(match.Value));
-            }
-
-            lastIndex = match.Index + match.Length;
+            // A name no column has stays in the text as it is written.
+            if (!_byName.TryFind("--fake", match.Groups[1].Value, out var rank)) continue;
+            if (match.Index > read) parts.Add((template[read..match.Index], -1));
+            parts.Add((null, rank));
+            read = match.Index + match.Length;
         }
-
-        if (lastIndex < template.Length)
-            segments.Add(FakeTemplateSegment.CreateLiteral(template[lastIndex..]));
-
-        return (segments.ToArray(), refIndices.ToArray());
+        if (read < template.Length) parts.Add((template[read..], -1));
+        return [.. parts];
     }
 
-    private static int[] TopologicalSortTemplates(List<int> targets, FakeColumnProcessor[] processors)
+    private Schema OutputSchema(Schema input)
     {
-        if (targets.Count <= 1)
-            return targets.ToArray();
-
-        var targetSet = new HashSet<int>(targets);
-        var visited = new HashSet<int>();
-        var visiting = new HashSet<int>();
-        var sorted = new List<int>(targets.Count);
-
-        void Visit(int u)
+        if (_outputSchema is null || !ReferenceEquals(_inputSchema, input))
         {
-            if (visiting.Contains(u))
-                throw new InvalidOperationException($"Cycle detected in fake template dependencies for column index {u}.");
-            if (!visited.Add(u))
-                return;
-
-            visiting.Add(u);
-            var refs = processors[u].ReferencedIndices;
-            if (refs is not null)
-            {
-                foreach (var refIdx in refs)
-                {
-                    if (refIdx != u && targetSet.Contains(refIdx))
-                        Visit(refIdx);
-                }
-            }
-            visiting.Remove(u);
-            sorted.Add(u);
+            _inputSchema = input;
+            _outputSchema = new Schema(_columns.Select((column, rank) => column?.Written ?? input.GetFieldByIndex(rank)), null);
         }
-
-        foreach (var t in targets)
-            Visit(t);
-
-        return sorted.ToArray();
-    }
-
-    private Schema GetOrBuildBatchSchema(Schema inputSchema)
-    {
-        if (_cachedBatchSchema is not null && ReferenceEquals(_lastInputSchema, inputSchema))
-            return _cachedBatchSchema;
-
-        int totalColumns = _processors!.Length;
-        var outputFields = new List<Field>(totalColumns);
-        for (int i = 0; i < _realColumnCount; i++)
-            outputFields.Add(_hasFakeForCol[i] ? _writtenFields![i] ?? inputSchema.GetFieldByIndex(i) : inputSchema.GetFieldByIndex(i));
-        for (int i = _realColumnCount; i < totalColumns; i++)
-            outputFields.Add(_writtenFields![i]!);
-
-        _cachedBatchSchema = new Schema(outputFields, null);
-        _lastInputSchema = inputSchema;
-        return _cachedBatchSchema;
+        return _outputSchema;
     }
 
     protected override ValueTask<RecordBatch?> TransformBatchSafeAsync(RecordBatch batch, CancellationToken ct = default)
     {
-        if (_processors is null || _writtenFields is null)
-            return new ValueTask<RecordBatch?>(batch);
+        if (_columns.Length == 0) return new(batch);
 
         int rowCount = batch.Length;
-        int totalColumns = _processors.Length;
-        var batchSchema = GetOrBuildBatchSchema(batch.Schema);
-        var resultArrays = new IArrowArray[totalColumns];
-
-        // Non-fake real columns are aliased into the output and retained so the segment runner can
-        // dispose the input batch without freeing buffers the output still references.
-        for (int i = 0; i < _realColumnCount; i++)
-        {
-            if (!_hasFakeForCol[i])
-                resultArrays[i] = ArrowOwnership.RetainArray(batch.Column(i));
-        }
-
-        long batchStartRow = _rowCounter;
+        long firstRow = _rowCounter;
         _rowCounter += rowCount;
-        bool deterministicMode = _seedRow || _seedColumnIndices is not null;
 
-        ulong[]? rentedKeys = null;
-        bool[]? rentedHasKey = null;
-
-        try
+        var schema = OutputSchema(batch.Schema);
+        var made = new IArrowArray[_columns.Length];
+        for (int rank = 0; rank < made.Length; rank++)
         {
-            if (_seedColumnIndices is not null && rowCount > 0)
-            {
-                rentedKeys = ArrayPool<ulong>.Shared.Rent(rowCount);
-                rentedHasKey = ArrayPool<bool>.Shared.Rent(rowCount);
-                ArrowSeedKeyExtractor.FillRowKeys(batch, _seedColumnIndices, rentedKeys, rentedHasKey);
-            }
-
-            if (_nonTemplateColumns.Length >= 2 && rowCount >= 4096)
-            {
-                var parallelOptions = new ParallelOptions
-                {
-                    MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, _nonTemplateColumns.Length),
-                    CancellationToken = ct
-                };
-                var keysSnapshot = rentedKeys;
-                var hasKeySnapshot = rentedHasKey;
-
-                try
-                {
-                    Parallel.For(0, _nonTemplateColumns.Length, parallelOptions, k =>
-                    {
-                        int colIdx = _nonTemplateColumns[k];
-                        var proc = _processors[colIdx];
-                        var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
-                        ReadOnlySpan<ulong> rowKeysSpan = keysSnapshot is not null ? keysSnapshot.AsSpan(0, rowCount) : ReadOnlySpan<ulong>.Empty;
-                        ReadOnlySpan<bool> hasKeySpan = hasKeySnapshot is not null ? hasKeySnapshot.AsSpan(0, rowCount) : ReadOnlySpan<bool>.Empty;
-
-                        var field = batchSchema.GetFieldByIndex(colIdx);
-                        try
-                        {
-                            resultArrays[colIdx] = proc.Generator!.GenerateColumn(
-                                field,
-                                rowCount,
-                                rowKeysSpan,
-                                hasKeySpan,
-                                deterministicMode,
-                                proc.ColSalt,
-                                _globalSeed64,
-                                batchStartRow,
-                                skipSource);
-                        }
-                        catch (ArrowValueException fault)
-                        {
-                            throw Refused(field, fault);
-                        }
-                    });
-                }
-                catch (AggregateException all) when (all.InnerExceptions is [InvalidOperationException refused])
-                {
-                    // A column's refusal reads as it does on the sequential path.
-                    System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(refused);
-                }
-            }
-            else
-            {
-                ReadOnlySpan<ulong> rowKeysSpan = rentedKeys is not null ? rentedKeys.AsSpan(0, rowCount) : ReadOnlySpan<ulong>.Empty;
-                ReadOnlySpan<bool> hasKeySpan = rentedHasKey is not null ? rentedHasKey.AsSpan(0, rowCount) : ReadOnlySpan<bool>.Empty;
-
-                for (int k = 0; k < _nonTemplateColumns.Length; k++)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    int colIdx = _nonTemplateColumns[k];
-                    var proc = _processors[colIdx];
-                    var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
-
-                    var field = batchSchema.GetFieldByIndex(colIdx);
-                    try
-                    {
-                        resultArrays[colIdx] = proc.Generator!.GenerateColumn(
-                            field,
-                            rowCount,
-                            rowKeysSpan,
-                            hasKeySpan,
-                            deterministicMode,
-                            proc.ColSalt,
-                            _globalSeed64,
-                            batchStartRow,
-                            skipSource);
-                    }
-                    catch (ArrowValueException fault)
-                    {
-                        throw Refused(field, fault);
-                    }
-                }
-            }
-
-            if (_templateColumns.Length > 0)
-            {
-                ProcessTemplateColumns(batch, batchSchema, resultArrays, rowCount);
-            }
-        }
-        finally
-        {
-            if (rentedKeys is not null)
-                ArrayPool<ulong>.Shared.Return(rentedKeys);
-            if (rentedHasKey is not null)
-                ArrayPool<bool>.Shared.Return(rentedHasKey);
+            // Kept alive past the disposal of the input by the segment runner.
+            if (_columns[rank] is null) made[rank] = ArrowOwnership.RetainArray(batch.Column(rank));
         }
 
-        return new ValueTask<RecordBatch?>(new RecordBatch(batchSchema, resultArrays, rowCount));
+        int keyCount = _seedRanks.Length > 0 ? rowCount : 0;
+        if (keyCount > 0)
+        {
+            if (_rowKeys.Length < keyCount) (_rowKeys, _hasRowKey) = (new ulong[keyCount], new bool[keyCount]);
+            ArrowSeedKeyExtractor.FillRowKeys(batch, _seedRanks, _rowKeys, _hasRowKey);
+        }
+
+        if (_generated.Length > 1 && rowCount >= ParallelRows)
+        {
+            try
+            {
+                var options = new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount, CancellationToken = ct };
+                Parallel.ForEach(_generated, options, rank => made[rank] = Make(rank));
+            }
+            catch (AggregateException all) when (all.InnerExceptions is [InvalidOperationException refused])
+            {
+                // A column's refusal reads as it does when columns are made one after the other.
+                ExceptionDispatchInfo.Throw(refused);
+            }
+        }
+        else
+        {
+            foreach (var rank in _generated)
+            {
+                ct.ThrowIfCancellationRequested();
+                made[rank] = Make(rank);
+            }
+        }
+
+        foreach (var rank in _templates)
+            made[rank] = Make(rank);
+
+        return new(new RecordBatch(schema, made, rowCount));
+
+        IArrowArray Make(int rank)
+        {
+            var column = _columns[rank]!;
+            var field = schema.GetFieldByIndex(rank);
+            var keptNulls = _skipNull && rank < batch.ColumnCount ? batch.Column(rank) : null;
+            try
+            {
+                return column.Generator is { } generator
+                    ? generator.GenerateColumn(field, new FakeRows(
+                        rowCount, _rowKeys.AsSpan(0, keyCount), _hasRowKey.AsSpan(0, keyCount), column.Salt ^ _globalSeed, firstRow, keptNulls, column.Text))
+                    : Render(rank, column.Template, keptNulls);
+            }
+            catch (ArrowValueException fault)
+            {
+                throw Refused(field, fault);
+            }
+        }
+
+        IArrowArray Render(int rank, (string? Text, int Column)[] template, IArrowArray? keptNulls)
+        {
+            var field = schema.GetFieldByIndex(rank);
+            var column = ProducedColumn.For(field);
+            var readers = System.Array.ConvertAll(template, part => part.Text is null ? ReaderOf(part.Column, rank) : null);
+            var text = new StringBuilder();
+            for (int row = 0; row < rowCount; row++)
+            {
+                if (keptNulls is not null && keptNulls.IsNull(row))
+                {
+                    column.AppendNull();
+                    continue;
+                }
+
+                text.Clear();
+                for (int part = 0; part < template.Length; part++)
+                {
+                    text.Append(template[part].Text);
+                    if (readers[part]?.Invoke(row) is not { } value) continue;
+                    if (ValueText.HasNone(value)) throw NoTextForm(field, template[part].Column, value);
+                    text.Append(ValueText.Of(value));
+                }
+                column.Append(text.ToString());
+            }
+            return column.Build();
+        }
+
+        // A template reads what this step makes of a column, and of its own the value that came.
+        Func<int, object?>? ReaderOf(int source, int template)
+            => source != template && _columns[source] is not null
+                ? ArrowTypeMap.CompileValueReader(made[source], schema.GetFieldByIndex(source))
+                : source < batch.ColumnCount
+                    ? ArrowTypeMap.CompileValueReader(batch.Column(source), batch.Schema.GetFieldByIndex(source))
+                    : null;
     }
 
     /// <summary>
@@ -484,117 +273,11 @@ public sealed partial class FakeDataTransformer : BaseColumnarTransformer, IRequ
     /// table, refused with the mapping that made it.
     /// </summary>
     private InvalidOperationException Refused(Field field, ArrowValueException fault)
-    {
-        var mapping = _mappingParser.Mappings.TryGetValue(field.Name, out var made) ? made : "?";
-        return new InvalidOperationException(
-            $"--fake \"{field.Name}:{mapping}\" makes a value that column '{field.Name}' ({ArrowTypeMap.Spell(field.DataType)}) cannot take: " +
+        => new($"--fake \"{field.Name}:{_mappingParser.Mappings[field.Name]}\" makes a value that column '{field.Name}' ({ArrowTypeMap.Spell(field.DataType)}) cannot take: " +
             $"{fault.Message} Choose a generator of the column's type, or write to a new column.", fault);
-    }
 
     private InvalidCastException NoTextForm(Field target, int column, object value)
-    {
-        var name = _byName!.NameOf(column);
-        return new InvalidCastException(
-            $"Column '{target.Name}' is produced by --fake, and the placeholder {{{name}}} reads a value of type {value.GetType().Name}, " +
+        => new($"Column '{target.Name}' is produced by --fake, and the placeholder {{{_byName.NameOf(column)}}} reads a value of type {value.GetType().Name}, " +
             "which has no text form: its text would be the name of its type. " +
             "Write it as text first, with --compute, or convert it in the SQL query.");
-    }
-
-    private void ProcessTemplateColumns(RecordBatch batch, Schema batchSchema, IArrowArray[] resultArrays, int rowCount)
-    {
-        var sb = new StringBuilder(128);
-        var inputReaders = new Dictionary<int, Func<int, object?>>();
-        var outputReaders = new Dictionary<int, Func<int, object?>>();
-
-        for (int t = 0; t < _templateColumns.Length; t++)
-        {
-            int colIdx = _templateColumns[t];
-            var proc = _processors![colIdx];
-            var segments = proc.TemplateSegments!;
-            var skipSource = (_skipNull && colIdx < _realColumnCount) ? batch.Column(colIdx) : null;
-
-            var targetField = batchSchema.GetFieldByIndex(colIdx);
-            var isStringTarget = targetField.DataType is StringType;
-            var strBuilder = isStringTarget ? new StringArray.Builder() : null;
-            strBuilder?.Reserve(rowCount);
-            var genericAppender = isStringTarget ? null : ProducedColumn.For(targetField);
-
-            for (int row = 0; row < rowCount; row++)
-            {
-                if (skipSource is not null && skipSource.IsNull(row))
-                {
-                    if (strBuilder is not null) strBuilder.AppendNull();
-                    else genericAppender!.AppendNull();
-                    continue;
-                }
-
-                sb.Clear();
-                for (int s = 0; s < segments.Length; s++)
-                {
-                    var seg = segments[s];
-                    if (seg.IsLiteral)
-                    {
-                        sb.Append(seg.Literal);
-                    }
-                    else
-                    {
-                        var val = ReadTemplateCell(seg.ColumnIndex, colIdx, row, batch, batchSchema, resultArrays, inputReaders, outputReaders);
-                        if (val is null) continue;
-                        if (ValueText.HasNone(val)) throw NoTextForm(targetField, seg.ColumnIndex, val);
-                        sb.Append(ValueText.Of(val));
-                    }
-                }
-
-                var rendered = sb.ToString();
-                if (strBuilder is not null) strBuilder.Append(rendered);
-                else
-                {
-                    try
-                    {
-                        genericAppender!.Append(rendered);
-                    }
-                    catch (ArrowValueException fault)
-                    {
-                        throw Refused(targetField, fault);
-                    }
-                }
-            }
-
-            resultArrays[colIdx] = strBuilder is not null
-                ? strBuilder.Build()
-                : genericAppender!.Build();
-        }
-    }
-
-    private object? ReadTemplateCell(
-        int refIdx,
-        int targetColIdx,
-        int rowIndex,
-        RecordBatch batch,
-        Schema batchSchema,
-        IArrowArray[] resultArrays,
-        Dictionary<int, Func<int, object?>> inputReaders,
-        Dictionary<int, Func<int, object?>> outputReaders)
-    {
-        // Self-reference reads the incoming cell value rather than the unfinished target array.
-        if (refIdx == targetColIdx || !_hasFakeForCol[refIdx])
-        {
-            if (refIdx >= _realColumnCount)
-                return null;
-
-            if (!inputReaders.TryGetValue(refIdx, out var reader))
-            {
-                reader = ArrowTypeMap.CompileValueReader(batch.Column(refIdx), batch.Schema.GetFieldByIndex(refIdx));
-                inputReaders[refIdx] = reader;
-            }
-            return reader(rowIndex);
-        }
-
-        if (!outputReaders.TryGetValue(refIdx, out var outReader))
-        {
-            outReader = ArrowTypeMap.CompileValueReader(resultArrays[refIdx], batchSchema.GetFieldByIndex(refIdx));
-            outputReaders[refIdx] = outReader;
-        }
-        return outReader(rowIndex);
-    }
 }

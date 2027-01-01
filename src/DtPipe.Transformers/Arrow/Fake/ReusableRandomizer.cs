@@ -1,21 +1,15 @@
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using Bogus;
-using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Fake;
 
 internal sealed class FastSeedableRandom : System.Random
 {
-    private SplitMix64 _rng;
+    private SplitMix64 _rng = new(1UL);
 
-    public FastSeedableRandom() : base(0)
-    {
-        _rng = new SplitMix64(1UL);
-    }
+    public FastSeedableRandom() : base(0) { }
 
-    public void Reseed(ulong seed) => _rng = new SplitMix64(seed);
+    public void Restart(SplitMix64 random) => _rng = random;
 
     protected override double Sample() => _rng.NextDouble();
     public override int Next() => (int)(_rng.NextUInt64() & 0x7FFFFFFFUL);
@@ -38,76 +32,28 @@ internal sealed class ReusableRandomizer : Randomizer
         localSeed = _fastRandom;
     }
 
-    public void Reseed(ulong seed) => _fastRandom.Reseed(seed);
+    public void Restart(SplitMix64 random) => _fastRandom.Restart(random);
 }
 
 /// <summary>
-/// Zero-cache Bogus column generator backed by an isolated <see cref="Faker"/> and an O(1)-reseedable
-/// <see cref="ReusableRandomizer"/>. Safe for parallel per-column execution once the locale is loaded.
+/// A column of values Bogus makes. Each generator has a <see cref="Faker"/> of its own, so that columns are made in parallel,
+/// whose randomness restarts at every row from the row's seed.
 /// </summary>
 internal sealed class BogusFallbackGenerator : IFakeColumnGenerator
 {
+    private readonly ReusableRandomizer _randomizer = new();
     private readonly Faker _faker;
-    private readonly ReusableRandomizer _randomizer;
     private readonly Func<Faker, object?> _generator;
 
-    public Type NativeClrType { get; }
-
-    public BogusFallbackGenerator(string locale, Func<Faker, object?> generator, Type nativeClrType)
+    public BogusFallbackGenerator(string locale, Func<Faker, object?> generator)
     {
-        _randomizer = new ReusableRandomizer();
         _faker = new Faker(locale) { Random = _randomizer };
         _generator = generator;
-        NativeClrType = nativeClrType;
     }
 
-    public IArrowArray GenerateColumn(
-        Field targetField,
-        int rowCount,
-        ReadOnlySpan<ulong> rowKeys,
-        ReadOnlySpan<bool> hasRowKey,
-        bool deterministicMode,
-        ulong colSalt,
-        ulong globalSeed,
-        long batchStartRowIndex,
-        IArrowArray? skipNullSource)
+    public IArrowArray GenerateColumn(Field targetField, FakeRows rows) => rows.Values(targetField, random =>
     {
-        if (targetField.DataType is StringType)
-        {
-            var builder = new StringArray.Builder();
-            builder.Reserve(rowCount);
-
-            for (int i = 0; i < rowCount; i++)
-            {
-                if (skipNullSource is not null && skipNullSource.IsNull(i))
-                {
-                    builder.AppendNull();
-                    continue;
-                }
-
-                var cellSeed = FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex);
-                _randomizer.Reseed(cellSeed);
-                builder.Append(_generator(_faker)?.ToString());
-            }
-
-            return builder.Build();
-        }
-
-        var appender = ProducedColumn.For(targetField);
-
-        for (int i = 0; i < rowCount; i++)
-        {
-            if (skipNullSource is not null && skipNullSource.IsNull(i))
-            {
-                appender.Append(null);
-                continue;
-            }
-
-            var cellSeed = FakeCellSeed.Compute(i, rowKeys, hasRowKey, deterministicMode, colSalt, globalSeed, batchStartRowIndex);
-            _randomizer.Reseed(cellSeed);
-            appender.Append(_generator(_faker));
-        }
-
-        return appender.Build();
-    }
+        _randomizer.Restart(random);
+        return _generator(_faker);
+    });
 }
