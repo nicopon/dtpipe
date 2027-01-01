@@ -389,12 +389,12 @@ on a fake value.
 `--column-types`, `--compute-types` and `--expand-types` share one vocabulary. A hint that names no
 type is **refused**, rather than leaving the column at whatever type it already had.
 
-A column `--column-types` names is one the source has, or the run is refused. A CSV says its columns in
-its header. JSONL and XML say them record by record, and a field that only some records have reads as
-null in the others: a name is refused when none of the first `--max-sample` records has it while they
-hold a value under a name that is not listed, which is how a misspelled or renamed field looks. Each
-file of a glob is held to the names on its own. For a field that a whole file may lack, set
-`--max-sample 0`, which takes the names as they are.
+A column `--column-types` names is one the source has, or the run is refused. A CSV says its columns
+in its header. JSONL and XML say them record by record, and a field that only some records have
+reads as null in the others: a name is refused when none of the first `--max-sample` records has it
+while they hold a value under a name that is not listed, which is how a misspelled or renamed field
+looks. Each file of a glob is held to the names on its own. For a field that a whole file may lack,
+set `--max-sample 0`, which takes the names as they are.
 
 A `datetime` column is a wall clock and a `datetimeoffset` column an instant. On every machine, a
 text with an offset under `datetime` reads as its UTC value, and a text with no offset under
@@ -1185,9 +1185,9 @@ branch-name:
 
 ### Transformer YAML reference
 
-Each step is an entry of `transformers:` that names its `type` and what it does, under `mappings:` or
-in its `options:`. One that lacks either is refused before the run: skipped, it would let out as it
-came the value it was written to hide.
+Each step is an entry of `transformers:` that names its `type` and what it does, under `mappings:`
+or in its `options:`. One that lacks either is refused before the run: skipped, it would let out as
+it came the value it was written to hide.
 
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|
