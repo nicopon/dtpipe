@@ -2,9 +2,11 @@ using System;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
 using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Serialization.Reflection;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text.Json.Nodes;
 using System.Threading.Tasks;
@@ -206,5 +208,36 @@ public class DynamicSerializationTests
 
         employee.Should().Throw<NotSupportedException>().WithMessage("Type Employee holds itself*");
         folder.Should().Throw<NotSupportedException>().WithMessage("Type Folder holds itself*");
+    }
+
+    private sealed class Letters
+    {
+        public int Tau { get; set; }
+        public int Zeta { get; set; }
+        public int Aarhus { get; set; }
+        public int beta { get; set; }
+    }
+
+    /// <summary>The order of the fields is the file's: an Estonian machine sorts z before t and a Danish one aa after z.</summary>
+    [Theory]
+    [InlineData("en-US")]
+    [InlineData("et-EE")]
+    [InlineData("da-DK")]
+    public void The_Fields_Come_In_One_Order_Whatever_The_Culture_Of_The_Machine(string culture)
+    {
+        var machine = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = new CultureInfo(culture);
+        try
+        {
+            using var typed = ArrowSerializer.Serialize([new Letters()], ArrowReflectionEngine.GetSchema(typeof(Letters)));
+            using var keyed = ArrowSerializer.Serialize([new Dictionary<string, object?> { ["Zeta"] = 1, ["beta"] = 1, ["Tau"] = 1, ["Aarhus"] = 1 }]);
+
+            foreach (var batch in new[] { typed, keyed })
+                batch.Schema.FieldsList.Select(field => field.Name).Should().Equal("Aarhus", "beta", "Tau", "Zeta");
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = machine;
+        }
     }
 }

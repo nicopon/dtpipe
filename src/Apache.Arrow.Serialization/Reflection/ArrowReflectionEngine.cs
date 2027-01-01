@@ -32,7 +32,7 @@ public static class ArrowReflectionEngine
             var logicalType = GetLogicalTypeFromValue(value);
             fields.Add(ArrowTypeMap.GetField(key, logicalType, true));
         }
-        return fields.OrderBy(f => f.Name).ToList();
+        return fields.OrderBy(f => f.Name, StringComparer.InvariantCulture).ToList();
     }
 
     public static ArrowTypeResult GetLogicalTypeFromValue(object? value)
@@ -67,7 +67,7 @@ public static class ArrowReflectionEngine
         within = [.. within, type];
 
         var fields = new List<Field>();
-        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name).ToArray();
+        var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name, StringComparer.InvariantCulture).ToArray();
 
         foreach (var prop in properties)
         {
