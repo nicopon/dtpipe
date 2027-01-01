@@ -41,6 +41,26 @@ public sealed class CursorFromTests : IDisposable
         Assert.Equal(7, File.ReadAllLines(output).Length - 1);
     }
 
+    /// <summary>A first run that is given no start writes nothing, and says how to give one; the file it keeps afterwards is enough for the next.</summary>
+    [Fact]
+    public async Task A_First_Run_With_Nowhere_To_Start_From_Is_Refused()
+    {
+        var (db, state, output) = (Path.Combine(_dir, "shop.db"), Path.Combine(_dir, "state.json"), Path.Combine(_dir, "out.csv"));
+        Assert.Equal(0, await Program.Main(["-i", "generate:5", "-o", $"sqlite:{db}", "--table", "orders", "--no-stats"]));
+        string[] run =
+        [
+            "-i", $"sqlite:{db}", "--query", $"SELECT * FROM orders WHERE GenerateIndex > '${{{{cursor://{state}}}}}'",
+            "--cursor", "GenerateIndex", "--state", state, "-o", $"csv:{output}", "--no-stats",
+        ];
+
+        Assert.Equal(1, await Program.Main(run));
+        Assert.False(File.Exists(output));
+
+        Assert.Equal(0, await Program.Main([.. run, "--cursor-from", "1"]));
+        Assert.True(File.Exists(state));
+        Assert.Equal(0, await Program.Main(run));
+    }
+
     [Fact]
     public async Task A_Start_Given_Under_A_Key_Writes_The_Entry_Of_That_Key_Alone()
     {

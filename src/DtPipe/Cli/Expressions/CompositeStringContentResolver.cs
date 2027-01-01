@@ -12,7 +12,7 @@ namespace DtPipe.Cli.Expressions;
 /// Resolves string values through a sequential composite pipeline:
 /// 1. @file → load file content
 /// 2. A whole value that names a scheme, through the interpolators (e.g. keyring://alias)
-/// 3. Inline substitution through interpolators (e.g. ${{ENV_VAR}}, ${{cursor://path}})
+/// 3. Inline substitution through interpolators (e.g. ${{ENV_VAR}}, ${{cursor://path|default}})
 /// A token nothing resolves is refused by its name: left as written, it would name a file or a table. Only the reading
 /// that probes a job's cursors (<see cref="CursorInterpolator.Probe"/>), which runs without the keyring, leaves it.
 /// </summary>

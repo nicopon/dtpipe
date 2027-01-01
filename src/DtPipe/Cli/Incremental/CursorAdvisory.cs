@@ -54,10 +54,10 @@ public static class CursorAdvisory
         return jobs
             .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Cursor) && !ReadsNothing(kv.Value) && !ReadsOverALink(jobs, kv.Key))
             .Select(kv =>
-                $"Branch '{kv.Key}' sets 'cursor: {kv.Value.Cursor}', but no '${{{{{Token}...}}}}' appears in the job. "
-                + "Those keys only track the highest value seen; what filters is the interpolation — in the "
-                + "reader's query for a source that takes one, otherwise in a filter expression. Without it "
-                + "every run re-reads the whole source.")
+                $"Branch '{kv.Key}' sets 'cursor: {kv.Value.Cursor}', but no '${{{{{Token}{kv.Value.State ?? "FILE"}|VALUE}}}}' appears in the job. "
+                + "Those keys only track the highest value seen; what filters is that token, in the reader's query for a "
+                + "source that takes one, otherwise in a filter expression, VALUE being where the first run starts. Without "
+                + "it every run re-reads the whole source.")
             .ToList();
     }
 

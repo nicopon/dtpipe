@@ -104,8 +104,8 @@ depend on the context.
 2. **Inline substitution** (applied to the result of step 1):
    - `${{ENV_VAR}}` — substitute an environment variable
    - `${{keyring://alias}}` — substitute an inline keyring secret
-   - `${{cursor://path|default}}` — substitute a cursor value from a state file (with optional
-     default value if the state file does not exist)
+   - `${{cursor://path|default}}` — substitute the cursor value a state file keeps, or the default
+     while it keeps none (without a default, that run is [refused](#incremental-loading))
    - `${{param://name}}` — substitute a parameter the branch declares, from `--params` or its
      default (job files only: [Parameters of a branch](#parameters-of-a-branch))
 
@@ -1639,6 +1639,11 @@ Incremental loading uses two key mechanisms:
    and writes it to a JSON state file after a successful execution.
 2. **Query Interpolation**: The SQL query uses the `${{cursor://path|default}}` resolver to filter
    for records greater than (or equal to) the last saved value.
+
+`path` is the file `--state` names, and `default` is where the run starts while that file keeps no
+value: `0`, or `1970-01-01T00:00:00.000`. A token with no `|default` stops such a run with exit code
+`1`, naming the file, since an empty text in its place selects no row, and a run that reads no row
+saves no value. To start from an empty text all the same, write the `|` with nothing after it.
 
 ### CLI Flags
 
