@@ -126,6 +126,36 @@ public sealed class StepConformanceTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
+    /// <summary>
+    /// A step hands on the spelling a source gave a column, whether it rewrites the column or renames it: a writer names the
+    /// target's column by it, so a step that loses it has <c>mycol</c> created for a <c>"MyCol"</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Keeps_The_Spelling_Of_Every_Column_Of_Its_Source(string step)
+    {
+        var spec = Steps[step];
+        var failures = new List<string>();
+        foreach (var args in new[] { spec.LeavesV, spec.RewritesV }.OfType<string[]>())
+        {
+            IReadOnlyList<PipeColumnInfo> columns =
+            [
+                new("o", typeof(int), true, IsCaseSensitive: true, OriginalName: "first"),
+                new("v", typeof(string), true, IsCaseSensitive: true, OriginalName: "second"),
+            ];
+            foreach (var transformer in new TransformerPipelineBuilder(Catalogue).Build(args))
+            {
+                columns = await PipelineExecutor.InitializeStepAsync(transformer, columns, TestContext.Current.CancellationToken);
+                if (transformer is IAsyncDisposable disposable) await disposable.DisposeAsync();
+            }
+
+            foreach (var spelling in new[] { "first", "second" })
+                if (columns.Count(column => column.IsCaseSensitive && column.OriginalName == spelling) != 1)
+                    failures.Add($"{string.Join(" ", args)}: the spelling '{spelling}' is lost");
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
     /// <summary>A text <c>v</c> declared never null, beside a number and a list that each hold a NULL.</summary>
     private static RecordBatch NeverNullBatch()
     {

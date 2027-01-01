@@ -5,6 +5,7 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
+using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Transformers.Abstract;
@@ -58,7 +59,7 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
 
         // A column a template writes is a text; one the input does not have is added, and may be null.
         var output = columns.Select(column => _mappings.ContainsKey(column.Name)
-            ? new PipeColumnInfo(column.Name, typeof(string), column.IsNullable)
+            ? column.Rewritten(ArrowTypeMapper.GetField(column.Name, typeof(string), column.IsNullable))
             : column).ToList();
         var byName = new StepColumns(columns);
         foreach (var name in _mappings.Keys.Where(name => !byName.Holds(name)).ToList())
