@@ -29,8 +29,6 @@ public class JobService : IRunHost
     private readonly ILoggerFactory _loggerFactory;
     private readonly JobExecutor _executor;
 
-    public string[]? RawArgs { get; set; }
-
     public JobService(
         IServiceProvider serviceProvider,
         IAnsiConsole console,

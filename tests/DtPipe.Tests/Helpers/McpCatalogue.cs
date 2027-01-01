@@ -22,7 +22,7 @@ internal static class McpCatalogue
         var writers = Array.Empty<IDataWriterFactory>();
 
         return new DtPipeMcpTools(
-            readers, transformers, writers,
+            readers, writers,
             new McpHelpService(readers, transformers, writers, Array.Empty<IStreamTransformerFactory>()),
             new ServiceCollection().BuildServiceProvider());
     }

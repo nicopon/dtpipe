@@ -340,22 +340,6 @@ public class OllamaClient : ILlmClient, IStreamingLlmClient
         return $"HTTP {statusCode}: {body}";
     }
 
-    /// <summary>Routes any <c>&lt;think&gt;…&lt;/think&gt;</c> found in <paramref name="content"/> into
-    /// the thinking channel, and merges it with a dedicated <paramref name="thinkingField"/> if the
-    /// provider supplied one.</summary>
-    internal static (string content, string? thinking) SplitThinking(string? content, string? thinkingField)
-    {
-        var acc = new AccumulatingLlmStreamObserver(NullLlmStreamObserver.Instance);
-        if (!string.IsNullOrEmpty(thinkingField)) acc.OnThinking(thinkingField);
-        if (!string.IsNullOrEmpty(content))
-        {
-            var splitter = new ThinkTagSplitter();
-            splitter.Push(content, acc);
-            splitter.Flush(acc);
-        }
-        return (acc.Content.ToString(), acc.ThinkingOrNull);
-    }
-
     private static List<OllamaToolCall>? ParseToolCalls(JsonElement messageEl)
     {
         if (!messageEl.TryGetProperty("tool_calls", out var tcArray) || tcArray.ValueKind != JsonValueKind.Array)

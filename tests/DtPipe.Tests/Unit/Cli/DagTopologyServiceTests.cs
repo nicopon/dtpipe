@@ -107,14 +107,6 @@ public class DagTopologyServiceTests
     }
 
     [Fact]
-    public void TryDescribe_Folds_Malformed_Yaml_Into_Null()
-    {
-        Assert.Null(Service().TryDescribe("this: is: not: valid: yaml:"));
-        Assert.Null(Service().TryDescribe("   "));
-        Assert.Null(Service().TryDescribe(null));
-    }
-
-    [Fact]
     public void Describe_Propagates_A_Parse_Failure()
     {
         Assert.ThrowsAny<Exception>(() => Service().Describe("this: is: not: valid: yaml:"));

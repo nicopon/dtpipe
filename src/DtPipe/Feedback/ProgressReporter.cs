@@ -25,9 +25,7 @@ public sealed class ProgressReporter : IExportProgress
     public string? BranchName => _branchName;
     public long ReadCount => Volatile.Read(ref _readCount);
     public long WriteCount => Volatile.Read(ref _writeCount);
-    public double PeakMemoryMb => _peakMemoryMb;
     public TimeSpan Elapsed => _stopwatch.Elapsed;
-    public DateTime StartTime => _startTime;
     public IReadOnlyList<string> TransformerNames => _transformerNames;
     public long[] TransformerCountsByIndex => _transformerCountsByIndex;
 

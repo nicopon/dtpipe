@@ -63,14 +63,6 @@ public static class JobFileWriter
 #pragma warning restore CS8603
 
     /// <summary>
-    /// Writes a JobDefinition to a YAML file as a DAG with a 'main' branch.
-    /// </summary>
-    public static void Write(string filePath, DtPipe.Core.Models.JobDefinition job)
-    {
-        Write(filePath, new Dictionary<string, JobDefinition> { { "main", job } });
-    }
-
-    /// <summary>
     /// Serializes a dictionary of JobDefinitions (DAG) to YAML.
     /// </summary>
     public static string Serialize(Dictionary<string, DtPipe.Core.Models.JobDefinition> jobs)

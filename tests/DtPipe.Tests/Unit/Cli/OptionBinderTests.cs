@@ -165,35 +165,4 @@ public class OptionBinderTests
             OptionBinder.BindYaml(instance, new Dictionary<string, object?> { ["totally-unknown"] = "v" }, strict: true));
         Assert.Contains("totally-unknown", ex.Message);
     }
-
-    // ── 4. Required enforcement ─────────────────────────────────────────────
-
-    private sealed class RequiredOptions : DtPipe.Core.Options.IOptionSet
-    {
-        public static string Prefix => "req";
-        public static string DisplayName => "Required";
-
-        [ComponentOption("--table", Required = true)]
-        public string Table { get; set; } = "";
-    }
-
-    [Fact]
-    public void Required_Violation_Warns_When_Lenient()
-    {
-        var instance = new RequiredOptions();
-        var stderr = CaptureStderr(() => OptionBinder.EnforceRequired(instance, strict: false)); // must not throw
-
-        Assert.Contains("Required option(s) missing on RequiredOptions: Table", stderr, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Required_Violation_Throws_When_Strict_And_Lists_Offender()
-    {
-        var instance = new RequiredOptions { Table = "" };
-        var ex = Assert.Throws<InvalidOperationException>(() => OptionBinder.EnforceRequired(instance, strict: true));
-        Assert.Contains("Table", ex.Message);
-
-        // Filled option → no violation even in strict mode.
-        OptionBinder.EnforceRequired(new RequiredOptions { Table = "events" }, strict: true);
-    }
 }

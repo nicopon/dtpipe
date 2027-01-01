@@ -20,13 +20,11 @@ internal sealed class ParquetColumnReading
     private enum How { AsRead, Retyped, Nulls, Int96 }
 
     private readonly How _how;
-    private readonly Field _stored;
     private readonly bool _judges;
 
-    private ParquetColumnReading(How how, Field stored, Field announced)
+    private ParquetColumnReading(How how, Field announced)
     {
         _how = how;
-        _stored = stored;
         Announced = announced;
         _judges = HeldCells.Judges(announced.DataType);
     }
@@ -42,7 +40,7 @@ internal sealed class ParquetColumnReading
 
         // A column with no value at all has no type of its own to read: it keeps its physical one, as nulls.
         if (stored.DataType is Apache.Arrow.Types.NullType && column.IsLeaf && NullsOf(column.Element) is { } physical)
-            return new ParquetColumnReading(How.Nulls, stored, new Field(stored.Name, physical, true));
+            return new ParquetColumnReading(How.Nulls, new Field(stored.Name, physical, true));
 
         var moments = ParquetInt96.Of(column, stored);
         var announced = Announce(moments);
@@ -52,7 +50,7 @@ internal sealed class ParquetColumnReading
         return new ParquetColumnReading(
             !ReferenceEquals(moments, stored) ? How.Int96
             : ReferenceEquals(announced.DataType, stored.DataType) ? How.AsRead : How.Retyped,
-            stored, announced);
+            announced);
     }
 
     /// <summary>

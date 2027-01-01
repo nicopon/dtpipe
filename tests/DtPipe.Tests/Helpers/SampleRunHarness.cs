@@ -37,7 +37,7 @@ internal static class SampleRunHarness
             tap.OnStageSchema(i + 1, pipeline[i].GetType().Name.Replace("DataTransformer", ""), schema);
         }
 
-        IDataWriter sink = writer is IDataWriter realWriter ? SampleModeSink.Wrap(realWriter) : new NoOpRowWriter();
+        IDataWriter sink = writer is IDataWriter realWriter ? new SampleModeSink(realWriter) : new NoOpRowWriter();
         using var cts = new CancellationTokenSource();
         await PipelineExecutor.ExecuteAsync(
             reader, sink, pipeline, new PipelineOptions { BatchSize = 1024, Limit = sampleCount, DryRunCount = sampleCount },
@@ -51,7 +51,7 @@ internal static class SampleRunHarness
             catch (Exception ex) { inspectionError = ex.Message; }
         }
 
-        var run = tap.Build(sampleCount, (sink as ISampleModeSink)?.RowsWritten ?? 0);
+        var run = tap.Build(sampleCount, (sink as SampleModeSink)?.RowsWritten ?? 0);
 
         return SampleReportBuilder.Build(
             run,

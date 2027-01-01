@@ -84,7 +84,6 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     };
 
     private readonly SqliteWriterOptions _options;
-    private readonly ILogger<SqliteDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
     private readonly List<string> _keyColumns = new();
 
@@ -96,7 +95,6 @@ public sealed class SqliteDataWriter : BaseSqlDataWriter, IColumnTypeGate
     public SqliteDataWriter(string connectionString, SqliteWriterOptions options, ILogger<SqliteDataWriter> logger, ITypeMapper typeMapper) : base(connectionString)
     {
         _options = options;
-        _logger = logger;
         _typeMapper = typeMapper;
     }
 

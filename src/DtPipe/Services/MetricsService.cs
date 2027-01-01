@@ -35,12 +35,4 @@ public sealed class MetricsService
             _observer.LogWarning($"Failed to save metrics: {ex.Message}");
         }
     }
-
-    public void LogMemoryUsage()
-    {
-        var managedMemory = GC.GetTotalMemory(false) / 1024 / 1024;
-        var totalMemory = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / 1024 / 1024;
-
-        _logger.LogDebug("Memory Stats: Managed={Managed}MB, WorkingSet={Total}MB", managedMemory, totalMemory);
-    }
 }

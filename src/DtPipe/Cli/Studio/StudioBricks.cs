@@ -26,8 +26,6 @@ public sealed class StudioBricks : IBrickLookup
             if (answers.TryGetValue(alias, out var answer)) _answers[Key(branch)] = answer;
     }
 
-    public CatalogBrick? Brick(string key) => _bricks.GetValueOrDefault(key);
-
     public DesignBrick? Find(string key) => _bricks.TryGetValue(key, out var b) ? new DesignBrick(b.Key, b.Kind, b.Node, b.Version, b.Title, b.Online) : null;
 
     public YamlMappingNode BranchOf(DesignBrick brick) => _bricks.TryGetValue(brick.Key, out var b)

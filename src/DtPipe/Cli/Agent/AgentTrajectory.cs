@@ -6,7 +6,6 @@ namespace DtPipe.Cli.Agent;
 public class TrajectoryStep
 {
     public int Iteration { get; set; }
-    public DateTime Timestamp { get; set; } = DateTime.Now;
     public string Reasoning { get; set; } = string.Empty;
 
     /// <summary>The model's chain of thought for this step, when it exposed one. Kept out of the
@@ -24,8 +23,6 @@ public class TrajectoryStep
 
 public class AgentTrajectory
 {
-    private readonly object _gate = new();
-
     /// <summary>
     /// Raised on the turn thread once a step is recorded. A diagnostic trace subscribes rather than
     /// being called at each site that appends one — a site added later would otherwise be
@@ -42,7 +39,6 @@ public class AgentTrajectory
         var step = new TrajectoryStep
         {
             Iteration = iteration,
-            Timestamp = DateTime.Now,
             Reasoning = reasoning,
             Thinking = thinking,
             Usage = usage,
@@ -51,15 +47,7 @@ public class AgentTrajectory
             ToolResult = toolResult,
             IsError = isError
         };
-        // A poller reads this list while the turn thread appends to it — the lock keeps a snapshot
-        // from tearing. Every other reader runs after the turn.
-        lock (_gate) Steps.Add(step);
+        Steps.Add(step);
         StepAdded?.Invoke(step);
-    }
-
-    /// <summary>A copy safe to enumerate while a turn thread is still calling <see cref="AddStep"/>.</summary>
-    public IReadOnlyList<TrajectoryStep> Snapshot()
-    {
-        lock (_gate) return Steps.ToArray();
     }
 }

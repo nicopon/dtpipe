@@ -69,11 +69,4 @@ internal static class McpServerInstructions
 
     /// <summary>The text as sent, trimmed of the trailing newline a raw literal leaves.</summary>
     public static string Build() => Text.TrimEnd();
-
-    /// <summary>True when every tool named in the text is present in <paramref name="catalogue"/>.</summary>
-    internal static bool NamesOnlyExistingTools(System.Collections.Generic.IEnumerable<string> catalogue)
-    {
-        var known = catalogue.ToHashSet(System.StringComparer.OrdinalIgnoreCase);
-        return ToolsNamed.All(known.Contains);
-    }
 }

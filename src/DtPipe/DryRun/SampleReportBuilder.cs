@@ -28,7 +28,6 @@ public static class SampleReportBuilder
         DtPipe.Sessions.ReadOnlyEnforcement enforcement = DtPipe.Sessions.ReadOnlyEnforcement.VerbScanOnly,
         string? branchAlias = null,
         string? checkpointKey = null,
-        string? contractPath = null,
         ITargetConversion? conversion = null)
     {
         var finalSchema = run.FinalSchema();
@@ -60,7 +59,6 @@ public static class SampleReportBuilder
             performanceHints,
             enforcement,
             branchAlias,
-            checkpointKey,
-            contractPath);
+            checkpointKey);
     }
 }

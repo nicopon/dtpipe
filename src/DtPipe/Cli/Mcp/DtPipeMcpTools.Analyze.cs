@@ -24,53 +24,6 @@ namespace DtPipe.Cli.Mcp;
 public partial class DtPipeMcpTools
 {
 
-    internal static string[] SplitArguments(string commandLine)
-    {
-        var args = new List<string>();
-        var current = new System.Text.StringBuilder();
-        bool inDoubleQuotes = false;
-        bool inSingleQuotes = false;
-
-        for (int i = 0; i < commandLine.Length; i++)
-        {
-            char c = commandLine[i];
-
-            if (c == '\\' && i + 1 < commandLine.Length && commandLine[i + 1] == '"')
-            {
-                current.Append('"');
-                i++;
-            }
-            else if (c == '"' && !inSingleQuotes)
-            {
-                inDoubleQuotes = !inDoubleQuotes;
-            }
-            else if (c == '\'' && !inDoubleQuotes)
-            {
-                inSingleQuotes = !inSingleQuotes;
-            }
-            else if (char.IsWhiteSpace(c) && !inDoubleQuotes && !inSingleQuotes)
-            {
-                if (current.Length > 0)
-                {
-                    args.Add(current.ToString());
-                    current.Clear();
-                }
-            }
-            else
-            {
-                current.Append(c);
-            }
-        }
-
-        if (current.Length > 0)
-        {
-            args.Add(current.ToString());
-        }
-
-        return args.ToArray();
-    }
-
-
     /// <summary>
     /// The reader <paramref name="input"/> is for, its route and its query set in the registry; null when no provider answers.
     /// </summary>
@@ -237,24 +190,6 @@ public partial class DtPipeMcpTools
         }
 
         return JsonSerializer.Serialize(cursors, new JsonSerializerOptions { WriteIndented = true });
-    }
-
-
-
-    private static string? TryGetQueryFromJob(JobDefinition job, string componentName)
-    {
-        if (job.ProviderOptions == null) return null;
-
-        var keys = new[] { componentName, componentName + "-reader", componentName + "-writer" };
-        foreach (var key in keys)
-        {
-            if (job.ProviderOptions.TryGetValue(key, out var opts) && opts.TryGetValue("query", out var queryObj))
-            {
-                return queryObj?.ToString();
-            }
-        }
-
-        return null;
     }
 
 }

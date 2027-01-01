@@ -297,18 +297,6 @@ public sealed class StudioServer : IAsyncDisposable
         }
     }
 
-    internal static string Shown(Exception failure) => StudioHttp.Shown(failure);
-
-    internal static string ExpandHome(string path, string? home = null) => WorkspaceRoutes.ExpandHome(path, home);
-
-    internal static string ForRecognition(string yaml) => StudioDesignContext.ForRecognition(yaml);
-
-    internal static string? SecretsRefusal(string yaml) => CoordinatorLink.SecretsRefusal(yaml);
-
-    internal static void RefuseMisusedReferences(string yaml) => BrickSampling.RefuseMisusedReferences(yaml);
-
-    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => BrickSampling.RefuseReferences(yaml, signedIn);
-
     /// <summary>Refuses a request this session's page could not have sent.</summary>
     private void Admit(HttpRequest request)
     {

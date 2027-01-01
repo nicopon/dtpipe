@@ -18,7 +18,6 @@ public class DryRunRenderer
     private const string ColorStep = "yellow";
     private const string ColorNull = "grey";
     private const string ColorDim = "dim";
-    private const string ColorWarning = "yellow";
 
     private const string OutputHeaderNormal = "Output";
     private const string OutputWarningEmoji = "⚠️";

@@ -37,13 +37,10 @@ public sealed class ArrowIpcRowCounter
 
     public long RowCount { get; private set; }
 
-    /// <summary>True once the zero-length metadata marker that ends the stream has been seen.</summary>
-    public bool SawEndOfStream { get; private set; }
-
     /// <summary>
     /// Consumes as much of <paramref name="data"/> as the current framing state allows. Running out
     /// of input mid-message is not an error — a killed producer is expected to do exactly that, and
-    /// <see cref="RowCount"/>/<see cref="SawEndOfStream"/> simply report what was seen so far.
+    /// <see cref="RowCount"/> simply reports what was seen so far.
     /// </summary>
     public void Feed(ReadOnlySpan<byte> data)
     {
@@ -71,10 +68,7 @@ public sealed class ArrowIpcRowCounter
                         int metadataLength = BinaryPrimitives.ReadInt32LittleEndian(_small);
                         _smallFilled = 0;
                         if (metadataLength == 0)
-                        {
-                            SawEndOfStream = true;
                             _state = State.Done;
-                        }
                         else if (metadataLength is < 0 or > MaxMetadataBytes)
                             throw new InvalidDataException(
                                 $"Arrow IPC stream: a message announces {metadataLength} bytes of metadata, beyond the {MaxMetadataBytes} one may hold.");

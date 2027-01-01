@@ -137,7 +137,7 @@ public class ContractEquivalenceTests
         foreach (var t in transformers) schema = await t.InitializeAsync(schema, CancellationToken.None);
 
         var real = new CapturingWriter();
-        IDataWriter writer = sampleMode ? SampleModeSink.Wrap(real) : real;
+        IDataWriter writer = sampleMode ? new SampleModeSink(real) : real;
 
         var tee = new ContractTee();
         var options = sampleMode

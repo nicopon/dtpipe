@@ -41,7 +41,7 @@ internal sealed partial class ExportRunState
     internal IStreamReader Reader = null!;
     internal IDataWriter Writer = null!;
     internal IDataWriter EffectiveWriter = null!;
-    private ISampleModeSink? SampleSink;
+    private SampleModeSink? SampleSink;
     internal DtPipe.Core.Cursor.ICursorTracker? CursorTracker;
     internal IReadOnlyList<PipeColumnInfo> CurrentSchema = System.Array.Empty<PipeColumnInfo>();
     internal Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)> TransformerSchemas = new();
@@ -59,9 +59,6 @@ internal sealed partial class ExportRunState
 
     /// <summary>The content-addressed key this run materialises under, when --checkpoint is set.</summary>
     internal string? CheckpointKey;
-
-    /// <summary>Where this run wrote its contract, when --contract-save is set and a stream completed.</summary>
-    internal string? ContractPath;
 
     /// <summary>How far this sample run could guarantee it would not write. Reported, never assumed.</summary>
     internal DtPipe.Sessions.SampleSafetyVerdict? SafetyVerdict;

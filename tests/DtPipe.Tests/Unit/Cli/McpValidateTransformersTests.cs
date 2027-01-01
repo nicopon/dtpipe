@@ -51,7 +51,6 @@ public class McpValidateTransformersTests
 
         _tools = new DtPipeMcpTools(
             readers,
-            transformers,
             Array.Empty<IDataWriterFactory>(),
             new McpHelpService(readers, transformers, Array.Empty<IDataWriterFactory>(), Array.Empty<IStreamTransformerFactory>()),
             provider);

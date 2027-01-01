@@ -173,8 +173,7 @@ internal sealed partial class ExportRunState
     private async Task PrepareSampleWriterAsync(IReadOnlyList<PipeColumnInfo> exportableSchema, CancellationToken ct)
     {
         CursorTracker = null;
-        var sink = SampleModeSink.Wrap(Writer);
-        SampleSink = sink as ISampleModeSink;
+        var sink = SampleSink = new SampleModeSink(Writer);
         EffectiveWriter = sink;
 
         // The real run reads a target only where the writer says it needs to (ValidateAndMigrateAsync): a sample that read more would
@@ -202,7 +201,7 @@ internal sealed partial class ExportRunState
             ? DtPipe.Core.Validation.SchemaCompatibilityAnalyzer.Analyze(exportableSchema, inspected, (Writer as IHasSqlDialect)?.Dialect)
             : null;
         if (Writer is ITargetConversion conversion && InspectedTarget is { Exists: true } target)
-            ((SampleModeSinkWriter)sink).Conversion = conversion.Into(exportableSchema, target);
+            sink.Conversion = conversion.Into(exportableSchema, target);
         else
             EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, report, exportableSchema);
 
@@ -517,7 +516,6 @@ internal sealed partial class ExportRunState
             Alias);
 
         contract.Write(Options.ContractSave!);
-        ContractPath = Options.ContractSave;
 
         Logger.LogDebug("[Contract] wrote {Path} ({Source}, {Hash})",
             Options.ContractSave, contract.SchemaSource, contract.Hash);

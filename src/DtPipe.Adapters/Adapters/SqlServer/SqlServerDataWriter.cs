@@ -20,7 +20,6 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
         => ColumnTypeRefusals.Collect(schema, f => ColumnTypeRefusals.WideInteger(f) ?? SqlServerColumns.Refusal(f));
 
     private readonly SqlServerWriterOptions _options;
-    private readonly ILogger<SqlServerDataWriter> _logger;
     private readonly ITypeMapper _typeMapper;
     private readonly ISqlDialect _dialect = new SqlServerDialect();
     private readonly List<string> _keyColumns = new();
@@ -33,7 +32,6 @@ public class SqlServerDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDec
     public SqlServerDataWriter(string connectionString, SqlServerWriterOptions options, ILogger<SqlServerDataWriter> logger, ITypeMapper typeMapper) : base(connectionString)
     {
         _options = options;
-        _logger = logger;
         _typeMapper = typeMapper;
     }
 

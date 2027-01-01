@@ -59,14 +59,4 @@ public class MetricsServiceTests
             if (File.Exists(tempFile)) File.Delete(tempFile);
         }
     }
-
-    [Fact]
-    public void LogMemoryUsage_CallsLogger()
-    {
-        // Act
-        _service.LogMemoryUsage();
-
-        // Assert
-        // Verified by non-throwing execution.
-    }
 }

@@ -8,14 +8,13 @@ using DtPipe.Core.Options;
 namespace DtPipe.Cli.Pipeline;
 
 /// <summary>
-/// The single option binder (F8). One implementation serves all binding surfaces:
-/// - <see cref="BindCli"/>: CLI tokens + FlagRegistry (replaces the legacy CLI binder)
-/// - <see cref="BindPairs"/>: pre-extracted (flag, value) transformer groups (replaces the legacy transformer args binder)
-/// - <see cref="BindYaml"/>: YAML provider-options dictionaries (replaces the legacy YAML configuration binder)
+/// The single option binder. One implementation serves all binding surfaces:
+/// - <see cref="BindCli"/>: CLI tokens + FlagRegistry
+/// - <see cref="BindPairs"/>: pre-extracted (flag, value) transformer groups
+/// - <see cref="BindYaml"/>: YAML provider-options dictionaries
 ///
-/// All surfaces resolve property names through <see cref="FlagNameDeriver"/>, share the
-/// arity-driven value-token rule (<see cref="FlagDef.ConsumesNextToken"/>), and enforce
-/// [ComponentOption(Required)] via <see cref="EnforceRequired"/> when asked.
+/// All surfaces resolve property names through <see cref="FlagNameDeriver"/> and share the
+/// arity-driven value-token rule (<see cref="FlagDef.ConsumesNextToken"/>).
 /// </summary>
 public static class OptionBinder
 {
@@ -225,14 +224,6 @@ public static class OptionBinder
     }
 
     /// <summary>
-    /// Whether <paramref name="key"/> names an option of <paramref name="optionsType"/> that would
-    /// bind. Documented examples are checked against this: a key published in a component's help
-    /// that binds nothing teaches a call that silently keeps every default.
-    /// </summary>
-    public static bool Binds(Type optionsType, string key)
-        => FindProperty(optionsType.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite), key) is not null;
-
-    /// <summary>
     /// Why <paramref name="key"/> did not bind, and what to write instead.
     ///
     /// <para>
@@ -345,35 +336,8 @@ public static class OptionBinder
         => value.Split(',').Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Required enforcement + value assignment
+    // Value assignment
     // ─────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Checks every [ComponentOption(Required = true)] property of the target and reports
-    /// unset ones: strict throws listing offenders, otherwise a warning is emitted.
-    /// Not invoked automatically by the bind methods — call sites opt in where a missing
-    /// required option is genuinely fatal at that point in the pipeline setup.
-    /// </summary>
-    public static void EnforceRequired(object target, bool strict)
-    {
-        var offenders = target.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetCustomAttribute<ComponentOptionAttribute>() is { Required: true })
-            .Where(p => IsUnset(p.GetValue(target)))
-            .Select(p => p.Name)
-            .ToList();
-
-        if (offenders.Count == 0) return;
-
-        var message = $"Required option(s) missing on {target.GetType().Name}: {string.Join(", ", offenders)}";
-        if (strict)
-            throw new InvalidOperationException(message);
-        Console.Error.WriteLine($"[dtpipe] Warning: {message}");
-    }
-
-    private static bool IsUnset(object? value)
-        => value is null
-           || (value is string s && s.Length == 0)
-           || (value is not string && !(value is System.Collections.IEnumerable) && Equals(value, Activator.CreateInstance(Nullable.GetUnderlyingType(value.GetType()) ?? value.GetType())));
 
     /// <summary>
     /// Assigns one CLI token to a property, through the same conversion the YAML surface uses.

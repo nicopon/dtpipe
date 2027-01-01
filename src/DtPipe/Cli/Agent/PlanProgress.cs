@@ -140,16 +140,6 @@ internal sealed class PlanProgress
         catch (JsonException) { return false; }
     }
 
-    private static int? Code(string? resultJson)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(resultJson ?? "");
-            return doc.RootElement.TryGetProperty("code", out var c) && c.TryGetInt32(out var code) ? code : null;
-        }
-        catch (JsonException) { return null; }
-    }
-
     /// <summary>Whether an <c>execute-yaml-job</c> result reports a real write (<c>applied: true</c> or <c>mode: "write"</c>).</summary>
     private static bool ReadApplied(string? resultJson)
     {

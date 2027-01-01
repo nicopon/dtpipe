@@ -51,10 +51,9 @@ public class AgentExecutor
 
     private long _turnTokens;
     private readonly Stopwatch _turnClock = new();
-    private readonly AgentTrace? _trace;
 
-    /// <summary>The session's diagnostic record, when one was asked for.</summary>
-    internal AgentTrace? Trace => _trace;
+    // The session's diagnostic record, when one was asked for.
+    private readonly AgentTrace? _trace;
     private bool _traceOpened;
 
     /// <summary>
@@ -175,7 +174,6 @@ public class AgentExecutor
 
     /// <summary>Outcome of one run of the planning loop, including why it stopped.</summary>
     private sealed record PlanningLoopResult(
-        bool Success,
         string? Yaml,
         int Iterations,
         Dictionary<string, int> ToolCounts,
@@ -218,7 +216,6 @@ public class AgentExecutor
             : null;
         var llmCt = llmCancel?.Token ?? ct;
 
-        bool success = false;
         int turnIterations = 1;
         AgentQuestion? pendingQuestion = null;
         string? closingWords = null;
@@ -258,7 +255,6 @@ public class AgentExecutor
                 // as the cancellation a host turns into exit 130 — it is a stated outcome like any
                 // other, and the steps taken so far stay in the trajectory.
                 Trajectory.AddStep(currentStepNum, StoppedStep);
-                success = false;
                 turnOutcome = TurnOutcome.UserInterrupted;
                 break;
             }
@@ -285,7 +281,6 @@ public class AgentExecutor
                 var prefix = failure == TurnOutcome.LlmError ? "LLM Error: " : string.Empty;
                 Trajectory.AddStep(currentStepNum, $"{prefix}{errMsg}",
                     thinking: response.Thinking ?? response.Message.Content, isError: true);
-                success = false;
                 turnOutcome = failure;
                 break;
             }
@@ -308,7 +303,6 @@ public class AgentExecutor
 
                     closingWords = lastMsg.Content;
                     pendingQuestion = AgentQuestion.FromTextualCall(lastMsg.Content);
-                    success = pendingQuestion is null;
                     turnOutcome = pendingQuestion is null ? TurnOutcome.Succeeded : TurnOutcome.AwaitingUserInput;
                 }
                 else
@@ -316,7 +310,6 @@ public class AgentExecutor
                     // No tool call and no text: the model stopped with nothing to show. Not a
                     // success: an empty turn must not read as "done".
                     Trajectory.AddStep(currentStepNum, "Model returned an empty response with no tool call.", isError: true, thinking: currentThinking, usage: currentUsage);
-                    success = false;
                     turnOutcome = TurnOutcome.EmptyResponse;
                 }
                 break;
@@ -436,7 +429,6 @@ public class AgentExecutor
                 messages.Add(new ChatMessage("tool", ack, "ask-user", ToolCallId: askUserCall.Id));
                 toolCounts["ask-user"] = toolCounts.GetValueOrDefault("ask-user", 0) + 1;
 
-                success = false;
                 turnOutcome = TurnOutcome.AwaitingUserInput;
                 break;
             }
@@ -448,7 +440,7 @@ public class AgentExecutor
         if (!string.IsNullOrWhiteSpace(producedYaml))
             Trajectory.LastGeneratedYaml = producedYaml;
 
-        return new PlanningLoopResult(success, producedYaml, turnIterations, toolCounts, turnOutcome, pendingQuestion, closingWords);
+        return new PlanningLoopResult(producedYaml, turnIterations, toolCounts, turnOutcome, pendingQuestion, closingWords);
     }
 
     /// <summary>The system message in force. Read from two places — Messages[0] and the trace — so

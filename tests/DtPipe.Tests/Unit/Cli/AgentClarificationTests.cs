@@ -301,7 +301,6 @@ public class AgentClarificationTests
         var sp = services.BuildServiceProvider();
         var mcpTools = new DtPipeMcpTools(
             sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>(),
-            Array.Empty<IDataTransformerFactory>(),
             sp.GetRequiredService<IEnumerable<IDataWriterFactory>>(),
             sp.GetRequiredService<IMcpHelpService>(),
             sp);

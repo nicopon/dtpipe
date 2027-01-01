@@ -24,7 +24,6 @@ public class ExecuteYamlJobGuardrailTests
         services.AddSingleton<DtPipeMcpTools>(sp =>
             new DtPipeMcpTools(
                sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>(),
-               Array.Empty<IDataTransformerFactory>(),
                sp.GetRequiredService<IEnumerable<IDataWriterFactory>>(),
                sp.GetRequiredService<IMcpHelpService>(),
                sp));

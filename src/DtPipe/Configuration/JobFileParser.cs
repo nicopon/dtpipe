@@ -12,12 +12,8 @@ namespace DtPipe.Configuration;
 /// Parses YAML job files into JobDefinition.
 /// Supports ${{ENV_VAR}} and ${{keyring://alias}} interpolation.
 /// </summary>
-public static partial class JobFileParser
+public static class JobFileParser
 {
-    // Regex to match ${{ENV_VAR}} or ${{keyring://alias}} patterns (double braces to avoid collision with {COLUMN})
-    [GeneratedRegex(@"\$\{\{([^}]+)\}\}", RegexOptions.Compiled)]
-    private static partial Regex EnvVarPattern();
-
     /// <summary>
     /// Parses a YAML job file into a dictionary of JobDefinitions (DAG).
     /// Single-job files are automatically wrapped in a dictionary with key "main".
