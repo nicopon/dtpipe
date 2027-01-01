@@ -113,22 +113,26 @@ public static class ArrowSerializer
             case IDictionary<string, object?> map:
                 return new Dictionary<string, object?>(map);
             case JsonObject json:
-                return json.ToDictionary(entry => entry.Key, entry => Scalar(entry.Value));
+                return Keys(json);
             default:
                 return null;
         }
     }
 
-    // A JSON value as the CLR value it holds; an object or an array as the node it is.
-    private static object? Scalar(JsonNode? node)
+    private static Dictionary<string, object?> Keys(JsonObject json) => json.ToDictionary(entry => entry.Key, entry => ValueOf(entry.Value));
+
+    // A JSON value as the CLR value it holds: an object as a dictionary, an array as a list.
+    private static object? ValueOf(JsonNode? node)
     {
-        if (node is not JsonValue value) return node;
+        if (node is JsonObject json) return Keys(json);
+        if (node is JsonArray array) return array.Select(ValueOf).ToList();
+        if (node is not JsonValue value) return null;
         if (value.TryGetValue<string>(out var s)) return s;
         if (value.TryGetValue<int>(out var i)) return i;
         if (value.TryGetValue<long>(out var l)) return l;
         if (value.TryGetValue<double>(out var d)) return d;
         if (value.TryGetValue<bool>(out var b)) return b;
-        return value.TryGetValue<decimal>(out var m) ? m : node;
+        return value.TryGetValue<decimal>(out var m) ? m : value.GetValue<object>();
     }
 
     /// <summary>The columns of a batch: its schema, and how a row gives the cell of each.</summary>

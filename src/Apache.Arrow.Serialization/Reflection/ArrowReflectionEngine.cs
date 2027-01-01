@@ -10,7 +10,7 @@ public static class ArrowReflectionEngine
 {
     public static Schema GetSchema(Type type)
     {
-        var fields = GetFields(type);
+        var fields = GetFields(type, []);
         if (fields.Count == 0) throw new InvalidOperationException($"Type {type.Name} has no serializable properties.");
         return new Schema(fields, null);
     }
@@ -57,14 +57,21 @@ public static class ArrowReflectionEngine
         return GetLogicalType(value.GetType());
     }
 
-    private static List<Field> GetFields(Type type)
+    /// <param name="type">The type whose properties are the fields.</param>
+    /// <param name="within">The types <paramref name="type"/> is held by, up to the one serialized.</param>
+    private static List<Field> GetFields(Type type, Type[] within)
     {
+        // Described level after level, such a type has no last one: the stack would overflow, which ends the process.
+        if (within.Contains(type))
+            throw new NotSupportedException($"Type {type.Name} holds itself, directly or through another type, and no struct describes that. Serialize a type without this property.");
+        within = [.. within, type];
+
         var fields = new List<Field>();
         var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).OrderBy(p => p.Name).ToArray();
 
         foreach (var prop in properties)
         {
-            var logicalType = GetLogicalType(prop.PropertyType);
+            var logicalType = GetLogicalType(prop.PropertyType, within);
             bool isNullable = Nullable.GetUnderlyingType(prop.PropertyType) != null || !prop.PropertyType.IsValueType;
             fields.Add(ArrowTypeMap.GetField(prop.Name, logicalType, isNullable));
         }
@@ -72,7 +79,9 @@ public static class ArrowReflectionEngine
         return fields;
     }
 
-    public static ArrowTypeResult GetLogicalType(Type type)
+    public static ArrowTypeResult GetLogicalType(Type type) => GetLogicalType(type, []);
+
+    private static ArrowTypeResult GetLogicalType(Type type, Type[] within)
     {
         if (type == typeof(object) || type == typeof(System.Text.Json.Nodes.JsonObject))
             return new ArrowTypeResult(StringType.Default);
@@ -95,8 +104,8 @@ public static class ArrowReflectionEngine
             }
 
             return new ArrowTypeResult(new MapType(
-                ArrowTypeMap.GetField("key", GetLogicalType(keyType), false),
-                ArrowTypeMap.GetField("value", GetLogicalType(valueType), true),
+                ArrowTypeMap.GetField("key", GetLogicalType(keyType, within), false),
+                ArrowTypeMap.GetField("value", GetLogicalType(valueType, within), true),
                 false));
         }
 
@@ -111,12 +120,12 @@ public static class ArrowReflectionEngine
                 if (enu != null) elementType = enu.GetGenericArguments()[0];
             }
 
-            return new ArrowTypeResult(new ListType(ArrowTypeMap.GetField("item", GetLogicalType(elementType ?? typeof(object)), true)));
+            return new ArrowTypeResult(new ListType(ArrowTypeMap.GetField("item", GetLogicalType(elementType ?? typeof(object), within), true)));
         }
 
         if (!type.IsPrimitive && !type.IsValueType || (type.IsValueType && !type.IsPrimitive && !type.IsEnum))
         {
-            return new ArrowTypeResult(new StructType(GetFields(type)));
+            return new ArrowTypeResult(new StructType(GetFields(type, within)));
         }
 
         throw new NotSupportedException($"Type {type.FullName} is not supported.");

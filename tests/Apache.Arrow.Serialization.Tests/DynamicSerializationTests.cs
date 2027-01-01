@@ -1,10 +1,12 @@
 using System;
 using Apache.Arrow;
 using Apache.Arrow.Serialization;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using AwesomeAssertions;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -147,5 +149,62 @@ public class DynamicSerializationTests
 
         second.Schema.FieldsList.Select(f => f.Name).Should().Equal("b");
         ((StringArray)second.Column(0)).GetString(0).Should().Be("x");
+    }
+
+    /// <summary>A JSON object is read to its last level: an object is a struct and an array a list, built by hand or parsed.</summary>
+    [Fact]
+    public void A_JsonObject_Gives_Its_Objects_And_Its_Arrays()
+    {
+        var built = new JsonObject
+        {
+            ["id"] = 1,
+            ["user"] = new JsonObject { ["name"] = "Alice", ["since"] = new DateTime(2026, 5, 4) },
+            ["items"] = new JsonArray(new JsonObject { ["sku"] = "A1", ["n"] = 2 }, new JsonObject { ["sku"] = "A2", ["n"] = null }),
+        };
+        var parsed = JsonNode.Parse("""{"id":1,"user":{"name":"Alice"},"items":[{"sku":"A1","n":2},{"sku":"A2","n":null}],"tags":["a","b"]}""")!.AsObject();
+
+        var items = new[] { new Dictionary<string, object?> { ["n"] = 2, ["sku"] = "A1" }, new Dictionary<string, object?> { ["n"] = null, ["sku"] = "A2" } };
+        Cells(built).Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["id"] = 1,
+            ["items"] = items,
+            ["user"] = new Dictionary<string, object?> { ["name"] = "Alice", ["since"] = new DateTime(2026, 5, 4) },
+        });
+        Cells(parsed).Should().BeEquivalentTo(new Dictionary<string, object?>
+        {
+            ["id"] = 1,
+            ["items"] = items,
+            ["tags"] = new[] { "a", "b" },
+            ["user"] = new Dictionary<string, object?> { ["name"] = "Alice" },
+        });
+    }
+
+    private static Dictionary<string, object?> Cells(JsonObject row)
+    {
+        using var batch = ArrowSerializer.Serialize([row]);
+        return batch.Schema.FieldsList.Select((field, i) => (field.Name, Value: ArrowTypeMap.GetValue(batch.Column(i), 0, field))).ToDictionary(cell => cell.Name, cell => cell.Value);
+    }
+
+    private sealed class Employee
+    {
+        public int Id { get; set; }
+        public Employee? Manager { get; set; }
+    }
+
+    private sealed class Folder
+    {
+        public string Name { get; set; } = "";
+        public List<Folder> Children { get; set; } = [];
+    }
+
+    /// <summary>Described to its last level, a type that holds itself would overflow the stack, which ends the process.</summary>
+    [Fact]
+    public void A_Type_That_Holds_Itself_Is_Refused_Naming_It()
+    {
+        var employee = () => ArrowSerializer.Serialize([new Employee { Id = 1 }]);
+        var folder = () => ArrowSerializer.Serialize([new Folder { Name = "root" }]);
+
+        employee.Should().Throw<NotSupportedException>().WithMessage("Type Employee holds itself*");
+        folder.Should().Throw<NotSupportedException>().WithMessage("Type Folder holds itself*");
     }
 }
