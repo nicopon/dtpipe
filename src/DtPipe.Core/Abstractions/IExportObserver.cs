@@ -20,8 +20,7 @@ public interface IExportObserver
     IExportProgress CreateProgressReporter(bool isInteractive, IReadOnlyList<string> transformerNames, bool suppressLiveTui = false, string? branchName = null, bool suppressCompletionOutput = false);
 
     // Sample mode — rendering only. The run already happened, on the real execution path;
-    // the observer is handed what it produced. The old name said "run", which is precisely
-    // the confusion that let a second engine live behind this interface.
+    // the observer is handed what it produced.
     Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default);
 
     // Column type inference suggestion (shown during --dry-run or --auto-column-types for text sources like CSV)

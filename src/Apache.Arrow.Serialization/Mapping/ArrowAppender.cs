@@ -27,7 +27,7 @@ namespace Apache.Arrow.Serialization.Mapping;
 /// <remarks>
 /// <see cref="ArrowTypeMap.CompileValueReader"/> is the reading this mirrors: a value it reads from a column
 /// appends back to the same value. Every writer of a cell from a CLR value goes through here, so a cell is
-/// written alike whichever step hands it on: a rule copied into one caller drifted from the others unseen.
+/// written alike whichever step hands it on: a rule copied into one caller would drift from the others unseen.
 /// </remarks>
 public sealed class ArrowAppender : IArrowArrayBuilder
 {

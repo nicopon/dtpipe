@@ -1,6 +1,6 @@
 # DtPipe.Core
 
-The core pipeline engine for DtPipe. Contains all abstractions, models, and pipeline logic with **no external dependencies** beyond `Microsoft.Extensions.Logging.Abstractions`.
+The core pipeline engine for DtPipe: the abstractions, the models and the pipeline logic. It depends on `Apache.Arrow` and `Microsoft.Extensions.Logging.Abstractions`, and on no provider.
 
 > Suitable for use as a standalone NuGet package in custom ETL pipelines.
 
@@ -18,9 +18,10 @@ The core pipeline engine for DtPipe. Contains all abstractions, models, and pipe
 
 ```
 DtPipe.Core/
-├── Abstractions/       # Core interfaces (row and columnar)
+├── Abstractions/       # Core interfaces, ISqlDialect among them
 ├── Attributes/         # [ComponentOption] attribute
-├── Dialects/           # ISqlDialect, SQL generation helpers
+├── Cursor/             # Cursors of incremental runs
+├── Expressions/        # @file and ${{NAME}} in the values of an option
 ├── Helpers/            # Shared utility helpers
 ├── Infrastructure/     # Arrow type mapping, schema factory, rows to batches
 │   └── Arrow/
@@ -28,7 +29,7 @@ DtPipe.Core/
 ├── Options/            # IOptionSet, IQueryAwareOptions, IKeyAwareOptions, OptionsRegistry
 ├── Pipelines/          # PipelineSegment, DAG orchestration
 │   └── Dag/
-├── Security/           # SQL query validator
+├── Security/           # Secrets kept out of messages, what an agent may run
 └── Validation/         # Schema and constraint validators
 ```
 
@@ -105,12 +106,11 @@ Headless execution goes through `DagOrchestrator` — even a single-branch (line
 run goes through it once, giving uniform cancellation and channel wiring:
 
 ```csharp
-var orchestrator = new DagOrchestrator(logger, channelRegistry, readerFactories);
+var orchestrator = new DagOrchestrator(logger, new MemoryChannelRegistry());
 var job = new JobDefinition { Input = "csv:in.csv", Output = "parquet:out.parquet" };
 var dag = new JobDagDefinition
 {
-    // BranchDefinition.FromJob is the one projection from a job to a branch; building the
-    // record by hand is how four call sites drifted apart.
+    // BranchDefinition.FromJob is the one projection from a job to a branch.
     Branches = new[] { BranchDefinition.FromJob("main", job) }
 };
 

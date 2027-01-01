@@ -67,10 +67,9 @@ public class ProviderConfigurationService
 
                     // Shared plain key ("csv:" feeding both sides of a same-named pair): some keys
                     // legitimately target only one side. Those are dropped here, before the binder
-                    // sees them, rather than silenced inside it — silencing was a single switch
-                    // that also swallowed a key NEITHER side declares, so a misspelling under
-                    // "pg:" was lost without a word and --strict-bindings, whose whole job is to
-                    // refuse exactly that, never got a verdict.
+                    // sees them, rather than silenced inside it: a key NEITHER side declares, such as
+                    // a misspelling under "pg:", still reaches it and gets its warning, or its refusal
+                    // under --strict-bindings.
                     var sibling = _contributors.OfType<IDataFactory>().FirstOrDefault(s =>
                         !ReferenceEquals(s, factory)
                         && (s is IDataWriterFactory) != isWriter

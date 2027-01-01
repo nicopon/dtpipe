@@ -17,7 +17,6 @@ public class CompletionCommand : Command
 
     public CompletionCommand() : base(CommandName, CommandDescription)
     {
-        // Hidden = true; // No longer hidden, user wants to use it explicitly
         // Shell argument is OPTIONAL — auto-detected if omitted
         var shellArg = new Argument<string>("shell")
         {
