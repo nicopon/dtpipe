@@ -6,7 +6,6 @@ using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Microsoft.Data.Sqlite;
 
@@ -67,13 +66,7 @@ public sealed class SqliteReader : AdoColumnarReader
                 ? column
                 : column.Rewritten(PipeColumnInfo.UnseenType(column.Field)));
         }
-        Columns = columns;
-
-        // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
-        Schema = ArrowSchemaFactory.Create(Columns);
-
-        // SQLite CLR types: long, double, string, byte[] — no special consumers needed
-        Config = DeclaredConversion();
+        Publish(columns);
     }
 
     /// <summary>Rows the probe reads at most to find the first value of a column the driver typed as a blob.</summary>

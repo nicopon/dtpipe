@@ -73,7 +73,7 @@ public static class AdoToArrow
         // The batch the current row completes, or null while it is not full.
         public RecordBatch? Consume()
         {
-            _consumer ??= new CompositeAdoConsumer(_reader, _schema, _consumerFactory);
+            _consumer ??= new CompositeAdoConsumer(_schema, _consumerFactory);
             _consumer.ConsumeRow(_reader, ++_record);
             _rows++;
 

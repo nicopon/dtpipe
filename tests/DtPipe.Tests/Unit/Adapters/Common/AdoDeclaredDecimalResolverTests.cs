@@ -67,6 +67,17 @@ public class AdoDeclaredDecimalResolverTests
         Assert.IsType<Int64Type>(type);
     }
 
+    /// <summary>A column published as text (<see cref="object"/>) keeps its mark in its batches: a contract taken over rows is the one taken over none.</summary>
+    [Fact]
+    public void A_Column_Keeps_The_Marks_Of_Its_Published_Field()
+    {
+        var published = new PipeColumnInfo("v", typeof(object), true);
+
+        var resolved = new ProbeReader(published).Published(new TestColumn("v", typeof(object), 0));
+
+        Assert.True(PipeColumnInfo.IsDeclaredText(ArrowTypeMap.GetField("v", resolved)));
+    }
+
     private static (int Precision, int Scale) Shape(IArrowType type)
         => type is Decimal128Type d ? (d.Precision, d.Scale) : throw new InvalidOperationException(type.Name);
 
@@ -81,6 +92,8 @@ public class AdoDeclaredDecimalResolverTests
         public override Task OpenAsync(CancellationToken ct = default) => Task.CompletedTask;
 
         public IArrowType Resolve(DbColumn column) => DeclaredTypeResolver(column).ArrowType;
+
+        public ArrowTypeResult Published(DbColumn column) => DeclaredTypeResolver(column);
     }
 
     private sealed class TestColumn : DbColumn

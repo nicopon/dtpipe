@@ -1,6 +1,4 @@
 using System.Data;
-using Apache.Arrow.Ado;
-using Apache.Arrow.Types;
 using DtPipe.Core.Abstractions;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -15,8 +13,6 @@ namespace DtPipe.Adapters.MySql;
 /// </summary>
 public sealed class MySqlReader : AdoColumnarReader
 {
-    private Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
-
     public MySqlReader(string connectionString, string query, int queryTimeout = 0)
         : this(connectionString, new SourceStatement(query), queryTimeout)
     {
@@ -43,7 +39,8 @@ public sealed class MySqlReader : AdoColumnarReader
 
         var dbColumns = ((MySqlDataReader)Reader).GetColumnSchema();
 
-        // Build PipeColumnInfo from DB schema (CLR types) — authoritative for DtPipe pipeline
+        // MySQL has no UUID type; MySqlConnector surfaces CHAR(36) columns as Guid under its default GuidFormat, and such a
+        // column is published as one.
         var columns = new List<PipeColumnInfo>(dbColumns.Count);
         foreach (var col in dbColumns)
         {
@@ -58,28 +55,8 @@ public sealed class MySqlReader : AdoColumnarReader
                 Scale: (int?)col.NumericScale
             ));
         }
-        Columns = columns;
-
-        // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
-        Schema = ArrowSchemaFactory.Create(Columns);
-
-        // MySQL has no UUID type; MySqlConnector surfaces CHAR(36) columns as Guid under its
-        // default GuidFormat. Route those through the same consumer SQL Server uses so the value
-        // lands as canonical arrow.uuid bytes rather than a 36-character string.
-        var guidColumnIndexes = new HashSet<int>(
-            dbColumns.Select((c, i) => (c, i))
-                     .Where(x => x.c.DataType == typeof(Guid))
-                     .Select(x => x.i));
-
-        Config = DeclaredConversion();
-
-        _consumerFactory = (arrowType, colIdx) =>
-            guidColumnIndexes.Contains(colIdx)
-                ? new GuidAsBytesConsumer(colIdx)
-                : AdoConsumerFactory.Create(arrowType, colIdx);
+        Publish(columns);
     }
-
-    protected override Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => _consumerFactory;
 
     /// <summary>
     /// MySqlConnector reports a DATE column as <see cref="DateTime"/>; the column holds a date, and

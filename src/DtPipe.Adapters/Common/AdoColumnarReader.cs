@@ -85,18 +85,24 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     }
 
     /// <summary>
-    /// The one type resolver the ADO readers share: the CLR type and the declared decimal
-    /// precision and scale come from <see cref="Columns"/> (matched by ordinal), so the Arrow
-    /// batches carry the width the source declared. A decimal that declares none keeps
-    /// <c>ArrowTypeMap.DefaultDecimalType</c>.
+    /// Publishes the columns of the open result: their schema, and the conversion its rows are read by. Every ADO reader calls it
+    /// once from <see cref="OpenAsync"/>, so the schema of a batch is the one published.
     /// </summary>
-    protected Func<DbColumn, Apache.Arrow.Serialization.Mapping.ArrowTypeResult> DeclaredTypeResolver => col =>
+    private protected void Publish(IReadOnlyList<PipeColumnInfo> columns)
     {
-        var declared = Published(col);
-        var clrType = declared?.ClrType ?? col.DataType ?? typeof(string);
-        clrType = Nullable.GetUnderlyingType(clrType) ?? clrType;
-        return ArrowTypeMapper.GetLogicalType(clrType, declared?.Precision, declared?.Scale);
-    };
+        Columns = columns;
+        Schema = ArrowSchemaFactory.Create(columns);
+        Config = DeclaredConversion();
+    }
+
+    /// <summary>
+    /// The one type resolver the ADO readers share: a column of the batches is the field <see cref="Columns"/> publishes for it
+    /// (matched by ordinal), its decimal width and its marks included, whatever the driver reports. A column nobody published
+    /// takes the type the driver gives it.
+    /// </summary>
+    protected Func<DbColumn, ArrowTypeResult> DeclaredTypeResolver => col => Published(col)?.Field is { } published
+        ? new ArrowTypeResult(published.DataType, published.HasMetadata ? published.Metadata : null)
+        : ArrowTypeMapper.GetLogicalType(col.DataType ?? typeof(string));
 
     /// <summary>
     /// The conversion every ADO reader hands its rows to, built once <see cref="Columns"/> is set: a column has the type and
@@ -149,7 +155,12 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
         }
     }
 
-    protected virtual Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => null;
+    /// <summary>
+    /// What reads each column of the result, by its type and its ordinal. A UUID is told by its field: <c>Apache.Arrow.Ado</c> has
+    /// no consumer for the sixteen bytes it is stored in.
+    /// </summary>
+    protected virtual Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => (type, ordinal)
+        => ArrowTypeMap.IsUuid(Schema!.GetFieldByIndex(ordinal)) ? new GuidAsBytesConsumer(ordinal) : AdoConsumerFactory.Create(type, ordinal);
 
     /// <summary>
     /// Releases <see cref="Reader"/>. A reader that did not reach the end of its result cancels

@@ -15,20 +15,13 @@ internal sealed class CompositeAdoConsumer : IDisposable
     private readonly IAdoConsumer[] _consumers;
     private readonly Schema _schema;
 
-    /// <summary>
-    /// Gets the Arrow schema used by this consumer.
-    /// </summary>
-    public Schema Schema => _schema;
-
-    /// <param name="reader">The data reader (used only for schema introspection if needed).</param>
     /// <param name="mappedSchema">The Arrow schema describing the columns to consume.</param>
     /// <param name="consumerFactory">
     /// Optional factory for creating per-column consumers. When null, <see cref="AdoConsumerFactory.Create"/>
     /// is used. Inject a custom factory to handle provider-specific type quirks
     /// (e.g. a Guid-returning column mapped to BinaryType).
     /// </param>
-    public CompositeAdoConsumer(DbDataReader reader, Schema mappedSchema,
-        Func<IArrowType, int, IAdoConsumer>? consumerFactory = null)
+    public CompositeAdoConsumer(Schema mappedSchema, Func<IArrowType, int, IAdoConsumer>? consumerFactory = null)
     {
         _schema = mappedSchema;
         _consumers = new IAdoConsumer[_schema.FieldsList.Count];
