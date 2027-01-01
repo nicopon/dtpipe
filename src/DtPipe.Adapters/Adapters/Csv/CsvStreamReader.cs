@@ -272,17 +272,17 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         using var csv = Parsed(Decoded(fs));
         var headers = await ReadHeadersAsync(csv);
 
-        // Per-column sample values
         var samples = headers.Select(_ => new List<string>()).ToArray();
         int rowCount = 0;
 
-        while (rowCount < sampleRows && await csv.ReadAsync())
+        // The names of a file without a header come from its first row, which is the current record.
+        var current = !_options.HasHeader && headers.Length > 0;
+        while (rowCount < sampleRows && (current || await csv.ReadAsync()))
         {
+            current = false;
             for (int i = 0; i < headers.Length; i++)
             {
-                var raw = csv.GetField(i) ?? "";
-                if (!string.IsNullOrWhiteSpace(raw))
-                    samples[i].Add(raw);
+                if (csv.GetField(i) is { } cell && !string.IsNullOrWhiteSpace(cell)) samples[i].Add(cell);
             }
             rowCount++;
         }
