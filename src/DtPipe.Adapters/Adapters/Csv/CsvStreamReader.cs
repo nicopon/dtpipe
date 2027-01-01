@@ -84,34 +84,8 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             _streamReader = Decoded(_stream, bufferSize: 65536, leaveOpen: true);
         }
 
-        var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-        {
-            Delimiter = _options.Separator,
-            HasHeaderRecord = _options.HasHeader,
-            MissingFieldFound = null,
-            BadDataFound = null
-        };
-
-        _csvReader = new CsvReader(_streamReader, config, leaveOpen: true);
-
-        if (_options.HasHeader)
-        {
-            await _csvReader.ReadAsync();
-            _csvReader.ReadHeader();
-            _headers = _csvReader.HeaderRecord ?? Array.Empty<string>();
-        }
-        else
-        {
-            if (await _csvReader.ReadAsync())
-            {
-                var fieldCount = _csvReader.Parser.Count;
-                _headers = Enumerable.Range(0, fieldCount).Select(i => $"Column{i}").ToArray();
-            }
-            else
-            {
-                _headers = Array.Empty<string>();
-            }
-        }
+        _csvReader = Parsed(_streamReader, leaveOpen: true);
+        _headers = await ReadHeadersAsync(_csvReader);
 
         if (!string.IsNullOrWhiteSpace(_options.Schema))
         {
@@ -125,7 +99,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
 
         // Build column parsers from --column-types option (or auto-inferred types)
-        var typeOverrides = ParseColumnTypesOption(_options.ColumnTypes);
+        var typeOverrides = TextColumnTypes.Declared(_options.ColumnTypes);
 
         var unseen = false;
 
@@ -141,10 +115,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
                 if (inferred.Count > 0)
                 {
                     _autoAppliedTypes = inferred;
-                    typeOverrides = inferred
-                        .Select(kv => (kv.Key, Type: ResolveHintToClrType(kv.Value)))
-                        .Where(x => x.Type != null)
-                        .ToDictionary(x => x.Key, x => x.Type!, StringComparer.OrdinalIgnoreCase);
+                    typeOverrides = inferred.ToDictionary(kv => kv.Key, kv => TypeHelper.ParseTypeHint(kv.Value)!, StringComparer.OrdinalIgnoreCase);
                 }
             }
             // A remote input's fault is never a type that cannot be inferred: taken for one, it would end in text
@@ -191,6 +162,25 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     private StreamReader Decoded(Stream stream, int bufferSize = -1, bool leaveOpen = false) =>
         TextDecoding.Read(stream, _options.Encoding, "CSV", _input.DisplayName, bufferSize, leaveOpen);
+
+    private CsvReader Parsed(StreamReader text, bool leaveOpen = false) => new(text, new CsvConfiguration(CultureInfo.InvariantCulture)
+    {
+        Delimiter = _options.Separator,
+        HasHeaderRecord = _options.HasHeader,
+        MissingFieldFound = null,
+        BadDataFound = null
+    }, leaveOpen);
+
+    /// <summary>The names the header gives the columns, or one per cell of the first row of a file without a header, which is then the current record.</summary>
+    private async Task<string[]> ReadHeadersAsync(CsvReader csv)
+    {
+        var any = await csv.ReadAsync();
+        if (!_options.HasHeader)
+            return any ? [.. Enumerable.Range(0, csv.Parser.Count).Select(i => $"Column{i}")] : [];
+
+        csv.ReadHeader();
+        return csv.HeaderRecord ?? [];
+    }
 
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
@@ -277,32 +267,10 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     /// <summary>The types the first rows suggest, and how many rows were read for it: none leaves every type unknown.</summary>
     private async Task<(IReadOnlyDictionary<string, string> Types, int Rows)> SampleColumnTypesAsync(int sampleRows, CancellationToken ct)
     {
-        var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-        {
-            Delimiter = _options.Separator,
-            HasHeaderRecord = _options.HasHeader,
-            MissingFieldFound = null,
-            BadDataFound = null
-        };
-
-        // Use a separate stream handle so we don't interfere with the main reader
+        // A stream of its own: the one the run reads stays at its first row.
         await using var fs = await _input.OpenReadAsync(ct);
-        using var sr = Decoded(fs);
-        using var csv = new CsvReader(sr, config);
-
-        string[] headers;
-        if (_options.HasHeader)
-        {
-            await csv.ReadAsync();
-            csv.ReadHeader();
-            headers = csv.HeaderRecord ?? Array.Empty<string>();
-        }
-        else
-        {
-            if (!await csv.ReadAsync()) return (new Dictionary<string, string>(), 0);
-            var count = csv.Parser.Count;
-            headers = Enumerable.Range(0, count).Select(i => $"Column{i}").ToArray();
-        }
+        using var csv = Parsed(Decoded(fs));
+        var headers = await ReadHeadersAsync(csv);
 
         // Per-column sample values
         var samples = headers.Select(_ => new List<string>()).ToArray();
@@ -322,8 +290,7 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         var suggestions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < headers.Length; i++)
         {
-            var hint = InferTypeHint(samples[i]);
-            if (hint != null) suggestions[headers[i]] = hint;
+            if (TextColumnTypes.Infer(samples[i], ReadBool) is { } hint) suggestions[headers[i]] = hint;
         }
         return (suggestions, rowCount);
     }
@@ -352,94 +319,32 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
     }
 
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-    /// <summary>Parses "Col1:type1,Col2:type2" into a name → CLR type dictionary.</summary>
-    private static Dictionary<string, Type> ParseColumnTypesOption(string spec)
-    {
-        var result = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(spec)) return result;
-
-        foreach (var entry in spec.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var idx = entry.IndexOf(':');
-            if (idx <= 0) continue;
-            var name = entry[..idx].Trim();
-            var typeName = entry[(idx + 1)..].Trim();
-            result[name] = DtPipe.Core.Helpers.TypeHelper.RequireTypeHint("--column-types", name, typeName);
-        }
-        return result;
-    }
-
-    /// <summary>Maps a hint string to the CLR type the column will carry in the pipeline.</summary>
-    private static Type? ResolveHintToClrType(string hint) => DtPipe.Core.Helpers.TypeHelper.ParseTypeHint(hint);
-
     /// <summary>
     /// The parser of a non-empty cell, null for a column kept as text: <see cref="TypedTextCell.ParserOf"/>, but for the two
-    /// types CSV spells its own way: a uuid also reads in base64, and <c>yes</c> and <c>no</c> read in lower case only.
+    /// types CSV spells its own way.
     /// </summary>
     private static Func<string, object?>? BuildParser(Type clrType)
+        => clrType == typeof(Guid) ? ReadUuid
+         : clrType == typeof(bool) ? ReadBool
+         : TypedTextCell.ParserOf(clrType);
+
+    /// <summary>A uuid in its usual form, or the base64 of its bytes as <see cref="Guid.ToByteArray()"/> gives them.</summary>
+    private static object ReadUuid(string text)
     {
-        if (clrType == typeof(Guid))
-            return static s =>
-            {
-                // Standard UUID string format: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-                if (Guid.TryParse(s, out var g)) return g;
-                // Base64 (24-char) fallback — stored as raw bytes, re-interpret as RFC 4122
-                if (s.Length == 24 && s.EndsWith("==", StringComparison.Ordinal))
-                {
-                    try
-                    {
-                        var bytes = Convert.FromBase64String(s);
-                        if (bytes.Length == 16)
-                            // Base64 bytes were produced by Guid.ToByteArray() → reconstruct Guid
-                            return new Guid(bytes);
-                    }
-                    catch { /* fall through */ }
-                }
-                return TypedTextCell.Unreadable;
-            };
+        if (Guid.TryParse(text, out var value)) return value;
 
-        if (clrType == typeof(bool))
-            return static s =>
-            {
-                if (bool.TryParse(s, out var b)) return b;
-                return s switch { "1" or "yes" or "true" => true, "0" or "no" or "false" => false, _ => TypedTextCell.Unreadable };
-            };
-
-        return TypedTextCell.ParserOf(clrType);
+        Span<byte> bytes = stackalloc byte[16];
+        return text.Length == 24 && Convert.TryFromBase64String(text, bytes, out var written) && written == bytes.Length
+            ? new Guid(bytes)
+            : TypedTextCell.Unreadable;
     }
 
-    /// <summary>
-    /// Infers the most specific type hint for a list of sample string values.
-    /// Returns null when all values are strings with no detectable pattern.
-    /// </summary>
-    private static string? InferTypeHint(List<string> samples)
-    {
-        if (samples.Count == 0) return null;
-
-        // Try each type in precedence order — first one that matches ALL samples wins
-        bool allMatch(Func<string, bool> test) => samples.All(test);
-
-        if (allMatch(s => Guid.TryParse(s, out _)))
-            return "uuid";
-
-        if (allMatch(s => TextNumber.TryReadInteger<long>(s, out _)))
+    /// <summary><c>true</c> and <c>false</c> in any case; <c>yes</c> and <c>no</c> in lower case only.</summary>
+    private static object ReadBool(string text)
+        => bool.TryParse(text, out var value) ? value : text switch
         {
-            // Prefer int32 when all values fit
-            return samples.All(s => TextNumber.TryReadInteger<int>(s, out _))
-                ? "int32" : "int64";
-        }
-
-        if (TextNumber.InferHint(samples) is { } number)
-            return number;
-
-        if (allMatch(s => bool.TryParse(s, out _) || s is "0" or "1" or "yes" or "no"))
-            return "bool";
-
-        if (allMatch(TypedTextCell.ReadsAsDate))
-            return "datetime";
-
-        return null;
-    }
+            "1" or "yes" => true,
+            "0" or "no" => false,
+            _ => TypedTextCell.Unreadable
+        };
 }

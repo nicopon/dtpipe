@@ -105,6 +105,18 @@ public class JsonLColumnTypesTests : IDisposable
         }
     }
 
+    /// <summary>A column whose type is missing is refused, never left out of the file's columns.</summary>
+    [Fact]
+    public async Task An_Entry_Without_A_Type_Is_Refused_By_Its_Column()
+    {
+        await using var reader = new JsonLStreamReader(Source("""{"id":1,"n":2}"""), new JsonLReaderOptions { ColumnTypes = "id:int64,n:" });
+
+        var open = () => reader.OpenAsync();
+
+        (await open.Should().ThrowAsync<InvalidOperationException>()).Which.Message
+            .Should().Contain("--column-types").And.Contain("'n'");
+    }
+
     [Fact]
     public async Task Under_A_Path_The_Refusal_Names_The_Record()
     {

@@ -42,8 +42,9 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private bool _isRecursiveSearch;
 
     private readonly bool _isResetSupported;
-    private readonly ColumnsByName<XmlTypedColumn> _columnParsers = new();
-    private Dictionary<string, Type>? _typeOverrides;
+    // How each value that has a type is read, by its dot path. A declared type comes before an inferred one.
+    private readonly ColumnsByName<XmlTypedColumn> _typed = new();
+    private Dictionary<string, Type> _declared = [];
     private IReadOnlyDictionary<string, string>? _autoAppliedTypes;
 
     // Gives each value of a record to its column, and refuses an element, an attribute or a text of its own (_value) the schema
@@ -87,8 +88,8 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
         InitializePathMatcher();
 
-        _typeOverrides = XmlTypeInferrer.ParseColumnTypesOption(_options.ColumnTypes);
-        XmlTypeInferrer.AddColumnParsers(_columnParsers, _typeOverrides, sampledRows: null);
+        _declared = TextColumnTypes.Declared(_options.ColumnTypes);
+        foreach (var (path, type) in _declared) _typed.TryAdd(path, XmlTypedColumn.Of(type));
     }
 
     public async Task OpenAsync(CancellationToken ct = default)
@@ -99,25 +100,23 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         if (_options.AutoColumnTypes && _options.MaxSample > 0 && string.IsNullOrWhiteSpace(_options.Schema))
         {
             await KeepSampleAsync(ct);
-            var inferred = await InferColumnTypesAsync(_options.MaxSample, ct);
-            _autoAppliedTypes = inferred;
-            XmlTypeInferrer.AddColumnParsers(
-                _columnParsers,
-                inferred.Select(kvp => KeyValuePair.Create(kvp.Key, XmlTypeInferrer.ResolveHintToClrType(kvp.Value) ?? typeof(string))),
-                _options.MaxSample);
+            _autoAppliedTypes = await InferColumnTypesAsync(_options.MaxSample, ct);
+            foreach (var (path, hint) in _autoAppliedTypes)
+                if (!_declared.ContainsKey(path)) _typed.TryAdd(path, XmlTypedColumn.Of(TypeHelper.ParseTypeHint(hint)!, _options.MaxSample));
             for (var i = 0; i < _kept?.Count; i++) _kept[i] = Retyped(_kept[i], "", i + 1);
         }
 
         // The schema — priority: Schema (Arrow JSON) > TypeOverrides > inference
         if (!string.IsNullOrWhiteSpace(_options.Schema))
         {
-            BuildSchemaFromArrowJson(_options.Schema);
-            _shape = RecordShape.Of(Schema!, sampled: null);
-            // reader is already positioned at 0 — no extra pass needed
+            var schema = NestedTextColumns.Declared(ArrowSchemaSerializer.Deserialize(_options.Schema));
+            AddTyped(schema.FieldsList, "");
+            Publish(schema, "declared by a schema");
+            _shape = RecordShape.Of(schema, sampled: null);
         }
-        else if (CanBuildSchemaFromTypeOverrides())
+        else if (DeclaresEveryColumn())
         {
-            BuildSchemaFromTypeOverrides();
+            Publish(new Schema(_declared.Select(column => ArrowTypeMapper.GetField(column.Key, column.Value)), null), "declared by --column-types");
             _shape = RecordShape.Projecting(Schema!);
         }
         else
@@ -136,40 +135,37 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         }
     }
 
-    private void BuildSchemaFromArrowJson(string schemaJson)
+    private void Publish(Schema schema, string source)
     {
-        var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
-        Schema = arrowSchema;
-        Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
-        XmlTypeInferrer.AddColumnParsers(_columnParsers, arrowSchema.FieldsList);
-        _logger.LogInformation("XmlStreamReader: Schema loaded from JSON ({Count} fields). Path: {Path}",
-            arrowSchema.FieldsList.Count, _options.Path);
+        Schema = schema;
+        Columns = ArrowSchemaFactory.ToPipeColumns(schema);
+        _logger.LogInformation("XML: {Count} columns {Source}. Path: {Path}", Columns.Count, source, _options.Path);
     }
 
     /// <summary>
-    /// Returns true when the schema can be built directly from the declared column types,
-    /// skipping the file-scan inference pass. Requires all declared columns to be top-level
-    /// (no dot-path notation) so that the struct shape is fully known without reading the file.
+    /// The typed values of a declared schema, at every depth: a field of a struct has its dot path, and an item of a list the path of the
+    /// list, as a repeated element has. A decimal reads at the width it declares.
     /// </summary>
-    private bool CanBuildSchemaFromTypeOverrides()
+    private void AddTyped(IEnumerable<Field> fields, string under)
     {
-        return (!_options.AutoColumnTypes || _options.MaxSample <= 0)
-            && _typeOverrides != null
-            && _typeOverrides.Count > 0
-            && _typeOverrides.Keys.All(k => !k.Contains('.'));
+        foreach (var field in fields)
+        {
+            var path = under + field.Name;
+            var value = field;
+            while (value.DataType is ListType list) value = list.ValueField;
+            if (value.DataType is StructType structure) AddTyped(structure.Fields, path + ".");
+            else _typed.TryAdd(path, XmlTypedColumn.Of(ArrowTypeMapper.GetClrTypeFromField(value), width: DecimalWidth.Of(value)));
+        }
     }
 
-    private void BuildSchemaFromTypeOverrides()
-    {
-        var fields = new List<Field>();
-        foreach (var kvp in _typeOverrides!)
-        {
-            fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.LogicalTypeOf(kvp.Value))));
-        }
-        Columns = fields.Select(f => new PipeColumnInfo(f)).ToList();
-        Schema = new Schema(fields, null);
-        _logger.LogInformation("XmlStreamReader: Built schema from explicit column types ({Count} columns, single-pass mode).", fields.Count);
-    }
+    /// <summary>
+    /// Whether <c>--column-types</c> alone gives the schema, with no sample to read: every column it declares is a whole one, none a
+    /// part of a struct whose other fields only a record shows.
+    /// </summary>
+    private bool DeclaresEveryColumn()
+        => (!_options.AutoColumnTypes || _options.MaxSample <= 0)
+            && _declared.Count > 0
+            && !_declared.Keys.Any(path => path.Contains('.'));
 
     /// <summary>Brings a source that can be read again back to its first record.</summary>
     private async Task ResetReaderAsync()
@@ -369,56 +365,8 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             if (++count >= _options.MaxSample) break;
         }
 
-        _mergedSchemaDict = merged;
-        UpdateSchemaFromMerged();
-    }
-
-
-    private void UpdateSchemaFromMerged()
-    {
-        var fields = new List<Field>();
-        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // 1. Add columns from the top-level keys of the merged schema record
-        if (_mergedSchemaDict != null)
-        {
-            foreach (var kvp in _mergedSchemaDict)
-            {
-                var name = kvp.Key;
-                var sampleValue = kvp.Value;
-
-                var (_, logical) = InferTypes(sampleValue, name);
-                fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(name, logical)));
-                seenPaths.Add(name);
-            }
-        }
-
-        // 2. Add columns from auto-inference that were discovered during sampling
-        // (Only include TOP-LEVEL keys gathered from other nodes to handle sparse schemas)
-        if (_autoAppliedTypes != null)
-        {
-            foreach (var kvp in _autoAppliedTypes)
-            {
-                // If it's a top-level key (no dots) and hasn't been seen yet, add it
-                if (!kvp.Key.Contains('.') && !seenPaths.Contains(kvp.Key))
-                {
-                    fields.Add(NestedTextColumns.Declared(XmlTypeInferrer.FieldFor(kvp.Key, XmlTypeInferrer.ResolveHintToLogicalType(kvp.Value))));
-                    seenPaths.Add(kvp.Key);
-                }
-            }
-        }
-
-        if (fields.Count == 0)
-        {
-            Columns = System.Array.Empty<PipeColumnInfo>();
-            Schema = new Schema(Enumerable.Empty<Field>(), null);
-            return;
-        }
-
-        // Columns property is used for UI and SQL/transformers mapping
-        Columns = fields.Select(f => new PipeColumnInfo(f)).ToList();
-        Schema = new Schema(fields, null);
-        _logger.LogInformation("XmlStreamReader: Inferred hierarchical schema with {Count} top-level columns.", fields.Count);
+        Publish(new Schema((merged ?? new()).Select(column => NestedTextColumns.Declared(
+            TextColumnTypes.FieldOf(column.Key, column.Value, column.Key, (path, _) => _typed.TryGetValue(path, out var typed) ? typed.Type : null))), null), "inferred from the sample");
     }
 
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
@@ -426,7 +374,6 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
     // The sample of a source that is read once (KeepSampleAsync), until the run hands it on.
     private List<object?>? _kept;
-    private Dictionary<string, object?>? _mergedSchemaDict;
 
     private long _recordsSerialized;
 
@@ -547,8 +494,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         var suggestions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var kvp in sampleData)
         {
-            var hint = XmlTypeInferrer.InferTypeHint(kvp.Value) ?? "string";
-            suggestions[kvp.Key] = hint;
+            suggestions[kvp.Key] = TextColumnTypes.Infer(kvp.Value) ?? "string";
         }
 
         return suggestions;
@@ -678,7 +624,7 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     private object? ApplyParser(string fullPath, string? value, XmlReader? at, long record = 0)
     {
         if (value == null) return null;
-        if (_columnParsers.TryGetValue(fullPath, out var column))
+        if (_typed.TryGetValue(fullPath, out var column))
         {
             if (column.Parser is null) return value;
             var parsed = TypedTextCell.Parse(column.Parser, value);
@@ -690,62 +636,6 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             return parsed;
         }
         return value;
-    }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────
-
-
-
-
-
-
-
-    private (Type ClrType, ArrowTypeResult Logical) InferTypes(object? value, string currentPath = "")
-    {
-        // Check for overrides first
-        if (_typeOverrides != null && _typeOverrides.TryGetValue(currentPath, out var overridenType))
-        {
-            return (overridenType, XmlTypeInferrer.LogicalTypeOf(overridenType));
-        }
-
-        if (_autoAppliedTypes != null && _autoAppliedTypes.TryGetValue(currentPath, out var hint))
-        {
-            return (XmlTypeInferrer.ResolveHintToClrType(hint) ?? typeof(string), XmlTypeInferrer.ResolveHintToLogicalType(hint));
-        }
-
-        return value switch
-        {
-            bool => (typeof(bool), XmlTypeInferrer.LogicalTypeOf(typeof(bool))),
-            double => (typeof(double), XmlTypeInferrer.LogicalTypeOf(typeof(double))),
-            long => (typeof(long), XmlTypeInferrer.LogicalTypeOf(typeof(long))),
-            int => (typeof(int), XmlTypeInferrer.LogicalTypeOf(typeof(int))),
-            Dictionary<string, object?> d => (typeof(object), new ArrowTypeResult(InferStructType(d, currentPath))),
-            List<object?> l => (typeof(object), new ArrowTypeResult(InferListType(l, currentPath))),
-            _ => (typeof(string), XmlTypeInferrer.LogicalTypeOf(typeof(string)))
-        };
-    }
-
-    private IArrowType InferStructType(Dictionary<string, object?> dict, string currentPath)
-    {
-        var fields = new List<Field>();
-        foreach (var kvp in dict)
-        {
-            var childPath = string.IsNullOrEmpty(currentPath) ? kvp.Key : $"{currentPath}.{kvp.Key}";
-            var (_, logical) = InferTypes(kvp.Value, childPath);
-            fields.Add(XmlTypeInferrer.FieldFor(kvp.Key, logical));
-        }
-        return new StructType(fields);
-    }
-
-    private IArrowType InferListType(List<object?> list, string currentPath)
-    {
-        if (list.Any())
-        {
-            // For lists, the path context stays the same as the element path
-            var (_, item) = InferTypes(list.First(), currentPath);
-            return new ListType(XmlTypeInferrer.FieldFor("item", item));
-        }
-        return new ListType(StringType.Default);
     }
 
     public async ValueTask DisposeAsync()
