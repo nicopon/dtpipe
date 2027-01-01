@@ -277,7 +277,7 @@ class Program
                     currentStage = FlagStage.Pipeline;
                     lastPipelineTrigger = w;
                 }
-                // F8 shared value-pending rule (same as lexer/binders).
+                // The rule of the lexer and the binders: a flag that takes a value takes the next token.
                 valuePending = def?.ConsumesNextToken == true;
             }
         }
@@ -479,11 +479,11 @@ class Program
         // The coordinator `dtpipe mcp` is started with: no link until its command hands one; the studio answers through its own hosts.
         services.AddSingleton<DtPipe.Cli.Mcp.McpCoordinator>();
 
-        // F2 guardrails: non-interactive default gate => writes are denied (dry-run only) unless an
+        // Guardrails: non-interactive default gate => writes are denied (dry-run only) unless an
         // explicit override is wired by the command. The SQL safety policy classifies/forbids
         // destructive verbs and network access.
         services.AddSingleton<DtPipe.Cli.Security.ISqlSafetyPolicy, DtPipe.Cli.Security.DefaultSqlSafetyPolicy>();
-        // F2/F14: the approval gate stays fail-closed by default. An operator (or the
+        // The approval gate stays fail-closed by default. An operator (or the
         // agentic test harness) may explicitly consent to non-interactive writes by
         // setting DTPIPE_MCP_APPROVE_WRITES=1 — this wires the documented Override
         // predicate; without it, writes remain dry-run only.

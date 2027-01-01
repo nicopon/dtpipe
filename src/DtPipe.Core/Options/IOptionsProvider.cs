@@ -1,7 +1,7 @@
 namespace DtPipe.Core.Options;
 
 /// <summary>
-/// F14 — typed access to bound option instances without ambient fallbacks.
+/// Typed access to bound option instances without ambient fallbacks.
 /// Implementations provide TryGet/Require semantics; missing required options surface
 /// as exceptions instead of silent defaults.
 /// </summary>

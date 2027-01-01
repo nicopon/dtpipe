@@ -45,7 +45,7 @@ public static class ArrowSerializer
         => Write(data as ICollection<T> ?? data.ToList(), IsKeyed(typeof(T)) ? Columns.ByKey(schema) : Columns.ByProperty(typeof(T), schema));
 
     /// <summary>
-    /// <see cref="Serialize{T}(IEnumerable{T})"/> run on the thread pool (<see cref="Task.Run(Func{RecordBatch})"/>):
+    /// <see cref="Serialize{T}(IEnumerable{T})"/> run on the thread pool (<c>Task.Run</c>):
     /// the work is the synchronous serialization, moved off the caller's thread, not an asynchronous read.
     /// </summary>
     public static Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data)
@@ -53,7 +53,7 @@ public static class ArrowSerializer
 
     /// <summary>
     /// <see cref="Serialize{T}(IEnumerable{T}, Schema)"/> run on the thread pool
-    /// (<see cref="Task.Run(Func{RecordBatch})"/>): the work is the synchronous serialization, moved off the
+    /// (<c>Task.Run</c>): the work is the synchronous serialization, moved off the
     /// caller's thread, not an asynchronous read.
     /// </summary>
     /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>

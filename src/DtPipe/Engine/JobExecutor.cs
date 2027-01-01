@@ -62,7 +62,7 @@ public class JobExecutor
     private async Task<int> RunHeldAsync(Dictionary<string, JobDefinition> jobs, JobDagDefinition dag, Dictionary<string, CliJobContext> contexts, GlobalOptions globals, IRunHost host, CancellationToken ct,
         System.Collections.Concurrent.ConcurrentDictionary<string, string>? branchFailures)
     {
-        // The dedicated user token discriminates user shutdown from internal cancellation (F16),
+        // The dedicated user token discriminates user shutdown from internal cancellation,
         // so the process can report exit code 130 instead of masking cancellation as success.
         using var userCts = new CancellationTokenSource();
         using var hosted = host.BeginRun(globals, userCts);

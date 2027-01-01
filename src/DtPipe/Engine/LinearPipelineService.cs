@@ -78,7 +78,7 @@ public class LinearPipelineService
         }
         catch (OperationCanceledException) when (run.UserCancellation.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            // F16: cancellation must not mask as success. The user's interrupt answers the POSIX SIGINT code; any other
+            // A cancellation must not mask as success. The user's interrupt answers the POSIX SIGINT code; any other
             // cancellation goes up to whoever asked for it.
             _host.ShowUserCancellation();
             return 130;

@@ -10,7 +10,7 @@ namespace DtPipe.Cli.Infrastructure;
 
 public static class CliOptionBuilder
 {
-    // F17: warn once per (type, property) when a property is skipped for lack of any
+    // Warn once per (type, property) when a property is skipped for lack of any
     // CLI metadata — a silent skip usually means a forgotten [ComponentOption].
     private static readonly HashSet<string> WarnedSkippedProperties = new(StringComparer.Ordinal);
 
@@ -42,7 +42,7 @@ public static class CliOptionBuilder
                 continue;
             }
 
-            // F8 single derivation source — see FlagNameDeriver.
+            // The one derivation of a flag name.
             var flagName = FlagNameDeriver.DeriveCanonical(property, t, cliMetadata);
 
             var description = ResolveDescription(cliOptionAttr, descriptionAttr);
@@ -73,8 +73,8 @@ public static class CliOptionBuilder
 
     private static void WarnSkippedProperty(Type declaringType, PropertyInfo property)
     {
-        // F17 signal is aimed at development time: a forgotten [ComponentOption] on a NEW
-        // property. Curated internal properties (engine options, schema injection slots…)
+        // The signal is aimed at development time: a forgotten [ComponentOption] on a property
+        // being added. Curated internal properties (engine options, schema injection slots…)
         // legitimately carry no CLI metadata, so the reminder only fires under DEBUG=1.
         if (Environment.GetEnvironmentVariable("DEBUG") != "1") return;
 

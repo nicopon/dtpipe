@@ -118,7 +118,7 @@ public sealed class CoordinatorServerOptions
     public const int MaxReadsPerReplica = 64;
 
     /// <summary>
-    /// How many brick reads (a preview, a sample, a binding's check) <see cref="NodeRequests"/> has in flight on one replica of a node
+    /// How many brick reads (a preview, a sample, a binding's check) <see cref="Nodes.NodeRequests"/> has in flight on one replica of a node
     /// (<c>Coordinator:Nodes:ReadsPerReplica</c>, from 1 to <see cref="MaxReadsPerReplica"/>); the others wait here, in order. The node's own
     /// bound is <c>DtPipeNode:MaxBrickReads</c>: set this one no higher, or a replica refuses by its name the reads it was sent beyond it.
     /// A value outside that range stops the start.

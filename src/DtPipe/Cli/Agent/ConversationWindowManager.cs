@@ -24,7 +24,7 @@ public class ConversationWindowManager
     /// If the message count exceeds maxMessages, compacts the middle of the conversation
     /// while keeping system + recent messages. When a non-null <paramref name="contextStore"/>
     /// is supplied, a structured FACTS block (inspected schemas, sample rows, recent errors)
-    /// is emitted instead of a lossy one-line summary, so no facts are discarded (F4).
+    /// is emitted instead of a lossy one-line summary, so no facts are discarded.
     /// The full journal is always preserved separately in <see cref="AgentTrajectory"/>.
     ///
     /// <para>

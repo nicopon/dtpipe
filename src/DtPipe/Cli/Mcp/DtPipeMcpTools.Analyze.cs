@@ -105,9 +105,8 @@ public partial class DtPipeMcpTools
                     input = string.IsNullOrEmpty(b.Input) ? null : DtPipe.Core.Security.ConnectionStringSanitizer.Redact(b.Input),
                     output = string.IsNullOrEmpty(b.Output) ? null : DtPipe.Core.Security.ConnectionStringSanitizer.Redact(b.Output),
                     processor = b.Processor,
-                    // The description promises this key by name and says why it is there. It was
-                    // absent from the projection, so every branch read as a bare source-to-sink
-                    // copy — the exact failure the description says the tool avoids.
+                    // The description promises this key by name: without it every branch reads as a
+                    // bare source-to-sink copy.
                     transformers = b.Transformers,
                     from = b.From,
                     @ref = b.Ref

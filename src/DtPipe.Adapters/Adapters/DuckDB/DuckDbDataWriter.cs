@@ -146,7 +146,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             var pkCols = targetInfo?.PrimaryKeyColumns ?? new List<string>();
             bool hasRequiredConstraints = _keyColumns.All(k => pkCols.Contains(k, StringComparer.OrdinalIgnoreCase));
 
-            // F9: SQL generation is dialect-owned — including the DELETE+INSERT
+            // SQL generation is dialect-owned — including the DELETE+INSERT
             // fallback when the target lacks matching constraints.
             var mode = _options.Strategy switch
             {

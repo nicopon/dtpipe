@@ -78,7 +78,7 @@ public static class SchemaCompatibilityAnalyzer
                     c => c.Name,
                     dialect);
             }
-            // Fallback: Robust Fuzzy match (Always try this as a safety net - T45/T98)
+            // Fallback: a fuzzy match, tried in every case
             if (tgtCol == null)
             {
                 tgtCol = remainingTargetCols.FirstOrDefault(c => IsFuzzyMatch(srcCol.Name, c.Name));

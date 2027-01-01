@@ -45,8 +45,7 @@ public static class SampleRunExtensions
     /// <para>
     /// It reports, it does not judge: overwriting produced data is sometimes the point — a faked
     /// name feeding a computed address is the same shape as a faked date replaced by today's, and
-    /// only the author knows which one was meant. A recorded session shipped both in one branch
-    /// without noticing either.
+    /// only the author knows which one was meant.
     /// </para>
     ///
     /// <para>

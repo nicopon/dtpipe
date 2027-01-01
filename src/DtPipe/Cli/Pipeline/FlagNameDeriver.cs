@@ -6,7 +6,7 @@ using DtPipe.Core.Options;
 namespace DtPipe.Cli.Pipeline;
 
 /// <summary>
-/// Sole owner of the property → flag-name derivation (F8). Flag-def generation, CLI
+/// Sole owner of the property → flag-name derivation. Flag-def generation, CLI
 /// binding, YAML key matching and shell completion all resolve names through this class.
 ///
 /// Precedence: <see cref="ICliOptionMetadata"/> PropertyToFlag mapping &gt;

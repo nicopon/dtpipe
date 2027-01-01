@@ -16,7 +16,7 @@ public class AgentExecutor
     private readonly ConversationWindowManager _windowManager = new();
 
     /// <summary>
-    /// Fact store that survives conversation compaction (F4 — non-destructive context). Cached
+    /// Fact store that survives conversation compaction. Cached
     /// "fact" tool results (inspected schemas, sample rows, recent errors) are reloaded into the
     /// compacted window instead of being discarded. Exposed so callers/tests can inspect it.
     /// </summary>
@@ -87,7 +87,7 @@ public class AgentExecutor
     /// is in flight. <paramref name="stop"/> aborts the model call in flight only: tool calls run
     /// on <paramref name="ct"/> and are never interrupted mid-flight, and <paramref name="stop"/>
     /// must never be the process token, or a soft stop would report the 130 reserved for a real
-    /// interrupt (F16).
+    /// interrupt.
     /// </summary>
     internal async Task<TurnSummaryModel> RunTurnAsync(
         string userPrompt,
@@ -195,14 +195,14 @@ public class AgentExecutor
         var toolCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         // What each call already answered in this turn — see AnsweredCall.
         var answered = new Dictionary<string, AnsweredCall>(StringComparer.Ordinal);
-        // F1: the LLM only sees the tools it is offered ('execute-yaml-job' is not among them, so
+        // The LLM only sees the tools it is offered ('execute-yaml-job' is not among them, so
         // the model cannot drive execution), and a call naming any other tool is refused below,
         // whatever the provider behind would have done.
         var offeredNames = availableTools
             .Select(t => McpToolReflector.Normalise(t.Name))
             .ToHashSet(StringComparer.Ordinal);
         string? producedYaml = null;     // resolved plan, sourced from the yamlContent tool-call argument
-        string? argYaml = null;          // from the yamlContent tool-call argument (the sole source, F6)
+        string? argYaml = null;          // from the yamlContent tool-call argument (the sole source)
 
         // Stream token-by-token when the client can and the view can follow it; any other pairing
         // takes the blocking path (which still reports token stats).
@@ -296,9 +296,9 @@ public class AgentExecutor
                 if (!string.IsNullOrWhiteSpace(lastMsg.Content))
                 {
                     // The model finished the turn with a deliberate textual answer — unless that
-                    // answer IS the ask-user call, written out instead of emitted. A weak model
-                    // does that, and the turn then reported success while the agent waited for a
-                    // reply nobody had been asked for.
+                    // answer IS the ask-user call, written out instead of emitted, as a weak model
+                    // does: read as an answer, it would end the turn as a success while the agent
+                    // waits for a reply nobody was asked for.
                     Trajectory.AddStep(currentStepNum, currentReasoning ?? "Finished response.", thinking: currentThinking, usage: currentUsage);
 
                     closingWords = lastMsg.Content;
@@ -315,20 +315,20 @@ public class AgentExecutor
                 break;
             }
 
-            // Execute every tool call in this turn (F5). Calls that run no pipeline run in parallel.
+            // Execute every tool call in this turn. Calls that run no pipeline run in parallel.
             // Results are appended in the same order as the calls so each "tool" message stays
             // correlated with its call id.
             var allCalls = lastMsg.ToolCalls!;
 
             // 'ask-user' is a turn terminator, not a tool: the model needs a decision only the
             // user can make. It is never dispatched — the user's next message is the answer — but
-            // any other calls in the same turn still run (F5). Extract it, run the rest, then stop.
+            // any other calls in the same turn still run. Extract it, run the rest, then stop.
             var askUserCall = allCalls.FirstOrDefault(c => McpToolProvider.IsAskUser(c.Name));
             var calls = askUserCall is null
                 ? allCalls
                 : allCalls.Where(c => !ReferenceEquals(c, askUserCall)).ToList();
 
-            // F6: the yamlContent tool-call argument is the sole source of the plan YAML.
+            // The yamlContent tool-call argument is the sole source of the plan YAML.
             // Collect it across all calls so the last one wins.
             string? yamlBeforeThisIteration = argYaml;
             foreach (var call in allCalls)
@@ -406,7 +406,7 @@ public class AgentExecutor
 
                 messages.Add(new ChatMessage("tool", toolResultRaw, call.Name, ToolCallId: call.Id));
 
-                // F4: cache "fact" tool results so they survive conversation compaction. The
+                // Cache "fact" tool results so they survive conversation compaction. The
                 // fact key is derived from the call's arguments so re-inspections of the same
                 // input overwrite rather than accumulate. The fact is the answer; the advice
                 // wrapped around it is not one.
@@ -464,7 +464,7 @@ public class AgentExecutor
 
     /// <summary>
     /// Records a tool result as a surviving "fact" when the tool is one that produces reusable
-    /// knowledge (F4). Only fact-producing tools are cached; their result key is derived from
+    /// knowledge. Only fact-producing tools are cached; their result key is derived from
     /// the call's arguments so re-inspecting the same target overwrites the previous fact.
     /// </summary>
     private void RecordFactFor(ToolCall call, string result, bool isError)

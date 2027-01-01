@@ -6,7 +6,7 @@ namespace DtPipe.Cli.Mcp;
 /// Marks an MCP tool that can write to a pipeline's target.
 ///
 /// <para>
-/// F1 — the agent is never offered a writing tool. The set it leaves out is derived from this
+/// The agent is never offered a writing tool. The set it leaves out is derived from this
 /// attribute, so the capability travels with the method that has it. Carried in a list somewhere
 /// else, a second writing tool would be offered to the model until someone remembered to edit that
 /// list, and nothing would report it.

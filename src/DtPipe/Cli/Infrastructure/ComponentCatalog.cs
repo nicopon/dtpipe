@@ -141,7 +141,7 @@ public sealed class ComponentCatalog
            ?? throw new InvalidOperationException($"Cannot instantiate component '{type.Name}' (parameterless constructor required).");
 
     /// <summary>
-    /// Instantiates a transformer factory purely to read <see cref="IDataTransformerFactory.ComponentName"/>,
+    /// Instantiates a transformer factory purely to read <see cref="IComponentDescriptor.ComponentName"/>,
     /// through the widest public constructor whose parameters it can supply by type. A factory no
     /// constructor fits is left out (null); a constructor that throws stops discovery, never a
     /// transformer silently missing from the catalogue. Real construction happens through

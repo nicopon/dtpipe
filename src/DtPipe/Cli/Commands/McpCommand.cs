@@ -106,7 +106,7 @@ public class McpCommand : Command
 
     /// <summary>
     /// Serves until cancelled. The server has no end of its own, so a cancellation is the user
-    /// stopping it and exits 130 (F16): it never reads as a success.
+    /// stopping it and exits 130: it never reads as a success.
     /// </summary>
     internal static async Task<int> RunAsync(IServiceProvider serviceProvider, CancellationToken ct)
     {

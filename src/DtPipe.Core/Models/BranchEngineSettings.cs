@@ -3,7 +3,7 @@ using DtPipe.Core.Options;
 namespace DtPipe.Core.Models;
 
 /// <summary>
-/// F7 — canonical per-branch engine-control settings (limit/batch/sampling/dry-run/
+/// Canonical per-branch engine-control settings (limit/batch/sampling/dry-run/
 /// metrics/prefix/cursor/state). The CLI converter derives the bundle once, from global
 /// defaults overlaid by branch-local flags, and immediately folds it into the branch's job
 /// through <see cref="ApplyTo"/>. Downstream the settings are read off the

@@ -101,9 +101,8 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
     /// </para>
     ///
     /// <para>
-    /// A recorded session invented a job shaped <c>job: / sources: / transformers:</c>, was told it
-    /// was valid, and spent the rest of its turn re-reading a plan that could never run: a model
-    /// with no error to act on has nothing to correct.
+    /// A model may invent a job shaped <c>job: / sources: / transformers:</c>; told it is valid, it
+    /// re-reads a plan that can never run, with no error to act on and nothing to correct.
     /// </para>
     /// </summary>
     private static IEnumerable<string> BranchesWithNothingToRead(
@@ -196,7 +195,7 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
             new GlobalOptions { NoStats = true, Quiet = true }, ct);
         var exitCode = outcome.ExitCode;
         // A failed sample is still a sample that wrote nothing: it keeps `applied: false`, so a model can
-        // tell "nothing was written" from "something was written and then it failed" (F2). The reason
+        // tell "nothing was written" from "something was written and then it failed". The reason
         // goes in `error`, since the console that would show it is silenced.
         var failure = outcome.FailureText(forPerson);
 
@@ -354,10 +353,10 @@ public sealed class JobAnalysis(IServiceProvider services, IEnumerable<IStreamRe
     /// no connection, no row.
     ///
     /// <para>
-    /// Checking the type name alone made the validator weaker than the engine on everything a
+    /// Checking the type name alone would make the validator weaker than the engine on everything a
     /// transformer rejects at construction: a faker method that does not exist, a rename that is
-    /// not 'Old:New', an options block that produces nothing. A recorded session was told a job
-    /// was valid and delivered it; the run died on 'Unknown faker method' before a row moved.
+    /// not 'Old:New', an options block that produces nothing. The job would be told valid, and the
+    /// run die on 'Unknown faker method' before a row moves.
     /// </para>
     /// </summary>
     private List<string> ValidateJobTransformers(Dictionary<string, JobDefinition> jobs, JobHints hints)

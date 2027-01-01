@@ -143,8 +143,8 @@ internal static class DagRenderer
 
     /// <summary>
     /// Renders a connection string for display. A 'keyring://' reference reaches the banner
-    /// already expanded — JobFileParser resolves it before the renderer runs — so printing one
-    /// verbatim put the password on screen that the keyring exists to keep off it.
+    /// already expanded — JobFileParser resolves it before the renderer runs — so one printed
+    /// verbatim would put on screen the password the keyring keeps off it.
     /// Factory resolution keeps using the raw string; only the displayed form is masked.
     /// </summary>
     private static string Safe(string? connectionString)

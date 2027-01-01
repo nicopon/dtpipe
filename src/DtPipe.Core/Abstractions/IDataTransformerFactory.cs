@@ -29,8 +29,8 @@ public interface IDataTransformerFactory : IDataFactory
     ///
     /// <para>
     /// The <c>options:</c> half is NOT read here. It is bound reflectively onto the returned object
-    /// by the caller, against the same properties the help prints. Reading it here by hand is how a
-    /// key advertised by the help came to bind nothing and say nothing.
+    /// by the caller, against the same properties the help prints: read here by hand, a key the help
+    /// advertises could bind nothing and say nothing.
     /// </para>
     /// </summary>
     /// <param name="config">The YAML transformer configuration with Mappings and Options dictionaries.</param>

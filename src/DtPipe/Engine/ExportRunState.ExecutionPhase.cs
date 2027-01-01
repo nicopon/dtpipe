@@ -410,7 +410,7 @@ internal sealed partial class ExportRunState
         }
         catch (OperationCanceledException)
         {
-            // F16: cancellation must never mask as success. Re-throw so the caller can
+            // A cancellation must never mask as success. Re-throw so the caller can
             // discriminate user-initiated shutdown (exit code 130) from internal
             // cancellation. Orphaned producers stay a normal event: they are absorbed
             // by DagOrchestrator.ExecuteBranchAsync's documented orphaned-producer path.

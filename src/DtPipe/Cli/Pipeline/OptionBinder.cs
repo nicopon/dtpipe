@@ -68,7 +68,7 @@ public static class OptionBinder
             }
             else
             {
-                // Arity-driven consumption (F8): a scalar/repeatable flag always consumes
+                // Arity-driven consumption: a scalar/repeatable flag always consumes
                 // the token that follows it as its value — no shape sniffing on the token.
                 value = i + 1 < args.Length ? args[++i] : null;
                 if (value == null) continue;

@@ -17,7 +17,7 @@ public enum SplitDecision
 public readonly record struct BranchSplitState(bool HasInput, bool HasFrom);
 
 /// <summary>
-/// F6 — single pure function deciding implicit DAG branch splits. The lexer's main loop consumes
+/// Single pure function deciding implicit DAG branch splits. The lexer's main loop consumes
 /// it, so parsing semantics have exactly one definition.
 ///
 /// Triggers (documented in REFERENCE.md §DAG Syntax):

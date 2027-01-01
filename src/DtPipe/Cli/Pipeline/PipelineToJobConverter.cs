@@ -170,8 +170,7 @@ public static class PipelineToJobConverter
             // must all land in the same session.
             Session = globals.Session,
 
-            // Empty means "this branch has no upstream", which is the absence of the key, not an
-            // empty string: string.Join over no aliases wrote "from: ''" on every source branch.
+            // A branch with no upstream has no 'from' key, rather than an empty one.
             From = branch.From.Count > 0 ? string.Join(",", branch.From) : null,
             Ref = branch.Ref.ToArray(),
 

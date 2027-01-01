@@ -39,8 +39,8 @@ public class McpHelpService : IMcpHelpService
         sw.WriteLine("dtpipe — Data streaming & anonymization engine");
         sw.WriteLine();
         // No execution tool is named here. The planner role is told 'execute-yaml-job' is
-        // unavailable to it and must not be looked for (F1), and this text is served to it too:
-        // naming the tool made the first call of a planning session contradict its own role prompt.
+        // unavailable to it and must not be looked for, and this text is served to it too:
+        // naming the tool would make it contradict the role prompt.
         sw.WriteLine("YAML JOB USAGE (RECOMMENDED FOR AGENTS):");
         sw.WriteLine("  A pipeline is described as a YAML job, and every tool taking a pipeline takes one.");
         sw.WriteLine("  This is highly structured and completely avoids command-line quoting or shell escaping issues.");
@@ -131,10 +131,8 @@ public class McpHelpService : IMcpHelpService
         sw.WriteLine();
 
         // 'list-checkpoints' and 'read-checkpoint' describe reading a checkpoint and say nothing
-        // about producing one, and this text said nothing at all — so the branch keys that create
-        // it were reachable only by guessing. Asked to iterate on a transformation without
-        // re-reading the source, a recorded session built its own Arrow files in a temp directory
-        // and failed three dry-runs on channels it had invented.
+        // about producing one: the branch keys that create it are told here, or a model would have
+        // to guess them.
         sw.WriteLine("CHECKPOINTS (iterate on a transformation without re-reading the source):");
         sw.WriteLine("  Define these keys directly in the branch root:");
         sw.WriteLine("  - checkpoint: <name>         Materialise this branch's output in the session store.");
@@ -347,11 +345,10 @@ public class McpHelpService : IMcpHelpService
     /// another kind of component — says so.
     ///
     /// <para>
-    /// Both matter, and a recorded session shows why. <c>list-providers</c> returns readers,
-    /// transformers and writers in one payload, so a caller reading it takes a name away without
-    /// its role; one asked for transformer help on <c>generate</c>, which is a reader, was told
-    /// only that it did not exist, and spent three more turns rediscovering where it had seen the
-    /// name. An error that closes the door without pointing at one costs more calls than it saves.
+    /// Both matter. <c>list-providers</c> returns readers, transformers and writers in one payload,
+    /// so a caller reading it takes a name away without its role, and may ask for transformer help on
+    /// <c>generate</c>, which is a reader. Told only that the name does not exist, it spends turns
+    /// finding again where it saw it.
     /// </para>
     /// </summary>
     private static string Unknown(string kind, string requested,

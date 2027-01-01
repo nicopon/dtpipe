@@ -10,10 +10,9 @@ namespace DtPipe.Core.Options;
 /// registers every <c>IDataFactory</c>'s options type unconditionally, so after a configuration
 /// pass every type is present whatever became of the individual keys — a miss therefore means
 /// "no configuration pass reached this flow", a wiring condition, and can never mean "a value was
-/// lost". A warning here told whoever passed nothing that their values had been skipped, on the
-/// one path where there were none, and stayed silent on the path where there would be. The
-/// invariant is worth keeping and is kept, as a test over the whole catalogue; a caller that
-/// genuinely must not default has <see cref="Require{T}"/>.
+/// lost": a warning here would tell whoever passed nothing that their values were skipped. A test
+/// over the whole catalogue holds the invariant; a caller that genuinely must not default has
+/// <see cref="Require{T}"/>.
 /// </para>
 /// </summary>
 public class OptionsRegistry : IOptionsProvider

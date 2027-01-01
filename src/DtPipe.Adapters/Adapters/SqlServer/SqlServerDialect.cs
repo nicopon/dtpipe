@@ -60,7 +60,7 @@ public class SqlServerDialect : BaseSqlDialect
         return $"SELECT TOP ({limit}) * FROM ({shape.Body}\n) AS {DerivedTableAlias}";
     }
 
-    // F9 — TSQL MERGE over a staging table (ported from SqlServerDataWriter).
+    // TSQL MERGE over a staging table.
     // Ignore mode omits the WHEN MATCHED clause: existing keys are left untouched,
     // only new keys are inserted (same semantics as ON CONFLICT DO NOTHING).
     public override string BuildStagingMerge(MergeSpec spec)

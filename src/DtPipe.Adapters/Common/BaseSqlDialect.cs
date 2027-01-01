@@ -45,7 +45,7 @@ public abstract partial class BaseSqlDialect : ISqlDialect
     /// <summary>No statement by default: a dialect must opt in to what it can actually enforce.</summary>
     public virtual string? ReadOnlySessionSql => null;
 
-    // ── F9 staged-merge generation ──────────────────────────────────────────
+    // ── Staged-merge generation ─────────────────────────────────────────────
 
     /// <inheritdoc />
     public virtual string BuildStagingMerge(MergeSpec spec)

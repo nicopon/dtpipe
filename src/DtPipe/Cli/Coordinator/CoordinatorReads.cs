@@ -33,7 +33,7 @@ internal static class CoordinatorReads
     /// <summary>
     /// Each tool by its name, answered from the arguments of its call: the one table every host dispatches through, so a tool the
     /// catalogue offers is answered by the host that offers it, never by another's. A plan's text is read from <c>yamlContent</c>
-    /// alone (F6).
+    /// alone.
     /// </summary>
     private static readonly Dictionary<string, Func<ICoordinatorReadHost, Func<string, string?>, CancellationToken, Task<string>>> Answers = new()
     {

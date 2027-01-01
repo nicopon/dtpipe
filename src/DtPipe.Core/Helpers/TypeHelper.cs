@@ -7,12 +7,8 @@ namespace DtPipe.Core.Helpers;
 /// The vocabulary of column type hints, and the single place that resolves one.
 /// </summary>
 /// <remarks>
-/// Four copies of this switch existed — one here and one each in the CSV, JSONL and XML readers —
-/// and they had drifted: <c>str</c> resolved on CSV and XML but not on JSONL, <c>text</c> only on
-/// JSONL, <c>date</c> and <c>timestamp</c> on neither. The copy here was the poorest, knowing eight
-/// bare names and no alias, so <c>--compute-types "Col:int32"</c> resolved to nothing and was
-/// dropped — while <c>--column-types "Col:int32"</c> two flags away worked. One map means a hint
-/// spells the same thing wherever it is written.
+/// Every flag that takes a type reads it (<c>--column-types</c>, <c>--compute-types</c>), and so does a type
+/// inferred from a text file: one map means a hint spells the same thing wherever it is written.
 /// </remarks>
 public static class TypeHelper
 {

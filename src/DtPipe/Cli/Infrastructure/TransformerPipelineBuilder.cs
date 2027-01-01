@@ -147,7 +147,7 @@ public class TransformerPipelineBuilder
 
                 currentFactory = factory;
 
-                // Determine if we should consume a value — F8 arity-driven rule:
+                // Determine if we should consume a value, by the flag's arity:
                 // scalar/repeatable flags always take the next token, even dash-leading
                 // (e.g. --mask "-###-").
                 string? value = null;

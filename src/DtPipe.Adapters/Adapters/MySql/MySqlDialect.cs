@@ -50,7 +50,7 @@ public class MySqlDialect : BaseSqlDialect
     public override string? TableDiscoveryQuery => "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema = DATABASE() ORDER BY table_name";
 
     /// <summary>
-    /// F9 — MySQL staged merge via INSERT … SELECT … ON DUPLICATE KEY UPDATE.
+    /// MySQL staged merge via INSERT … SELECT … ON DUPLICATE KEY UPDATE.
     /// <para>
     /// Two MySQL-specific constraints shape this SQL. First, ON DUPLICATE KEY UPDATE fires on
     /// <em>any</em> PRIMARY KEY or UNIQUE index, never on a caller-named conflict target — so when the

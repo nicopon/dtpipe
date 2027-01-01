@@ -91,7 +91,7 @@ public class JobService : IRunHost
 
     IDisposable IRunHost.BeginRun(Pipeline.GlobalOptions globals, CancellationTokenSource userCts)
     {
-        // Translate Ctrl-C into cooperative cancellation (F16).
+        // Translate Ctrl-C into cooperative cancellation.
         var cancelHandler = new ConsoleCancelEventHandler((_, e) =>
         {
             e.Cancel = true; // graceful shutdown; exit code is reported by the pipeline

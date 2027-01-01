@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace DtPipe.Core.Options;
 
 /// <summary>
-/// F14 — explicit scoped, thread-safe options container. Unlike <see cref="OptionsRegistry"/>
+/// Explicit scoped, thread-safe options container. Unlike <see cref="OptionsRegistry"/>
 /// (AsyncLocal fork-on-scope), isolation is achieved by constructing one container per
 /// scope and handing it explicitly to the code that needs it — no ambient state.
 /// </summary>
