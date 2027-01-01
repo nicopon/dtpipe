@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Models;
 
 namespace DtPipe.Cli.Incremental;
@@ -21,7 +22,8 @@ namespace DtPipe.Cli.Incremental;
 /// A branch whose rows arrive, through <c>from</c> and <c>ref</c>, over a fragment link
 /// (<see cref="DtPipe.Cli.Split.JobCutter.Link"/>) reads a source another job holds, and the filter
 /// is in that job: a distributed pipeline's sink fragment keeps the cursor its source fragment
-/// filters by. Reporting it would warn about every such sink.
+/// filters by. Reporting it would warn about every such sink. A branch that reads nothing is that
+/// sink where its node declares it, in a file of bricks that no pipeline has joined to a source yet.
 /// </para>
 /// </summary>
 public static class CursorAdvisory
@@ -53,7 +55,7 @@ public static class CursorAdvisory
         if (FileReference.IsMatch(jobText)) return Array.Empty<string>();
 
         return jobs
-            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Cursor) && !ReadsOverALink(jobs, kv.Key))
+            .Where(kv => !string.IsNullOrWhiteSpace(kv.Value.Cursor) && !ReadsNothing(kv.Value) && !ReadsOverALink(jobs, kv.Key))
             .Select(kv =>
                 $"Branch '{kv.Key}' sets 'cursor: {kv.Value.Cursor}', but no '${{{{{Token}...}}}}' appears in the job. "
                 + "Those keys only track the highest value seen; what filters is the interpolation — in the "
@@ -61,6 +63,11 @@ public static class CursorAdvisory
                 + "every run re-reads the whole source.")
             .ToList();
     }
+
+    /// <summary>Whether <paramref name="job"/> has no source in this job: no input, no branch it reads, and no query, which names its own.</summary>
+    private static bool ReadsNothing(JobDefinition job)
+        => string.IsNullOrEmpty(job.Input) && string.IsNullOrEmpty(job.From) && job.Ref.Length == 0
+            && job.ProviderOptions?.Values.Any(block => block.Keys.Any(key => OptionBinder.SameKey(key, "query"))) != true;
 
     /// <summary>Whether a branch upstream of <paramref name="alias"/>, itself included, reads a fragment link.</summary>
     private static bool ReadsOverALink(IReadOnlyDictionary<string, JobDefinition> jobs, string alias)

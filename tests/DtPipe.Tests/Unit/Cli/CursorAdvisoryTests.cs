@@ -106,6 +106,21 @@ public class CursorAdvisoryTests
         Assert.Equal(reported, CursorAdvisory.Advise(Parse(yaml), yaml).Count == 1);
     }
 
+    /// <summary>
+    /// A node's sink brick keeps a cursor and reads nothing: the source it is filtered at is another node's, and the warning would show at
+    /// every start of a node that is set up right. A query reads by itself, with no input beside it.
+    /// </summary>
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("  provider-options:\n    sqlite-writer:\n      table: orders\n", false)]
+    [InlineData("  provider-options:\n    sql:\n      query: SELECT 1 AS order_id\n", true)]
+    public void A_Brick_That_Only_Writes_Has_No_Source_To_Filter(string options, bool reported)
+    {
+        var yaml = $"load:\n  output: \"sqlite:Data Source=out.db\"\n  cursor: order_id\n{options}";
+
+        Assert.Equal(reported, CursorAdvisory.Advise(Parse(yaml), yaml).Count == 1);
+    }
+
     [Fact]
     public void A_Command_Line_Without_A_Cursor_Is_Not_Reported()
     {
