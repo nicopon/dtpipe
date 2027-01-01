@@ -6,7 +6,6 @@ using CsvHelper.Configuration;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -59,77 +58,6 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
     }
 
     public bool RequiresTargetInspection => false;
-
-    public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (!_output.IsLocal)
-        {
-            return null;
-        }
-
-        var outputPath = _output.LocalPath;
-
-        if (outputPath == "-")
-        {
-            // For stdout, we assume new/overwrite.
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        if (string.IsNullOrEmpty(outputPath))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        try
-        {
-            // Simple CSV inspection: Read header
-            using var reader = new StreamReader(outputPath);
-            var headerLine = await reader.ReadLineAsync(ct);
-            if (string.IsNullOrEmpty(headerLine))
-            {
-                return new TargetSchemaInfo([], true, 0, new FileInfo(outputPath).Length, null);
-            }
-
-            // Parse header using same separator options if possible, or naive split
-            // Using CsvHelper to parse just the header is safer
-            using var stringReader = new StringReader(headerLine);
-            var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-            {
-                Delimiter = _options.Separator,
-                Quote = _options.Quote,
-                HasHeaderRecord = true
-            };
-            using var csvParser = new CsvParser(stringReader, config);
-            if (await csvParser.ReadAsync())
-            {
-                var headers = csvParser.Record;
-                if (headers != null)
-                {
-                    var columns = headers.Select(h => new TargetColumnInfo(
-                        h,
-                        "STRING",
-                        ArrowTypeMapper.GetField(h, typeof(string)),
-                        true,
-                        false,
-                        false
-                    )).ToList();
-
-                    return new TargetSchemaInfo(columns, true, null, new FileInfo(outputPath).Length, null);
-                }
-            }
-
-            return new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {

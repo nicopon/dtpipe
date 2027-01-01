@@ -832,37 +832,6 @@ public sealed class DeltaDataWriterTests : IDisposable
     }
 
     [Fact]
-    public async Task The_Target_Is_The_Tables_Columns_With_Their_Width_And_Rows_Read_From_The_Log_Alone()
-    {
-        var absent = Table("absent");
-        var info = await Writer(absent).InspectTargetAsync(Ct);
-        info!.Exists.Should().BeFalse();
-        Directory.Exists(absent).Should().BeFalse();
-
-        var table = Table();
-        PipeColumnInfo[] columns = [new("id", typeof(int), false), new("amount", typeof(decimal), true, Precision: 10, Scale: 2)];
-        await WriteAsync(table, columns, [[1, 1.25m], [2, 2.5m]]);
-
-        info = await Writer(table).InspectTargetAsync(Ct);
-
-        info!.Exists.Should().BeTrue();
-        info.RowCount.Should().Be(2);
-        info.Columns.Select(c => (c.Name, c.NativeType, c.IsNullable, ArrowTypeMap.Spell(c.Field!))).Should().Equal(
-            ("id", "integer", false, "int32"), ("amount", "decimal(10,2)", true, "decimal(10, 2)"));
-    }
-
-    [Fact]
-    public async Task The_Rows_Of_A_Target_Leave_Out_Those_Its_Deletion_Vectors_Mark()
-    {
-        var table = DeltaFixtures.CopyTo("deletion_vectors", _dir);
-        var snapshot = (await Replay(table))!;
-
-        var info = await Writer(table).InspectTargetAsync(Ct);
-
-        info!.RowCount.Should().Be(DeltaFixtures.Records(snapshot) - snapshot.Files.Values.Sum(f => f.DeletionVector?.Cardinality ?? 0));
-    }
-
-    [Fact]
     public async Task A_Hook_Is_Refused()
     {
         await using var writer = Writer(Table());

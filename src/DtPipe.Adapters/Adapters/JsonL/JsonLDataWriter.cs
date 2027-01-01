@@ -5,7 +5,6 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -47,76 +46,6 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
     }
 
     public bool RequiresTargetInspection => false;
-
-    public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (!_output.IsLocal)
-        {
-            return Task.FromResult<TargetSchemaInfo?>(null);
-        }
-
-        var outputPath = _output.LocalPath;
-
-        if (outputPath == "-")
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        if (string.IsNullOrEmpty(outputPath))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        try
-        {
-            using var fs = File.OpenRead(outputPath);
-            using var reader = new StreamReader(fs);
-            var firstLine = reader.ReadLine();
-
-            if (string.IsNullOrWhiteSpace(firstLine))
-            {
-                return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, 0, fs.Length, null));
-            }
-
-            // Try to parse the first line as a JSON object to get keys
-            var json = JsonDocument.Parse(firstLine);
-            var columns = new List<TargetColumnInfo>();
-
-            if (json.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var prop in json.RootElement.EnumerateObject())
-                {
-                    // Infer type from the first row's value
-                    var clrType = prop.Value.ValueKind switch
-                    {
-                        JsonValueKind.Number => typeof(double),
-                        JsonValueKind.True => typeof(bool),
-                        JsonValueKind.False => typeof(bool),
-                        JsonValueKind.String => typeof(string),
-                        _ => typeof(string)
-                    };
-
-                    columns.Add(new TargetColumnInfo(
-                        prop.Name,
-                        prop.Value.ValueKind.ToString().ToUpperInvariant(),
-                        ArrowTypeMapper.GetField(prop.Name, clrType),
-                        true,
-                        false, false));
-                }
-            }
-
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(columns, true, null, fs.Length, null));
-        }
-        catch
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null));
-        }
-    }
 
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {

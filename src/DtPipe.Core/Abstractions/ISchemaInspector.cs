@@ -17,9 +17,10 @@ public interface ISchemaInspector
 
     /// <summary>
     /// Inspects the target schema (table, file).
-    /// Returns null if the target does not exist yet.
+    /// Returns null if the target does not exist yet. Read only where <see cref="RequiresTargetInspection"/> is true: a writer
+    /// that never asks for it leaves this out.
     /// </summary>
     /// <param name="ct">Cancellation token</param>
     /// <returns>Target schema information, or null if target doesn't exist</returns>
-    Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default);
+    Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default) => Task.FromResult<TargetSchemaInfo?>(null);
 }

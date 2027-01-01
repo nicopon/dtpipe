@@ -1,7 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Ipc;
 using System.IO.Pipes;
-using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -51,76 +50,6 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
     }
 
     public bool RequiresTargetInspection => false;
-
-    public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (_path == "-")
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        if (string.IsNullOrEmpty(_path))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        // A pipe location is never a filesystem path: File.Exists would read it as one relative to
-        // the current directory and (harmlessly, but wrongly) report it as absent. Its state is
-        // unknown until connected, which InitializeAsync is about to do.
-        if (ArrowPipeLocation.TryParse(_path, out _))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, null, null));
-        }
-
-        if (!File.Exists(_path))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        try
-        {
-            using var fs = File.OpenRead(_path);
-
-            // Try reading as file first (IPC file format)
-            if (_path.EndsWith(".arrow", StringComparison.OrdinalIgnoreCase) || _path.EndsWith(".arrowfile", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    using var reader = new ArrowFileReader(fs, CodecFactory);
-                    var schema = reader.Schema;
-                    var columns = MapArrowSchema(schema);
-                    return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(columns, true, null, fs.Length, null));
-                }
-                catch { /* Fallback to stream */ }
-            }
-
-            // Try as stream (IPC stream format)
-            fs.Position = 0;
-            using var streamReader = new ArrowStreamReader(fs, CodecFactory);
-            var streamSchema = streamReader.Schema;
-            var streamColumns = MapArrowSchema(streamSchema);
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(streamColumns, true, null, fs.Length, null));
-        }
-        catch
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(_path).Length, null));
-        }
-    }
-
-    private IReadOnlyList<TargetColumnInfo> MapArrowSchema(Schema schema)
-    {
-        var columns = new List<TargetColumnInfo>();
-        foreach (var field in schema.FieldsList)
-        {
-            columns.Add(new TargetColumnInfo(
-                field.Name,
-                ArrowTypeMap.Spell(field),
-                field,
-                field.IsNullable,
-                false, false));
-        }
-        return columns;
-    }
 
     // See ArrowAdapterStreamReader.PipeConnectTimeout: the pipeline node creates the pipe before
     // launching the child that writes this side of it, so the bound only guards against a

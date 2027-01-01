@@ -1,4 +1,3 @@
-using System.Globalization;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using DtPipe.Adapters.Common;
@@ -104,28 +103,6 @@ internal sealed class IcebergDataWriter : IDataWriter, ISchemaInspector, IColumn
     private string Article => _strategy is IcebergWriteStrategy.Append or IcebergWriteStrategy.Upsert or IcebergWriteStrategy.Ignore ? "an" : "a";
 
     public bool RequiresTargetInspection => false;
-
-    /// <summary>The table's columns, and the rows and bytes its current snapshot counts. Reads the catalog only.</summary>
-    public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (await _tables.LoadAsync(ct).ConfigureAwait(false) is not { } table) return new TargetSchemaInfo([], false, null, null, null);
-
-        var columns = table.CurrentSchema.Fields.Select(f =>
-        {
-            Field? field = null;
-            try { field = IcebergColumns.ToArrowField(f); }
-            catch (NotSupportedException) { }
-            return new TargetColumnInfo(f.Name, IcebergColumns.Spell(f.Type), field, !f.IsRequired, IsPrimaryKey: false, IsUnique: false, IsCaseSensitive: true);
-        }).ToList();
-
-        var summary = table.Metadata.Snapshots.FirstOrDefault(s => s.SnapshotId == table.Metadata.CurrentSnapshotId)?.Summary;
-        return new TargetSchemaInfo(columns, true, Total("total-records"), Total("total-files-size"), null);
-
-        long? Total(string name)
-            => summary is null ? 0
-                : summary.TryGetValue(name, out var text) && long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count
-                : null;
-    }
 
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema) => IcebergColumns.RefuseColumns(schema);
 

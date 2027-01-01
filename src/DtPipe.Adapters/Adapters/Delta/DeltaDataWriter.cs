@@ -136,28 +136,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
 
     public bool RequiresTargetInspection => false;
 
-    /// <summary>The table's columns, with each decimal's width, as its latest version holds them. Reads the log only.</summary>
-    public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        var snapshot = await DeltaLogReplay.ReadLatestAsync(_store, ct).ConfigureAwait(false);
-        if (snapshot is null) return new TargetSchemaInfo([], false, null, null, null);
-
-        var columns = snapshot.Schema.Fields.Select(f =>
-        {
-            Field? field = null;
-            try { field = DeltaColumns.ToArrowField(f); }
-            catch (NotSupportedException) { }
-            return new TargetColumnInfo(f.Name, f.Type.Spell(), field, f.Nullable, IsPrimaryKey: false, IsUnique: false, IsCaseSensitive: true);
-        }).ToList();
-
-        var records = snapshot.Files.Values.Select(RecordsOf).ToList();
-        return new TargetSchemaInfo(
-            columns, true,
-            records.All(r => r is not null) ? records.Sum(r => r!.Value) : null,
-            snapshot.Files.Values.Sum(f => f.Size),
-            null);
-    }
-
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Schema schema) => DeltaColumns.RefuseColumns(schema);
 
     public string? GetWriteStrategy() => _strategy.ToString();
@@ -768,23 +746,6 @@ internal sealed class DeltaDataWriter : IDataWriter, ISchemaInspector, IColumnTy
     private static readonly string EngineInfo = "dtpipe/" +
         (typeof(DeltaDataWriter).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0]
          ?? typeof(DeltaDataWriter).Assembly.GetName().Version?.ToString(3));
-
-    /// <summary>The rows a file holds, from its statistics and its deletion vector, or null when it gives no count.</summary>
-    private static long? RecordsOf(DeltaAddFile file)
-    {
-        if (file.Stats is null) return null;
-        try
-        {
-            using var stats = JsonDocument.Parse(file.Stats);
-            return stats.RootElement.TryGetProperty("numRecords", out var records) && records.TryGetInt64(out var count)
-                ? count - (file.DeletionVector?.Cardinality ?? 0)
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
 
     private sealed record DataFile(string Key, CountingOutput Output, ParquetDataWriter Writer, DeltaFileStats Stats);
 }
