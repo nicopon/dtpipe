@@ -1,6 +1,3 @@
-using Apache.Arrow;
-using DtPipe.Core.Infrastructure.Arrow;
-
 namespace DtPipe.Core.Helpers;
 
 /// <summary>
@@ -66,24 +63,6 @@ public static class TypeHelper
     /// <see cref="ParseTypeHint"/>: what it returns always parses back to the same type.
     /// </summary>
     public static string? HintFor(Type type) => Spellings.GetValueOrDefault(type);
-
-    /// <summary>
-    /// The hint that names the scalar a field carries, or <c>null</c> for a field no hint can name
-    /// (a nested type, bytes, an integer width the table lacks). It reads the CLR type through the
-    /// metadata-aware map, so an <c>arrow.uuid</c> field answers <c>uuid</c> and a zone-less timestamp
-    /// <c>datetime</c>, never a guess from the storage type.
-    /// </summary>
-    public static string? HintFor(Field field)
-    {
-        try
-        {
-            return HintFor(ArrowTypeMapper.GetClrTypeFromField(field));
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
-    }
 
     /// <summary>The accepted spellings, grouped by the type each one names.</summary>
     public static string Accepted { get; } =

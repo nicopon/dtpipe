@@ -142,12 +142,6 @@ public class SpectreConsoleObserver : IExportObserver
         _console.Write(panel);
     }
 
-    public void ShowSchemaInfo(int columnCount)
-    {
-        // Consolidated into ShowConnectionStatus or separate?
-        // ShowConnectionStatus handles it.
-    }
-
     public async Task<int> StartUnifiedLiveDisplayAsync(JobDagDefinition dagDefinition, Func<Task<int>> executionAction, CancellationToken ct)
     {
         int exitCode = 0;

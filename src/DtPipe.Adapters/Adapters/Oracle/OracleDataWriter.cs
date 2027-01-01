@@ -5,9 +5,10 @@ using Oracle.ManagedDataAccess.Client;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using System.Data;
-using DtPipe.Adapters.Oracle;
 using Microsoft.Extensions.Logging;
 using DtPipe.Core.Helpers;
+
+namespace DtPipe.Adapters.Oracle;
 
 public sealed class OracleDataWriter : BaseSqlDataWriter, IColumnTypeGate, IHoldsDeclaredColumns
 {

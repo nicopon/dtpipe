@@ -17,7 +17,7 @@ public class SqliteWriterOptions : DbWriterOptions, IOptionSet, ITableAwareOptio
     public static string Prefix => "sqlite";
     public static string DisplayName => "SQLite Writer";
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Data write strategy")]

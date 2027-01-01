@@ -147,7 +147,6 @@ public class LinearPipelineServiceTests
         public ProbeTransformerFactory(ProbeTransformer transformer) => _transformer = transformer;
         public string ComponentName => "probe";
         public string Category => "Test";
-        public bool RequiresArrowChannels => false;
         public int MinStreams => 0;
         public int MaxStreams => -1;
         public int MinLookups => 0;
@@ -316,7 +315,7 @@ public class LinearPipelineServiceTests
         var (service, _, registry) = BuildService(
             new StubReaderFactory(() => new MarkerReader()),
             streamTransformerFactory: new ProbeTransformerFactory(transformer));
-        transformer.Probe = () => registry.Has<DtPipe.Core.Models.PipelineOptions>();
+        transformer.Probe = () => registry.TryGet<DtPipe.Core.Models.PipelineOptions>(out _);
 
         await service.ExecuteAsync(new BranchRun(new JobDefinition { Output = "null:", ProviderOptions = new() { ["probe"] = new() } }), CancellationToken.None);
 

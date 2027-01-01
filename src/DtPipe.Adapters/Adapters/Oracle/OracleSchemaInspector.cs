@@ -212,28 +212,4 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         string s => s,
         _ => value.ToString() ?? "",
     };
-
-    /// <summary>
-    /// Quotes an identifier only if necessary (i.e. contains lowercase, spaces, or special characters).
-    /// Oracle defaults to UPPERCASE for unquoted identifiers.
-    /// </summary>
-    public static string GetSmartQuotedIdentifier(string identifier)
-    {
-        if (string.IsNullOrEmpty(identifier)) return "";
-
-        bool isAllUpper = true;
-        bool isValidChars = true;
-
-        if (!char.IsLetter(identifier[0])) isValidChars = false;
-
-        foreach (var c in identifier)
-        {
-            if (char.IsLower(c)) isAllUpper = false;
-            if (!char.IsLetterOrDigit(c) && c != '_' && c != '$' && c != '#') isValidChars = false;
-        }
-
-        if (isAllUpper && isValidChars) return identifier;
-
-        return $"\"{identifier}\"";
-    }
 }

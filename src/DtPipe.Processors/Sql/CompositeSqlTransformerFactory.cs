@@ -13,7 +13,6 @@ public class CompositeSqlTransformerFactory : IStreamTransformerFactory, IStream
 {
     public string ComponentName => "sql";
     public string Category => "Stream Processors";
-    public bool RequiresArrowChannels => true;
     public int MinStreams => 1;
     public int MaxStreams => 1;
     public int MinLookups => 0;

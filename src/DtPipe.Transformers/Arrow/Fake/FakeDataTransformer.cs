@@ -72,7 +72,6 @@ public sealed class FakeDataTransformer : BaseColumnarTransformer, IRequiresOpti
     }
 
     public bool HasFake => _mappingParser.HasMappings;
-    public FakerRegistry Registry => _fakerRegistry;
 
     public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {

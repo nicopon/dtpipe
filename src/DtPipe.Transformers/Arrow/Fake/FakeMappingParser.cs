@@ -140,18 +140,4 @@ public sealed partial class FakeMappingParser
     /// Determines if a value is a template (contains {COLUMN} references).
     /// </summary>
     public static bool IsTemplate(string value) => TemplatePattern().IsMatch(value);
-
-    /// <summary>
-    /// Extracts referenced column names from a template.
-    /// </summary>
-    public static HashSet<string> ExtractReferencedColumns(string template)
-    {
-        var matches = TemplatePattern().Matches(template);
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Match match in matches)
-        {
-            result.Add(match.Groups[1].Value);
-        }
-        return result;
-    }
 }

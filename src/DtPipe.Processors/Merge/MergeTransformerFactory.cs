@@ -15,7 +15,6 @@ public class MergeTransformerFactory : IStreamTransformerFactory, IStreamProcess
 {
     public string ComponentName => "merge";
     public string Category => "Stream Processors";
-    public bool RequiresArrowChannels => true;
 
     public int MinStreams => 2;
     public int MaxStreams => -1;

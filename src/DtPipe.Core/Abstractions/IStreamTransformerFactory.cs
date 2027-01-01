@@ -17,12 +17,6 @@ public interface IStreamTransformerFactory
     string Category { get; }
 
     /// <summary>
-    /// When <c>true</c>, upstream branches that feed into this transformer must use
-    /// Arrow memory channels (RecordBatch) rather than native object[] channels.
-    /// </summary>
-    bool RequiresArrowChannels { get; }
-
-    /// <summary>
     /// Returns <c>true</c> if the given branch arguments indicate that this transformer
     /// should be activated (e.g. <c>--sql</c> present for SqlTransformerFactory).
     /// </summary>

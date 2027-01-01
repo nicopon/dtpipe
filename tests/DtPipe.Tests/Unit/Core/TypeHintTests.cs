@@ -101,34 +101,4 @@ public class TypeHintTests
         Assert.Equal(expected, TypeHelper.HintFor(type));
         Assert.Equal(type, TypeHelper.ParseTypeHint(expected));
     }
-
-    [Fact]
-    public void A_Field_Is_Named_By_The_Scalar_It_Carries_And_By_Nothing_Else()
-    {
-        var uuid = new Field("u", new FixedSizeBinaryType(16), true,
-            new System.Collections.Generic.Dictionary<string, string> { ["ARROW:extension:name"] = "arrow.uuid" });
-        var expected = new (Field Field, string? Hint)[]
-        {
-            (new Field("s", StringType.Default, true), "string"),
-            (new Field("i", Int32Type.Default, true), "int32"),
-            (new Field("l", Int64Type.Default, true), "int64"),
-            (new Field("f", FloatType.Default, true), "float32"),
-            (new Field("d", DoubleType.Default, true), "double"),
-            (new Field("m", new Decimal128Type(18, 4), true), "decimal"),
-            (new Field("b", BooleanType.Default, true), "bool"),
-            // A date is no timestamp, and no hint names a date alone.
-            (new Field("d32", Date32Type.Default, true), null),
-            (new Field("t", new TimestampType(TimeUnit.Microsecond, (string?)null), true), "datetime"),
-            (new Field("tz", new TimestampType(TimeUnit.Microsecond, "UTC"), true), "datetimeoffset"),
-            (uuid, "uuid"),
-            (new Field("raw", BinaryType.Default, true), null),
-            (new Field("xs", new ListType(Int32Type.Default), true), null),
-        };
-
-        foreach (var (field, hint) in expected)
-        {
-            Assert.Equal(hint, TypeHelper.HintFor(field));
-            if (hint is not null) Assert.NotNull(TypeHelper.ParseTypeHint(hint));
-        }
-    }
 }

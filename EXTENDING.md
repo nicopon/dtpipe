@@ -59,7 +59,7 @@ public class MyProviderWriterOptions : IProviderOptions, IKeyAwareOptions
 
     public string? Key { get; set; }  // propagated by ProviderConfigurationService
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Write strategy")]
@@ -194,7 +194,7 @@ public class MyTransformerOptions : ITransformerOptions
 }
 ```
 
-`[ComponentOption]` supports `Name`, `Description`, `Aliases` and `Required`.
+`[ComponentOption]` supports `Name`, `Description` and `Aliases`.
 If `Name` is omitted, the flag name is derived automatically from the property name and the prefix
 (e.g. property `Mode` with prefix `my` → `--my-mode`).
 

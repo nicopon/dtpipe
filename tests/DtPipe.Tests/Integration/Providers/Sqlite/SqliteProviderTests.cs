@@ -161,14 +161,6 @@ public class SqliteProviderTests : IAsyncLifetime
     }
 
     [Fact]
-    public void SqliteConnectionHelper_ShouldDetectSqlitePaths()
-    {
-        SqliteConnectionHelper.CanHandle("test.sqlite").Should().BeTrue();
-        SqliteConnectionHelper.CanHandle("test.sqlite3").Should().BeTrue();
-        SqliteConnectionHelper.CanHandle("test.db").Should().BeFalse(); // .db is DuckDB by default
-        SqliteConnectionHelper.CanHandle("connection").Should().BeFalse();
-    }
-    [Fact]
     public async Task SqliteDataWriter_MixedOrder_MapsCorrectly()
     {
         // Arrange

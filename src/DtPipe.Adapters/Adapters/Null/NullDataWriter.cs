@@ -10,7 +10,6 @@ namespace DtPipe.Adapters.Null;
 /// </summary>
 public class NullDataWriter : IDataWriter
 {
-    public string ComponentName => "null";
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default) => ValueTask.CompletedTask;
 
     /// <summary>Takes ownership like any columnar writer: Arrow buffers are off-heap, so a

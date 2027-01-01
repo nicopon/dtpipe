@@ -8,20 +8,22 @@ public class DuckDbMemoryBudgetTests
     private const long MiB = 1024L * 1024;
     private const long GiB = 1024L * MiB;
 
+    private static long Megabytes(long totalAvailableBytes, int concurrentRuns = 1)
+        => DuckDbMemoryBudget.ToMegabytes(DuckDbMemoryBudget.ComputeMemoryLimitBytes(totalAvailableBytes, concurrentRuns)!.Value);
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
     public void Non_Positive_Memory_Returns_Null(long totalAvailableBytes)
     {
         Assert.Null(DuckDbMemoryBudget.ComputeMemoryLimitBytes(totalAvailableBytes));
-        Assert.Null(DuckDbMemoryBudget.ComputeMemoryLimitMb(totalAvailableBytes));
     }
 
     [Fact]
     public void Small_Container_Reserves_Host_And_Runtime_Headroom()
     {
         // 512 MiB - 300 MiB reserve = 212 MiB (~222 MB decimal).
-        Assert.Equal(222L, DuckDbMemoryBudget.ComputeMemoryLimitMb(512 * MiB));
+        Assert.Equal(222L, Megabytes(512 * MiB));
         Assert.Equal(212 * MiB, DuckDbMemoryBudget.ComputeMemoryLimitBytes(512 * MiB));
     }
 
@@ -31,7 +33,7 @@ public class DuckDbMemoryBudgetTests
     [InlineData(8 * GiB, 5153)]
     public void Larger_Hosts_Are_Capped_At_Sixty_Percent(long totalAvailableBytes, long expectedMb)
     {
-        Assert.Equal(expectedMb, DuckDbMemoryBudget.ComputeMemoryLimitMb(totalAvailableBytes));
+        Assert.Equal(expectedMb, Megabytes(totalAvailableBytes));
     }
 
     [Fact]
@@ -52,7 +54,7 @@ public class DuckDbMemoryBudgetTests
     public void Concurrent_Runs_Divide_The_Shared_Container_Pool()
     {
         // 1 GiB * 60% = 644.245 MB shared pool; divided by 4 = 161 MB.
-        Assert.Equal(161L, DuckDbMemoryBudget.ComputeMemoryLimitMb(1 * GiB, concurrentRuns: 4));
+        Assert.Equal(161L, Megabytes(1 * GiB, concurrentRuns: 4));
         // 512 MiB - 300 MiB = 212 MiB shared pool; 212 / 4 = 53 MiB -> floored at 64 MiB.
         Assert.Equal(64 * MiB, DuckDbMemoryBudget.ComputeMemoryLimitBytes(512 * MiB, concurrentRuns: 4));
     }

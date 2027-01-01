@@ -135,14 +135,6 @@ public class OptionsRegistry
     }
 
     /// <summary>
-    /// Checks if options of a specific type are registered.
-    /// </summary>
-    public bool Has<T>() where T : class, IOptionSet
-    {
-        return CurrentOptions.ContainsKey(typeof(T));
-    }
-
-    /// <summary>
     /// Registers options by runtime type.
     /// </summary>
     public void RegisterByType(Type optionType, object options)

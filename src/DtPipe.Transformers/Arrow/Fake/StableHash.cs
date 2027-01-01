@@ -94,73 +94,12 @@ internal struct SplitMix64
 }
 
 /// <summary>
-/// Provides stable 32-bit and 64-bit hash computation for deterministic faker seeding.
+/// Provides stable 64-bit hash computation for deterministic faker seeding.
 /// </summary>
 public static class StableHash
 {
-    private const uint FnvPrime = 16777619;
-    private const uint FnvOffsetBasis = 2166136261;
-
     private const ulong Fnv64Prime = 1099511628211UL;
     private const ulong Fnv64OffsetBasis = 14695981039346656037UL;
-
-    public static uint Compute(object? value)
-    {
-        if (value is null) return 0;
-
-        if (value is int i) return Compute(i);
-        if (value is long l) return Compute(l);
-        if (value is string s) return ComputeFromString(s);
-
-        return ComputeFromString(value.ToString()!);
-    }
-
-    public static uint Compute(int value)
-    {
-        unchecked
-        {
-            uint hash = FnvOffsetBasis;
-            hash ^= (uint)(value & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 8) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 16) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 24) & 0xFF); hash *= FnvPrime;
-            return hash;
-        }
-    }
-
-    public static uint Compute(long value)
-    {
-        unchecked
-        {
-            uint hash = FnvOffsetBasis;
-            hash ^= (uint)(value & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 8) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 16) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 24) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 32) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 40) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 48) & 0xFF); hash *= FnvPrime;
-            hash ^= (uint)((value >> 56) & 0xFF); hash *= FnvPrime;
-            return hash;
-        }
-    }
-
-    public static uint ComputeFromString(string value)
-    {
-        unchecked
-        {
-            uint hash = FnvOffsetBasis;
-            for (int i = 0; i < value.Length; i++)
-            {
-                char c = value[i];
-                hash ^= (uint)(c & 0xFF);
-                hash *= FnvPrime;
-                hash ^= (uint)((c >> 8) & 0xFF);
-                hash *= FnvPrime;
-            }
-            return hash;
-        }
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ulong Compute64(ReadOnlySpan<byte> bytes)

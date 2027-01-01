@@ -167,9 +167,6 @@ public static class ArrowTypeMapper
     }
 
 
-    /// <summary>Whether a step can write a column of this type from values (<see cref="ArrowTypeMap.HasAppender"/>).</summary>
-    public static bool HasAppender(IArrowType type) => ArrowTypeMap.HasAppender(type);
-
     /// <summary>
     /// The column's builder and the rule a value meets to enter it, resolved once for the column:
     /// <see cref="ArrowTypeMap.CompileAppender"/>, which refuses a value of another type naming the column.

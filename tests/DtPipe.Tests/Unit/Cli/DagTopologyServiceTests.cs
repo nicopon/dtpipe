@@ -118,7 +118,6 @@ public class DagTopologyServiceTests
         public FakeSqlFactory(string name = "sql") => ComponentName = name;
         public string ComponentName { get; }
         public string Category => "Test";
-        public bool RequiresArrowChannels => false;
         public int MinStreams => 0;
         public int MaxStreams => -1;
         public int MinLookups => 0;
