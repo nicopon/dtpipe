@@ -187,6 +187,24 @@ public sealed class StepConformanceTests
         Assert.StartsWith($"{args[0]} gives its step nothing to do", refused.Message);
     }
 
+    /// <summary>An entry that does not say which column it writes, or with what, is refused: dropped, the column goes out as it came, in code 0.</summary>
+    [Theory]
+    [InlineData("--format", "v", "COLUMN:template")]
+    [InlineData("--format", ":{o}", "COLUMN:template")]
+    [InlineData("--compute", "v", "COLUMN:script")]
+    [InlineData("--compute", ":row.o", "COLUMN:script")]
+    [InlineData("--overwrite", "v", "COLUMN:value")]
+    [InlineData("--overwrite", ":x", "COLUMN:value")]
+    [InlineData("--fake", "v", "COLUMN:dataset.method")]
+    [InlineData("--filter", " ", "row.")]
+    public void An_Entry_That_Says_Half_Of_Its_Work_Is_Refused(string flag, string entry, string form)
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new TransformerPipelineBuilder(Catalogue).Build([flag, entry]));
+
+        Assert.Contains($"'{entry}'", refused.Message);
+        Assert.Contains(form, refused.Message);
+    }
+
     /// <summary>A step hands on what a source says of its schema as a whole: an Arrow file writes it back.</summary>
     [Theory]
     [MemberData(nameof(CatalogueSteps))]

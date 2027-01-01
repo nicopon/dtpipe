@@ -46,16 +46,13 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
 
         foreach (var mapping in options.Compute)
         {
-            var parts = mapping.Split(':', 3);
-            if (parts.Length == 3 && TypeHelper.ParseTypeHint(parts[1]) is { } type)
+            var (column, script) = ColumnMapping.Of("compute", mapping, "'COLUMN:script' or 'COLUMN:type:script'", ':');
+            if (script.Split(':', 2) is [var hint, var body] && TypeHelper.ParseTypeHint(hint) is { } type)
             {
-                _typeHints[parts[0]] = type;
-                _mappings[parts[0]] = parts[2];
+                _typeHints[column] = type;
+                script = body;
             }
-            else if (parts.Length > 1)
-            {
-                _mappings[parts[0]] = mapping[(parts[0].Length + 1)..];
-            }
+            _mappings[column] = script;
         }
     }
 
