@@ -439,7 +439,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         var pipelineService = new DtPipe.Engine.LinearPipelineService(
             contributors,
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Moq.Mock.Of<DtPipe.Engine.IRunHost>()
         );

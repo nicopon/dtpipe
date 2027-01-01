@@ -71,74 +71,36 @@ public partial class DtPipeMcpTools
     }
 
 
-    private record ReaderResolutionResult(
-        IStreamReaderFactory Factory,
-        string EffectiveConnectionString);
-
-    private ReaderResolutionResult? TryResolveReader(
-        OptionsRegistry registry,
-        List<IStreamReaderFactory> readerFactories,
-        string input,
-        string? query)
+    /// <summary>
+    /// The reader <paramref name="input"/> is for, its route and its query set in the registry; null when no provider answers.
+    /// </summary>
+    private static IStreamReaderFactory? ResolveReader(
+        OptionsRegistry registry, IEnumerable<IStreamReaderFactory> readerFactories, string input, string? query)
     {
-        string effectiveConnectionString = input;
-        string? variant = null;
-        IStreamReaderFactory? factory = null;
-
-        foreach (var f in readerFactories)
-        {
-            var selection = ComponentSelector.Select(input, f.ComponentName);
-            if (selection.Matched)
-            {
-                effectiveConnectionString = selection.Cleaned;
-                variant = selection.Variant;
-                factory = f;
-                break;
-            }
-        }
-
-        if (factory == null)
-        {
-            foreach (var f in readerFactories)
-            {
-                if (f.CanHandle(input))
-                {
-                    factory = f;
-                    break;
-                }
-            }
-        }
-
+        var (factory, connection, variant) = ComponentRouting.Route(input, readerFactories);
         if (factory == null) return null;
 
-        ValidatePathSafety(effectiveConnectionString);
+        ValidatePathSafety(connection);
 
-        registry.Register(new DtPipe.Cli.Infrastructure.ConnectionRoute(effectiveConnectionString, string.Empty, variant, null));
+        registry.Register(new ConnectionRoute(connection, string.Empty, variant, null));
+        if (!string.IsNullOrWhiteSpace(query)) SetQuery(registry, factory, query);
+        return factory;
+    }
 
-        // OptionsRegistry.Get hands back a THROWAWAY instance when the type was never
-        // registered — which, over MCP, is every provider, since nothing binds CLI flags here.
-        // Mutating that instance and walking away drops the query silently: the factory then
-        // reads the registry, gets another fresh default, and the reader reports "a query is
-        // required" for a call that supplied one. The write-back is what makes it stick, the
-        // same way ExportService.InjectSchema does it.
-        var readerOpts = registry.Get(factory.OptionsType) as DtPipe.Core.Options.IQueryAwareOptions;
-        if (!string.IsNullOrWhiteSpace(query))
-        {
-            // No else here meant the capability interface acted as a silent filter: a query aimed
-            // at a reader that takes none was dropped, and the tool answered about the whole
-            // source as though it had been narrowed. Say so instead — a wrong answer that looks
-            // right is the one kind of failure a model cannot recover from.
-            if (readerOpts == null)
-                throw new InvalidOperationException(
-                    $"The '{factory.ComponentName}' reader takes no query, so the one supplied would be ignored and "
-                  + $"the whole source read instead. Narrow it downstream — a 'filter' transformer, or a '--sql' "
-                  + $"branch reading this one — and call 'get-adapter-help' for what '{factory.ComponentName}' does accept.");
+    // Nothing binds a flag over MCP, so the registry holds no options for the provider and Get answers a fresh instance: the
+    // one that carries the query is written back, or the factory would read another and report that a query is required.
+    private static void SetQuery(OptionsRegistry registry, IStreamReaderFactory factory, string query)
+    {
+        // A query a reader does not take would be dropped and the whole source read as though it had been narrowed: a wrong
+        // answer that looks right, which a model cannot recover from.
+        if (registry.Get(factory.OptionsType) is not IQueryAwareOptions readerOptions)
+            throw new InvalidOperationException(
+                $"The '{factory.ComponentName}' reader takes no query, so the one supplied would be ignored and "
+              + $"the whole source read instead. Narrow it downstream — a 'filter' transformer, or a '--sql' "
+              + $"branch reading this one — and call 'get-adapter-help' for what '{factory.ComponentName}' does accept.");
 
-            readerOpts.Query = query;
-            registry.RegisterByType(factory.OptionsType, readerOpts);
-        }
-
-        return new ReaderResolutionResult(factory, effectiveConnectionString);
+        readerOptions.Query = query;
+        registry.RegisterByType(factory.OptionsType, readerOptions);
     }
 
 

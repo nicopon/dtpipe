@@ -192,7 +192,6 @@ public class LinearPipelineServiceTests
         var service = new LinearPipelineService(
             contributors: Array.Empty<DtPipe.Cli.Infrastructure.ICliContributor>(),
             serviceProvider: serviceProvider,
-            channelRegistry: new MemoryChannelRegistry(),
             optionsRegistry: serviceRegistry,
             host: hostMock.Object);
         return (service, hostMock, serviceRegistry);
@@ -369,7 +368,7 @@ public class LinearPipelineServiceTests
         Program.ConfigureServices(services);
         var sp = services.BuildServiceProvider();
         return new LinearPipelineService(
-            sp.GetServices<DtPipe.Cli.Infrastructure.ICliContributor>(), sp, new MemoryChannelRegistry(), new OptionsRegistry(), Mock.Of<IRunHost>());
+            sp.GetServices<DtPipe.Cli.Infrastructure.ICliContributor>(), sp, new OptionsRegistry(), Mock.Of<IRunHost>());
     }
 
     [Theory]

@@ -208,8 +208,7 @@ public class JobExecutor
         var registry = _serviceProvider.GetRequiredService<OptionsRegistry>();
         registry.BeginScope();
 
-        var channelRegistry = _serviceProvider.GetRequiredService<IMemoryChannelRegistry>();
-        var linearPipelineService = new LinearPipelineService(_contributors, _serviceProvider, channelRegistry, registry, host);
+        var linearPipelineService = new LinearPipelineService(_contributors, _serviceProvider, registry, host);
         try
         {
             return await linearPipelineService.ExecuteAsync(run, ct);

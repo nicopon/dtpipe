@@ -394,7 +394,6 @@ public class OrderedPipelineTests
         var pipelineService = new LinearPipelineService(
             new List<ICliContributor>(),
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Mock.Of<IRunHost>());
 
@@ -451,7 +450,6 @@ public class OrderedPipelineTests
             var pipelineService = new LinearPipelineService(
                 new List<ICliContributor>(),
                 serviceProvider,
-                serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
                 registry,
                 Mock.Of<IRunHost>());
 
@@ -507,7 +505,6 @@ public class OrderedPipelineTests
         var pipelineService = new LinearPipelineService(
             new List<ICliContributor> { project },
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Mock.Of<IRunHost>());
 
