@@ -8,16 +8,19 @@ namespace DtPipe.Adapters.Common;
 /// <summary>The types a text reader gives its columns: those <c>--column-types</c> declares, and those a sample suggests.</summary>
 internal static class TextColumnTypes
 {
-    /// <summary>The types of a <c>--column-types</c> option, "Name:type" entries between commas, by column. A type no hint names is refused.</summary>
+    /// <summary>
+    /// The types of a <c>--column-types</c> option, "Name:type" entries between commas, by column. An entry that lacks either half, or
+    /// whose type no hint names, is refused.
+    /// </summary>
     internal static Dictionary<string, Type> Declared(string option)
     {
         var types = new Dictionary<string, Type>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in (option ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var separator = entry.IndexOf(':');
-            if (separator <= 0) continue;
-            var name = entry[..separator].Trim();
-            types[name] = TypeHelper.RequireTypeHint("--column-types", name, entry[(separator + 1)..].Trim());
+            var halves = entry.Split(':', 2, StringSplitOptions.TrimEntries);
+            if (halves[0].Length == 0)
+                throw new InvalidOperationException($"--column-types holds '{entry}', which names no column: write 'Column:type'.");
+            types[halves[0]] = TypeHelper.RequireTypeHint("--column-types", halves[0], halves.ElementAtOrDefault(1));
         }
         return types;
     }

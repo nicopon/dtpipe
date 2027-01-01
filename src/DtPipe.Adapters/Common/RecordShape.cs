@@ -12,6 +12,7 @@ namespace DtPipe.Adapters.Common;
 internal sealed class RecordShape
 {
     private readonly ColumnsByName<Column> _columns = new();
+    private readonly Schema _schema;
     private readonly int? _sampled;
     private readonly bool _projects;
 
@@ -19,6 +20,7 @@ internal sealed class RecordShape
     {
         foreach (var field in schema.FieldsList)
             _columns.TryAdd(field.Name, new Column(field.Name, Node.Of(field.DataType)));
+        _schema = schema;
         _sampled = sampled;
         _projects = projects;
     }
@@ -31,6 +33,39 @@ internal sealed class RecordShape
 
     /// <summary>Whether the schema leaves <paramref name="name"/> out of the record, so a reader need not read its value.</summary>
     public bool LeavesOut(string name) => _projects && _columns.Named(name).Count == 0;
+
+    /// <summary>
+    /// Holds the columns a projection names against the first <paramref name="sample"/> of <paramref name="records"/>, each given as its
+    /// names and whether they hold a value, reading no further than the record by which every column has been seen. A column none of them
+    /// has, while a name they give a value is left out, is refused: a misspelled one reads as null, and that value is lost. A column they
+    /// merely lack is a field some records do without. A sample of zero judges nothing.
+    /// </summary>
+    public async Task RequireColumnsAsync(
+        IAsyncEnumerable<IEnumerable<(string Name, bool HasValue)>> records, int sample, string source, string format, string noun)
+    {
+        if (sample <= 0) return;
+
+        var unseen = new HashSet<string>(_schema.FieldsList.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+        var leftOut = new HashSet<string>();
+        var read = 0;
+        await foreach (var record in records)
+        {
+            foreach (var (name, hasValue) in record)
+                if (!unseen.Remove(name) && hasValue && LeavesOut(name)) leftOut.Add(name);
+            read++;
+            if (unseen.Count == 0 || read >= sample) break;
+        }
+        if (unseen.Count == 0 || leftOut.Count == 0) return;
+
+        throw new InvalidOperationException(
+            $"{format}: --column-types names a {noun} none of the first {read} record(s) of {TextDecoding.SourceName(source)} has, {Listed(unseen)}, and leaves out what they do have, {Listed(leftOut)}. " +
+            $"Correct the name, or, if some records have that {noun}, raise '--max-sample' so the sample reaches one, or set it to 0 to take the names as they are.");
+    }
+
+    private static string Listed(IReadOnlyCollection<string> names)
+        => string.Join(", ", names.Take(Shown).Select(n => $"'{n}'")) + (names.Count > Shown ? $" and {names.Count - Shown} more" : "");
+
+    private const int Shown = 10;
 
     /// <summary>
     /// Brings each value of a record under the name of its column, which a key may spell in another case. Refuses a record that

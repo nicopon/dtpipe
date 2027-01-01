@@ -304,7 +304,7 @@ strings:
 | `--csv-separator` | `","` | CSV field separator |
 | `--csv-has-header` | `false` | Whether the CSV has a header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
-| `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
+| `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type, an entry without its `:type` and a column the source does not have are refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too. A name that differs from a column's by case alone is that column, and a record that gives a value to both spellings stops the run, unless a schema declares a column for each |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
@@ -388,6 +388,13 @@ on a fake value.
 
 `--column-types`, `--compute-types` and `--expand-types` share one vocabulary. A hint that names no
 type is **refused**, rather than leaving the column at whatever type it already had.
+
+A column `--column-types` names is one the source has, or the run is refused. A CSV says its columns in
+its header. JSONL and XML say them record by record, and a field that only some records have reads as
+null in the others: a name is refused when none of the first `--max-sample` records has it while they
+hold a value under a name that is not listed, which is how a misspelled or renamed field looks. Each
+file of a glob is held to the names on its own. For a field that a whole file may lack, set
+`--max-sample 0`, which takes the names as they are.
 
 A `datetime` column is a wall clock and a `datetimeoffset` column an instant. On every machine, a
 text with an offset under `datetime` reads as its UTC value, and a text with no offset under

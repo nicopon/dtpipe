@@ -116,6 +116,8 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
         {
             Publish(new Schema(_declared.Select(column => ArrowTypeMapper.GetField(column.Key, column.Value)), null), "declared by --column-types");
             _shape = RecordShape.Projecting(Schema!);
+            await _shape.RequireColumnsAsync(
+                KeptAsync(ct).Select(record => Named(record).Select(field => (field.Key, field.Value is not null))), _options.MaxSample, _filePath, "XML", "field");
         }
         else
         {
@@ -314,18 +316,25 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
     }
 
     /// <summary>
-    /// Standard input is read once: the records the sample takes are kept, the types and the schema come out of them, and the
-    /// run hands them on before it reads any further. A source that can be read again keeps nothing.
+    /// Standard input is read once: the records the sample takes are kept, and the types and the schema come out of them. A source that
+    /// can be read again is sampled apart, and keeps nothing.
     /// </summary>
     private async Task KeepSampleAsync(CancellationToken ct)
     {
         if (_isResetSupported || _kept is not null) return;
 
+        await foreach (var _ in KeptAsync(ct))
+            if (_kept!.Count >= _options.MaxSample) break;
+    }
+
+    /// <summary>The records from where the source stands, each kept as it is handed over: the run hands them on before it reads any further.</summary>
+    private async IAsyncEnumerable<object?> KeptAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
         _kept = [];
         await foreach (var record in EnumerateRawRecordsAsync(ct))
         {
             _kept.Add(record);
-            if (_kept.Count >= _options.MaxSample) break;
+            yield return record;
         }
     }
 
@@ -363,14 +372,23 @@ public class XmlStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
             if (++count >= _options.MaxSample) break;
         }
 
-        Publish(new Schema((merged ?? new()).Select(column => NestedTextColumns.Declared(
-            TextColumnTypes.FieldOf(column.Key, column.Value, column.Key, (path, _) => _typed.TryGetValue(path, out var typed) ? typed.Type : null))), null), "inferred from the sample");
+        var unseen = new HashSet<string>(_declared.Keys, StringComparer.OrdinalIgnoreCase);
+        Publish(new Schema((merged ?? new()).Select(column => NestedTextColumns.Declared(TextColumnTypes.FieldOf(column.Key, column.Value, column.Key, TypeOf))), null), "inferred from the sample");
+        if (count > 0 && unseen.Count > 0)
+            _logger.LogWarning("XML: --column-types gives a type to {Paths}, which none of the first {Count} record(s) has: no column takes it.",
+                string.Join(", ", unseen.Select(path => $"'{path}'")), count);
+
+        Type? TypeOf(string path, object? value)
+        {
+            unseen.Remove(path);
+            return _typed.TryGetValue(path, out var typed) ? typed.Type : null;
+        }
     }
 
     public IReadOnlyDictionary<string, string>? AutoAppliedTypes => _autoAppliedTypes;
     public int MaxSample => _options.MaxSample;
 
-    // The sample of a source that is read once (KeepSampleAsync), until the run hands it on.
+    // The records taken off the run's own stream before it starts (KeptAsync), until the run hands them on.
     private List<object?>? _kept;
 
     private long _recordsSerialized;

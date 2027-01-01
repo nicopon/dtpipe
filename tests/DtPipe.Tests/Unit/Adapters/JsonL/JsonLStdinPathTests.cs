@@ -11,8 +11,10 @@ namespace DtPipe.Tests.Unit.Adapters.JsonL;
 /// </summary>
 public class JsonLStdinPathTests
 {
-    [Fact]
-    public async Task A_Max_Sample_Below_The_Target_Arrays_Size_Still_Yields_Every_Element_From_Stdin()
+    [Theory]
+    [InlineData("--max-sample", "2")]
+    [InlineData("--column-types", "id:int32,v:string,late:string")]
+    public async Task A_Sample_Of_The_Target_Array_Still_Yields_Every_Element_From_Stdin(string option, string value)
     {
         var dtpipeDll = Path.Combine(AppContext.BaseDirectory, "DtPipe.dll");
         var target = Path.Combine(Path.GetTempPath(), $"jsonl_stdin_{Guid.NewGuid()}.jsonl");
@@ -28,7 +30,7 @@ public class JsonLStdinPathTests
             };
             foreach (var arg in new[]
             {
-                dtpipeDll, "-i", "jsonl:-", "--path", "items", "--max-sample", "2",
+                dtpipeDll, "-i", "jsonl:-", "--path", "items", option, value,
                 "-o", $"jsonl:{target}", "--no-stats"
             })
                 psi.ArgumentList.Add(arg);

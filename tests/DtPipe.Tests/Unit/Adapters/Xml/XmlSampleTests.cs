@@ -22,6 +22,7 @@ public class XmlSampleTests
     [InlineData("//o", "--auto-column-types")]
     [InlineData("/l/o", "--auto-column-types", "--max-sample", "2")]
     [InlineData("//o", "--column-types", "id:int32")]
+    [InlineData("//o", "--column-types", "id:int32,late:string", "--drop", "late")]
     public async Task Standard_Input_Gives_Every_Record_Whatever_The_Sample(string path, params string[] options)
     {
         var start = new ProcessStartInfo("dotnet")
