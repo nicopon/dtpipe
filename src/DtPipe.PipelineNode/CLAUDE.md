@@ -71,10 +71,13 @@ stdin/stdout and TransportR. It speaks to no coordinator itself.
 - **Cancel by stream rupture, never by signal.** The first fault ruptures the child at once
   (`Rupture`: stdin and every pipe closed, a kill after the grace period), never after the relays
   finish - an outbound relay reading a child with nothing to write finishes only when the kill closes
-  that child's stdout. The host's `Cancel` (`ReplicaRuns`) reuses exactly this path, not
+  that child's stdout. A child with an inbound edge gets a longer grace period than one without: the
+  rupture reaches it, and killing it in a container short of CPU would cut a sink's own clean-up. A child
+  killed so is reported as 1, never as the signal's code: a 137 in a report is a kill from elsewhere, the
+  system short of memory first. The host's `Cancel` (`ReplicaRuns`) reuses exactly this path, not
   a second teardown mechanism: `Fault(Local, ...)` then run to completion for a fragment not yet fully
   wired, `Fault(Remote, ...)` alone for a fully wired one, which is already completing on its own.
-  `[CI: CoordinatorAbortTests]`
+  `[CI: CoordinatorAbortTests, ChildGracePeriodTests]`
 - **The child is watched independently of the relays.** `WatchChild` faults the fragment
   (`FaultOrigin.Local`) the moment the child exits non-zero: a relay only notices a dead child on its
   next read or write, which a fragment waiting on a silent peer never makes. `RunToCompletionAsync`

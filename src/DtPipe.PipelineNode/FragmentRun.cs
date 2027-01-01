@@ -15,11 +15,19 @@ namespace DtPipe.PipelineNode;
 /// Cancellation is by stream rupture, never by signal - Windows has no console to deliver one to a
 /// child: a fault closes the child's own stdio, which is exactly what its own <c>arrow:</c>
 /// reader/writer already turns into a truncated-stream exit 1, then the child is killed after a grace
-/// period if closing its streams alone did not end it.
+/// period if closing its streams alone did not end it. That kill is this class's own and is reported as 1,
+/// so a code of 137 always comes from elsewhere: the system short of memory, an operator.
 /// </remarks>
 public sealed class FragmentRun : IAsyncDisposable
 {
     private const int GracePeriodMs = 3000;
+
+    /// <summary>
+    /// The grace period of a child with an inbound edge. The rupture cuts its input, so it is already ending, a sink putting its target
+    /// in order on the way out, and a container with a fraction of a CPU needs more than <see cref="GracePeriodMs"/> for it. Shorter than
+    /// the coordinator waits for a report once it tears a run down (<c>RunOrchestratorOptions.ExitTimeout</c>): a fragment past that is silent.
+    /// </summary>
+    internal const int InboundGracePeriodMs = 15_000;
 
     /// <summary>How long the relays get to fail on their own once the child has died, before the fragment reports without them.</summary>
     private const int RelayDrainAfterChildFailureMs = 1000;
@@ -60,6 +68,9 @@ public sealed class FragmentRun : IAsyncDisposable
     /// </summary>
     private readonly TaskCompletionSource<int> _childExit = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _ruptured;
+
+    /// <summary>Set before <see cref="Rupture"/> kills the child, so whoever reads the exit that follows finds it.</summary>
+    private volatile bool _killed;
 
     /// <summary>The first fault, origin and reason together: one value, so a reader never sees a reason without its origin.</summary>
     private sealed record FaultInfo(FaultOrigin Origin, string Reason);
@@ -432,7 +443,7 @@ public sealed class FragmentRun : IAsyncDisposable
 
     /// <summary>
     /// Closes the child's stdin and every named pipe, then kills the child if it has not exited
-    /// within the grace period - once, at the first fault. It cannot wait for the relays to finish:
+    /// within its grace period - once, at the first fault. It cannot wait for the relays to finish:
     /// an outbound relay blocked reading a child that has nothing to write (an aggregate over a slow
     /// source) finishes only when that child's stdout closes, which is what the kill brings about.
     /// Closes every pipe regardless of whether its own relay task already did (a harmless second
@@ -447,10 +458,15 @@ public sealed class FragmentRun : IAsyncDisposable
         try { child.StandardInput.Close(); } catch { }
         foreach (var pipe in _pipes.Values) { try { pipe.Dispose(); } catch { } }
 
+        var grace = _options.Edges.Any(e => e.Direction == EdgeDirection.Inbound) ? InboundGracePeriodMs : GracePeriodMs;
         _ = Task.Run(async () =>
         {
-            try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(GracePeriodMs)); }
-            catch (TimeoutException) { try { child.Kill(entireProcessTree: true); } catch { } }
+            try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromMilliseconds(grace)); }
+            catch (TimeoutException)
+            {
+                _killed = true;
+                try { child.Kill(entireProcessTree: true); } catch { }
+            }
             catch (Exception) { /* disposed with the node: nothing left to kill */ }
         });
     }
@@ -493,7 +509,8 @@ public sealed class FragmentRun : IAsyncDisposable
                 IReadOnlyList<string> tail;
                 try { tail = await _stderrTail.WaitAsync(TimeSpan.FromMilliseconds(StderrTailWaitMs)); }
                 catch (TimeoutException) { tail = []; }
-                _logger.LogWarning("child dtpipe exited {Code}; the end of its stderr:{Tail}", code,
+                _logger.LogWarning("child dtpipe exited {Code}{Why}; the end of its stderr:{Tail}", code,
+                    _killed ? " (killed by this node: it was still running at the end of its grace period)" : "",
                     tail.Count == 0 ? " nothing" : string.Concat(tail.Select(l => Environment.NewLine + "  " + l)));
             }
             catch (Exception) { /* disposed with the node: nothing left to watch */ }
@@ -502,7 +519,8 @@ public sealed class FragmentRun : IAsyncDisposable
 
     /// <summary>
     /// Waits for every wired edge to finish relaying - a fault has already ruptured the child - then
-    /// for the child itself. Returns the child's own exit code, or 1 if the fragment faulted. A relay
+    /// for the child itself. Returns the child's own exit code, at least 1 if the fragment faulted, and 1
+    /// for a child this run killed, whose code is only the signal's. A relay
     /// still waiting on its peer once the child has failed gets a short delay to fail on its own, then
     /// is left behind: the coordinator's teardown ends its transfer.
     /// </summary>
@@ -521,7 +539,8 @@ public sealed class FragmentRun : IAsyncDisposable
         }
 
         var exitCode = await _childExit.Task.WaitAsync(ct);
-        return _faulted != 0 ? Math.Max(exitCode, 1) : exitCode;
+        if (_faulted == 0) return exitCode;
+        return _killed ? 1 : Math.Max(exitCode, 1);
     }
 
     /// <summary>
