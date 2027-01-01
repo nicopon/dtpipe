@@ -1,4 +1,3 @@
-using System;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Serialization.Mapping;
@@ -67,7 +66,7 @@ public static class TemporalUnits
     /// judged on the count itself. A <see cref="TimeOnly"/> read off it has already dropped what lies below
     /// 100 ns toward zero, which turns a count a hair under zero into midnight.
     /// </summary>
-    public static bool IsTimeOfDay(long stored, TimeUnit unit) => (ulong)stored < (ulong)PerDay(unit);
+    public static bool IsTimeOfDay(long stored, TimeUnit unit) => (ulong)stored < 86_400UL * (ulong)PerSecond(unit);
 
     /// <summary>
     /// The time of day a time32 column stores at <paramref name="index"/>, null for a null cell. A count outside
@@ -96,13 +95,4 @@ public static class TemporalUnits
         if (!IsTimeOfDay(stored, unit))
             throw new ArrowValueException(column, type, "not a time of day: from 0 up to one day, excluded");
     }
-
-    private static long PerDay(TimeUnit unit) => unit switch
-    {
-        TimeUnit.Second => TimeSpan.TicksPerDay / TimeSpan.TicksPerSecond,
-        TimeUnit.Millisecond => TimeSpan.TicksPerDay / TimeSpan.TicksPerMillisecond,
-        TimeUnit.Microsecond => TimeSpan.TicksPerDay / TimeSpan.TicksPerMicrosecond,
-        TimeUnit.Nanosecond => TimeSpan.TicksPerDay * TimeSpan.NanosecondsPerTick,
-        _ => throw new NotSupportedException($"No time of day in the time unit {unit}."),
-    };
 }

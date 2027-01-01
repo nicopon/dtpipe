@@ -1,8 +1,6 @@
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;
-using DtPipe.Configuration;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Abstractions.Dag;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 
@@ -69,10 +67,9 @@ public class ProviderConfigurationService
 
                     // Shared plain key ("csv:" feeding both sides of a same-named pair): some keys
                     // legitimately target only one side. Those are dropped here, before the binder
-                    // sees them, rather than silenced inside it — silencing was a single switch
-                    // that also swallowed a key NEITHER side declares, so a misspelling under
-                    // "pg:" was lost without a word and --strict-bindings, whose whole job is to
-                    // refuse exactly that, never got a verdict.
+                    // sees them, rather than silenced inside it: a key NEITHER side declares, such as
+                    // a misspelling under "pg:", still reaches it and gets its warning, or its refusal
+                    // under --strict-bindings.
                     var sibling = _contributors.OfType<IDataFactory>().FirstOrDefault(s =>
                         !ReferenceEquals(s, factory)
                         && (s is IDataWriterFactory) != isWriter
@@ -124,12 +121,7 @@ public class ProviderConfigurationService
         }
 
         // Propagate global --key default to any writer that did not receive a per-branch key
-        string? globalKey = null;
-        if (globals?.AllFlags.TryGetValue("--key", out var keyVal) == true)
-            globalKey = keyVal?.ToString();
-        else if (globals?.AllFlags.TryGetValue("-k", out var kVal) == true)
-            globalKey = kVal?.ToString();
-        PropagateKey(globalKey);
+        PropagateKey(globals?.AllFlags.GetValueOrDefault("--key")?.ToString());
     }
 
     /// <summary>

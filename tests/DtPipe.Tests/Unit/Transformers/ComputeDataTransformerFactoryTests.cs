@@ -1,95 +1,42 @@
-using DtPipe.Transformers.Services;
-using DtPipe.Transformers.Row.Compute;
 using AwesomeAssertions;
+using DtPipe.Core.Models;
+using DtPipe.Tests.Helpers;
+using DtPipe.Transformers.Row.Compute;
+using DtPipe.Transformers.Services;
 using Xunit;
 
 namespace DtPipe.Tests.Unit.Transformers;
 
-public class ComputeDataTransformerFactoryTests
+/// <summary>A script is written in the mapping, or in a file the mapping names with <c>@</c>.</summary>
+public sealed class ComputeDataTransformerFactoryTests : IDisposable
 {
-    private class TestableComputeDataTransformerFactory : ComputeDataTransformerFactory
+    private readonly JsEngineProvider _engines = new();
+    private readonly string _file = Path.GetTempFileName();
+
+    public void Dispose()
     {
-        public TestableComputeDataTransformerFactory() : base(new DtPipe.Core.Options.OptionsRegistry(), new JsEngineProvider()) { }
+        _engines.Dispose();
+        File.Delete(_file);
     }
 
     [Fact]
-    public void CreateFromConfiguration_ShouldLoadImplicitFile_WhenFileExists()
-    {
-        // Arrange
-        var tempFile = Path.GetTempFileName();
-        var scriptContent = "return row.NAME.toUpperCase();";
-        File.WriteAllText(tempFile, scriptContent);
-
-        var factory = new TestableComputeDataTransformerFactory();
-        var config = new List<(string, string)> { ("--script", $"NAME:{tempFile}") };
-
-        try
-        {
-            // Act
-            var transformer = (ComputeDataTransformer)factory.CreateFromConfiguration(config);
-
-            // Assert
-            transformer.Should().NotBeNull();
-        }
-        finally
-        {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
-        }
-    }
+    public async Task A_script_written_in_the_mapping_runs()
+        => (await Computed("row.NAME.toUpperCase()")).Should().Be("ALICE");
 
     [Fact]
-    public void CreateFromConfiguration_ShouldLoadExplicitFile_WhenFileExists()
+    public async Task A_script_written_in_a_file_runs()
     {
-        // Arrange
-        var tempFile = Path.GetTempFileName();
-        var scriptContent = "return row.NAME.toUpperCase();";
-        File.WriteAllText(tempFile, scriptContent);
+        File.WriteAllText(_file, "return row.NAME.toUpperCase();");
 
-        var factory = new TestableComputeDataTransformerFactory();
-        // Use @ prefix
-        var config = new List<(string, string)> { ("--script", $"NAME:@{tempFile}") };
-
-        try
-        {
-            // Act
-            var transformer = (ComputeDataTransformer)factory.CreateFromConfiguration(config);
-
-            // Assert
-            transformer.Should().NotBeNull();
-        }
-        finally
-        {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
-        }
+        (await Computed("@" + _file)).Should().Be("ALICE");
     }
 
-    [Fact]
-    public void CreateFromConfiguration_ShouldUseInlineScript_WhenFileDoesNotExist()
+    private async Task<object?> Computed(string script)
     {
-        // Arrange
-        var inlineScript = "return row.AGE * 2;";
-        var factory = new TestableComputeDataTransformerFactory();
-        var config = new List<(string, string)> { ("--script", $"AGE:{inlineScript}") };
-
-        // Act
-        var transformer = (ComputeDataTransformer)factory.CreateFromConfiguration(config);
-
-        // Assert
-        transformer.Should().NotBeNull();
-    }
-
-    [Fact]
-    public void CreateFromConfiguration_ShouldSupportComputeAlias()
-    {
-        // Arrange
-        var inlineScript = "return row.AGE * 2;";
-        var factory = new TestableComputeDataTransformerFactory();
-        var config = new List<(string, string)> { ("--compute", $"AGE:{inlineScript}") };
-
-        // Act
-        var transformer = (ComputeDataTransformer)factory.CreateFromConfiguration(config);
-
-        // Assert
-        transformer.Should().NotBeNull();
+        var options = new ComputeOptions { Compute = ["NAME:" + script] };
+        var step = (ComputeDataTransformer)new ComputeDataTransformerFactory(_engines).CreateFromOptions(options)!;
+        PipeColumnInfo[] columns = [new("NAME", typeof(string), true)];
+        await step.InitializeAsync(columns, TestContext.Current.CancellationToken);
+        return StepRows.TransformOne(step, columns, ["alice"])![0];
     }
 }

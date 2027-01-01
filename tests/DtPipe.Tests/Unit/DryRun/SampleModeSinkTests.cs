@@ -10,29 +10,18 @@ using Xunit;
 namespace DtPipe.Tests.Unit.DryRun;
 
 /// <summary>
-/// The sink is what makes "writes cut off" true at the writer boundary. Two properties carry
-/// the whole claim: it must never reach the real writer, and it must mirror that writer's
-/// capability — because the engine reads row-versus-columnar mode off the writer's interface,
-/// a sink of the wrong kind would silently change the segmentation and the run would no longer
-/// be the run it is meant to preview.
+/// The sink is what makes "writes cut off" true at the writer boundary: it takes the batches as the real writer
+/// would, and never reaches it.
 /// </summary>
 public class SampleModeSinkTests
 {
     private static readonly IReadOnlyList<PipeColumnInfo> Columns = new List<PipeColumnInfo> { new("Id", typeof(int), false) };
 
     [Fact]
-    public void Wrap_Mirrors_A_Columnar_Writer()
-    {
-        var sink = SampleModeSink.Wrap(new SpyColumnarWriter());
-
-        sink.Should().BeAssignableTo<IDataWriter>();
-    }
-
-    [Fact]
     public async Task Columnar_Sink_Never_Reaches_The_Real_Writer()
     {
         var spy = new SpyColumnarWriter();
-        var sink = (IDataWriter)SampleModeSink.Wrap(spy);
+        var sink = new SampleModeSink(spy);
 
         await sink.InitializeAsync(Columns);
         await sink.WriteRecordBatchAsync(Batch(4));
@@ -41,14 +30,14 @@ public class SampleModeSinkTests
         spy.Initialized.Should().BeFalse();
         spy.BatchesWritten.Should().Be(0);
         spy.Completed.Should().BeFalse();
-        ((ISampleModeSink)sink).RowsWritten.Should().Be(4);
+        sink.RowsWritten.Should().Be(4);
     }
 
     [Fact]
     public async Task Columnar_Sink_Disposes_Every_Batch()
     {
         var pool = new TrackingMemoryPool();
-        var sink = (IDataWriter)SampleModeSink.Wrap(new SpyColumnarWriter());
+        var sink = new SampleModeSink(new SpyColumnarWriter());
 
         for (var i = 0; i < 5; i++)
             await sink.WriteRecordBatchAsync(Batch(8, pool));
@@ -62,7 +51,7 @@ public class SampleModeSinkTests
     public async Task Disposing_The_Sink_Disposes_The_Uninitialised_Writer()
     {
         var spy = new SpyWriter();
-        var sink = SampleModeSink.Wrap(spy);
+        var sink = new SampleModeSink(spy);
 
         await sink.DisposeAsync();
 

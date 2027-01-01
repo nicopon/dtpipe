@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using DtPipe.Coordinator;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
@@ -24,13 +23,13 @@ public sealed record RunPlanBinding(string Alias, string Node, string Brick, str
 /// <summary>Verdicts of a binding's mode, as <see cref="RunPlanBinding.Verdict"/>.</summary>
 public static class BindingVerdicts
 {
-    /// <summary>The brick's text is the one a <see cref="BindingModes.Strict"/> binding was checked at, and its pin holds no contract to watch: no node was asked.</summary>
+    /// <summary>The brick's text is the one a <see cref="Jobs.Coordinator.BindingModes.Strict"/> binding was checked at, and its pin holds no contract to watch: no node was asked.</summary>
     public const string Exact = "exact";
 
     /// <summary>The brick is at the version its binding was checked at, and its contract was not judged: no node was asked.</summary>
     public const string Unchanged = "unchanged";
 
-    /// <summary>The brick changed and its binding is <see cref="BindingModes.Tolerant"/>: no node was asked.</summary>
+    /// <summary>The brick changed and its binding is <see cref="Jobs.Coordinator.BindingModes.Tolerant"/>: no node was asked.</summary>
     public const string Tolerated = "tolerated";
 
     /// <summary>A source produces the schema it was pinned with.</summary>

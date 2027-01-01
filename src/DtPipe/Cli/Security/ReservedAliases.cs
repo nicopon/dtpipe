@@ -2,7 +2,7 @@ namespace DtPipe.Cli.Security;
 
 /// <summary>
 /// The aliases the studio keeps its own secrets under. They are bound to an address and are the studio's: no list
-/// of aliases shows them, since the preview of a key has no place there.
+/// of aliases shows them.
 /// </summary>
 public static class ReservedAliases
 {

@@ -1,7 +1,7 @@
 namespace DtPipe.Cli.Security;
 
 /// <summary>
-/// The context for an approval request — a write/execution attempt that the guardrails (F2) must
+/// The context for an approval request — a write/execution attempt that the guardrails must
 /// decide on.
 /// </summary>
 public sealed class ApprovalRequest
@@ -20,7 +20,7 @@ public sealed class ApprovalRequest
 }
 
 /// <summary>
-/// Gate that decides whether an execution may proceed (F2 — approval gate). The default is
+/// Gate that decides whether an execution may proceed. The default is
 /// <b>deny</b>: in a non-interactive context writes are refused (read-only). This makes the
 /// agent fail-closed: without explicit approval, no real write happens.
 /// </summary>

@@ -37,7 +37,6 @@ public class McpCheckpointToolsTests : IDisposable
         var sp = services.BuildServiceProvider();
         _tools = new DtPipeMcpTools(
             sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>(),
-            Array.Empty<IDataTransformerFactory>(),
             sp.GetRequiredService<IEnumerable<IDataWriterFactory>>(),
             sp.GetRequiredService<IMcpHelpService>(),
             sp)

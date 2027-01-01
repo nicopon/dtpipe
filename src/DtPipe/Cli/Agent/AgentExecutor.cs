@@ -1,10 +1,5 @@
-using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using DtPipe.Cli.Mcp;
 
 namespace DtPipe.Cli.Agent;
@@ -16,7 +11,7 @@ public class AgentExecutor
     private readonly ConversationWindowManager _windowManager = new();
 
     /// <summary>
-    /// Fact store that survives conversation compaction (F4 — non-destructive context). Cached
+    /// Fact store that survives conversation compaction. Cached
     /// "fact" tool results (inspected schemas, sample rows, recent errors) are reloaded into the
     /// compacted window instead of being discarded. Exposed so callers/tests can inspect it.
     /// </summary>
@@ -51,10 +46,9 @@ public class AgentExecutor
 
     private long _turnTokens;
     private readonly Stopwatch _turnClock = new();
-    private readonly AgentTrace? _trace;
 
-    /// <summary>The session's diagnostic record, when one was asked for.</summary>
-    internal AgentTrace? Trace => _trace;
+    // The session's diagnostic record, when one was asked for.
+    private readonly AgentTrace? _trace;
     private bool _traceOpened;
 
     /// <summary>
@@ -88,7 +82,7 @@ public class AgentExecutor
     /// is in flight. <paramref name="stop"/> aborts the model call in flight only: tool calls run
     /// on <paramref name="ct"/> and are never interrupted mid-flight, and <paramref name="stop"/>
     /// must never be the process token, or a soft stop would report the 130 reserved for a real
-    /// interrupt (F16).
+    /// interrupt.
     /// </summary>
     internal async Task<TurnSummaryModel> RunTurnAsync(
         string userPrompt,
@@ -175,7 +169,6 @@ public class AgentExecutor
 
     /// <summary>Outcome of one run of the planning loop, including why it stopped.</summary>
     private sealed record PlanningLoopResult(
-        bool Success,
         string? Yaml,
         int Iterations,
         Dictionary<string, int> ToolCounts,
@@ -197,14 +190,14 @@ public class AgentExecutor
         var toolCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         // What each call already answered in this turn — see AnsweredCall.
         var answered = new Dictionary<string, AnsweredCall>(StringComparer.Ordinal);
-        // F1: the LLM only sees the tools it is offered ('execute-yaml-job' is not among them, so
+        // The LLM only sees the tools it is offered ('execute-yaml-job' is not among them, so
         // the model cannot drive execution), and a call naming any other tool is refused below,
         // whatever the provider behind would have done.
         var offeredNames = availableTools
             .Select(t => McpToolReflector.Normalise(t.Name))
             .ToHashSet(StringComparer.Ordinal);
         string? producedYaml = null;     // resolved plan, sourced from the yamlContent tool-call argument
-        string? argYaml = null;          // from the yamlContent tool-call argument (the sole source, F6)
+        string? argYaml = null;          // from the yamlContent tool-call argument (the sole source)
 
         // Stream token-by-token when the client can and the view can follow it; any other pairing
         // takes the blocking path (which still reports token stats).
@@ -218,7 +211,6 @@ public class AgentExecutor
             : null;
         var llmCt = llmCancel?.Token ?? ct;
 
-        bool success = false;
         int turnIterations = 1;
         AgentQuestion? pendingQuestion = null;
         string? closingWords = null;
@@ -258,7 +250,6 @@ public class AgentExecutor
                 // as the cancellation a host turns into exit 130 — it is a stated outcome like any
                 // other, and the steps taken so far stay in the trajectory.
                 Trajectory.AddStep(currentStepNum, StoppedStep);
-                success = false;
                 turnOutcome = TurnOutcome.UserInterrupted;
                 break;
             }
@@ -285,7 +276,6 @@ public class AgentExecutor
                 var prefix = failure == TurnOutcome.LlmError ? "LLM Error: " : string.Empty;
                 Trajectory.AddStep(currentStepNum, $"{prefix}{errMsg}",
                     thinking: response.Thinking ?? response.Message.Content, isError: true);
-                success = false;
                 turnOutcome = failure;
                 break;
             }
@@ -301,14 +291,13 @@ public class AgentExecutor
                 if (!string.IsNullOrWhiteSpace(lastMsg.Content))
                 {
                     // The model finished the turn with a deliberate textual answer — unless that
-                    // answer IS the ask-user call, written out instead of emitted. A weak model
-                    // does that, and the turn then reported success while the agent waited for a
-                    // reply nobody had been asked for.
+                    // answer IS the ask-user call, written out instead of emitted, as a weak model
+                    // does: read as an answer, it would end the turn as a success while the agent
+                    // waits for a reply nobody was asked for.
                     Trajectory.AddStep(currentStepNum, currentReasoning ?? "Finished response.", thinking: currentThinking, usage: currentUsage);
 
                     closingWords = lastMsg.Content;
                     pendingQuestion = AgentQuestion.FromTextualCall(lastMsg.Content);
-                    success = pendingQuestion is null;
                     turnOutcome = pendingQuestion is null ? TurnOutcome.Succeeded : TurnOutcome.AwaitingUserInput;
                 }
                 else
@@ -316,26 +305,25 @@ public class AgentExecutor
                     // No tool call and no text: the model stopped with nothing to show. Not a
                     // success: an empty turn must not read as "done".
                     Trajectory.AddStep(currentStepNum, "Model returned an empty response with no tool call.", isError: true, thinking: currentThinking, usage: currentUsage);
-                    success = false;
                     turnOutcome = TurnOutcome.EmptyResponse;
                 }
                 break;
             }
 
-            // Execute every tool call in this turn (F5). Calls that run no pipeline run in parallel.
+            // Execute every tool call in this turn. Calls that run no pipeline run in parallel.
             // Results are appended in the same order as the calls so each "tool" message stays
             // correlated with its call id.
             var allCalls = lastMsg.ToolCalls!;
 
             // 'ask-user' is a turn terminator, not a tool: the model needs a decision only the
             // user can make. It is never dispatched — the user's next message is the answer — but
-            // any other calls in the same turn still run (F5). Extract it, run the rest, then stop.
+            // any other calls in the same turn still run. Extract it, run the rest, then stop.
             var askUserCall = allCalls.FirstOrDefault(c => McpToolProvider.IsAskUser(c.Name));
             var calls = askUserCall is null
                 ? allCalls
                 : allCalls.Where(c => !ReferenceEquals(c, askUserCall)).ToList();
 
-            // F6: the yamlContent tool-call argument is the sole source of the plan YAML.
+            // The yamlContent tool-call argument is the sole source of the plan YAML.
             // Collect it across all calls so the last one wins.
             string? yamlBeforeThisIteration = argYaml;
             foreach (var call in allCalls)
@@ -413,7 +401,7 @@ public class AgentExecutor
 
                 messages.Add(new ChatMessage("tool", toolResultRaw, call.Name, ToolCallId: call.Id));
 
-                // F4: cache "fact" tool results so they survive conversation compaction. The
+                // Cache "fact" tool results so they survive conversation compaction. The
                 // fact key is derived from the call's arguments so re-inspections of the same
                 // input overwrite rather than accumulate. The fact is the answer; the advice
                 // wrapped around it is not one.
@@ -436,7 +424,6 @@ public class AgentExecutor
                 messages.Add(new ChatMessage("tool", ack, "ask-user", ToolCallId: askUserCall.Id));
                 toolCounts["ask-user"] = toolCounts.GetValueOrDefault("ask-user", 0) + 1;
 
-                success = false;
                 turnOutcome = TurnOutcome.AwaitingUserInput;
                 break;
             }
@@ -448,7 +435,7 @@ public class AgentExecutor
         if (!string.IsNullOrWhiteSpace(producedYaml))
             Trajectory.LastGeneratedYaml = producedYaml;
 
-        return new PlanningLoopResult(success, producedYaml, turnIterations, toolCounts, turnOutcome, pendingQuestion, closingWords);
+        return new PlanningLoopResult(producedYaml, turnIterations, toolCounts, turnOutcome, pendingQuestion, closingWords);
     }
 
     /// <summary>The system message in force. Read from two places — Messages[0] and the trace — so
@@ -472,7 +459,7 @@ public class AgentExecutor
 
     /// <summary>
     /// Records a tool result as a surviving "fact" when the tool is one that produces reusable
-    /// knowledge (F4). Only fact-producing tools are cached; their result key is derived from
+    /// knowledge. Only fact-producing tools are cached; their result key is derived from
     /// the call's arguments so re-inspecting the same target overwrites the previous fact.
     /// </summary>
     private void RecordFactFor(ToolCall call, string result, bool isError)

@@ -50,7 +50,6 @@ public class McpQueryPassthroughTests
         var sp = services.BuildServiceProvider();
         return new DtPipeMcpTools(
             sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>(),
-            Array.Empty<IDataTransformerFactory>(),
             sp.GetRequiredService<IEnumerable<IDataWriterFactory>>(),
             sp.GetRequiredService<IMcpHelpService>(),
             sp);

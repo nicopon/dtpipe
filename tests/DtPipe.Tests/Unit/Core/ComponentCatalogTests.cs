@@ -13,7 +13,7 @@ public class ComponentCatalogTests
     private static readonly System.Reflection.Assembly[] Assemblies =
     [
         typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
-        typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
+        typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).Assembly,
         typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly,
     ];
 
@@ -71,13 +71,6 @@ public class ComponentCatalogTests
 
         Assert.Equal(a, b);
         Assert.Equal(a.OrderBy(x => x, StringComparer.OrdinalIgnoreCase), a);
-    }
-
-    [Fact]
-    public void Excluded_Legacy_Descriptors_Are_Not_Discovered()
-    {
-        var catalog = Discover();
-        Assert.DoesNotContain(catalog.StreamTransformers, e => e.ImplementationType.Name == "DuckDBSqlTransformerFactory");
     }
 
     [Fact]

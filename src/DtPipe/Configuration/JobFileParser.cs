@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using DtPipe.Core.Helpers;
 using DtPipe.Core.Pipelines;
 using DtPipe.Core.Pipelines.Dag;
@@ -12,12 +11,8 @@ namespace DtPipe.Configuration;
 /// Parses YAML job files into JobDefinition.
 /// Supports ${{ENV_VAR}} and ${{keyring://alias}} interpolation.
 /// </summary>
-public static partial class JobFileParser
+public static class JobFileParser
 {
-    // Regex to match ${{ENV_VAR}} or ${{keyring://alias}} patterns (double braces to avoid collision with {COLUMN})
-    [GeneratedRegex(@"\$\{\{([^}]+)\}\}", RegexOptions.Compiled)]
-    private static partial Regex EnvVarPattern();
-
     /// <summary>
     /// Parses a YAML job file into a dictionary of JobDefinitions (DAG).
     /// Single-job files are automatically wrapped in a dictionary with key "main".
@@ -89,7 +84,7 @@ public static partial class JobFileParser
                 if (DtPipe.Cli.Pipeline.RetiredOptions.KeyRefusal(alias, branch) is { } retired) throw new InvalidOperationException(retired);
             var declared = ReadParameters(branches);
             var run = interpolate ? RunParameters(declared) : default;
-            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union, run.Values) : null;
+            using var parameters = interpolate ? DtPipe.Cli.Expressions.ParameterScope.Arm(run.Union) : null;
             var keys = interpolate ? CursorKeys(content, state, branches, declared, run) : null;
             // Each scalar is resolved with its place in the text noted, so a cursor token is known by the branches that carry it.
             using var cursors = interpolate ? DtPipe.Cli.Incremental.CursorInterpolator.Record(keys) : null;

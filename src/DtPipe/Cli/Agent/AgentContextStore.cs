@@ -1,12 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-
 namespace DtPipe.Cli.Agent;
 
 /// <summary>
-/// A cached "fact" produced by a tool result that should survive conversation compaction
-/// (F4 — non-destructive context). Facts are keyed by a stable key derived from the inputs
+/// A cached "fact" produced by a tool result that should survive conversation compaction.
+/// Facts are keyed by a stable key derived from the inputs
 /// that produced them (e.g. "inspect csv:invoices.csv") so they can be selectively reloaded
 /// into the compacted message window instead of being discarded.
 /// </summary>

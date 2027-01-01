@@ -113,7 +113,7 @@ public sealed class DebugCutter(
     /// <summary>The session the debug runs of a studio keep their checkpoints in.</summary>
     public const string SessionName = "studio-debug";
 
-    private sealed record Info(JobDefinition Job, int Transformers, bool Processor, bool Splittable)
+    private sealed record Info(JobDefinition Job, int Transformers, bool Splittable)
     {
         public bool Cuttable => Splittable && Transformers > 0;
         public bool HasLevel(int level) => level == Transformers || Cuttable && level == 0;
@@ -133,7 +133,7 @@ public sealed class DebugCutter(
         kv =>
         {
             var processor = BranchDefinition.FromJob(kv.Key, kv.Value, processors).ProcessorName is not null;
-            return new Info(kv.Value, kv.Value.Transformers?.Count ?? 0, processor, !processor && JobCutter.Inspect(jobs, kv.Key, readers, writers).IsCuttable);
+            return new Info(kv.Value, kv.Value.Transformers?.Count ?? 0, !processor && JobCutter.Inspect(jobs, kv.Key, readers, writers).IsCuttable);
         },
         StringComparer.OrdinalIgnoreCase);
 
@@ -276,7 +276,7 @@ public sealed class DebugCutter(
         Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent, bool write,
         HashSet<(string Branch, int Level)> watched, Dictionary<string, JobDefinition> result, List<DebugPiece> pieces)
     {
-        EmitPieces(jobs, alias, info, stop, from, key, isTarget, silent, write, watched, result, pieces);
+        EmitPieces(jobs, alias, info, stop, from, key, isTarget, silent, watched, result, pieces);
         if (!write) return;
 
         // The cursor tracks what the writer wrote, and its state file is read as the next run's start: it advances
@@ -292,7 +292,7 @@ public sealed class DebugCutter(
     }
 
     private void EmitPieces(
-        Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent, bool write,
+        Dictionary<string, JobDefinition> jobs, string alias, Info info, int stop, int? from, string? key, bool isTarget, bool silent,
         HashSet<(string Branch, int Level)> watched, Dictionary<string, JobDefinition> result, List<DebugPiece> pieces)
     {
         var job = info.Job;

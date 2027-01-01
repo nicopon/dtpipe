@@ -126,6 +126,55 @@ public sealed class StepConformanceTests
         Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
     }
 
+    /// <summary>
+    /// A step hands on the spelling a source gave a column, whether it rewrites the column or renames it: a writer names the
+    /// target's column by it, so a step that loses it has <c>mycol</c> created for a <c>"MyCol"</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Keeps_The_Spelling_Of_Every_Column_Of_Its_Source(string step)
+    {
+        var spec = Steps[step];
+        var failures = new List<string>();
+        foreach (var args in new[] { spec.LeavesV, spec.RewritesV }.OfType<string[]>())
+        {
+            IReadOnlyList<PipeColumnInfo> columns =
+            [
+                new("o", typeof(int), true, IsCaseSensitive: true, OriginalName: "first"),
+                new("v", typeof(string), true, IsCaseSensitive: true, OriginalName: "second"),
+            ];
+            foreach (var transformer in new TransformerPipelineBuilder(Catalogue).Build(args))
+            {
+                columns = await PipelineExecutor.InitializeStepAsync(transformer, columns, TestContext.Current.CancellationToken);
+                if (transformer is IAsyncDisposable disposable) await disposable.DisposeAsync();
+            }
+
+            foreach (var spelling in new[] { "first", "second" })
+                if (columns.Count(column => column.IsCaseSensitive && column.OriginalName == spelling) != 1)
+                    failures.Add($"{string.Join(" ", args)}: the spelling '{spelling}' is lost");
+        }
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>A step hands on what a source says of its schema as a whole: an Arrow file writes it back.</summary>
+    [Theory]
+    [MemberData(nameof(CatalogueSteps))]
+    public async Task A_Step_Keeps_The_Metadata_Of_The_Schema(string step)
+    {
+        var spec = Steps[step];
+        foreach (var args in new[] { spec.LeavesV, spec.RewritesV }.OfType<string[]>())
+        {
+            using var input = new RecordBatch(
+                new Schema([new Field("o", Int32Type.Default, true), new Field("v", StringType.Default, true)], new Dictionary<string, string> { ["owner"] = "sales" }),
+                [new Int32Array.Builder().Append(1).Append(2).Build(), new StringArray.Builder().Append("a").Append("b").Build()], 2);
+            var (output, _) = await RunAsync(input, args);
+            Assert.NotEmpty(output);
+            foreach (var batch in output)
+                using (batch)
+                    Assert.Equal("sales", batch.Schema.Metadata?.GetValueOrDefault("owner"));
+        }
+    }
+
     /// <summary>A text <c>v</c> declared never null, beside a number and a list that each hold a NULL.</summary>
     private static RecordBatch NeverNullBatch()
     {
@@ -291,20 +340,13 @@ public sealed class StepConformanceTests
             schemas[transformer] = (inColumns, columns);
         }
 
-        var segments = PipelineSegmenter.GetSegments(pipeline);
-        foreach (var segment in segments)
-        {
-            segment.InputSchema = schemas[segment.Transformers[0]].In;
-            segment.OutputSchema = schemas[segment.Transformers[^1]].Out;
-        }
-
         var writer = new KeepingWriter();
         using var cts = new CancellationTokenSource();
-        var executor = Services.GetRequiredService<PipelineExecutor>();
         try
         {
-            await executor.ExecuteSegmentedPipelineAsync(
-                reader, writer, segments, columns, new PipelineOptions { BatchSize = 1024 }, Mock.Of<IExportProgress>(), cts, cts.Token);
+            await PipelineExecutor.ExecuteAsync(
+                reader, writer, pipeline, new PipelineOptions { BatchSize = 1024 },
+                Mock.Of<IExportProgress>(), cts.Token);
         }
         catch
         {

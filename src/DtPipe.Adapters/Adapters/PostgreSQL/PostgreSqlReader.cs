@@ -1,11 +1,8 @@
 using System.Data;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
-using Apache.Arrow.Ado;
 using Apache.Arrow.Types;
-using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization.Reflection;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
@@ -66,7 +63,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         else
             csb.Options = "-c default_transaction_read_only=on";
 
-        _sessionConnectionString = csb.ConnectionString;
+        // The COPY takes its limit from the connection, as the schema command does.
+        _sessionConnectionString = StatementTimeLimit.ApplyTo(csb, "Command Timeout", _timeout);
         _connection = new NpgsqlConnection(_sessionConnectionString);
         await _connection.OpenAsync(ct);
 
@@ -75,7 +73,6 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         var (dbColumns, accepted) = await BoundedStatement.RunAsync(_statement, async sql =>
         {
             using var schemaCommand = new NpgsqlCommand(sql, _connection);
-            if (_timeout > 0) schemaCommand.CommandTimeout = _timeout;
             using var schemaReader = await schemaCommand.ExecuteReaderAsync(CommandBehavior.SchemaOnly, ct);
             return (await schemaReader.GetColumnSchemaAsync(ct)).Cast<Npgsql.Schema.NpgsqlDbColumn>().ToList();
         }, BoundedStatement.IsRefusal, ct);
@@ -167,7 +164,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         return new ColumnReadRefusal(column.ColumnName, column.DataTypeName, $"{name}::{target}{(isArray ? "[]" : "")} AS {name}");
     }
 
-    private static readonly DtPipe.Adapters.PostgreSQL.PostgreSqlDialect Dialect = new();
+    private static readonly PostgreSqlDialect Dialect = new();
 
     private static string QuoteIfNeeded(string name)
         => Dialect.NeedsQuoting(name) ? "\"" + name.Replace("\"", "\"\"") + "\"" : name;
@@ -179,7 +176,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
             throw new InvalidOperationException("Call OpenAsync first.");
 
         var copySql = $"COPY ({_query}) TO STDOUT (FORMAT BINARY)";
-        await using var exporter = await _connection.BeginBinaryExportAsync(copySql, ct);
+        var process = _connection.ProcessID;
+        await using var exporter = await AnswerAsync(process, copySql, () => _connection.BeginBinaryExportAsync(copySql, ct), ct);
 
         // Fixed part of a row's size, from the Arrow schema; variable-width columns add their
         // payload per value through the AddBytes callback below (see the dual bound in the inner loop).
@@ -187,14 +185,48 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         for (int i = 0; i < Columns.Count; i++)
             fixedBytesPerRow += Apache.Arrow.Ado.ArrowByteSize.FixedWidth(Schema.FieldsList[i].DataType);
 
-        // The exporter reads a cell synchronously, where the token does not reach it: a row whose cells cross two
-        // packets holds the run as long as the query needs for the second.
         Func<Task<(RecordBatch? Batch, bool Ended)>> next = () => ReadBatchAsync(exporter, fixedBytesPerRow, ct);
         while (true)
         {
-            var (batch, ended) = await InterruptibleCall.RunAsync(() => CancelOnTheServer(_connection.ProcessID, copySql), next, ct);
+            var (batch, ended) = await AnswerAsync(process, copySql, next, ct);
             if (batch is not null) yield return batch;
             if (ended) break;
+        }
+    }
+
+    /// <summary>
+    /// What the COPY answers to <paramref name="call"/>. When the run stops waiting for it, cancelled or past its limit,
+    /// Npgsql only leaves the connection, and the server sees that when it next writes into it: it is told to stop the query.
+    /// A connection whose COPY fails, whatever the cause, is closed with the reader and serves no other.
+    /// </summary>
+    /// <remarks>
+    /// It is told while the call still waits too: the exporter reads a cell synchronously, where the token does not reach it,
+    /// and a row whose cells cross two packets holds the run as long as the query needs for the second.
+    /// </remarks>
+    private async Task<T> AnswerAsync<T>(int process, string copySql, Func<Task<T>> call, CancellationToken ct)
+    {
+        Action cancel = () => CancelOnTheServer(process, copySql);
+        try
+        {
+            return await InterruptibleCall.RunAsync(cancel, call, ct);
+        }
+        catch (Exception fault)
+        {
+            // Npgsql may lose its place in an answer that ends on an error, and gives the connection back to its pool all the same:
+            // the next query it served would fail on what is left there.
+            NpgsqlConnection.ClearPool(_connection!);
+            if (ct.IsCancellationRequested || fault.InnerException is TimeoutException)
+            {
+                try
+                {
+                    cancel();
+                }
+                catch (Exception)
+                {
+                    // The run reports why it stopped waiting, not why the server could not be told.
+                }
+            }
+            throw;
         }
     }
 
@@ -204,9 +236,11 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     {
         using var connection = new NpgsqlConnection(_sessionConnectionString);
         connection.Open();
+        // A server that answers no more does not hold the run that stops.
         using var cancel = new NpgsqlCommand(
             "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = @process AND query <> '' AND left(@statement, length(query)) = query",
-            connection);
+            connection)
+        { CommandTimeout = 30 };
         cancel.Parameters.AddWithValue("process", process);
         cancel.Parameters.AddWithValue("statement", statement);
         cancel.ExecuteNonQuery();
@@ -290,95 +324,71 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         if (_connection != null) await _connection.DisposeAsync();
     }
 
-    #region Binary Column Readers
-
     private static (Action<NpgsqlBinaryExporter> Read, Func<IArrowArray> Build) BuildBinaryColumnReader(ColumnPlan plan, Field field, Action<long> addBytes)
     {
-        var arrowType = field.DataType;
-        if (arrowType is ListType listType)
+        if (field.DataType is ListType listType)
             return BuildBinaryListReader(field, listType, plan.DecodeAs);
 
         var textReadType = plan.DecodeAs ?? NpgsqlTypes.NpgsqlDbType.Text;
 
         return plan.Builder switch
         {
-            NpgsqlTypes.NpgsqlDbType.Boolean => BuildTyped(
-                new BooleanArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<bool>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Boolean => Cells(new BooleanArray.Builder(),
+                (e, b) => b.Append(e.Read<bool>()), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Smallint => BuildTyped(
-                new Int16Array.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<short>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Smallint => Cells(new Int16Array.Builder(),
+                (e, b) => b.Append(e.Read<short>()), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Integer => BuildTyped(
-                new Int32Array.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<int>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Integer => Cells(new Int32Array.Builder(),
+                (e, b) => b.Append(e.Read<int>()), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Bigint => BuildTyped(
-                new Int64Array.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<long>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Bigint => Cells(new Int64Array.Builder(),
+                (e, b) => b.Append(e.Read<long>()), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Real => BuildTyped(
-                new FloatArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<float>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Real => Cells(new FloatArray.Builder(),
+                (e, b) => b.Append(e.Read<float>()), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Double => BuildTyped(
-                new DoubleArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<double>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Double => Cells(new DoubleArray.Builder(),
+                (e, b) => b.Append(e.Read<double>()), b => b.AppendNull(), b => b.Build()),
 
             NpgsqlTypes.NpgsqlDbType.Numeric => BuildNumeric(field),
 
-            NpgsqlTypes.NpgsqlDbType.Text => BuildTyped(
-                new PayloadTrackingStringBuilder(),
+            NpgsqlTypes.NpgsqlDbType.Text => Cells(new PayloadTrackingStringBuilder(),
                 (e, b) =>
                 {
-                    if (e.IsNull) { e.Skip(); b.AppendNull(); return; }
                     // The builder counts a string's UTF-8 bytes to encode it in place; the growth of its payload hands
                     // that count back, where counting again would walk every string a second time.
                     var before = b.PayloadBytes;
                     b.Append(e.Read<string>(textReadType));
                     addBytes(b.PayloadBytes - before);
                 },
-                b => b.Build()),
+                b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Bytea => BuildTyped(
-                new BinaryArray.Builder(),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else { var v = e.Read<byte[]>(); b.Append(v.AsSpan()); addBytes(v.Length); } },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Bytea => Cells(new BinaryArray.Builder(),
+                (e, b) =>
+                {
+                    var bytes = e.Read<byte[]>();
+                    b.Append(bytes.AsSpan());
+                    addBytes(bytes.Length);
+                },
+                b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Uuid => BuildTyped(
-                new FixedSizeBinaryArrayBuilder(16),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(ArrowTypeMapper.ToArrowUuidBytes(e.Read<Guid>())); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Uuid => Cells(new FixedSizeBinaryArrayBuilder(16),
+                (e, b) => b.Append(ArrowTypeMapper.ToArrowUuidBytes(e.Read<Guid>())), b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Date => arrowType is Date64Type
-                ? BuildTyped(new Date64Array.Builder(), (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(PostgresTemporal.Date(e.Read<int>(NpgsqlTypes.NpgsqlDbType.Date)).ToDateTime(TimeOnly.MinValue)); }, b => b.Build())
-                : BuildTyped(new Date32Array.Builder(), (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(PostgresTemporal.Date(e.Read<int>(NpgsqlTypes.NpgsqlDbType.Date)).ToDateTime(TimeOnly.MinValue)); }, b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Date => Cells(new Date32Array.Builder(),
+                (e, b) => b.Append(PostgresTemporal.Date(e.Read<int>(NpgsqlTypes.NpgsqlDbType.Date)).ToDateTime(TimeOnly.MinValue)),
+                b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.Timestamp => BuildTyped(
-                new TimestampArray.Builder((TimestampType)arrowType),
-                // Kind=Unspecified, as PostgresTemporal builds it; a raw Append would resolve it
-                // against the local zone.
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(PostgresTemporal.Timestamp(e.Read<long>(NpgsqlTypes.NpgsqlDbType.Timestamp)))); },
-                b => b.Build()),
+            // A wall clock of no kind, as PostgresTemporal builds it: a raw Append would resolve it against the local zone. The
+            // binary form of a timestamptz is the wall clock of UTC, so it is read the same way.
+            NpgsqlTypes.NpgsqlDbType.Timestamp or NpgsqlTypes.NpgsqlDbType.TimestampTz => Cells(
+                new TimestampArray.Builder((TimestampType)field.DataType),
+                (e, b) => b.Append(TemporalNormalization.ToOffset(PostgresTemporal.Timestamp(e.Read<long>(plan.Builder)))),
+                b => b.AppendNull(), b => b.Build()),
 
-            NpgsqlTypes.NpgsqlDbType.TimestampTz => BuildTyped(
-                new TimestampArray.Builder((TimestampType)arrowType),
-                // timestamptz too: its binary form is the UTC wall clock, so it needs the same
-                // normalization as a zone-less column.
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(Apache.Arrow.Serialization.Mapping.TemporalNormalization.ToOffset(PostgresTemporal.Timestamp(e.Read<long>(NpgsqlTypes.NpgsqlDbType.TimestampTz)))); },
-                b => b.Build()),
-
-            NpgsqlTypes.NpgsqlDbType.Time => BuildTyped(
-                new Time64Array.Builder((Time64Type)arrowType),
-                (e, b) => { if (e.IsNull) { e.Skip(); b.AppendNull(); } else b.Append(e.Read<TimeOnly>()); },
-                b => b.Build()),
+            NpgsqlTypes.NpgsqlDbType.Time => Cells(new Time64Array.Builder((Time64Type)field.DataType),
+                (e, b) => b.Append(e.Read<TimeOnly>()), b => b.AppendNull(), b => b.Build()),
 
             // OpenAsync refuses every type it has no plan for, so no column reaches here unplanned.
             _ => throw new InvalidOperationException($"No reader for the planned type {plan.Builder}.")
@@ -420,13 +430,7 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
                 "Cast the column in your query, for example with array_to_json(col)::text.")
         };
 
-        return (
-            e =>
-            {
-                if (e.IsNull) { e.Skip(); appender.AppendNull(); }
-                else appender.Append(readArray(e));
-            },
-            appender.Build);
+        return Cells(appender, (e, a) => a.Append(readArray(e)), a => a.AppendNull(), a => a.Build());
     }
 
     /// <summary>A string builder that exposes the UTF-8 bytes of the values appended since its last clear.</summary>
@@ -435,11 +439,15 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         public int PayloadBytes => Offset;
     }
 
-    private static (Action<NpgsqlBinaryExporter>, Func<IArrowArray>) BuildTyped<TBuilder>(
-        TBuilder builder, Action<NpgsqlBinaryExporter, TBuilder> reader, Func<TBuilder, IArrowArray> buildFunc)
-    {
-        return (exporter => reader(exporter, builder), () => buildFunc(builder));
-    }
+    // The cells of one column: what a null one does is the same for every type.
+    private static (Action<NpgsqlBinaryExporter>, Func<IArrowArray>) Cells<TBuilder>(
+        TBuilder builder, Action<NpgsqlBinaryExporter, TBuilder> append, Action<TBuilder> appendNull, Func<TBuilder, IArrowArray> build)
+        => (e =>
+            {
+                if (e.IsNull) { e.Skip(); appendNull(builder); }
+                else append(e, builder);
+            },
+            () => build(builder));
 
     /// <summary>
     /// A numeric column. The builder counts the digits of the value it is handed, not of the value padded
@@ -450,17 +458,14 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     {
         var type = (Decimal128Type)field.DataType;
         var width = DecimalWidth.Of(field);
-        return BuildTyped(
+        return Cells(
             new Decimal128Array.Builder(type),
             (e, b) =>
             {
-                if (e.IsNull) { e.Skip(); b.AppendNull(); return; }
                 var value = e.Read<decimal>();
                 if (!width.TryRead(value, out _)) throw new OverflowException();
                 b.Append(DecimalWidth.ForBuilder(value, type.Scale));
             },
-            b => b.Build());
+            b => b.AppendNull(), b => b.Build());
     }
-
-    #endregion
 }

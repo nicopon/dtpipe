@@ -2,6 +2,7 @@ using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Core.Models;
 using DtPipe.Tests.Helpers;
+using DtPipe.Tests.Shared;
 using DtPipe.Transformers.Arrow.Filter;
 using DtPipe.Transformers.Services;
 using AwesomeAssertions;
@@ -293,6 +294,31 @@ public class FilterDataTransformerTests : IDisposable
 
         viaBatches.Should().Equal("café", null, "", "naïve 😀 日本語", "Ünï", "😀");
         viaBatches.Should().Equal(viaRows);
+    }
+
+    /// <summary>
+    /// A kept row leaves as the source stores it: a timestamp's nanoseconds and a decimal wider than <see cref="decimal"/>, byte for byte,
+    /// from a column sliced so its offset is not zero.
+    /// </summary>
+    [Theory]
+    [InlineData("timestamp[ns]")]
+    [InlineData("decimal128(38,0)")]
+    [InlineData("decimal256(76,0)")]
+    public async Task AKeptRow_IsStoredAsTheSourceStoresIt(string typeName)
+    {
+        var type = StoredValues.Named(typeName);
+        var values = ArrowArrayFactory.Slice(StoredValues.Column(type, 9), 1, 8);
+        using var batch = new RecordBatch(
+            new Schema([new Field("Id", Int32Type.Default, false), new Field("V", type, true)], null),
+            [new Int32Array.Builder().AppendRange(Enumerable.Range(0, 8)).Build(), values], 8);
+        var filter = Build("[0, 2, 3, 6, 7].includes(row.Id)");
+        await filter.InitializeAsync([new PipeColumnInfo("Id", typeof(int), false), new PipeColumnInfo("V", typeof(object), true)]);
+
+        using var kept = await filter.TransformBatchAsync(batch);
+
+        ArrowBatchAssert.AssertBatchMatchesSchema(kept!);
+        Enumerable.Range(0, kept!.Length).Select(row => StoredValues.Stored(kept.Column(1), row)).Should().Equal(
+            new[] { 0, 2, 3, 6, 7 }.Select(row => StoredValues.Stored(values, row)));
     }
 
     [Theory]

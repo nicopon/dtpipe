@@ -1,9 +1,5 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Pipelines;
 
 namespace DtPipe.Cli.Infrastructure;
 
@@ -147,7 +143,7 @@ public class TransformerPipelineBuilder
 
                 currentFactory = factory;
 
-                // Determine if we should consume a value — F8 arity-driven rule:
+                // Determine if we should consume a value, by the flag's arity:
                 // scalar/repeatable flags always take the next token, even dash-leading
                 // (e.g. --mask "-###-").
                 string? value = null;

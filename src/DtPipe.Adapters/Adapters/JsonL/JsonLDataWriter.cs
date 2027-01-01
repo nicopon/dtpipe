@@ -1,10 +1,10 @@
-using System.Text.Json;
 using System.Collections;
+using System.Globalization;
+using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -46,76 +46,6 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
     }
 
     public bool RequiresTargetInspection => false;
-
-    public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (!_output.IsLocal)
-        {
-            return Task.FromResult<TargetSchemaInfo?>(null);
-        }
-
-        var outputPath = _output.LocalPath;
-
-        if (outputPath == "-")
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        if (string.IsNullOrEmpty(outputPath))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        try
-        {
-            using var fs = File.OpenRead(outputPath);
-            using var reader = new StreamReader(fs);
-            var firstLine = reader.ReadLine();
-
-            if (string.IsNullOrWhiteSpace(firstLine))
-            {
-                return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, 0, fs.Length, null));
-            }
-
-            // Try to parse the first line as a JSON object to get keys
-            var json = JsonDocument.Parse(firstLine);
-            var columns = new List<TargetColumnInfo>();
-
-            if (json.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var prop in json.RootElement.EnumerateObject())
-                {
-                    // Infer type from the first row's value
-                    var clrType = prop.Value.ValueKind switch
-                    {
-                        JsonValueKind.Number => typeof(double),
-                        JsonValueKind.True => typeof(bool),
-                        JsonValueKind.False => typeof(bool),
-                        JsonValueKind.String => typeof(string),
-                        _ => typeof(string)
-                    };
-
-                    columns.Add(new TargetColumnInfo(
-                        prop.Name,
-                        prop.Value.ValueKind.ToString().ToUpperInvariant(),
-                        ArrowTypeMapper.GetField(prop.Name, clrType),
-                        true,
-                        false, false));
-                }
-            }
-
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(columns, true, null, fs.Length, null));
-        }
-        catch
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null));
-        }
-    }
 
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
@@ -199,21 +129,21 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
             case uint u32: writer.WriteNumberValue(u32); break;
             case ulong u64: writer.WriteNumberValue(u64); break;
             // A JSON number has no width; the writer has no overload past 64 bits, so the digits go raw.
-            case Int128 i128: writer.WriteRawValue(i128.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
-            case UInt128 u128: writer.WriteRawValue(u128.ToString(System.Globalization.CultureInfo.InvariantCulture)); break;
+            case Int128 i128: writer.WriteRawValue(i128.ToString(CultureInfo.InvariantCulture)); break;
+            case UInt128 u128: writer.WriteRawValue(u128.ToString(CultureInfo.InvariantCulture)); break;
             case double d:
-                if (!double.IsFinite(d)) RefuseNonFinite(column, "double", d.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!double.IsFinite(d)) RefuseNonFinite(column, "double", d.ToString(CultureInfo.InvariantCulture));
                 writer.WriteNumberValue(d);
                 break;
             case decimal dec: writer.WriteNumberValue(dec); break;
             case float f:
-                if (!float.IsFinite(f)) RefuseNonFinite(column, "float", f.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!float.IsFinite(f)) RefuseNonFinite(column, "float", f.ToString(CultureInfo.InvariantCulture));
                 writer.WriteNumberValue(f);
                 break;
             case DateTime dt: writer.WriteStringValue(dt.ToString("O")); break;
             case DateTimeOffset dto: writer.WriteStringValue(dto.ToString("O")); break;
-            case DateOnly date: writer.WriteStringValue(date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)); break;
-            case TimeOnly time: writer.WriteStringValue(time.ToString("HH:mm:ss.ffffff", System.Globalization.CultureInfo.InvariantCulture)); break;
+            case DateOnly date: writer.WriteStringValue(date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)); break;
+            case TimeOnly time: writer.WriteStringValue(time.ToString("HH:mm:ss.ffffff", CultureInfo.InvariantCulture)); break;
             // Before IEnumerable: bytes are one value, written as the base64 text System.Text.Json reads back.
             case byte[] bytes: writer.WriteBase64StringValue(bytes); break;
             case IDictionary dict:
@@ -260,28 +190,20 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        if (_rowsInBuffer > 0)
-        {
-            await FlushBufferToFileAsync(ct);
-        }
-
-        if (_outputStream != null)
-        {
-            await _outputStream.FlushAsync(ct);
-        }
-
-        if (_memoryStream != null)
-        {
-            await _memoryStream.DisposeAsync();
-            _memoryStream = null;
-        }
-
+        await FlushBufferToFileAsync(ct);
         await _output.CommitAsync(ct);
+        await CloseAsync();
+    }
 
-        if (_outputStream != null)
+    private async ValueTask CloseAsync()
+    {
+        try
         {
-            await _outputStream.DisposeAsync();
-            _outputStream = null;
+            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+        }
+        finally
+        {
+            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
         }
     }
 
@@ -292,15 +214,7 @@ public sealed class JsonLDataWriter : IDataWriter, IRequiresOptions<JsonLWriterO
 
     public async ValueTask DisposeAsync()
     {
-        // An output nothing committed is abandoned before the encoder is torn down.
         await _output.AbandonAsync();
-        try
-        {
-            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
-        }
-        finally
-        {
-            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
-        }
+        await CloseAsync();
     }
 }

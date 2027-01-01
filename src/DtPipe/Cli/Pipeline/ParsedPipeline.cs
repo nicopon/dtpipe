@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace DtPipe.Cli.Pipeline;
 
 public record ParsedPipeline(GlobalOptions Globals, IReadOnlyList<BranchSpec> Branches);
@@ -36,7 +34,7 @@ public record GlobalOptions
     /// <summary>--schema-refusal &lt;file&gt;: where a branch whose source is not the one it declares writes how it differs. See <see cref="DtPipe.Contracts.SchemaRefusalFile"/>.</summary>
     public string? SchemaRefusal { get; init; }
 
-    /// <summary>F17: when true, binding failures (unrecognized flags, unparsable values) exit non-zero instead of being skipped.</summary>
+    /// <summary>When true, binding failures (unrecognized flags, unparsable values) exit non-zero instead of being skipped.</summary>
     public bool StrictBindings { get; init; }
 
     /// <summary>--cursor-from &lt;value&gt;. Armed as the run's <c>CursorOverride</c> before the job is read.</summary>

@@ -2,17 +2,14 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.Logging;
-using Apache.Arrow;
-using DtPipe.Core.Abstractions.Dag;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Pipelines;
 using DtPipe.Contracts;
 using DtPipe.DryRun;
 
 namespace DtPipe.Engine;
 
-// ── Schema phase: transformer initialization, segmentation support,
-//    branch schema publication and dry-run inference advisory. ──────────────
+// ── Schema phase: transformer initialization, branch schema publication
+//    and dry-run inference advisory. ──────────────
 internal sealed partial class ExportRunState
 {
     /// <summary>The schema the branch declares for its source, or null when it declares none.</summary>
@@ -80,28 +77,11 @@ internal sealed partial class ExportRunState
         CurrentSchema = Reader.Columns ?? System.Array.Empty<PipeColumnInfo>();
         TransformerSchemas = new Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)>();
 
-        if (Pipeline.Count == 0) return;
-
         foreach (var t in Pipeline)
         {
             var inputSchema = CurrentSchema;
             CurrentSchema = await PipelineExecutor.InitializeStepAsync(t, CurrentSchema, ct);
             TransformerSchemas[t] = (inputSchema, CurrentSchema);
-        }
-    }
-
-    internal void FillSegmentSchemas()
-    {
-        if (Pipeline.Count == 0) return;
-        foreach (var segment in Segments)
-        {
-            segment.InputSchema = TransformerSchemas.Count > 0 && segment.Transformers.Count > 0
-                ? TransformerSchemas[segment.Transformers[0]].In
-                : Reader.Columns ?? System.Array.Empty<PipeColumnInfo>();
-
-            segment.OutputSchema = TransformerSchemas.Count > 0 && segment.Transformers.Count > 0
-                ? TransformerSchemas[segment.Transformers[^1]].Out
-                : CurrentSchema;
         }
     }
 
@@ -142,8 +122,7 @@ internal sealed partial class ExportRunState
             Options.SamplingSeed,
             EffectiveLimit,
             Options.BatchSize,
-            Options.MaxBatchBytes,
-            segmentIndex: Segments.Count);
+            Options.MaxBatchBytes);
     }
 
     /// <summary>
@@ -167,7 +146,6 @@ internal sealed partial class ExportRunState
             SafetyVerdict?.Enforcement ?? DtPipe.Sessions.ReadOnlyEnforcement.VerbScanOnly,
             Alias,
             CheckpointKey,
-            ContractPath,
             Writer as ITargetConversion);
 
         bool isInteractive = string.IsNullOrEmpty(Options.DryRunInteractiveBranch)

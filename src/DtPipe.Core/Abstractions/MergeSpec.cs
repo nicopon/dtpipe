@@ -2,7 +2,7 @@ using DtPipe.Core.Models;
 
 namespace DtPipe.Core.Abstractions;
 
-/// <summary>Conflict-handling mode for a staged merge (F9).</summary>
+/// <summary>Conflict-handling mode for a staged merge.</summary>
 public enum MergeMode
 {
     /// <summary>Insert; on key conflict update non-key columns.</summary>
@@ -14,7 +14,7 @@ public enum MergeMode
 }
 
 /// <summary>
-/// F9 — shared description of a staged merge. Table names are pre-quoted by the caller
+/// Shared description of a staged merge. Table names are pre-quoted by the caller
 /// (they may be schema-qualified composites); column and key names are raw and quoted
 /// by the dialect implementation itself.
 /// </summary>

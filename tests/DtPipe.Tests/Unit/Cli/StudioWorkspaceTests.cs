@@ -201,10 +201,10 @@ public sealed class StudioWorkspaceTests : IAsyncLifetime
         var rootFolder = new StudioFolder(rootPath);
         Assert.Equal(Path.GetFullPath(Path.Combine(rootFolder.Root, "job.yaml")), rootFolder.Confine("job.yaml"));
 
-        Assert.Equal("/home/alice", StudioServer.ExpandHome("~", "/home/alice"));
-        Assert.Equal("/home/alice", StudioServer.ExpandHome("~/", "/home/alice"));
-        Assert.Equal(Path.Join("/home/alice", "jobs"), StudioServer.ExpandHome("~/jobs", "/home/alice"));
-        Assert.Throws<StudioRefusal>(() => StudioServer.ExpandHome("~/jobs", ""));
+        Assert.Equal("/home/alice", WorkspaceRoutes.ExpandHome("~", "/home/alice"));
+        Assert.Equal("/home/alice", WorkspaceRoutes.ExpandHome("~/", "/home/alice"));
+        Assert.Equal(Path.Join("/home/alice", "jobs"), WorkspaceRoutes.ExpandHome("~/jobs", "/home/alice"));
+        Assert.Throws<StudioRefusal>(() => WorkspaceRoutes.ExpandHome("~/jobs", ""));
     }
 
     [Fact]

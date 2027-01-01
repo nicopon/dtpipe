@@ -278,7 +278,7 @@ whole through a file it renames; a write that fails is a warning and the branch 
 at once may lose a stamp: nothing locks across them. `[CI: SessionStoreTests, SessionHousekeepingTests, OptInNoticeTests]`
 `[unchecked: two processes on Windows]`
 
-**A checkpoint holds what the writer receives.** `ExecuteSegmentedPipelineAsync` tees the batches the
+**A checkpoint holds what the writer receives.** `PipelineExecutor.ExecuteAsync` tees the batches the
 chain ends in, which the writer receives as they are.
 
 `[CI: CheckpointCipherTests, CheckpointKeyTests, CheckpointRoundTripTests; CheckpointKeyIdentityTests

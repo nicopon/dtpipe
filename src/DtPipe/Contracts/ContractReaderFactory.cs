@@ -74,9 +74,6 @@ public sealed class ContractStreamReader : IStreamReader
     public Schema? Schema { get; private set; }
     public IReadOnlyList<PipeColumnInfo>? Columns { get; private set; }
 
-    /// <summary>The contract this reader publishes, for a caller that reports on it.</summary>
-    public DataContract Contract => _contract;
-
     public Task OpenAsync(CancellationToken ct = default)
     {
         Schema = CanonicalForm.Of(_contract.ToArrowSchema());

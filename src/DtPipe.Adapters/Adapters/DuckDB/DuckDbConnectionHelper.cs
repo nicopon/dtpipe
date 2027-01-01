@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Adapters.DuckDB;
 
 public static class DuckDbConnectionHelper
@@ -17,13 +15,6 @@ public static class DuckDbConnectionHelper
         || path.Equals(":memory:", StringComparison.OrdinalIgnoreCase)
         || path.Equals("memory", StringComparison.OrdinalIgnoreCase)
         || path.Equals(":memory", StringComparison.OrdinalIgnoreCase);
-
-    public static bool CanHandle(string connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString)) return false;
-
-        return connectionString.EndsWith(".duckdb", StringComparison.OrdinalIgnoreCase);
-    }
 
     /// <summary>
     /// Turns an already selector-stripped DuckDB target into an ADO connection string.

@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
@@ -95,9 +96,25 @@ internal sealed class DeltaFileStats
         void Write(Utf8JsonWriter writer, string name, bool least);
     }
 
+    /// <summary>The least and the greatest of the values added; null before the first.</summary>
+    private struct Extent<T> where T : struct, IComparisonOperators<T, T, bool>
+    {
+        private T? _min, _max;
+
+        public void Add(T value) => Add(value, value);
+
+        public void Add(T least, T greatest)
+        {
+            if (_min is not { } min || least < min) _min = least;
+            if (_max is not { } max || greatest > max) _max = greatest;
+        }
+
+        public readonly T? Of(bool least) => least ? _min : _max;
+    }
+
     private sealed class IntegerBounds : IColumnBounds
     {
-        private long? _min, _max;
+        private Extent<long> _seen;
 
         public void Add(IArrowArray array, Field field)
         {
@@ -111,21 +128,19 @@ internal sealed class DeltaFileStats
                     Int64Array a => a.GetValue(i),
                     _ => throw new InvalidOperationException($"Column '{field.Name}' is not an integer column.")
                 };
-                if (value is not { } v) continue;
-                if (_min is null || v < _min) _min = v;
-                if (_max is null || v > _max) _max = v;
+                if (value is { } v) _seen.Add(v);
             }
         }
 
         public void Write(Utf8JsonWriter writer, string name, bool least)
         {
-            if ((least ? _min : _max) is { } value) writer.WriteNumber(name, value);
+            if (_seen.Of(least) is { } value) writer.WriteNumber(name, value);
         }
     }
 
     private sealed class FloatingBounds : IColumnBounds
     {
-        private double? _min, _max;
+        private Extent<double> _seen;
         private bool _unordered;
 
         public void Add(IArrowArray array, Field field)
@@ -140,41 +155,38 @@ internal sealed class DeltaFileStats
                 };
                 if (value is not { } v) continue;
                 if (!double.IsFinite(v)) { _unordered = true; break; }
-                if (_min is null || v < _min) _min = v;
-                if (_max is null || v > _max) _max = v;
+                _seen.Add(v);
             }
         }
 
         public void Write(Utf8JsonWriter writer, string name, bool least)
         {
-            if (!_unordered && (least ? _min : _max) is { } value) writer.WriteNumber(name, value);
+            if (!_unordered && _seen.Of(least) is { } value) writer.WriteNumber(name, value);
         }
     }
 
     private sealed class DecimalBounds : IColumnBounds
     {
-        private decimal? _min, _max;
+        private Extent<decimal> _seen;
 
         public void Add(IArrowArray array, Field field)
         {
             var read = ArrowTypeMap.CompileValueReader(array, field);
             for (var i = 0; i < array.Length; i++)
             {
-                if (read(i) is not decimal v) continue;
-                if (_min is null || v < _min) _min = v;
-                if (_max is null || v > _max) _max = v;
+                if (read(i) is decimal v) _seen.Add(v);
             }
         }
 
         public void Write(Utf8JsonWriter writer, string name, bool least)
         {
-            if ((least ? _min : _max) is { } value) writer.WriteNumber(name, value);
+            if (_seen.Of(least) is { } value) writer.WriteNumber(name, value);
         }
     }
 
     private sealed class DateBounds : IColumnBounds
     {
-        private int? _min, _max;
+        private Extent<int> _seen;
 
         public void Add(IArrowArray array, Field field)
         {
@@ -182,15 +194,13 @@ internal sealed class DeltaFileStats
                 throw new InvalidOperationException($"Column '{field.Name}' is not a date column.");
             for (var i = 0; i < dates.Length; i++)
             {
-                if (dates.GetValue(i) is not { } v) continue;
-                if (_min is null || v < _min) _min = v;
-                if (_max is null || v > _max) _max = v;
+                if (dates.GetValue(i) is { } v) _seen.Add(v);
             }
         }
 
         public void Write(Utf8JsonWriter writer, string name, bool least)
         {
-            if ((least ? _min : _max) is { } days)
+            if (_seen.Of(least) is { } days)
                 writer.WriteString(name, DateOnly.FromDayNumber(DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber + days)
                     .ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
@@ -199,7 +209,7 @@ internal sealed class DeltaFileStats
     private sealed class TimestampBounds(bool utc) : IColumnBounds
     {
         private const long MicrosPerMilli = 1000;
-        private long? _min, _max;
+        private Extent<long> _seen;
 
         public void Add(IArrowArray array, Field field)
         {
@@ -217,8 +227,7 @@ internal sealed class DeltaFileStats
                     TimeUnit.Microsecond => (raw, raw),
                     _ => MicrosAround(raw)
                 };
-                if (_min is null || least < _min) _min = least;
-                if (_max is null || greatest > _max) _max = greatest;
+                _seen.Add(least, greatest);
             }
         }
 
@@ -231,7 +240,7 @@ internal sealed class DeltaFileStats
 
         public void Write(Utf8JsonWriter writer, string name, bool least)
         {
-            if ((least ? _min : _max) is not { } micros) return;
+            if (_seen.Of(least) is not { } micros) return;
             var (millis, rest) = long.DivRem(micros, MicrosPerMilli);
             if (least && rest < 0) millis--;
             if (!least && rest > 0) millis++;

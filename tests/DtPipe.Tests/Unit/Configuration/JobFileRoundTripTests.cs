@@ -5,8 +5,8 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Core.Pipelines;
+using DtPipe.Processors.DuckDB;
 using DtPipe.Processors.Merge;
-using DtPipe.Processors.Sql;
 using Xunit;
 using System.Collections.Generic;
 using System.IO;
@@ -46,15 +46,11 @@ public class JobFileRoundTripTests
         _lexer = new PipelineLexer(registry);
     }
 
-    private static List<IDataTransformerFactory> TransformerFactories()
-    {
-        var registry = new OptionsRegistry();
-        return new List<IDataTransformerFactory>
-        {
-            new DtPipe.Transformers.Arrow.Fake.FakeDataTransformerFactory(registry),
-            new DtPipe.Transformers.Arrow.Filter.FilterDataTransformerFactory(registry, new DtPipe.Transformers.Services.JsEngineProvider()),
-        };
-    }
+    private static List<IDataTransformerFactory> TransformerFactories() =>
+    [
+        new DtPipe.Transformers.Arrow.Fake.FakeDataTransformerFactory(),
+        new DtPipe.Transformers.Arrow.Filter.FilterDataTransformerFactory(new DtPipe.Transformers.Services.JsEngineProvider()),
+    ];
 
     private Dictionary<string, JobDefinition> RoundTrip(string[] cliArgs, out ParsedPipeline parsed)
     {
@@ -67,7 +63,7 @@ public class JobFileRoundTripTests
             parsed = _lexer.Parse(cliArgs);
             var converted = PipelineToJobConverter.Convert(
                 parsed,
-                streamTransformerFactories: new IStreamTransformerFactory[] { new CompositeSqlTransformerFactory(), new MergeTransformerFactory() },
+                streamTransformerFactories: new IStreamTransformerFactory[] { new DuckDBSqlTransformerFactory(), new MergeTransformerFactory() },
                 secretsManager: null,
                 readerFactories: new IStreamReaderFactory[] { new StubCsvReaderFactory() },
                 writerFactories: new IDataWriterFactory[] { new StubCsvWriterFactory() },
@@ -252,7 +248,7 @@ public class JobFileRoundTripTests
 
         var converted = PipelineToJobConverter.Convert(
             parsed,
-            streamTransformerFactories: new IStreamTransformerFactory[] { new CompositeSqlTransformerFactory() },
+            streamTransformerFactories: new IStreamTransformerFactory[] { new DuckDBSqlTransformerFactory() },
             secretsManager: secrets,
             readerFactories: new IStreamReaderFactory[] { new StubCsvReaderFactory() },
             writerFactories: new IDataWriterFactory[] { new StubCsvWriterFactory() },
@@ -303,7 +299,7 @@ public class JobFileRoundTripTests
 
         var yaml = JobFileWriter.Serialize(PipelineToJobConverter.Convert(
             parsed,
-            streamTransformerFactories: new IStreamTransformerFactory[] { new CompositeSqlTransformerFactory() },
+            streamTransformerFactories: new IStreamTransformerFactory[] { new DuckDBSqlTransformerFactory() },
             secretsManager: null,
             readerFactories: new IStreamReaderFactory[] { new StubCsvReaderFactory() },
             writerFactories: new IDataWriterFactory[] { new StubCsvWriterFactory() },
@@ -352,7 +348,7 @@ public class JobFileRoundTripTests
 
         var yaml = JobFileWriter.Serialize(PipelineToJobConverter.Convert(
             parsed,
-            streamTransformerFactories: new IStreamTransformerFactory[] { new CompositeSqlTransformerFactory() },
+            streamTransformerFactories: new IStreamTransformerFactory[] { new DuckDBSqlTransformerFactory() },
             secretsManager: null,
             readerFactories: new IStreamReaderFactory[] { new StubCsvReaderFactory() },
             writerFactories: new IDataWriterFactory[] { new StubCsvWriterFactory() },

@@ -30,7 +30,7 @@ public class ComponentHelpExampleTests
 
         foreach (var example in help.Examples!)
             foreach (var key in OptionKeys(example))
-                Assert.True(OptionBinder.Binds(optionsType, key),
+                Assert.True(OptionBinder.Accepts(optionsType, key),
                     $"{optionsType.Name}'s example sets '{key}', which binds to no option of that type");
     }
 

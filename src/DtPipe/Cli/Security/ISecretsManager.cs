@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-
 namespace DtPipe.Cli.Security;
 
 public interface ISecretsManager

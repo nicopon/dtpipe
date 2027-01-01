@@ -152,8 +152,7 @@ internal sealed class RunRoutes(
         var subset = only is not null && stagedRun is null ? SubsetCut(sampling.Yaml, only, writes) : null;
 
         var material = new StringBuilder(job.Text).Append('\0');
-        foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
-        foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
+        AppendValues(material, launch, parameters);
         foreach (var (alias, brick) in sampling.Sources.OrderBy(s => s.Alias, StringComparer.Ordinal))
         {
             material.Append("source-brick:").Append(alias).Append('=').Append(brick.Key).Append('\0');
@@ -229,12 +228,18 @@ internal sealed class RunRoutes(
         return new StagedRun(plan, state, review, holds, watch, keep, drop, cut, stages, held, state.Levels.Count - keep.Count, signature, sample, only);
     }
 
+    /// <summary>Adds the values a run is launched with to what its digest is taken over, in the order of their names.</summary>
+    private static void AppendValues(StringBuilder material, IReadOnlyDictionary<string, string> launch, IReadOnlyDictionary<string, string> parameters)
+    {
+        foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
+        foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
+    }
+
     /// <summary>What a held level was read with, hashed under the session's token: the launch values, the parameter values and the state files a cursor reads.</summary>
     private string RealSalt(string text, IReadOnlyDictionary<string, string> launch, IReadOnlyDictionary<string, string> parameters)
     {
         var material = new StringBuilder();
-        foreach (var (name, value) in launch.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(name).Append('=').Append(value).Append('\0');
-        foreach (var (name, value) in parameters.OrderBy(p => p.Key, StringComparer.Ordinal)) material.Append(ParameterValues.Scheme).Append(name).Append('=').Append(value).Append('\0');
+        AppendValues(material, launch, parameters);
         var states = Regex.Matches(text, @"cursor://([^|}\s""']+)").Select(m => m.Groups[1].Value)
             .Concat(Regex.Matches(text, @"^\s*state:\s*[""']?([^\s""']+)", RegexOptions.Multiline).Select(m => m.Groups[1].Value))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);

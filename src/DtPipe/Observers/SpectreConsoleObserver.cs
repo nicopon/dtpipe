@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
-using DtPipe.Core.Pipelines;
 using DtPipe.Core.Pipelines.Dag;
 using DtPipe.Feedback;
 using Spectre.Console;
@@ -105,17 +103,16 @@ public class SpectreConsoleObserver : IExportObserver
         return reporter;
     }
 
-    public async Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default)
+    public Task RenderSampleReportAsync(object report, bool isInteractive, CancellationToken ct = default)
     {
-        if (report is not DtPipe.DryRun.SampleReport sampleReport) return;
+        if (report is not DtPipe.DryRun.SampleReport sampleReport) return Task.CompletedTask;
 
         // One run, two presentations: a table for a person, and the same report handed to a
-        // caller that wants structure. Producing the second from a separate execution is the
-        // duplication this path exists to remove.
+        // caller that wants structure, which never comes from an execution of its own.
         _sampleReports?.Publish(sampleReport.BranchAlias, sampleReport);
 
-        var controller = new DtPipe.Cli.DryRun.DryRunCliController(_console);
-        await controller.RenderAsync(sampleReport, isInteractive, ct);
+        new DtPipe.Cli.DryRun.DryRunCliController(_console).Render(sampleReport, isInteractive);
+        return Task.CompletedTask;
     }
 
     public void ShowColumnTypeInferenceSuggestion(IReadOnlyDictionary<string, string> suggestions, int sampleCount, bool applied = false)
@@ -145,21 +142,11 @@ public class SpectreConsoleObserver : IExportObserver
         _console.Write(panel);
     }
 
-    public void ShowSchemaInfo(int columnCount)
-    {
-        // Consolidated into ShowConnectionStatus or separate?
-        // ShowConnectionStatus handles it.
-    }
-
     public async Task<int> StartUnifiedLiveDisplayAsync(JobDagDefinition dagDefinition, Func<Task<int>> executionAction, CancellationToken ct)
     {
-        var branchOrder = dagDefinition.Branches
-            .Select((b, i) => (b.Alias, Index: i))
-            .ToDictionary(x => x.Alias, x => x.Index, StringComparer.OrdinalIgnoreCase);
-
         int exitCode = 0;
 
-        await _console.Live(BuildUnifiedTable(branchOrder))
+        await _console.Live(BuildUnifiedTable(dagDefinition))
             .AutoClear(false)
             .Overflow(VerticalOverflow.Ellipsis)
             .Cropping(VerticalOverflowCropping.Bottom)
@@ -170,22 +157,20 @@ public class SpectreConsoleObserver : IExportObserver
 
                 while (!execTask.IsCompleted)
                 {
-                    ctx.UpdateTarget(BuildUnifiedTable(branchOrder));
+                    ctx.UpdateTarget(BuildUnifiedTable(dagDefinition));
                     try { await Task.Delay(500, ct); } catch (TaskCanceledException) { break; }
                 }
 
                 try { exitCode = await execTask; } catch { exitCode = 1; }
-                ctx.UpdateTarget(BuildUnifiedTable(branchOrder));
+                ctx.UpdateTarget(BuildUnifiedTable(dagDefinition));
             });
 
         return exitCode;
     }
 
-    private Table BuildUnifiedTable(Dictionary<string, int> branchOrder)
+    private Table BuildUnifiedTable(JobDagDefinition dag)
     {
-        var reporters = _activeReporters.Values
-            .OrderBy(r => r.BranchName != null && branchOrder.TryGetValue(r.BranchName, out var idx) ? idx : int.MaxValue)
-            .ToList();
+        var reporters = _activeReporters.Values.InOrderOf(dag, r => r.BranchName);
 
         var table = new Table().Border(TableBorder.Rounded);
         table.Title = new TableTitle("[yellow] Live Execution [/]");
@@ -195,48 +180,13 @@ public class SpectreConsoleObserver : IExportObserver
         table.AddColumn(new TableColumn("[grey]Rows[/]").RightAligned());
         table.AddColumn(new TableColumn("[grey]Speed[/]").RightAligned());
 
-        void AddRow(string branch, string stage, string rows, string speed) => table.AddRow(branch, stage, rows, speed);
-
-        bool firstBranch = true;
         foreach (var r in reporters)
         {
-            if (!firstBranch) AddRow("", "", "", "");
-            firstBranch = false;
-
-            double elapsed = r.Elapsed.TotalSeconds;
-            string branchLabel = r.BranchName != null ? $"[white][[{Markup.Escape(r.BranchName)}]][/]" : "";
-
-            AddRow(branchLabel, "[grey]▸ Reading[/]", $"[white]{r.ReadCount:N0}[/]", $"[grey]{FormatSpeed(r.ReadCount, elapsed)}[/]");
-
-            var indexedCounts = r.TransformerCountsByIndex;
-            for (int ti = 0; ti < r.TransformerNames.Count; ti++)
-            {
-                var name = r.TransformerNames[ti];
-                long count = indexedCounts != null && ti < indexedCounts.Length
-                    ? indexedCounts[ti]
-                    : (r.TransformerStats.TryGetValue(name, out var c) ? c : 0);
-                AddRow("", $"[grey]▸ → {Markup.Escape(name)}[/]", $"[white]{count:N0}[/]", $"[grey]{FormatSpeed(count, elapsed)}[/]");
-            }
-
-            AddRow("", "[grey]▸ Writing[/]", $"[white]{r.WriteCount:N0}[/]", $"[grey]{FormatSpeed(r.WriteCount, elapsed)}[/]");
+            if (table.Rows.Count > 0) table.AddEmptyRow();
+            table.AddStages(StageTable.Label(r.BranchName), r.ReadCount, r.TransformerNames, r.TransformerCountsByIndex, r.WriteCount, r.Elapsed.TotalSeconds);
         }
 
-        if (reporters.Count == 0)
-        {
-            AddRow("[grey]Waiting for branches to initialize...[/]", "", "", "");
-        }
-
+        if (reporters.Count == 0) table.AddRow("[grey]Waiting for branches to initialize...[/]", "", "", "");
         return table;
-    }
-
-    private static string FormatSpeed(long count, double elapsedSeconds)
-    {
-        double rps = elapsedSeconds > 0 ? count / elapsedSeconds : 0;
-        return rps switch
-        {
-            >= 1_000_000 => $"{rps / 1_000_000:F1}M/s",
-            >= 1_000 => $"{rps / 1_000:F1}K/s",
-            _ => $"{rps:F0}/s"
-        };
     }
 }

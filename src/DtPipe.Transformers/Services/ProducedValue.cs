@@ -415,4 +415,11 @@ internal sealed class ProducedColumn
     public void AppendNull() => _appender.AppendNull();
 
     public IArrowArray Build() => _appender.Build();
+
+    /// <summary>A column per field of <paramref name="schema"/>.</summary>
+    public static ProducedColumn[] For(Schema schema) => [.. schema.FieldsList.Select(For)];
+
+    /// <summary>The batch of the <paramref name="rows"/> rows written to <paramref name="columns"/>, null for none.</summary>
+    public static RecordBatch? Batch(Schema schema, ProducedColumn[] columns, int rows)
+        => rows == 0 ? null : new RecordBatch(schema, ArrowColumnOperations.BuildAll(columns.Length, rank => columns[rank].Build()), rows);
 }

@@ -1,20 +1,24 @@
-using Apache.Arrow;
-using Apache.Arrow.Types;
-using Apache.Arrow.Arrays;
-using Apache.Arrow.Serialization.Mapping;
-using Apache.Arrow.Serialization.Reflection;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
-using Apache.Arrow.Serialization.Dynamic;
-using Apache.Arrow.Serialization.Accessors;
+using System.Text.Json.Nodes;
+using Apache.Arrow.Serialization.Internal;
+using Apache.Arrow.Serialization.Mapping;
+using Apache.Arrow.Serialization.Reflection;
+using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Serialization;
 
+/// <summary>
+/// Writes objects as a batch: each row gives the cell of every field, by property for an object and by key for a
+/// dictionary or a JSON object, and the field's appender (<see cref="ArrowTypeMap.CompileAppender"/>) writes it.
+/// </summary>
 public static class ArrowSerializer
 {
-    private static readonly ConcurrentDictionary<Type, object> _cache = new();
+    // The columns of an object's type are its properties, so they are compiled once. Those of a dictionary or a JSON
+    // object are the keys of the first item, so a type of theirs is never kept here: the next call has keys of its own.
+    private static readonly ConcurrentDictionary<Type, Columns> ByType = new();
 
     /// <summary>
     /// The items as one batch. An object's type gives the schema: a field per public property, in the order of
@@ -23,11 +27,10 @@ public static class ArrowSerializer
     /// </summary>
     public static RecordBatch Serialize<T>(IEnumerable<T> data)
     {
-        if (typeof(T) == typeof(object))
-            return new TypedSerializer<T>().Serialize(data);
-
-        var serializer = (TypedSerializer<T>)_cache.GetOrAdd(typeof(T), _ => new TypedSerializer<T>());
-        return serializer.Serialize(data);
+        var items = data as ICollection<T> ?? data.ToList();
+        return Write(items, IsKeyed(typeof(T))
+            ? Columns.ByKey(new Schema(ArrowReflectionEngine.GetSchema(FirstKeys(items)).FieldsList, null))
+            : ByType.GetOrAdd(typeof(T), static type => Columns.ByProperty(type, ArrowReflectionEngine.GetSchema(type))));
     }
 
     /// <summary>
@@ -39,10 +42,10 @@ public static class ArrowSerializer
     /// </summary>
     /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>
     public static RecordBatch Serialize<T>(IEnumerable<T> data, Schema schema)
-        => new TypedSerializer<T>(schema).Serialize(data);
+        => Write(data as ICollection<T> ?? data.ToList(), IsKeyed(typeof(T)) ? Columns.ByKey(schema) : Columns.ByProperty(typeof(T), schema));
 
     /// <summary>
-    /// <see cref="Serialize{T}(IEnumerable{T})"/> run on the thread pool (<see cref="Task.Run(Func{RecordBatch})"/>):
+    /// <see cref="Serialize{T}(IEnumerable{T})"/> run on the thread pool (<c>Task.Run</c>):
     /// the work is the synchronous serialization, moved off the caller's thread, not an asynchronous read.
     /// </summary>
     public static Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data)
@@ -50,282 +53,122 @@ public static class ArrowSerializer
 
     /// <summary>
     /// <see cref="Serialize{T}(IEnumerable{T}, Schema)"/> run on the thread pool
-    /// (<see cref="Task.Run(Func{RecordBatch})"/>): the work is the synchronous serialization, moved off the
+    /// (<c>Task.Run</c>): the work is the synchronous serialization, moved off the
     /// caller's thread, not an asynchronous read.
     /// </summary>
     /// <exception cref="InvalidOperationException">The schema and the type do not name the same members.</exception>
     public static Task<RecordBatch> SerializeAsync<T>(IEnumerable<T> data, Schema schema)
         => Task.Run(() => Serialize(data, schema));
 
-    internal class CapacityInfo
+    private static RecordBatch Write<T>(ICollection<T> items, Columns columns)
     {
-        public int Count { get; set; } = 0;
-        public Dictionary<string, CapacityInfo> Children { get; } = new();
+        var appenders = columns.Cells.Appenders();
+        foreach (var appender in appenders) appender.Reserve(items.Count);
 
-        /// <summary>The estimate of the child named <paramref name="name"/>, made empty on first use.</summary>
-        public CapacityInfo Child(string name)
+        var cells = new object?[appenders.Length];
+        long record = 0;
+        foreach (var item in items)
         {
-            if (!Children.TryGetValue(name, out var child))
+            record++;
+            try
             {
-                child = new CapacityInfo();
-                Children[name] = child;
+                columns.Cells.Read(item!, cells);
+                for (var i = 0; i < appenders.Length; i++) appenders[i].Append(cells[i]);
             }
-            return child;
+            catch (ArrowValueException fault)
+            {
+                throw fault.AtRecord(record);
+            }
         }
+
+        return new RecordBatch(columns.Schema, appenders.Select(a => a.Build()).ToArray(), items.Count);
     }
 
-    private class TypedSerializer<T>
+    // An item of no type of its own, or one whose keys are its fields.
+    private static bool IsKeyed(Type type)
+        => type == typeof(object) || type == typeof(JsonObject) || typeof(IDictionary).IsAssignableFrom(type);
+
+    private static Dictionary<string, object?> FirstKeys<T>(IEnumerable<T> items)
     {
-        private Schema? _schema;
-        private TypeAccessor? _rootAccessor;
-
-        // An item of no type of its own, or one whose keys are its fields, is written in dynamic mode.
-        private static readonly bool _isDynamic = typeof(T) == typeof(object) ||
-                                                   typeof(T) == typeof(System.Text.Json.Nodes.JsonObject) ||
-                                                   typeof(IDictionary).IsAssignableFrom(typeof(T));
-
-        public TypedSerializer()
-        {
-            if (!_isDynamic)
-            {
-                _schema = ArrowReflectionEngine.GetSchema(typeof(T));
-                _rootAccessor = new StructTypeAccessor(typeof(T), _schema.FieldsList, path: null);
-            }
-        }
-
-        public TypedSerializer(Schema schema)
-        {
-            _schema = schema;
-            _rootAccessor = _isDynamic
-                ? (TypeAccessor)new DynamicStructTypeAccessor(schema)
-                : new StructTypeAccessor(typeof(T), schema.FieldsList, path: null);
-        }
-
-        public RecordBatch Serialize(IEnumerable<T> data)
-        {
-            var list = data is ICollection<T> coll ? coll : data.ToList();
-            int totalCount = list.Count;
-
-            if (_isDynamic && _schema == null)
-            {
-                var first = list.FirstOrDefault(x => x != null);
-                if (first == null) throw new InvalidOperationException("Cannot infer schema from empty/null dynamic collection.");
-
-                IDictionary? dict = first as IDictionary;
-                if (dict == null)
-                {
-                    if (first is System.Text.Json.Nodes.JsonObject jo) dict = new JsonObjectWrapper(jo);
-                    else if (first is IDictionary<string, object?> gd) dict = new DictionaryWrapper(gd);
-                }
-
-                if (dict == null) throw new NotSupportedException($"Dynamic type {first.GetType().Name} is not supported. Use ExpandoObject or JsonObject.");
-
-                _schema = new Schema(ArrowReflectionEngine.GetSchema(dict).FieldsList, null);
-                _rootAccessor = new DynamicStructTypeAccessor(_schema);
-            }
-
-            var rootAccessor = (StructTypeAccessorBase)_rootAccessor!;
-
-            // Step 1: Sampling for Capacity Estimation
-            int sampleSize = Math.Min(100, totalCount);
-            var sample = list.Take(sampleSize);
-            var sampleEstimates = new CapacityInfo { Count = sampleSize };
-            foreach (var item in sample)
-            {
-                _rootAccessor!.CollectCapacity(item, sampleEstimates);
-            }
-
-            // Step 2: Extrapolate estimates to global count
-            var globalEstimates = Extrapolate(sampleEstimates, sampleSize, totalCount);
-
-            // Step 3: Create pre-dimensionioned builders
-            var topLevelBuilders = rootAccessor.CreateChildBuilders(globalEstimates);
-
-            long record = 0;
-            foreach (var item in list)
-            {
-                record++;
-                try
-                {
-                    rootAccessor.AppendChildren(item!, topLevelBuilders);
-                }
-                catch (ArrowValueException fault)
-                {
-                    throw fault.AtRecord(record);
-                }
-            }
-
-            var arrays = new List<IArrowArray>();
-            for (int i = 0; i < topLevelBuilders.Count; i++)
-            {
-                arrays.Add(rootAccessor.ChildAccessors[i].Build(topLevelBuilders[i]));
-            }
-
-            return new RecordBatch(_schema!, arrays, totalCount);
-        }
-
-        private CapacityInfo Extrapolate(CapacityInfo sample, int sampleSize, int totalCount)
-        {
-            var global = new CapacityInfo { Count = totalCount };
-            if (sampleSize == 0) return global;
-
-            double scale = (double)totalCount / sampleSize;
-
-            foreach (var kvp in sample.Children)
-            {
-                var childGlobal = new CapacityInfo
-                {
-                    Count = (int)Math.Ceiling(kvp.Value.Count * scale)
-                };
-                global.Children[kvp.Key] = childGlobal;
-                // Recursively extrapolate deeper nested counts
-                foreach (var nested in kvp.Value.Children)
-                    childGlobal.Children[nested.Key] = ExtrapolateNested(nested.Value, kvp.Value.Count, childGlobal.Count);
-            }
-            return global;
-        }
-
-        private CapacityInfo ExtrapolateNested(CapacityInfo sample, int sampleParentCount, int globalParentCount)
-        {
-            var global = new CapacityInfo
-            {
-                Count = globalParentCount > 0 && sampleParentCount > 0
-                ? (int)Math.Ceiling(sample.Count * ((double)globalParentCount / sampleParentCount))
-                : 0
-            };
-            foreach (var kvp in sample.Children)
-                global.Children[kvp.Key] = ExtrapolateNested(kvp.Value, sample.Count, global.Count);
-            return global;
-        }
+        object first = items.FirstOrDefault(item => item is not null)
+            ?? throw new InvalidOperationException("Cannot infer schema from empty/null dynamic collection.");
+        return Keyed(first)
+            ?? throw new NotSupportedException($"Dynamic type {first.GetType().Name} is not supported. Use ExpandoObject or JsonObject.");
     }
 
     /// <summary>
-    /// A null cell in a builder this serializer made: an appender for a scalar, its own builder for a list, a map
-    /// or a struct. Any other builder is refused: skipped, it would leave its column shorter than its parent.
+    /// The cells of a dictionary or a JSON object under each key as it is written, null for a value that is neither. A
+    /// dictionary whose comparer could answer for another spelling is copied: "NAME" is not the field "name".
     /// </summary>
-    internal static void AppendNull(IArrowArrayBuilder builder)
+    private static Dictionary<string, object?>? Keyed(object value)
     {
-        switch (builder)
+        switch (value)
         {
-            case ArrowAppender a: a.AppendNull(); break;
-            case ListArrayManualBuilder b: b.AppendNull(); break;
-            case MapArrayManualBuilder b: b.AppendNull(); break;
-            case StructArrayManualBuilder b: b.AppendNull(); break;
-            default: throw new NotSupportedException($"A null cannot be appended to a {builder.GetType().Name}, which this serializer does not make.");
+            case Dictionary<string, object?> map when ReferenceEquals(map.Comparer, EqualityComparer<string>.Default) || ReferenceEquals(map.Comparer, StringComparer.Ordinal):
+                return map;
+            case IDictionary map:
+                var cells = new Dictionary<string, object?>(map.Count);
+                foreach (DictionaryEntry entry in map) cells[entry.Key.ToString()!] = entry.Value;
+                return cells;
+            case IDictionary<string, object?> map:
+                return new Dictionary<string, object?>(map);
+            case JsonObject json:
+                return Keys(json);
+            default:
+                return null;
         }
     }
 
-    internal abstract class TypeAccessor
+    private static Dictionary<string, object?> Keys(JsonObject json) => json.ToDictionary(entry => entry.Key, entry => ValueOf(entry.Value));
+
+    // A JSON value as the CLR value it holds: an object as a dictionary, an array as a list.
+    private static object? ValueOf(JsonNode? node)
     {
-        public abstract IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity);
-        public abstract void Append(object? value, IArrowArrayBuilder builder);
-        public abstract IArrowArray Build(IArrowArrayBuilder builder);
-        public virtual void CollectCapacity(object? value, CapacityInfo info) { }
+        if (node is JsonObject json) return Keys(json);
+        if (node is JsonArray array) return array.Select(ValueOf).ToList();
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<string>(out var s)) return s;
+        if (value.TryGetValue<int>(out var i)) return i;
+        if (value.TryGetValue<long>(out var l)) return l;
+        if (value.TryGetValue<double>(out var d)) return d;
+        if (value.TryGetValue<bool>(out var b)) return b;
+        return value.TryGetValue<decimal>(out var m) ? m : value.GetValue<object>();
+    }
+
+    /// <summary>The columns of a batch: its schema, and how a row gives the cell of each.</summary>
+    private sealed record Columns(Schema Schema, Cells Cells)
+    {
+        public static Columns ByKey(Schema schema) => new(schema, Cells.ByKey(schema.FieldsList));
+
+        public static Columns ByProperty(Type type, Schema schema) => new(schema, Cells.ByProperty(type, schema.FieldsList, path: null));
+    }
+
+    /// <summary>
+    /// How a row, or the value of a struct, is written: <see cref="Read"/> takes its cells in the order of the fields,
+    /// and each of <see cref="Writing"/> makes the appender of one. It holds no cell, so it serves any number of batches.
+    /// </summary>
+    private sealed record Cells(Func<ArrowAppender>[] Writing, Action<object, object?[]> Read)
+    {
+        public ArrowAppender[] Appenders() => System.Array.ConvertAll(Writing, make => make());
+
+        /// <summary>The value's keys are its fields: a field no key names is null, and a key no field names is skipped.</summary>
+        public static Cells ByKey(IReadOnlyList<Field> fields)
+        {
+            var names = fields.Select(f => f.Name).ToArray();
+            return new Cells(fields.Select(f => AppenderOf(typeof(object), f, path: null)).ToArray(), (value, cells) =>
+            {
+                var keyed = Keyed(value) ?? throw new InvalidCastException($"A value of type {value.GetType().Name} is not a struct.");
+                for (var i = 0; i < cells.Length; i++) cells[i] = keyed.GetValueOrDefault(names[i]);
+            });
+        }
 
         /// <summary>
-        /// The accessor of a member of CLR type <paramref name="type"/> written into <paramref name="field"/>. The
-        /// field decides the column; the CLR type only how a member's value is reached. A scalar is written through
-        /// <see cref="ArrowTypeMap.CompileAppender"/>, a struct binds its fields to the type's properties by name, a
-        /// list its element field to the element type, a map its key and value fields to the dictionary's. A member
-        /// of no CLR type of its own (<see cref="object"/>) is written as dynamic mode writes it.
+        /// Each field binds to the public property of its name. A field with no property, or a property with no field, is
+        /// refused naming it, never written as nulls or left out.
         /// </summary>
-        /// <param name="path">Where the field lies under the batch's columns, to name a refusal; null at the top.</param>
-        public static TypeAccessor For(Type type, Field field, string? path)
-        {
-            var member = Nullable.GetUnderlyingType(type) ?? type;
-            if (member == typeof(object)) return CreateFromField(field);
-            return field.DataType switch
-            {
-                MapType mt => new MapTypeAccessor(member, mt, Named(path, field.Name)),
-                StructType st => new StructTypeAccessor(member, st.Fields, Named(path, field.Name), st),
-                ListType lt => new ListTypeAccessor(member, lt, Named(path, field.Name)),
-                _ when member.IsEnum => new EnumTypeAccessor(field, member),
-                _ => new FieldTypeAccessor(field),
-            };
-        }
-
-        /// <summary>A field's place under the batch's columns: its name, under its parent's.</summary>
-        public static string Named(string? path, string name) => path is null ? name : $"{path}.{name}";
-
-        /// <summary>
-        /// Dynamic mode: the accessor of a field, whose CLR type is <see cref="ArrowTypeMap.GetClrTypeFromField"/>'s
-        /// answer. There is no second table here: one written by hand took a decimal for a UUID,
-        /// because Decimal128Type derives from FixedSizeBinaryType, and every timestamp for a DateTime.
-        /// </summary>
-        public static TypeAccessor CreateFromField(Field field) => field.DataType switch
-        {
-            MapType mt => new MapTypeAccessor(typeof(object), mt),
-            StructType st => new DynamicStructTypeAccessor(st),
-            ListType lt => new ListTypeAccessor(typeof(object), lt),
-            _ => new FieldTypeAccessor(field),
-        };
-    }
-
-    /// <summary>
-    /// A scalar, in either mode: a value is written by <see cref="ArrowTypeMap.CompileAppender"/>, the writing every
-    /// step shares, so a value takes the column's type or widens to it without loss, and any other is refused
-    /// naming the column. A conversion of its own here wrote what the others refused.
-    /// </summary>
-    internal sealed class FieldTypeAccessor(Field field) : TypeAccessor
-    {
-        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
-            => ArrowTypeMap.CompileAppender(field);
-
-        public override void Append(object? value, IArrowArrayBuilder builder) => ((ArrowAppender)builder).Append(value);
-
-        public override IArrowArray Build(IArrowArrayBuilder builder) => ((ArrowAppender)builder).Build();
-    }
-
-    /// <summary>
-    /// An enum member: its value is the integer it is declared over, which the column's appender then writes as
-    /// it writes any integer. The appender takes no enum: an enum is no integer to a type test.
-    /// </summary>
-    internal sealed class EnumTypeAccessor : TypeAccessor
-    {
-        private readonly Field _field;
-        private readonly Func<object, object> _integer;
-
-        public EnumTypeAccessor(Field field, Type enumType)
-        {
-            _field = field;
-            var value = Expression.Parameter(typeof(object), "value");
-            var integer = Expression.Convert(Expression.Convert(value, enumType), Enum.GetUnderlyingType(enumType));
-            _integer = Expression.Lambda<Func<object, object>>(Expression.Convert(integer, typeof(object)), value).Compile();
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
-            => ArrowTypeMap.CompileAppender(_field);
-
-        public override void Append(object? value, IArrowArrayBuilder builder)
-            => ((ArrowAppender)builder).Append(value is null ? null : _integer(value));
-
-        public override IArrowArray Build(IArrowArrayBuilder builder) => ((ArrowAppender)builder).Build();
-    }
-
-    internal abstract class StructTypeAccessorBase : TypeAccessor
-    {
-        public abstract List<TypeAccessor> ChildAccessors { get; }
-        public abstract List<IArrowArrayBuilder> CreateChildBuilders(CapacityInfo? capacity);
-        public abstract void AppendChildren(object value, List<IArrowArrayBuilder> builders);
-    }
-
-    /// <summary>
-    /// An object written as a struct, or as a batch's columns at the top: each field binds to the public property of
-    /// its name, and the field's accessor writes the property's value. A field with no property, or a property with
-    /// no field, is refused naming it when the accessor is built, never written as nulls or left out.
-    /// </summary>
-    internal class StructTypeAccessor : StructTypeAccessorBase
-    {
-        private readonly StructType _structType;
-        private readonly string[] _names;
-        private readonly Func<object, object?>[] _getters;
-        public override List<TypeAccessor> ChildAccessors { get; }
-
         /// <param name="path">The struct's own place under the batch's columns, null for the batch itself.</param>
-        /// <param name="structType">The struct's type; null for the batch itself, whose fields it is made of.</param>
-        public StructTypeAccessor(Type type, IReadOnlyList<Field> fields, string? path, StructType? structType = null)
+        public static Cells ByProperty(Type type, IReadOnlyList<Field> fields, string? path)
         {
-            _structType = structType ?? new StructType(fields.ToList());
             var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
                 .Where(p => p.GetIndexParameters().Length == 0)
                 .ToDictionary(p => p.Name, StringComparer.Ordinal);
@@ -333,362 +176,67 @@ public static class ArrowSerializer
             foreach (var name in properties.Keys.Where(name => !fields.Any(f => f.Name == name)))
                 throw new InvalidOperationException($"Property '{Named(path, name)}' of {type.Name} has no field in the schema.");
 
-            var bound = fields.Select(field => properties.TryGetValue(field.Name, out var property)
-                ? (field, property)
-                : throw new InvalidOperationException($"Field '{Named(path, field.Name)}' of the schema names no property of {type.Name}.")).ToArray();
+            var bound = fields.Select(field => properties.GetValueOrDefault(field.Name)
+                ?? throw new InvalidOperationException($"Field '{Named(path, field.Name)}' of the schema names no property of {type.Name}.")).ToArray();
+            var getters = bound.Select(property => Getter(type, property)).ToArray();
 
-            _names = bound.Select(b => b.field.Name).ToArray();
-            ChildAccessors = bound.Select(b => TypeAccessor.For(b.property.PropertyType, b.field, path)).ToList();
-            _getters = bound.Select(b => CompileGetter(type, b.property)).ToArray();
-        }
-
-        private static Func<object, object?> CompileGetter(Type type, PropertyInfo property)
-        {
-            var value = Expression.Parameter(typeof(object), "value");
-            var read = Expression.Property(Expression.Convert(value, type), property);
-            return Expression.Lambda<Func<object, object?>>(Expression.Convert(read, typeof(object)), value).Compile();
-        }
-
-        public override void CollectCapacity(object? value, CapacityInfo info)
-        {
-            if (value == null) return;
-            info.Count++;
-            for (var i = 0; i < _getters.Length; i++)
-                ChildAccessors[i].CollectCapacity(_getters[i](value), info.Child(_names[i]));
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
-            => new StructArrayManualBuilder(_structType, ChildAccessors, CreateChildBuilders(capacity), this, capacity?.Count ?? 0);
-
-        public override List<IArrowArrayBuilder> CreateChildBuilders(CapacityInfo? capacity)
-        {
-            var builders = new List<IArrowArrayBuilder>(ChildAccessors.Count);
-            for (int i = 0; i < ChildAccessors.Count; i++)
+            return new Cells(fields.Zip(bound, (field, property) => AppenderOf(property.PropertyType, field, path)).ToArray(), (value, cells) =>
             {
-                CapacityInfo? childCap = null;
-                capacity?.Children.TryGetValue(_names[i], out childCap);
-                builders.Add(ChildAccessors[i].CreateBuilder(childCap));
-            }
-            return builders;
+                for (var i = 0; i < getters.Length; i++) cells[i] = getters[i](value);
+            });
         }
+    }
 
-        public override void AppendChildren(object value, List<IArrowArrayBuilder> builders)
+    /// <summary>
+    /// What makes the appender of a member of CLR type <paramref name="type"/> written into <paramref name="field"/>. The
+    /// field decides the column; the CLR type only how a value is reached: a struct binds its fields to the type's
+    /// properties, and a list or a map carries its element types down. A member of no type of its own
+    /// (<see cref="object"/>) is read by the keys of its values.
+    /// </summary>
+    private static Func<ArrowAppender> AppenderOf(Type type, Field field, string? path)
+    {
+        var member = Nullable.GetUnderlyingType(type) ?? type;
+        var isKeyed = member == typeof(object);
+        var place = Named(path, field.Name);
+        switch (field.DataType)
         {
-            for (var i = 0; i < _getters.Length; i++)
-            {
-                try
+            case MapType map:
                 {
-                    ChildAccessors[i].Append(_getters[i](value), builders[i]);
+                    var entry = CollectionTypes.EntryOf(member) ?? [typeof(object), typeof(object)];
+                    var (key, value) = (AppenderOf(entry[0], map.KeyField, place), AppenderOf(entry[1], map.ValueField, place));
+                    return () => ArrowAppender.Map(field, map, key(), value());
                 }
-                catch (ArrowValueException fault)
+            case StructType structure:
                 {
-                    // A scalar child's appender names the child already; a struct or a list names what lies under it.
-                    throw ChildAccessors[i] is FieldTypeAccessor or EnumTypeAccessor ? fault : fault.Under(_names[i]);
+                    var cells = isKeyed ? Cells.ByKey(structure.Fields) : Cells.ByProperty(member, structure.Fields, place);
+                    return () => ArrowAppender.Struct(field, structure, cells.Appenders(), cells.Read);
                 }
-            }
-        }
-
-        public override void Append(object? value, IArrowArrayBuilder builder)
-        {
-            ((StructArrayManualBuilder)builder).AppendValue(value);
-        }
-
-        public override IArrowArray Build(IArrowArrayBuilder builder) => ((StructArrayManualBuilder)builder).Build();
-    }
-
-
-    private class ListTypeAccessor : TypeAccessor
-    {
-        private readonly Type _type;
-        private readonly ListType _listType;
-        private readonly TypeAccessor _elementAccessor;
-
-        /// <param name="path">The list's place under the batch's columns, to name a refusal under it.</param>
-        public ListTypeAccessor(Type type, ListType listType, string? path = null)
-        {
-            _type = type;
-            _listType = listType;
-
-            // The element accessor must keep the CLR element type when the collection is typed.
-            // Resolving it from the Arrow type alone hands a struct element to the dictionary-shaped
-            // DynamicStructTypeAccessor, which appends nothing for a POCO: the StructArray then
-            // reports the right length over empty children, and reading it throws out of range.
-            var elementType = GetElementType(type);
-            _elementAccessor = elementType is not null && elementType != typeof(object)
-                ? TypeAccessor.For(elementType, listType.ValueField, path)
-                : TypeAccessor.CreateFromField(listType.ValueField);
-        }
-
-        /// <summary>Element type of a typed collection; null in dynamic mode, where there is none.</summary>
-        private static Type? GetElementType(Type collectionType)
-        {
-            if (collectionType.IsArray) return collectionType.GetElementType();
-            var enumerable = collectionType.IsGenericType && collectionType.GetGenericTypeDefinition() == typeof(IEnumerable<>)
-                ? collectionType
-                : collectionType.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>));
-            return enumerable?.GetGenericArguments()[0];
-        }
-
-        public override void CollectCapacity(object? value, CapacityInfo info)
-        {
-            // A value that is no sequence is refused where it is appended.
-            if (value is not IEnumerable enumerable || value is string) return;
-            info.Count++;
-            var elementInfo = info.Child("_items");
-            foreach (var item in enumerable)
-            {
-                _elementAccessor.CollectCapacity(item, elementInfo);
-            }
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
-        {
-            CapacityInfo? elementCap = null;
-            capacity?.Children.TryGetValue("_items", out elementCap);
-            var valueBuilder = _elementAccessor.CreateBuilder(elementCap);
-            return new ListArrayManualBuilder(_listType, valueBuilder, _elementAccessor, capacity?.Count ?? 0);
-        }
-
-        public override void Append(object? value, IArrowArrayBuilder builder)
-        {
-            ((ListArrayManualBuilder)builder).AppendValue(value);
-        }
-
-        public override IArrowArray Build(IArrowArrayBuilder builder) => ((ListArrayManualBuilder)builder).Build();
-    }
-
-    private class MapTypeAccessor : TypeAccessor
-    {
-        private readonly Type _type;
-        private readonly MapType _mapType;
-        private readonly TypeAccessor _keyAccessor;
-        private readonly TypeAccessor _valueAccessor;
-
-        /// <param name="path">The map's place under the batch's columns, to name a refusal under it.</param>
-        public MapTypeAccessor(Type type, MapType mapType, string? path = null)
-        {
-            _type = type;
-            _mapType = mapType;
-
-            // A typed dictionary's key and value keep their CLR types, as a typed list's element does: an enum
-            // or an object reached through the field alone would be refused, or taken for a dictionary.
-            var entry = type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IDictionary<,>)
-                ? type
-                : type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>));
-            _keyAccessor = entry is null
-                ? TypeAccessor.CreateFromField(mapType.KeyField)
-                : TypeAccessor.For(entry.GetGenericArguments()[0], mapType.KeyField, path);
-            _valueAccessor = entry is null
-                ? TypeAccessor.CreateFromField(mapType.ValueField)
-                : TypeAccessor.For(entry.GetGenericArguments()[1], mapType.ValueField, path);
-        }
-
-        public override void CollectCapacity(object? value, CapacityInfo info)
-        {
-            if (value == null) return;
-            info.Count++;
-            var dict = (IDictionary)value;
-            var keyInfo = info.Child("_keys");
-            var valInfo = info.Child("_values");
-            foreach (DictionaryEntry entry in dict)
-            {
-                _keyAccessor.CollectCapacity(entry.Key, keyInfo);
-                _valueAccessor.CollectCapacity(entry.Value, valInfo);
-            }
-        }
-
-        public override IArrowArrayBuilder CreateBuilder(CapacityInfo? capacity)
-        {
-            CapacityInfo? keyCap = null;
-            CapacityInfo? valCap = null;
-            capacity?.Children.TryGetValue("_keys", out keyCap);
-            capacity?.Children.TryGetValue("_values", out valCap);
-            var keyBuilder = _keyAccessor.CreateBuilder(keyCap);
-            var valueBuilder = _valueAccessor.CreateBuilder(valCap);
-            return new MapArrayManualBuilder(_mapType, keyBuilder, valueBuilder, _keyAccessor, _valueAccessor, capacity?.Count ?? 0);
-        }
-
-        public override void Append(object? value, IArrowArrayBuilder builder)
-        {
-            ((MapArrayManualBuilder)builder).AppendValue(value);
-        }
-
-        public override IArrowArray Build(IArrowArrayBuilder builder) => ((MapArrayManualBuilder)builder).Build();
-    }
-
-    private class ListArrayManualBuilder : IArrowArrayBuilder
-    {
-        private readonly ListType _type;
-        private readonly IArrowArrayBuilder _valueBuilder;
-        private readonly TypeAccessor _elementAccessor;
-        private readonly List<int> _offsets = new() { 0 };
-        private readonly List<bool> _validity = new();
-        private int _nullCount;
-
-        public ListArrayManualBuilder(ListType type, IArrowArrayBuilder valueBuilder, TypeAccessor elementAccessor, int initialCapacity)
-        {
-            _type = type;
-            _valueBuilder = valueBuilder;
-            _elementAccessor = elementAccessor;
-            _offsets = new List<int>(initialCapacity + 1) { 0 };
-            _validity = new List<bool>(initialCapacity);
-        }
-
-        public void AppendValue(object? value)
-        {
-            if (value == null) { AppendNull(); }
-            else
-            {
-                // A text is a sequence of chars to .NET: read as one, "x" would write the list [120].
-                if (value is string) throw new InvalidCastException("A text is not a list.");
-                var enumerable = (IEnumerable)value;
-                int count = 0;
-                foreach (var item in enumerable)
+            case ListType list:
                 {
-                    _elementAccessor.Append(item, _valueBuilder);
-                    count++;
+                    var item = AppenderOf(CollectionTypes.ElementOf(member) ?? typeof(object), list.ValueField, place);
+                    return () => ArrowAppender.List(field, list, item());
                 }
-                _offsets.Add(_offsets.Last() + count);
-                _validity.Add(true);
-            }
+            default:
+                if (!member.IsEnum) return () => ArrowTypeMap.CompileAppender(field);
+                var integer = Integer(member);
+                return () => ArrowTypeMap.CompileAppender(field).Of(integer);
         }
-
-        public void AppendNull()
-        {
-            _validity.Add(false);
-            _nullCount++;
-            _offsets.Add(_offsets.Last());
-        }
-
-        public IArrowArray Build()
-        {
-            int length = _validity.Count;
-            var values = _elementAccessor.Build(_valueBuilder);
-            var offsetBuf = new ArrowBuffer.Builder<int>(_offsets.Count).AppendRange(_offsets).Build();
-            var validBuf = new byte[(length + 7) / 8];
-            for (int i = 0; i < length; i++) if (_validity[i]) validBuf[i / 8] |= (byte)(1 << (i % 8));
-            var validBuilder = new ArrowBuffer.Builder<byte>((length + 7) / 8).AppendRange(validBuf);
-            return new ListArray(_type, length, offsetBuf, values, validBuilder.Build(), _nullCount);
-        }
-
-        public void Clear() { _validity.Clear(); _offsets.Clear(); _offsets.Add(0); _nullCount = 0; }
-        public int Length => _validity.Count;
     }
 
-    private class MapArrayManualBuilder : IArrowArrayBuilder
+    private static string Named(string? path, string name) => path is null ? name : $"{path}.{name}";
+
+    private static Func<object, object?> Getter(Type type, PropertyInfo property)
     {
-        private readonly MapType _type;
-        private readonly IArrowArrayBuilder _keyBuilder;
-        private readonly IArrowArrayBuilder _valueBuilder;
-        private readonly TypeAccessor _keyAccessor;
-        private readonly TypeAccessor _valueAccessor;
-        private readonly List<int> _offsets = new() { 0 };
-        private readonly List<bool> _validity = new();
-        private int _nullCount;
-
-        public MapArrayManualBuilder(MapType type, IArrowArrayBuilder keyBuilder, IArrowArrayBuilder valueBuilder, TypeAccessor keyAccessor, TypeAccessor valueAccessor, int initialCapacity)
-        {
-            _type = type;
-            _keyBuilder = keyBuilder;
-            _valueBuilder = valueBuilder;
-            _keyAccessor = keyAccessor;
-            _valueAccessor = valueAccessor;
-            _offsets = new List<int>(initialCapacity + 1) { 0 };
-            _validity = new List<bool>(initialCapacity);
-        }
-
-        public void AppendValue(object? value)
-        {
-            if (value == null) { AppendNull(); }
-            else
-            {
-                var dict = (IDictionary)value;
-                int count = 0;
-                foreach (DictionaryEntry entry in dict)
-                {
-                    _keyAccessor.Append(entry.Key, _keyBuilder);
-                    _valueAccessor.Append(entry.Value, _valueBuilder);
-                    count++;
-                }
-                _offsets.Add(_offsets.Last() + count);
-                _validity.Add(true);
-            }
-        }
-
-        public void AppendNull()
-        {
-            _validity.Add(false);
-            _nullCount++;
-            _offsets.Add(_offsets.Last());
-        }
-
-        public IArrowArray Build()
-        {
-            int length = _validity.Count;
-            var keys = _keyAccessor.Build(_keyBuilder);
-            var values = _valueAccessor.Build(_valueBuilder);
-            var offsetBuf = new ArrowBuffer.Builder<int>(_offsets.Count).AppendRange(_offsets).Build();
-            var validBuf = new byte[(length + 7) / 8];
-            for (int i = 0; i < length; i++) if (_validity[i]) validBuf[i / 8] |= (byte)(1 << (i % 8));
-            var validBuilder = new ArrowBuffer.Builder<byte>((length + 7) / 8).AppendRange(validBuf);
-
-            // MapArray expects a StructArray as its items
-            var structType = new StructType(new[] { _type.KeyField, _type.ValueField });
-            var structArray = new StructArray(structType, keys.Length, new[] { keys, values }, ArrowBuffer.Empty, 0);
-
-            return new MapArray(_type, length, offsetBuf, structArray, validBuilder.Build(), _nullCount);
-        }
-
-        public void Clear() { _validity.Clear(); _offsets.Clear(); _offsets.Add(0); _nullCount = 0; }
-        public int Length => _validity.Count;
+        var value = Expression.Parameter(typeof(object), "value");
+        var read = Expression.Property(Expression.Convert(value, type), property);
+        return Expression.Lambda<Func<object, object?>>(Expression.Convert(read, typeof(object)), value).Compile();
     }
 
-    internal class StructArrayManualBuilder : IArrowArrayBuilder
+    // An enum is the integer it is declared over; the appender takes no enum, which is no integer to a type test.
+    private static Func<object, object> Integer(Type enumType)
     {
-        private readonly StructType _type;
-        private readonly List<TypeAccessor> _accessors;
-        private readonly List<IArrowArrayBuilder> _builders;
-        private readonly StructTypeAccessorBase _parentAccessor;
-        private readonly List<bool> _validity = new();
-        private int _nullCount;
-
-        public StructArrayManualBuilder(StructType type, List<TypeAccessor> accessors, List<IArrowArrayBuilder> builders, StructTypeAccessorBase parentAccessor, int initialCapacity)
-        {
-            _type = type;
-            _accessors = accessors;
-            _builders = builders;
-            _parentAccessor = parentAccessor;
-            _validity = new List<bool>(initialCapacity);
-        }
-
-        public void AppendValue(object? value)
-        {
-            if (value == null) { AppendNull(); }
-            else
-            {
-                _validity.Add(true);
-                _parentAccessor.AppendChildren(value, _builders);
-            }
-        }
-
-        public void AppendNull()
-        {
-            _validity.Add(false);
-            _nullCount++;
-            for (int i = 0; i < _accessors.Count; i++) ArrowSerializer.AppendNull(_builders[i]);
-        }
-
-        public IArrowArray Build()
-        {
-            int length = _validity.Count;
-            var children = _accessors.Select((a, i) => a.Build(_builders[i])).ToList();
-            var validBuf = new byte[(length + 7) / 8];
-            for (int i = 0; i < length; i++) if (_validity[i]) validBuf[i / 8] |= (byte)(1 << (i % 8));
-            var validBuilder = new ArrowBuffer.Builder<byte>((length + 7) / 8).AppendRange(validBuf);
-            return new StructArray(_type, length, children, validBuilder.Build(), _nullCount);
-        }
-
-        public void Clear() { _validity.Clear(); _nullCount = 0; }
-        public int Length => _validity.Count;
+        var value = Expression.Parameter(typeof(object), "value");
+        var integer = Expression.Convert(Expression.Convert(value, enumType), Enum.GetUnderlyingType(enumType));
+        return Expression.Lambda<Func<object, object>>(Expression.Convert(integer, typeof(object)), value).Compile();
     }
 }

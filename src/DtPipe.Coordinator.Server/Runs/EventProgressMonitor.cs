@@ -1,4 +1,3 @@
-using DtPipe.Coordinator;
 using DtPipe.Coordinator.Contracts;
 using TransportR.Hub;
 

@@ -4,16 +4,6 @@ using DtPipe.Core.Models;
 
 namespace DtPipe.Engine;
 
-/// <summary>What the engine reads of the sample-mode sink.</summary>
-internal interface ISampleModeSink
-{
-    /// <summary>Rows the pipeline delivered to the writer boundary.</summary>
-    long RowsWritten { get; }
-
-    /// <summary>The real writer, held for inspection only — never written to.</summary>
-    IDataWriter Inner { get; }
-}
-
 /// <summary>
 /// Swallows writes so a sample run reaches the writer boundary without touching the target: it takes the batches
 /// the chain ends in, as every writer does, so the sampled run is the run.
@@ -23,17 +13,9 @@ internal interface ISampleModeSink
 /// mutated. Constructing a writer does not touch its target — an invariant DryRunSafeWriterTests
 /// holds for the catalogue — which is what makes inspection safe.
 /// </summary>
-internal static class SampleModeSink
+internal sealed class SampleModeSink(IDataWriter inner) : IDataWriter
 {
-    /// <summary>Wraps <paramref name="inner"/> in the sink.</summary>
-    public static IDataWriter Wrap(IDataWriter inner) => new SampleModeSinkWriter(inner);
-}
-
-internal sealed class SampleModeSinkWriter : IDataWriter, ISampleModeSink
-{
-    public SampleModeSinkWriter(IDataWriter inner) => Inner = inner ?? throw new ArgumentNullException(nameof(inner));
-
-    public IDataWriter Inner { get; }
+    /// <summary>Rows the pipeline delivered to the writer boundary.</summary>
     public long RowsWritten { get; private set; }
 
     /// <summary>The real writer's reading of a batch as its target's columns, asked here so a value the run refuses is refused.</summary>
@@ -60,5 +42,5 @@ internal sealed class SampleModeSinkWriter : IDataWriter, ISampleModeSink
 
     public ValueTask CompleteAsync(CancellationToken ct = default) => ValueTask.CompletedTask;
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default) => ValueTask.CompletedTask;
-    public ValueTask DisposeAsync() => Inner.DisposeAsync();
+    public ValueTask DisposeAsync() => inner.DisposeAsync();
 }

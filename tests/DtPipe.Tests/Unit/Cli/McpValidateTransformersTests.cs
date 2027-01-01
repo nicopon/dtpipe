@@ -31,17 +31,16 @@ public class McpValidateTransformersTests
 
     public McpValidateTransformersTests()
     {
-        var registry = new OptionsRegistry();
         var js = new JsEngineProvider();
         var transformers = new IDataTransformerFactory[]
         {
-            new FakeDataTransformerFactory(registry),
-            new ProjectDataTransformerFactory(registry),
-            new ComputeDataTransformerFactory(registry, js)
+            new FakeDataTransformerFactory(),
+            new ProjectDataTransformerFactory(),
+            new ComputeDataTransformerFactory(js)
         };
 
         var services = new ServiceCollection();
-        services.AddSingleton(registry);
+        services.AddSingleton(new OptionsRegistry());
         services.AddSingleton<IEnumerable<IDataTransformerFactory>>(transformers);
         services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(Array.Empty<IStreamTransformerFactory>());
         var readers = new IStreamReaderFactory[] { new DummyReaderFactory() };
@@ -51,7 +50,6 @@ public class McpValidateTransformersTests
 
         _tools = new DtPipeMcpTools(
             readers,
-            transformers,
             Array.Empty<IDataWriterFactory>(),
             new McpHelpService(readers, transformers, Array.Empty<IDataWriterFactory>(), Array.Empty<IStreamTransformerFactory>()),
             provider);

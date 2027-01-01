@@ -1,8 +1,6 @@
 using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
 using DtPipe.Core.Pipelines;
-using DtPipe.Core.Options;
 
 namespace DtPipe.Cli.Infrastructure;
 
@@ -21,9 +19,6 @@ public class CliDataTransformerFactory : IDataTransformerFactory, ICliContributo
     public bool IsDeclarative => _inner.IsDeclarative;
 
     public bool CanHandle(string connectionString) => _inner.CanHandle(connectionString);
-
-    public IDataTransformer CreateFromConfiguration(IEnumerable<(string Option, string Value)> configuration)
-        => _inner.CreateFromConfiguration(configuration);
 
     public object? CreateOptionsFromYaml(TransformerConfig config)
         => _inner.CreateOptionsFromYaml(config);

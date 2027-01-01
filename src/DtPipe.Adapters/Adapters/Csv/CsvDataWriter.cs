@@ -5,7 +5,7 @@ using CsvHelper;
 using CsvHelper.Configuration;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
-using DtPipe.Core.Infrastructure.Arrow;
+using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
@@ -17,7 +17,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
 {
     /// <summary>The writer reads every value and renders a composite as JSON, so it refuses only a type with no reading.</summary>
     public IReadOnlyList<ColumnTypeRefusal> RefuseColumns(Apache.Arrow.Schema schema)
-        => DtPipe.Adapters.Shared.Infrastructure.ColumnTypeRefusals.Collect(schema, _ => null);
+        => ColumnTypeRefusals.Collect(schema, _ => null);
 
     // Shared RecyclableMemoryStreamManager for all instances
     private static readonly RecyclableMemoryStreamManager MemoryStreamManager = new(
@@ -58,77 +58,6 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
     }
 
     public bool RequiresTargetInspection => false;
-
-    public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (!_output.IsLocal)
-        {
-            return null;
-        }
-
-        var outputPath = _output.LocalPath;
-
-        if (outputPath == "-")
-        {
-            // For stdout, we assume new/overwrite.
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        if (string.IsNullOrEmpty(outputPath))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        try
-        {
-            // Simple CSV inspection: Read header
-            using var reader = new StreamReader(outputPath);
-            var headerLine = await reader.ReadLineAsync(ct);
-            if (string.IsNullOrEmpty(headerLine))
-            {
-                return new TargetSchemaInfo([], true, 0, new FileInfo(outputPath).Length, null);
-            }
-
-            // Parse header using same separator options if possible, or naive split
-            // Using CsvHelper to parse just the header is safer
-            using var stringReader = new StringReader(headerLine);
-            var config = new CsvConfiguration(CultureInfo.InvariantCulture)
-            {
-                Delimiter = _options.Separator,
-                Quote = _options.Quote,
-                HasHeaderRecord = true
-            };
-            using var csvParser = new CsvParser(stringReader, config);
-            if (await csvParser.ReadAsync())
-            {
-                var headers = csvParser.Record;
-                if (headers != null)
-                {
-                    var columns = headers.Select(h => new TargetColumnInfo(
-                        h,
-                        "STRING",
-                        ArrowTypeMapper.GetField(h, typeof(string)),
-                        true,
-                        false,
-                        false
-                    )).ToList();
-
-                    return new TargetSchemaInfo(columns, true, null, new FileInfo(outputPath).Length, null);
-                }
-            }
-
-            return new TargetSchemaInfo([], true, null, new FileInfo(outputPath).Length, null);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     public ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
@@ -205,7 +134,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
             case Apache.Arrow.Int32Array a:
                 return r => a.GetValue(r) is { } v ? v.ToString(CultureInfo.InvariantCulture) : none;
             case Apache.Arrow.DoubleArray a:
-                return r => a.GetValue(r) is { } v ? FormatDouble(v) : none;
+                return r => a.GetValue(r) is { } v ? Separated(v.ToString("R", CultureInfo.InvariantCulture)) : none;
             case Apache.Arrow.BooleanArray a:
                 return r => a.GetValue(r) is { } v ? (v ? "true" : "false") : none;
             case Apache.Arrow.TimestampArray a when string.IsNullOrEmpty(((Apache.Arrow.Types.TimestampType)field.DataType).Timezone):
@@ -214,7 +143,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
                     : none;
             default:
                 var read = ArrowTypeMap.CompileValueReader(array, field);
-                return r => FormatValue(read(r), column);
+                return r => FormatValue(read(r));
         }
     }
 
@@ -257,7 +186,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
             "Project it to a supported type in your query, for example by casting it to JSON or text.");
     }
 
-    private string? FormatValue(object? value, PipeColumnInfo column)
+    private string? FormatValue(object? value)
     {
         if (value is null)
         {
@@ -276,10 +205,11 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
             DateTimeOffset dto => dto.ToString(_options.TimestampFormat, CultureInfo.InvariantCulture)
                 + dto.ToString("zzz", CultureInfo.InvariantCulture),
 
-            // Numbers - use invariant culture with configured decimal separator
-            decimal d => FormatDecimal(d),
-            double d => FormatDouble(d),
-            float f => FormatFloat(f),
+            // A number under the decimal separator of the options. "R" is the shortest spelling that reads back as the same value:
+            // a fixed 17 digits writes 0.1 as 0.10000000000000001, which inference reads back as a decimal.
+            decimal d => Separated(d.ToString(CultureInfo.InvariantCulture)),
+            double d => Separated(d.ToString("R", CultureInfo.InvariantCulture)),
+            float f => Separated(f.ToString("R", CultureInfo.InvariantCulture)),
 
             // Binary data as Base64 (DuckDB can decode with decode(x, 'base64'))
             byte[] bytes => Convert.ToBase64String(bytes),
@@ -303,31 +233,8 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
         };
     }
 
-    private string FormatDecimal(decimal value)
-    {
-        var str = value.ToString(CultureInfo.InvariantCulture);
-        if (_options.DecimalSeparator != ".")
-            str = str.Replace(".", _options.DecimalSeparator);
-        return str;
-    }
-
-    private string FormatDouble(double value)
-    {
-        // The shortest spelling that reads back as the same value: a fixed 17 digits writes 0.1 as
-        // 0.10000000000000001, which inference reads back as a decimal.
-        var str = value.ToString("R", CultureInfo.InvariantCulture);
-        if (_options.DecimalSeparator != ".")
-            str = str.Replace(".", _options.DecimalSeparator);
-        return str;
-    }
-
-    private string FormatFloat(float value)
-    {
-        var str = value.ToString("R", CultureInfo.InvariantCulture);
-        if (_options.DecimalSeparator != ".")
-            str = str.Replace(".", _options.DecimalSeparator);
-        return str;
-    }
+    private string Separated(string number)
+        => _options.DecimalSeparator == "." ? number : number.Replace(".", _options.DecimalSeparator);
 
     private static bool ShouldQuoteField(string? field, CsvWriterOptions options)
     {
@@ -347,21 +254,21 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
         // filter matched nothing produced a 0-byte file that this adapter's own reader then
         // refuses. The schema survives an empty result, the way it already does for Parquet.
         await FlushBufferToFileAsync(ct);
+        await CloseEncoderAsync();
+        await _output.CommitAsync(ct);
+        await CloseOutputAsync();
+    }
 
-        if (_outputStream != null)
-            await _outputStream.FlushAsync(ct);
-
+    private async ValueTask CloseEncoderAsync()
+    {
         if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
         if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
         if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
+    }
 
-        await _output.CommitAsync(ct);
-
-        if (_outputStream != null)
-        {
-            await _outputStream.DisposeAsync();
-            _outputStream = null;
-        }
+    private async ValueTask CloseOutputAsync()
+    {
+        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -373,15 +280,7 @@ public sealed class CsvDataWriter : IDataWriter, IRequiresOptions<CsvWriterOptio
     {
         // An output nothing committed is abandoned before the encoder is torn down.
         await _output.AbandonAsync();
-        try
-        {
-            if (_csvWriter != null) { await _csvWriter.DisposeAsync(); _csvWriter = null; }
-            if (_streamWriter != null) { await _streamWriter.DisposeAsync(); _streamWriter = null; }
-            if (_memoryStream != null) { await _memoryStream.DisposeAsync(); _memoryStream = null; }
-        }
-        finally
-        {
-            if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
-        }
+        try { await CloseEncoderAsync(); }
+        finally { await CloseOutputAsync(); }
     }
 }

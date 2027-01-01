@@ -67,8 +67,6 @@ public class SampleModeEquivalenceTests
     // Harness — the two sides of the property
     // ─────────────────────────────────────────────────────────────────────────
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     /// <summary>The real path: what the writer actually receives, bounded to N input rows.</summary>
     private static async Task<List<object?[]>> RunRealPipelineAsync(List<IDataTransformer> pipeline, int limit)
     {
@@ -80,17 +78,10 @@ public class SampleModeEquivalenceTests
 
         var writer = new CapturingWriter();
         var progress = Mock.Of<IExportProgress>();
-        var segments = DtPipe.Core.Pipelines.PipelineSegmenter.GetSegments(pipeline);
-        foreach (var s in segments)
-        {
-            s.InputSchema = reader.Columns!;
-            s.OutputSchema = schema;
-        }
 
         var options = new PipelineOptions { BatchSize = 4, Limit = limit };
         using var cts = new CancellationTokenSource();
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, segments, schema, options, progress, cts, cts.Token);
+        await PipelineExecutor.ExecuteAsync(reader, writer, pipeline, options, progress, cts.Token);
 
         return writer.Rows;
     }

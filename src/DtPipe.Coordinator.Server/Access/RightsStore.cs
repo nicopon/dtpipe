@@ -1,6 +1,5 @@
 using System.Collections.Frozen;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using DtPipe.Coordinator.Server.Deployments;
 using DtPipe.Coordinator.Server.Library;
 using DtPipe.Coordinator.Server.Stores;
@@ -110,7 +109,7 @@ public sealed class RightsStore
 
     private sealed record State(RightsDocument Doc, long Version, IReadOnlySet<string> RunnerGroups)
     {
-        public static State Of(RightsDocument doc, long version) => new(doc, version, ComputeRunnerGroups(doc));
+        public static State Of(RightsDocument doc, long version) => new(doc, version, RunnerGroupsOf(doc));
     }
 
     private readonly IRightsStore _store;
@@ -226,13 +225,8 @@ public sealed class RightsStore
     /// The groups of the identities that are runners: a flow to or from one is allowed without a row. They belong to runners alone
     /// (<see cref="CheckIdentities"/>), so no data node is opened by sharing one.
     /// </summary>
-    public IReadOnlySet<string> RunnerGroups() => _state.RunnerGroups;
-
-    private static IReadOnlySet<string> ComputeRunnerGroups(RightsDocument doc) =>
+    private static IReadOnlySet<string> RunnerGroupsOf(RightsDocument doc) =>
         doc.Identities.Where(i => i is { IsNode: true, Runner: true }).SelectMany(i => i.Groups).ToFrozenSet(StringComparer.Ordinal);
-
-    private static HashSet<string> RunnerGroups(RightsDocument doc) =>
-        doc.Identities.Where(i => i is { IsNode: true, Runner: true }).SelectMany(i => i.Groups).ToHashSet(StringComparer.Ordinal);
 
     private static bool Allowed(RightsDocument doc, IReadOnlySet<string> runners, string from, string to) =>
         runners.Contains(from) || runners.Contains(to)
@@ -254,7 +248,7 @@ public sealed class RightsStore
     {
         if (matrix.TryGetValue("*", out var wildcardTargets) && wildcardTargets.Contains("*"))
             throw new ConflictException("'* → *' cannot be allowed: declare each flow between groups, or between '*' and a specific group.");
-        var runners = RunnerGroups(doc);
+        var runners = RunnerGroupsOf(doc);
         var sanitized = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var (group, targets) in matrix)
         {
@@ -287,7 +281,7 @@ public sealed class RightsStore
     {
         if (edges.Count == 0) throw new ConflictException("No edge to allow: an edge names the group that sends and the group that receives.");
         var added = new List<string>();
-        var runners = RunnerGroups(doc);
+        var runners = RunnerGroupsOf(doc);
         foreach (var edge in edges)
         {
             var (from, to) = (edge.From?.Trim() ?? "", edge.To?.Trim() ?? "");
@@ -334,7 +328,7 @@ public sealed class RightsStore
         var added = Normalized(identity);
         CheckIdentities([.. doc.Identities, added]);
         doc.Identities.Add(added);
-        var stripped = added.Runner ? StripRunnerMatrixRows(doc, RunnerGroups(doc)) : [];
+        var stripped = added.Runner ? StripRunnerMatrixRows(doc, RunnerGroupsOf(doc)) : [];
         var note = Added(added);
         if (stripped.Count > 0) note += $"; flow matrix: {string.Join(", ", stripped)}";
         return edges is { Count: > 0 } ? $"{note}; flow matrix: {Allow(doc, edges)}" : note;
@@ -383,7 +377,7 @@ public sealed class RightsStore
                 var normalized = Normalized(identity.ToIdentity(now));
                 CheckIdentities([.. doc.Identities, normalized]);
                 doc.Identities.Add(normalized);
-                if (normalized.Runner) StripRunnerMatrixRows(doc, RunnerGroups(doc));
+                if (normalized.Runner) StripRunnerMatrixRows(doc, RunnerGroupsOf(doc));
                 added.Add(normalized.ClientId);
                 changes.Add(Added(normalized));
             }
@@ -453,7 +447,7 @@ public sealed class RightsStore
             if (before.Enabled != after.Enabled) changes.Add(after.Enabled ? "enabled" : "disabled");
             if (before.Description != after.Description) changes.Add("described again");
             if (after.Runner)
-                foreach (var revoked in StripRunnerMatrixRows(doc, RunnerGroups(doc)))
+                foreach (var revoked in StripRunnerMatrixRows(doc, RunnerGroupsOf(doc)))
                     changes.Add(revoked);
             return $"Identity {clientId}: " + (changes.Count > 0 ? string.Join(", ", changes) : "unchanged");
         });

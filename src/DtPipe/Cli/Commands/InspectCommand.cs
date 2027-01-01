@@ -1,15 +1,7 @@
-using System;
-using System.Collections.Generic;
 using System.CommandLine;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using DtPipe.Cli.Infrastructure;
-using DtPipe.Cli;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
 using DtPipe.Core.Options;
-using DtPipe.Core.Pipelines;
 using DtPipe.Core.Security;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;
@@ -72,86 +64,30 @@ public class InspectCommand : Command
         }
 
         var registry = sp.GetRequiredService<OptionsRegistry>();
-        var readerFactories = sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>().ToList();
-
-        // 1. Resolve the reader using the same mechanism as export: ComponentSelector owns the
-        //    "{component}[+{variant}]:" grammar, then CanHandle as fallback. Hand-rolling the
-        //    prefix strip here is what made "inspect -i s3://bucket/key.parquet" hand the provider
-        //    "//bucket/key.parquet" long after the pipeline path had been fixed.
-        string effectiveConnectionString = input;
-        string? variant = null;
-        IStreamReaderFactory? factory = null;
-        foreach (var f in readerFactories)
-        {
-            var selection = ComponentSelector.Select(input, f.ComponentName);
-            if (selection.Matched)
-            {
-                effectiveConnectionString = selection.Cleaned;
-                variant = selection.Variant;
-
-                var optionsType = f.GetSupportedOptionTypes().FirstOrDefault();
-                if (optionsType != null)
-                {
-                    var instance = registry.Get(optionsType);
-                    optionsType.GetProperty("Input")?.SetValue(instance, effectiveConnectionString);
-                    registry.RegisterByType(optionsType, instance);
-                }
-
-                factory = f;
-                break;
-            }
-        }
-        if (factory == null)
-        {
-            // Fallback: try CanHandle
-            foreach (var f in readerFactories)
-            {
-                if (f.CanHandle(input))
-                {
-                    var optionsType = f.GetSupportedOptionTypes().FirstOrDefault();
-                    if (optionsType != null)
-                    {
-                        var instance = registry.Get(optionsType);
-                        optionsType.GetProperty("Input")?.SetValue(instance, input);
-                        registry.RegisterByType(optionsType, instance);
-                    }
-                    factory = f;
-                    break;
-                }
-            }
-        }
+        var (factory, connection, variant) = ComponentRouting.Route(input, sp.GetRequiredService<IEnumerable<IStreamReaderFactory>>());
         if (factory == null)
         {
             console.MarkupLine("[red]Error:[/] No provider found for the given input.");
             return;
         }
 
-        // Register routing so CliStreamReaderFactory.Create() can resolve the connection string
-        registry.Register(new DtPipe.Cli.Infrastructure.ConnectionRoute(effectiveConnectionString, string.Empty, variant, null));
-        // Inject query directly into reader options
-        var readerOpts = registry.Get(factory.OptionsType) as DtPipe.Core.Options.IQueryAwareOptions;
-        if (readerOpts != null && !string.IsNullOrWhiteSpace(query))
-            readerOpts.Query = query;
+        // The factory opens the connection the route holds.
+        registry.Register(new ConnectionRoute(connection, string.Empty, variant, null));
 
-        // 2. Set query if provided
-        if (factory.RequiresQuery && string.IsNullOrWhiteSpace(query))
+        if (string.IsNullOrWhiteSpace(query))
         {
-            console.MarkupLine($"[red]Error:[/] A query is required for provider '{factory.ComponentName}'. Use --query \"SELECT...\"");
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(query))
-        {
-            var optionsType = factory.GetSupportedOptionTypes().FirstOrDefault();
-            if (optionsType != null)
+            if (factory.RequiresQuery)
             {
-                var instance = registry.Get(optionsType);
-                optionsType.GetProperty("Query")?.SetValue(instance, query);
-                registry.RegisterByType(optionsType, instance);
+                console.MarkupLine($"[red]Error:[/] A query is required for provider '{factory.ComponentName}'. Use --query \"SELECT...\"");
+                return;
             }
         }
+        else if (registry.Get(factory.OptionsType) is IQueryAwareOptions readerOptions)
+        {
+            readerOptions.Query = query;
+            registry.RegisterByType(factory.OptionsType, readerOptions);
+        }
 
-        // 3. Open reader and get columns
         await using var reader = factory.Create(registry);
         await reader.OpenAsync(ct);
 
@@ -161,7 +97,6 @@ public class InspectCommand : Command
             return;
         }
 
-        // 4. Render output
         if (format.Equals("json", StringComparison.OrdinalIgnoreCase))
         {
             // Output JSON array of column descriptors
@@ -193,7 +128,7 @@ public class InspectCommand : Command
                 table.AddRow(
                     (i + 1).ToString(),
                     Markup.Escape(col.Name),
-                    col.ClrType?.Name ?? "[dim]unknown[/]",
+                    col.ClrType is { } type ? Markup.Escape(type.Name) : "[dim]unknown[/]",
                     col.IsNullable ? "[green]✓[/]" : "[red]✗[/]");
             }
 

@@ -1,18 +1,11 @@
-using Apache.Arrow;
-using DtPipe.Core.Infrastructure.Arrow;
-
 namespace DtPipe.Core.Helpers;
 
 /// <summary>
 /// The vocabulary of column type hints, and the single place that resolves one.
 /// </summary>
 /// <remarks>
-/// Four copies of this switch existed — one here and one each in the CSV, JSONL and XML readers —
-/// and they had drifted: <c>str</c> resolved on CSV and XML but not on JSONL, <c>text</c> only on
-/// JSONL, <c>date</c> and <c>timestamp</c> on neither. The copy here was the poorest, knowing eight
-/// bare names and no alias, so <c>--compute-types "Col:int32"</c> resolved to nothing and was
-/// dropped — while <c>--column-types "Col:int32"</c> two flags away worked. One map means a hint
-/// spells the same thing wherever it is written.
+/// Every flag that takes a type reads it (<c>--column-types</c>, <c>--compute-types</c>), and so does a type
+/// inferred from a text file: one map means a hint spells the same thing wherever it is written.
 /// </remarks>
 public static class TypeHelper
 {
@@ -70,24 +63,6 @@ public static class TypeHelper
     /// <see cref="ParseTypeHint"/>: what it returns always parses back to the same type.
     /// </summary>
     public static string? HintFor(Type type) => Spellings.GetValueOrDefault(type);
-
-    /// <summary>
-    /// The hint that names the scalar a field carries, or <c>null</c> for a field no hint can name
-    /// (a nested type, bytes, an integer width the table lacks). It reads the CLR type through the
-    /// metadata-aware map, so an <c>arrow.uuid</c> field answers <c>uuid</c> and a zone-less timestamp
-    /// <c>datetime</c>, never a guess from the storage type.
-    /// </summary>
-    public static string? HintFor(Field field)
-    {
-        try
-        {
-            return HintFor(ArrowTypeMapper.GetClrTypeFromField(field));
-        }
-        catch (NotSupportedException)
-        {
-            return null;
-        }
-    }
 
     /// <summary>The accepted spellings, grouped by the type each one names.</summary>
     public static string Accepted { get; } =

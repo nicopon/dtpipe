@@ -1,21 +1,7 @@
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.IO;
-using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
-using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
-using DtPipe.Core.Options;
-using DtPipe.Core.Pipelines.Dag;
-using DtPipe.Configuration;
-using DtPipe.Cli;
 using DtPipe.Cli.Pipeline;
-using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Security;
 using DtPipe.Core.Security;
 using ModelContextProtocol.Server;
@@ -34,11 +20,10 @@ public partial class DtPipeMcpTools
     /// What the job is shaped like, returned beside the verdict.
     ///
     /// <para>
-    /// Strictly descriptive: how many branches, which read another, which targets they share. A
-    /// recorded session built three branches whose foreign keys were <c>Math.random()</c> because
-    /// nothing ever showed it that its branches were independent — the <c>from</c>/<c>ref</c>
-    /// grammar was in 'help', nine iterations earlier and in the abstract. Saying what was built,
-    /// in the tool the model actually returns to, is not advice; it is the shape it just made.
+    /// Strictly descriptive: how many branches, which read another, which targets they share. A model
+    /// that is not shown its branches are independent fills their foreign keys with
+    /// <c>Math.random()</c>: the <c>from</c>/<c>ref</c> grammar is in 'help', in the abstract. Saying
+    /// what was built, in the tool the model returns to, is not advice; it is the shape it just made.
     /// </para>
     /// </summary>
     private static object Shape(ParsedJob parsed)
@@ -167,7 +152,7 @@ public partial class DtPipeMcpTools
                 }, new JsonSerializerOptions { WriteIndented = true });
             }
 
-            // F2 — guardrails. Fail-closed: by default nothing is written. A real write requires
+            // Guardrails. Fail-closed: by default nothing is written. A real write requires
             // the apply flag, an approving gate, and a clean SQL safety check.
             var safety = _analysis.CheckSafety(parsed, new SqlSafetyOptions
             {
@@ -293,10 +278,8 @@ public partial class DtPipeMcpTools
 
         // Clean query/parameters from SQLite/DuckDB connection strings. This also covers
         // "duck+{provider}:" hub connection strings (e.g. "duck+mysql:Host=...;Database=...;") —
-        // they are relational connection strings, not file paths, and are already recognized by
-        // the Host=/Server=/User Id=/Database= check below. An earlier blanket
-        // StartsWith("duck+") bypass skipped this check unconditionally regardless of content,
-        // exempting the whole class by prefix instead of by shape.
+        // they are relational connection strings, not file paths, recognized by the
+        // Host=/Server=/User Id=/Database= check below: by their shape, never by the prefix alone.
         string cleanPath = path;
         int semicolonIndex = cleanPath.IndexOf(';');
         if (semicolonIndex >= 0)
@@ -358,8 +341,7 @@ public partial class DtPipeMcpTools
     ///
     /// <para>
     /// The transformer cannot say this itself: it is reached from the command line too, where no
-    /// such tool exists — that is how the message came to cite '--fake-list', a flag this binary
-    /// never had. Here the catalogue is the caller's own, so the pointer holds.
+    /// such tool exists. Here the catalogue is the caller's own, so the pointer holds.
     /// </para>
     /// </summary>
     private static string HelpPointerFor(string transformerType) =>

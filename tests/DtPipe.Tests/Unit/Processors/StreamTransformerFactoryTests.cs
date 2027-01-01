@@ -57,6 +57,18 @@ public class SqlTransformerFactoryTests
         Assert.Throws<ArgumentException>(() =>
             f.CreateFromJob(job, new BranchChannelContext(), new ServiceCollection().BuildServiceProvider()));
     }
+
+    [Fact]
+    public void CreateFromJob_Sql_SeveralStreamingSources_NamesTheWayOut()
+    {
+        var job = new JobDefinition { From = "a, b,c", ProviderOptions = new() { ["sql"] = new() { ["query"] = "SELECT 1" } } };
+
+        var refusal = Assert.Throws<ArgumentException>(() =>
+            _factory.CreateFromJob(job, new BranchChannelContext(), new ServiceCollection().BuildServiceProvider()));
+
+        Assert.Contains("--from a --ref b,c", refusal.Message);
+        Assert.Contains("'from: a' and 'ref: [b, c]'", refusal.Message);
+    }
 }
 
 public class MergeTransformerFactoryTests
@@ -133,20 +145,5 @@ public class BranchArgParserTests
     {
         var args = new[] { "--from", "src", "--sql" };
         Assert.Null(BranchArgParser.ExtractValue(args, "--sql"));
-    }
-
-    [Fact]
-    public void ExtractAllValues_MultipleOccurrences_ReturnsAll()
-    {
-        var args = new[] { "--ref", "a", "--ref", "b", "--ref", "c" };
-        var values = BranchArgParser.ExtractAllValues(args, "--ref").ToList();
-        Assert.Equal(["a", "b", "c"], values);
-    }
-
-    [Fact]
-    public void ExtractAllValues_NoOccurrence_ReturnsEmpty()
-    {
-        var args = new[] { "--from", "src", "--sql", "SELECT 1" };
-        Assert.Empty(BranchArgParser.ExtractAllValues(args, "--ref"));
     }
 }

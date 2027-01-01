@@ -1,23 +1,14 @@
-using System;
-
 namespace DtPipe.Cli.Agent;
 
 /// <summary>
 /// What bounds a single model call, and what it says when a bound is reached.
 ///
 /// <para>
-/// Nothing bounded one. <c>--llm-timeout</c> is an IDLE ceiling — reset by every line the model
-/// sends — so a call that keeps producing is never cut, by design: a 12B writing a long YAML had
-/// been cut mid-answer and told it had been silent, and the idle rule is the fix for that. But a
-/// model that keeps producing forever is then unbounded too: two recorded sessions spent more than
-/// twenty minutes inside one call, with no verdict and no way out.
-/// </para>
-///
-/// <para>
-/// Two bounds, in that order of preference. <see cref="DefaultMaxOutputTokens"/> is the one that
-/// matters: it makes the runaway impossible instead of interrupting it late, and it is what the
-/// shell harness in <c>tests/agentic</c> already sets for the same reason. The deadline is only a
-/// backstop for what no token count covers — a transport that trickles — so it is deliberately
+/// <c>--llm-timeout</c> is an IDLE ceiling, reset by every line the model sends: a model writing a
+/// long answer is not silent and must not be cut as if it were. A model that never stops producing
+/// is out of its reach, and two bounds answer for it. <see cref="DefaultMaxOutputTokens"/> is the
+/// one that matters: it makes the runaway impossible instead of interrupting it late. The deadline
+/// is a backstop for what no token count covers — a transport that trickles — so it is deliberately
 /// loose: cutting a legitimate answer is the mistake it must not make.
 /// </para>
 /// </summary>

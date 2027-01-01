@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Core.Attributes;
 
 /// <summary>

@@ -1,6 +1,3 @@
-using System.Collections.Generic;
-using DtPipe.Core.Abstractions;
-
 namespace DtPipe.Cli.Mcp;
 
 /// <summary>One component of the catalogue as a caller discovering it sees it: its name, the

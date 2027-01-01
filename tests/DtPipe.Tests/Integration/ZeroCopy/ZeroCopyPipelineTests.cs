@@ -76,7 +76,6 @@ public class ZeroCopyPipelineTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         var serviceProvider = services.BuildServiceProvider();
         var exportService = serviceProvider.GetRequiredService<ExportService>();
 

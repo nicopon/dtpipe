@@ -1,5 +1,3 @@
-using System;
-
 namespace DtPipe.Adapters.Common;
 
 /// <summary>

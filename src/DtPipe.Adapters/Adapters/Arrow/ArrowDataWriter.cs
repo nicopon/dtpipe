@@ -1,8 +1,6 @@
 using Apache.Arrow;
 using Apache.Arrow.Ipc;
-using Apache.Arrow.Types;
 using System.IO.Pipes;
-using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
@@ -10,10 +8,7 @@ using DtPipe.Core.Options;
 
 namespace DtPipe.Adapters.Arrow;
 
-/// <summary>
-/// Writes data to Arrow IPC format.
-/// This writer is now purely columnar and relies on the engine to provide RecordBatches.
-/// </summary>
+/// <summary>Writes batches in the Arrow IPC format: a stream, or a file for a name that says one.</summary>
 public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<ArrowWriterOptions>, ISchemaInspector
 {
     private static readonly ICompressionCodecFactory CodecFactory = new Apache.Arrow.Compression.CompressionCodecFactory();
@@ -22,8 +17,8 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
     private readonly ArrowWriterOptions _options;
 
     private Stream? _outputStream;
-    private ArrowStreamWriter? _arrowStreamWriter;
-    private ArrowFileWriter? _arrowFileWriter;
+    // A stream, or a file, which is one with a footer.
+    private ArrowStreamWriter? _writer;
     private bool _isIpcFile;
     private CompressionCodecType? _codec;
     private Schema? _schema;
@@ -37,8 +32,7 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
     {
         _path = path;
         _options = options;
-        // A dry run replaces the writer's lifecycle with a sink and never initializes it, so the
-        // typo is refused here as well, where the writer is built.
+        // Refused here, where the writer is built: a dry run never initializes it.
         _codec = ParseCompression(options.Compression);
     }
 
@@ -49,86 +43,13 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
             // The first batch declares the stream: only a batch carries a timestamp's zone and the
             // metadata of an extension type, which the columns cannot. A later batch is written
             // under that header, so one that differs is refused rather than written unreadable.
-            if (!IsOpen) OpenIpcWriter(batch.Schema);
+            if (_writer is null) _writer = OpenIpcWriter(batch.Schema);
             else RequireHeaderSchema(batch.Schema);
-            if (_isIpcFile)
-                await _arrowFileWriter!.WriteRecordBatchAsync(batch, ct);
-            else
-                await _arrowStreamWriter!.WriteRecordBatchAsync(batch, ct);
+            await _writer.WriteRecordBatchAsync(batch, ct);
         }
     }
 
     public bool RequiresTargetInspection => false;
-
-    public Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (_path == "-")
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        if (string.IsNullOrEmpty(_path))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        // A pipe location is never a filesystem path: File.Exists would read it as one relative to
-        // the current directory and (harmlessly, but wrongly) report it as absent. Its state is
-        // unknown until connected, which InitializeAsync is about to do.
-        if (ArrowPipeLocation.TryParse(_path, out _))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, null, null));
-        }
-
-        if (!File.Exists(_path))
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], false, null, null, null));
-        }
-
-        try
-        {
-            using var fs = File.OpenRead(_path);
-
-            // Try reading as file first (IPC file format)
-            if (_path.EndsWith(".arrow", StringComparison.OrdinalIgnoreCase) || _path.EndsWith(".arrowfile", StringComparison.OrdinalIgnoreCase))
-            {
-                try
-                {
-                    using var reader = new ArrowFileReader(fs, CodecFactory);
-                    var schema = reader.Schema;
-                    var columns = MapArrowSchema(schema);
-                    return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(columns, true, null, fs.Length, null));
-                }
-                catch { /* Fallback to stream */ }
-            }
-
-            // Try as stream (IPC stream format)
-            fs.Position = 0;
-            using var streamReader = new ArrowStreamReader(fs, CodecFactory);
-            var streamSchema = streamReader.Schema;
-            var streamColumns = MapArrowSchema(streamSchema);
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo(streamColumns, true, null, fs.Length, null));
-        }
-        catch
-        {
-            return Task.FromResult<TargetSchemaInfo?>(new TargetSchemaInfo([], true, null, new FileInfo(_path).Length, null));
-        }
-    }
-
-    private IReadOnlyList<TargetColumnInfo> MapArrowSchema(Schema schema)
-    {
-        var columns = new List<TargetColumnInfo>();
-        foreach (var field in schema.FieldsList)
-        {
-            columns.Add(new TargetColumnInfo(
-                field.Name,
-                ArrowTypeMap.Spell(field),
-                field,
-                field.IsNullable,
-                false, false));
-        }
-        return columns;
-    }
 
     // See ArrowAdapterStreamReader.PipeConnectTimeout: the pipeline node creates the pipe before
     // launching the child that writes this side of it, so the bound only guards against a
@@ -137,7 +58,7 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
 
     public async ValueTask InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
-        // Validated before the target opens, so a typo fails a dry run and never leaves a file behind.
+        // And before the target opens, in case the options changed since: a typo leaves no file behind.
         _codec = ParseCompression(_options.Compression);
         if (_path == "-")
         {
@@ -171,8 +92,6 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
         _columns = columns;
     }
 
-    private bool IsOpen => _arrowStreamWriter != null || _arrowFileWriter != null;
-
     private void RequireHeaderSchema(Schema batchSchema)
     {
         var header = _schema!;
@@ -202,7 +121,7 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
 
     /// <summary>
     /// Resolves the <c>Compression</c> option: <c>null</c> or blank is uncompressed, anything else must be
-    /// one of <see cref="CompressionValues"/>. Called by <see cref="InitializeAsync"/> before the target opens.
+    /// one of <see cref="CompressionValues"/>.
     /// </summary>
     public static CompressionCodecType? ParseCompression(string? compression)
     {
@@ -218,30 +137,13 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
         };
     }
 
-    private void OpenIpcWriter(Schema schema)
+    private ArrowStreamWriter OpenIpcWriter(Schema schema)
     {
-        if (_arrowStreamWriter != null || _arrowFileWriter != null) return;
-
         _schema = schema;
-        var codec = _codec;
-        var level = _options.CompressionLevel;
-        var ipcOptions = codec.HasValue
-            ? new IpcOptions
-            {
-                CompressionCodec = codec.Value,
-                CompressionLevel = level,
-                CompressionCodecFactory = CodecFactory
-            }
-            : null;
-
-        if (_isIpcFile)
-            _arrowFileWriter = ipcOptions != null
-                ? new ArrowFileWriter(_outputStream!, schema, leaveOpen: true, ipcOptions)
-                : new ArrowFileWriter(_outputStream!, schema, leaveOpen: true);
-        else
-            _arrowStreamWriter = ipcOptions != null
-                ? new ArrowStreamWriter(_outputStream!, schema, leaveOpen: true, ipcOptions)
-                : new ArrowStreamWriter(_outputStream!, schema, leaveOpen: true);
+        var options = new IpcOptions { CompressionCodec = _codec, CompressionLevel = _options.CompressionLevel, CompressionCodecFactory = CodecFactory };
+        return _isIpcFile
+            ? new ArrowFileWriter(_outputStream!, schema, leaveOpen: true, options)
+            : new ArrowStreamWriter(_outputStream!, schema, leaveOpen: true, options);
     }
 
     // What a stream with no batch declares. A column the CLR type cannot describe (a struct has no Arrow
@@ -259,23 +161,15 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
 
     public async ValueTask CompleteAsync(CancellationToken ct = default)
     {
-        if (_arrowStreamWriter == null && _arrowFileWriter == null && _columns != null)
+        if (_writer is null && _columns is not null)
         {
             // No batch arrived. The end marker alone carries no schema, and a reader of an empty
             // stream (the next fragment of a distributed pipeline) must still learn the columns.
-            OpenIpcWriter(SchemaOfTheColumns());
-            if (_arrowStreamWriter != null) await _arrowStreamWriter.WriteStartAsync(ct);
-            if (_arrowFileWriter != null) await _arrowFileWriter.WriteStartAsync(ct);
+            _writer = OpenIpcWriter(SchemaOfTheColumns());
+            await _writer.WriteStartAsync(ct);
         }
 
-        if (_arrowStreamWriter != null)
-        {
-            await _arrowStreamWriter.WriteEndAsync(ct);
-        }
-        if (_arrowFileWriter != null)
-        {
-            await _arrowFileWriter.WriteEndAsync(ct);
-        }
+        if (_writer is not null) await _writer.WriteEndAsync(ct);
     }
 
     public ValueTask ExecuteCommandAsync(string command, CancellationToken ct = default)
@@ -285,16 +179,8 @@ public sealed class ArrowAdapterDataWriter : IDataWriter, IRequiresOptions<Arrow
 
     public async ValueTask DisposeAsync()
     {
-        if (_arrowStreamWriter != null)
-        {
-            _arrowStreamWriter.Dispose();
-            _arrowStreamWriter = null;
-        }
-        if (_arrowFileWriter != null)
-        {
-            _arrowFileWriter.Dispose();
-            _arrowFileWriter = null;
-        }
+        _writer?.Dispose();
+        _writer = null;
         if (_outputStream != null)
         {
             await _outputStream.DisposeAsync();

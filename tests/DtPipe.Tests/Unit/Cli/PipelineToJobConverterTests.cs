@@ -85,7 +85,7 @@ public class PipelineToJobConverterTests
 }
 
 /// <summary>
-/// F11 — EngineOverrideFlags lists the engine controls a command line may give beside a job file:
+/// EngineOverrideFlags lists the engine controls a command line may give beside a job file:
 /// the lexer lets exactly these through, so each control the conversion applies must be in it.
 /// </summary>
 public class EngineOverrideFlagsParityTests
@@ -95,7 +95,7 @@ public class EngineOverrideFlagsParityTests
     {
         var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "--limit", "--batch-size", "-b", "--metrics-path",
+            "--limit", "--batch-size", "--metrics-path",
             "--cursor", "--state", "--sampling-rate", "--sampling-seed",
             "--prefix", "--dry-run",
         };

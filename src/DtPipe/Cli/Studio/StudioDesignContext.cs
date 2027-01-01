@@ -1,9 +1,6 @@
 using DtPipe.Cli.Coordinator;
 using DtPipe.Cli.Expressions;
-using DtPipe.Cli.Node;
-using DtPipe.Cli.Security;
 using DtPipe.Jobs;
-using DtPipe.Jobs.Coordinator;
 using YamlDotNet.RepresentationModel;
 
 namespace DtPipe.Cli.Studio;
@@ -91,9 +88,6 @@ internal sealed class StudioDesignContext(
         catch (CoordinatorRefusal refusal) { return composed with { Warnings = [.. composed.Warnings, refusal.Message] }; }
         catch (Exception ex) when (ex is FormatException or YamlDotNet.Core.YamlException) { return composed; }
     }
-
-    /// <summary>The catalog read from the coordinator while a person is signed in to it, or null.</summary>
-    public BrickCatalogView? SignedInCatalog() => BrickSampling.SignedInCatalog(Coordinator);
 
     /// <summary>
     /// The parameters the catalog read last says <paramref name="bricks"/> declare on their nodes (<see cref="BrickSampling.DeclaredBy"/>):

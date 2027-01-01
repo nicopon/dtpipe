@@ -15,8 +15,6 @@ public record ValueValidationResult(
 )
 {
     public bool HasAnyViolation => IsNullViolation || IsLengthViolation || IsPrecisionViolation;
-
-    public static ValueValidationResult Success() => new(false, false, false, null, null, null);
 }
 
 public static class SchemaValidator

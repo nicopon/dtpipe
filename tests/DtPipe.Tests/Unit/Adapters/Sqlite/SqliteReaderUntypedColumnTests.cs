@@ -84,6 +84,21 @@ public sealed class SqliteReaderUntypedColumnTests : IDisposable
         Assert.Equal("Byte[]", types[1]);
     }
 
+    /// <summary>SQLite takes any word as a declared type: one another database gives a moment says nothing of the values, which are read as they are published.</summary>
+    [Theory]
+    [InlineData("timestamptz")]
+    [InlineData("timestamp with time zone")]
+    [InlineData("timestamp with local time zone")]
+    public async Task A_Column_Declared_By_The_Type_Name_Of_Another_Database_Is_Read_As_Published(string declared)
+    {
+        var (types, cells) = await ReadSecondColumn(
+            $"create table t(id integer, seen {declared}); insert into t values (1, '2024-01-02 03:04:05+02:00'), (2, 'unknown');",
+            "select * from t");
+
+        Assert.Equal("String", types[1]);
+        Assert.Equal(["2024-01-02 03:04:05+02:00", "unknown"], cells);
+    }
+
     /// <summary>
     /// The first value past the probe's window is still never read as empty: a cell the column cannot
     /// hold stops the run and names the column.

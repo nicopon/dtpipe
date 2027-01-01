@@ -416,8 +416,8 @@ public sealed class StudioBrickTests : IAsyncLifetime
         const string job = "a:\n  input: brick:files/nope\nb:\n  from: a\n  output: csv:o.csv\n";
         var catalog = new BrickCatalogView([], [new CatalogBrick("n1/orders", "n1", "orders", StepKinds.Source, "Orders", "", "v1", true)]);
 
-        var signedIn = Assert.Throws<CoordinatorRefusal>(() => StudioServer.RefuseReferences(job, catalog));
-        var signedOut = Assert.Throws<CoordinatorRefusal>(() => StudioServer.RefuseReferences(job));
+        var signedIn = Assert.Throws<CoordinatorRefusal>(() => BrickSampling.RefuseReferences(job, catalog));
+        var signedOut = Assert.Throws<CoordinatorRefusal>(() => BrickSampling.RefuseReferences(job));
 
         Assert.Contains("No node offers", signedIn.Message);
         Assert.DoesNotContain("Sign in", signedIn.Message);

@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Expressions;
-using DtPipe.Core.Options;
 using DtPipe.Transformers.Services;
 
 namespace DtPipe.Cli.Infrastructure;
@@ -44,15 +43,6 @@ public sealed class ComponentCatalog
         => _instances is not null && _instances.TryGetValue(implementationType, out var instance) ? instance : null;
 
     /// <summary>
-    /// Concrete types that exist in an assembly but are intentionally NOT registered:
-    /// another component uses them directly.
-    /// </summary>
-    public static readonly IReadOnlySet<string> ExcludedTypes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).FullName!,
-    };
-
-    /// <summary>
     /// Returns a validated catalog cached per assembly set for the lifetime of the process,
     /// avoiding repeated assembly reflection and instantiation in resident workers.
     /// </summary>
@@ -76,7 +66,6 @@ public sealed class ComponentCatalog
         var transformers = new List<CatalogEntry>();
         var instances = new Dictionary<Type, object>();
 
-        var previewRegistry = new OptionsRegistry();
         var previewJsProvider = new Lazy<JsEngineProvider>(() => new JsEngineProvider());
         var infraNamespace = typeof(ComponentCatalog).Namespace;
 
@@ -91,7 +80,6 @@ public sealed class ComponentCatalog
                 {
                     if (type.IsInterface || type.IsAbstract || type.ContainsGenericParameters) continue;
                     if (!seen.Add(type.FullName!)) continue;
-                    if (ExcludedTypes.Contains(type.FullName!)) continue;
 
                     // Host-side DI wrappers (CliProviderFactory & co.) require service
                     // arguments and are registered explicitly instead — never discovered.
@@ -116,7 +104,7 @@ public sealed class ComponentCatalog
                         stream.Add(new CatalogEntry(((IStreamTransformerFactory)NewInstance(type)).ComponentName, type));
                     else if (typeof(IDataTransformerFactory).IsAssignableFrom(type))
                     {
-                        var componentName = TryGetComponentName(type, previewRegistry, previewJsProvider);
+                        var componentName = TryGetComponentName(type, previewJsProvider);
                         if (componentName != null)
                             transformers.Add(new CatalogEntry(componentName, type));
                     }
@@ -141,13 +129,13 @@ public sealed class ComponentCatalog
            ?? throw new InvalidOperationException($"Cannot instantiate component '{type.Name}' (parameterless constructor required).");
 
     /// <summary>
-    /// Instantiates a transformer factory purely to read <see cref="IDataTransformerFactory.ComponentName"/>,
+    /// Instantiates a transformer factory purely to read <see cref="IComponentDescriptor.ComponentName"/>,
     /// through the widest public constructor whose parameters it can supply by type. A factory no
     /// constructor fits is left out (null); a constructor that throws stops discovery, never a
     /// transformer silently missing from the catalogue. Real construction happens through
     /// <c>ActivatorUtilities</c> at DI resolution time.
     /// </summary>
-    private static string? TryGetComponentName(Type type, OptionsRegistry registry, Lazy<JsEngineProvider> jsProvider)
+    private static string? TryGetComponentName(Type type, Lazy<JsEngineProvider> jsProvider)
     {
         var ctors = type.GetConstructors(BindingFlags.Public | BindingFlags.Instance)
             .OrderByDescending(c => c.GetParameters().Length);
@@ -161,9 +149,7 @@ public sealed class ComponentCatalog
             for (int i = 0; i < parameters.Length; i++)
             {
                 var p = parameters[i];
-                if (p.ParameterType == typeof(OptionsRegistry))
-                    args[i] = registry;
-                else if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
+                if (p.ParameterType == typeof(IJsEngineProvider) || p.ParameterType == typeof(JsEngineProvider))
                     args[i] = jsProvider.Value;
                 else if (p.ParameterType == typeof(IStringContentResolver))
                     args[i] = null;

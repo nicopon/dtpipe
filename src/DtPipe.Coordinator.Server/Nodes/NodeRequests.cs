@@ -98,7 +98,7 @@ public sealed class NodeRequests(
     /// (<see cref="NodeChannel.WithValues"/>), asked only of a replica that names it among its capabilities. A replica that does not
     /// is refused by name and asked nothing: it runs an earlier release, whose bricks declare no parameter, and reading its defaults
     /// in place of the values chosen would show other rows than the ones asked for. Throws <see cref="ConflictException"/> as
-    /// <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken)"/> does.
+    /// <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken, TimeSpan?)"/> does.
     /// </summary>
     public Task<T> ReadBrickAsync<T>(
         string node, string read, string id, int rows, IReadOnlyDictionary<string, string>? values, TimeSpan bound, CancellationToken ct) =>
@@ -133,7 +133,7 @@ public sealed class NodeRequests(
     /// The text of the brick <paramref name="id"/> as <paramref name="node"/> declared it, asked only of a replica that names
     /// <see cref="NodeAnnouncement.BrickTexts"/>, which its host's own configuration decides. A replica that does not is refused by the
     /// node's name and asked nothing. The answer is the caller's to give back: nothing here keeps it. Throws
-    /// <see cref="ConflictException"/> as <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken)"/> does.
+    /// <see cref="ConflictException"/> as <see cref="AskAsync{T}(string, string, object?[], TimeSpan, CancellationToken, TimeSpan?)"/> does.
     /// </summary>
     public async Task<BrickText> ReadBrickTextAsync(string node, string id, TimeSpan bound, CancellationToken ct)
     {

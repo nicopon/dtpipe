@@ -73,7 +73,6 @@ public class PipelineStressTests : IAsyncLifetime
         registry.Register(new OverwriteOptions());
         registry.Register(new FormatOptions());
         // Register FakeOptions with specific configuration (Seed/Locale)
-        // Global options (Seed/Locale) are still used by Factory.CreateFromConfiguration
         registry.Register(new FakeOptions
         {
             Seed = 12345,
@@ -98,7 +97,6 @@ public class PipelineStressTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
 
         var mockProgress = new Mock<IExportProgress>();
         mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));

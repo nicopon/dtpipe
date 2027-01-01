@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using DtPipe.Core.Abstractions;
+using DtPipe.Engine;
 
 namespace DtPipe.Sessions;
 
@@ -11,15 +13,11 @@ namespace DtPipe.Sessions;
 /// </summary>
 public static class SessionHousekeeping
 {
-    private static readonly AsyncLocal<Scope?> Current = new();
+    /// <summary>The housekeeping the run's branches have asked for so far, by the path of the session's metadata.</summary>
+    private static readonly RunScoped<ConcurrentDictionary<string, Lazy<bool>>> Done = new();
 
     /// <summary>Opens the scope of one run for the calls that flow from here; disposing it closes the scope.</summary>
-    public static IDisposable Arm()
-    {
-        var previous = Current.Value;
-        Current.Value = new Scope();
-        return new Restore(previous);
-    }
+    public static IDisposable Arm() => Done.Arm(new(StringComparer.Ordinal));
 
     /// <summary>
     /// Purges, stamps and shows the notice for <paramref name="session"/>, once in the run's scope. A failure to create
@@ -27,12 +25,12 @@ public static class SessionHousekeeping
     /// </summary>
     public static void Touch(SessionStore session, IExportObserver observer, bool silenced)
     {
-        if (Current.Value is not { } scope)
+        if (Done.Value is not { } done)
         {
             Run(session, observer, silenced);
             return;
         }
-        _ = scope.Done.GetOrAdd(Path.GetFullPath(session.MetadataPath),
+        _ = done.GetOrAdd(Path.GetFullPath(session.MetadataPath),
             _ => new Lazy<bool>(() => { Run(session, observer, silenced); return true; })).Value;
     }
 
@@ -42,15 +40,5 @@ public static class SessionHousekeeping
         // housekeeping is owed. An ordinary run never reaches it.
         SessionPurge.PurgeExpired(session.RootPath);
         OptInNotice.ShowOnce(session, observer, silenced);
-    }
-
-    private sealed class Scope
-    {
-        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<bool>> Done = new(StringComparer.Ordinal);
-    }
-
-    private sealed class Restore(Scope? previous) : IDisposable
-    {
-        public void Dispose() => Current.Value = previous;
     }
 }

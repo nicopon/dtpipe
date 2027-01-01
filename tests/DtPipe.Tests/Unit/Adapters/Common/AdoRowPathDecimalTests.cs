@@ -1,6 +1,5 @@
 using System.Data;
 using Apache.Arrow;
-using Apache.Arrow.Ado;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
@@ -86,9 +85,7 @@ public class AdoRowPathDecimalTests
             foreach (var row in rows) table.Rows.Add(row);
 
             Reader = table.CreateDataReader();
-            Columns = Declared;
-            Schema = ArrowSchemaFactory.Create(Columns);
-            Config = new AdoToArrowConfigBuilder().SetTypeResolver(DeclaredTypeResolver).SetTargetBatchSize(BatchSize).Build();
+            Publish(Declared);
             return Task.CompletedTask;
         }
     }

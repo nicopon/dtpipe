@@ -17,7 +17,7 @@ public class PostgreSqlWriterOptions : DbWriterOptions, IWriterOptions, ITableAw
     public static string Prefix => PostgreSqlConstants.ProviderName;
     public static string DisplayName => "PostgreSQL Writer Options";
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Write strategy")]

@@ -123,21 +123,6 @@ public class ArrowPipeTests
     }
 
     [Fact]
-    public async Task InspectTargetAsync_NeverOpensAFileForAPipeLocation()
-    {
-        // No server is ever created for this pipe name: if InspectTargetAsync tried
-        // File.OpenRead on it, the call would hang or throw FileNotFoundException instead of
-        // returning promptly with "exists, unknown".
-        var writer = new ArrowAdapterDataWriter($"pipe://{NewPipeName()}");
-
-        var info = await writer.InspectTargetAsync().WaitAsync(TimeSpan.FromSeconds(1));
-
-        info.Should().NotBeNull();
-        info!.Exists.Should().BeTrue();
-        info.Columns.Should().BeEmpty();
-    }
-
-    [Fact]
     public async Task AConnectWithNoServer_TimesOutNamingThePipe()
     {
         var pipeName = NewPipeName();

@@ -1,22 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.IO;
-using System.Linq;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using System.Threading;
-using System.Threading.Tasks;
-using Microsoft.Extensions.DependencyInjection;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
 using DtPipe.Core.Options;
-using DtPipe.Core.Pipelines.Dag;
-using DtPipe.Configuration;
-using DtPipe.Cli;
 using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Infrastructure;
-using DtPipe.Cli.Security;
 using ModelContextProtocol.Server;
 using DtPipe.Cli.Coordinator;
 namespace DtPipe.Cli.Mcp;
@@ -24,121 +10,36 @@ namespace DtPipe.Cli.Mcp;
 public partial class DtPipeMcpTools
 {
 
-    internal static string[] SplitArguments(string commandLine)
+    /// <summary>
+    /// The reader <paramref name="input"/> is for, its route and its query set in the registry; null when no provider answers.
+    /// </summary>
+    private static IStreamReaderFactory? ResolveReader(
+        OptionsRegistry registry, IEnumerable<IStreamReaderFactory> readerFactories, string input, string? query)
     {
-        var args = new List<string>();
-        var current = new System.Text.StringBuilder();
-        bool inDoubleQuotes = false;
-        bool inSingleQuotes = false;
-
-        for (int i = 0; i < commandLine.Length; i++)
-        {
-            char c = commandLine[i];
-
-            if (c == '\\' && i + 1 < commandLine.Length && commandLine[i + 1] == '"')
-            {
-                current.Append('"');
-                i++;
-            }
-            else if (c == '"' && !inSingleQuotes)
-            {
-                inDoubleQuotes = !inDoubleQuotes;
-            }
-            else if (c == '\'' && !inDoubleQuotes)
-            {
-                inSingleQuotes = !inSingleQuotes;
-            }
-            else if (char.IsWhiteSpace(c) && !inDoubleQuotes && !inSingleQuotes)
-            {
-                if (current.Length > 0)
-                {
-                    args.Add(current.ToString());
-                    current.Clear();
-                }
-            }
-            else
-            {
-                current.Append(c);
-            }
-        }
-
-        if (current.Length > 0)
-        {
-            args.Add(current.ToString());
-        }
-
-        return args.ToArray();
-    }
-
-
-    private record ReaderResolutionResult(
-        IStreamReaderFactory Factory,
-        string EffectiveConnectionString);
-
-    private ReaderResolutionResult? TryResolveReader(
-        OptionsRegistry registry,
-        List<IStreamReaderFactory> readerFactories,
-        string input,
-        string? query)
-    {
-        string effectiveConnectionString = input;
-        string? variant = null;
-        IStreamReaderFactory? factory = null;
-
-        foreach (var f in readerFactories)
-        {
-            var selection = ComponentSelector.Select(input, f.ComponentName);
-            if (selection.Matched)
-            {
-                effectiveConnectionString = selection.Cleaned;
-                variant = selection.Variant;
-                factory = f;
-                break;
-            }
-        }
-
-        if (factory == null)
-        {
-            foreach (var f in readerFactories)
-            {
-                if (f.CanHandle(input))
-                {
-                    factory = f;
-                    break;
-                }
-            }
-        }
-
+        var (factory, connection, variant) = ComponentRouting.Route(input, readerFactories);
         if (factory == null) return null;
 
-        ValidatePathSafety(effectiveConnectionString);
+        ValidatePathSafety(connection);
 
-        registry.Register(new DtPipe.Cli.Infrastructure.ConnectionRoute(effectiveConnectionString, string.Empty, variant, null));
+        registry.Register(new ConnectionRoute(connection, string.Empty, variant, null));
+        if (!string.IsNullOrWhiteSpace(query)) SetQuery(registry, factory, query);
+        return factory;
+    }
 
-        // OptionsRegistry.Get hands back a THROWAWAY instance when the type was never
-        // registered — which, over MCP, is every provider, since nothing binds CLI flags here.
-        // Mutating that instance and walking away drops the query silently: the factory then
-        // reads the registry, gets another fresh default, and the reader reports "a query is
-        // required" for a call that supplied one. The write-back is what makes it stick, the
-        // same way ExportService.InjectSchema does it.
-        var readerOpts = registry.Get(factory.OptionsType) as DtPipe.Core.Options.IQueryAwareOptions;
-        if (!string.IsNullOrWhiteSpace(query))
-        {
-            // No else here meant the capability interface acted as a silent filter: a query aimed
-            // at a reader that takes none was dropped, and the tool answered about the whole
-            // source as though it had been narrowed. Say so instead — a wrong answer that looks
-            // right is the one kind of failure a model cannot recover from.
-            if (readerOpts == null)
-                throw new InvalidOperationException(
-                    $"The '{factory.ComponentName}' reader takes no query, so the one supplied would be ignored and "
-                  + $"the whole source read instead. Narrow it downstream — a 'filter' transformer, or a '--sql' "
-                  + $"branch reading this one — and call 'get-adapter-help' for what '{factory.ComponentName}' does accept.");
+    // Nothing binds a flag over MCP, so the registry holds no options for the provider and Get answers a fresh instance: the
+    // one that carries the query is written back, or the factory would read another and report that a query is required.
+    private static void SetQuery(OptionsRegistry registry, IStreamReaderFactory factory, string query)
+    {
+        // A query a reader does not take would be dropped and the whole source read as though it had been narrowed: a wrong
+        // answer that looks right, which a model cannot recover from.
+        if (registry.Get(factory.OptionsType) is not IQueryAwareOptions readerOptions)
+            throw new InvalidOperationException(
+                $"The '{factory.ComponentName}' reader takes no query, so the one supplied would be ignored and "
+              + $"the whole source read instead. Narrow it downstream — a 'filter' transformer, or a '--sql' "
+              + $"branch reading this one — and call 'get-adapter-help' for what '{factory.ComponentName}' does accept.");
 
-            readerOpts.Query = query;
-            registry.RegisterByType(factory.OptionsType, readerOpts);
-        }
-
-        return new ReaderResolutionResult(factory, effectiveConnectionString);
+        readerOptions.Query = query;
+        registry.RegisterByType(factory.OptionsType, readerOptions);
     }
 
 
@@ -190,9 +91,8 @@ public partial class DtPipeMcpTools
                     input = string.IsNullOrEmpty(b.Input) ? null : DtPipe.Core.Security.ConnectionStringSanitizer.Redact(b.Input),
                     output = string.IsNullOrEmpty(b.Output) ? null : DtPipe.Core.Security.ConnectionStringSanitizer.Redact(b.Output),
                     processor = b.Processor,
-                    // The description promises this key by name and says why it is there. It was
-                    // absent from the projection, so every branch read as a bare source-to-sink
-                    // copy — the exact failure the description says the tool avoids.
+                    // The description promises this key by name: without it every branch reads as a
+                    // bare source-to-sink copy.
                     transformers = b.Transformers,
                     from = b.From,
                     @ref = b.Ref
@@ -275,24 +175,6 @@ public partial class DtPipeMcpTools
         }
 
         return JsonSerializer.Serialize(cursors, new JsonSerializerOptions { WriteIndented = true });
-    }
-
-
-
-    private static string? TryGetQueryFromJob(JobDefinition job, string componentName)
-    {
-        if (job.ProviderOptions == null) return null;
-
-        var keys = new[] { componentName, componentName + "-reader", componentName + "-writer" };
-        foreach (var key in keys)
-        {
-            if (job.ProviderOptions.TryGetValue(key, out var opts) && opts.TryGetValue("query", out var queryObj))
-            {
-                return queryObj?.ToString();
-            }
-        }
-
-        return null;
     }
 
 }

@@ -1,145 +1,90 @@
-using DtPipe.Configuration;
-using DtPipe.Transformers.Row.Window;
-using DtPipe.Transformers.Row.Compute;
-using DtPipe.Transformers.Row.Expand;
-using DtPipe.Transformers.Services;
-using DtPipe.Core.Options;
 using AwesomeAssertions;
+using DtPipe.Cli.Pipeline;
+using DtPipe.Configuration;
+using DtPipe.Core.Abstractions;
+using DtPipe.Core.Options;
+using DtPipe.Core.Pipelines;
+using DtPipe.Transformers.Row.Compute;
+using DtPipe.Transformers.Row.Window;
+using DtPipe.Transformers.Services;
+using Moq;
 using Xunit;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace DtPipe.Tests.Unit.Configuration;
 
-public class TransformerYamlTests
+/// <summary>The options a <c>transformers:</c> entry of a job file gives the step it builds.</summary>
+public sealed class TransformerYamlTests : IDisposable
 {
-    private readonly IServiceProvider _sp;
+    private readonly JsEngineProvider _engines = new();
 
-    public TransformerYamlTests()
-    {
-        var services = new ServiceCollection();
-        services.AddSingleton<OptionsRegistry>();
-        services.AddSingleton<IJsEngineProvider, JsEngineProvider>();
-
-        // Register factories
-        services.AddSingleton<DtPipe.Core.Abstractions.IDataTransformerFactory, WindowDataTransformerFactory>();
-        services.AddSingleton<DtPipe.Core.Abstractions.IDataTransformerFactory, ComputeDataTransformerFactory>();
-        services.AddSingleton<DtPipe.Core.Abstractions.IDataTransformerFactory, ExpandDataTransformerFactory>();
-
-        _sp = services.BuildServiceProvider();
-    }
+    public void Dispose() => _engines.Dispose();
 
     [Fact]
     public void WindowTransformer_ShouldLoadFromOptionsScript()
     {
-        // Arrange
-        var yaml = @"main:
-  input: dummy
-  transformers:
-    - type: window
-      options:
-        script: 'return rows.map(r => ({ ...r, total: 100 }));'
-        count: 10
-";
-        var tempFile = Path.GetTempFileName();
-        File.WriteAllText(tempFile, yaml);
+        var options = OptionsOf<WindowOptions>(new WindowDataTransformerFactory(_engines), """
+            main:
+              input: dummy
+              transformers:
+                - type: window
+                  options:
+                    script: 'return rows.map(r => ({ ...r, total: 100 }));'
+                    count: 10
+            """);
 
-        try
-        {
-            // Act
-            var jobs = JobFileParser.Parse(tempFile);
-            var job = jobs["main"];
-            var config = job.Transformers!.First();
-
-            var factory = _sp.GetRequiredService<IEnumerable<DtPipe.Core.Abstractions.IDataTransformerFactory>>()
-                .OfType<WindowDataTransformerFactory>().First();
-
-            var transformer = DtPipe.Cli.Pipeline.YamlTransformerBuilder.Build(factory, config) as WindowDataTransformer;
-
-            // Assert
-            transformer.Should().NotBeNull();
-            var options = typeof(WindowDataTransformer).GetField("_options", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.GetValue(transformer) as WindowOptions;
-
-            options.Should().NotBeNull();
-            options!.Script.Should().Be("return rows.map(r => ({ ...r, total: 100 }));");
-            options.Count.Should().Be(10);
-        }
-        finally
-        {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
-        }
+        options.Script.Should().Be("return rows.map(r => ({ ...r, total: 100 }));");
+        options.Count.Should().Be(10);
     }
 
     [Fact]
     public void WindowTransformer_ShouldLoadFromMappingsValues_AsFallback()
     {
-        // Arrange
-        var yaml = @"main:
-  input: dummy
-  transformers:
-    - type: window
-      mappings:
-        part1: line1;
-        part2: line2;
-";
-        var tempFile = Path.GetTempFileName();
-        File.WriteAllText(tempFile, yaml);
+        var options = OptionsOf<WindowOptions>(new WindowDataTransformerFactory(_engines), """
+            main:
+              input: dummy
+              transformers:
+                - type: window
+                  mappings:
+                    part1: line1;
+                    part2: line2;
+            """);
 
-        try
-        {
-            // Act
-            var jobs = JobFileParser.Parse(tempFile);
-            var config = jobs["main"].Transformers!.First();
-            var factory = _sp.GetRequiredService<IEnumerable<DtPipe.Core.Abstractions.IDataTransformerFactory>>()
-                .OfType<WindowDataTransformerFactory>().First();
-
-            var transformer = DtPipe.Cli.Pipeline.YamlTransformerBuilder.Build(factory, config) as WindowDataTransformer;
-
-            // Assert
-            var options = typeof(WindowDataTransformer).GetField("_options", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.GetValue(transformer) as WindowOptions;
-
-            options!.Script.Should().Be("line1;\nline2;");
-        }
-        finally
-        {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
-        }
+        options.Script.Should().Be("line1;\nline2;");
     }
 
     [Fact]
     public void ComputeTransformer_ShouldLoadFromMappings()
     {
-        // Arrange
-        var yaml = @"main:
-  input: dummy
-  transformers:
-    - type: compute
-      mappings:
-        Val: r.Price * 2
-";
-        var tempFile = Path.GetTempFileName();
-        File.WriteAllText(tempFile, yaml);
+        var options = OptionsOf<ComputeOptions>(new ComputeDataTransformerFactory(_engines), """
+            main:
+              input: dummy
+              transformers:
+                - type: compute
+                  mappings:
+                    Val: r.Price * 2
+            """);
 
+        options.Compute.Should().Contain("Val:r.Price * 2");
+    }
+
+    /// <summary>What <paramref name="factory"/> is asked to build the first step of the job from.</summary>
+    private static TOptions OptionsOf<TOptions>(IDataTransformerFactory factory, string yaml)
+    {
+        object? given = null;
+        var observed = new Mock<IDataTransformerFactory>();
+        observed.Setup(f => f.CreateOptionsFromYaml(It.IsAny<TransformerConfig>())).Returns(factory.CreateOptionsFromYaml);
+        observed.Setup(f => f.CreateFromOptions(It.IsAny<object>())).Callback<object>(options => given = options).Returns(factory.CreateFromOptions);
+
+        var file = Path.GetTempFileName();
         try
         {
-            // Act
-            var jobs = JobFileParser.Parse(tempFile);
-            var config = jobs["main"].Transformers!.First();
-            var factory = _sp.GetRequiredService<IEnumerable<DtPipe.Core.Abstractions.IDataTransformerFactory>>()
-                .OfType<ComputeDataTransformerFactory>().First();
-
-            var transformer = DtPipe.Cli.Pipeline.YamlTransformerBuilder.Build(factory, config) as ComputeDataTransformer;
-
-            // Assert
-            var options = typeof(ComputeDataTransformer).GetField("_options", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
-                ?.GetValue(transformer) as ComputeOptions;
-
-            options!.Compute.Should().Contain("Val:r.Price * 2");
+            File.WriteAllText(file, yaml);
+            YamlTransformerBuilder.Build(observed.Object, JobFileParser.Parse(file)["main"].Transformers![0]).Should().NotBeNull();
         }
         finally
         {
-            if (File.Exists(tempFile)) File.Delete(tempFile);
+            File.Delete(file);
         }
+        return given.Should().BeOfType<TOptions>().Subject;
     }
 }

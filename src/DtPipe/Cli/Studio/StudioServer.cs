@@ -7,7 +7,6 @@ using DtPipe.Cli.Security;
 using DtPipe.Cli.Split;
 using DtPipe.Core.Security;
 using DtPipe.Jobs;
-using DtPipe.Jobs.Coordinator;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -296,18 +295,6 @@ public sealed class StudioServer : IAsyncDisposable
             await StudioHttp.JsonAsync(context, new { error = StudioHttp.Shown(ex) });
         }
     }
-
-    internal static string Shown(Exception failure) => StudioHttp.Shown(failure);
-
-    internal static string ExpandHome(string path, string? home = null) => WorkspaceRoutes.ExpandHome(path, home);
-
-    internal static string ForRecognition(string yaml) => StudioDesignContext.ForRecognition(yaml);
-
-    internal static string? SecretsRefusal(string yaml) => CoordinatorLink.SecretsRefusal(yaml);
-
-    internal static void RefuseMisusedReferences(string yaml) => BrickSampling.RefuseMisusedReferences(yaml);
-
-    internal static void RefuseReferences(string yaml, BrickCatalogView? signedIn = null) => BrickSampling.RefuseReferences(yaml, signedIn);
 
     /// <summary>Refuses a request this session's page could not have sent.</summary>
     private void Admit(HttpRequest request)

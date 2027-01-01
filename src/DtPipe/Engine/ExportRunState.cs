@@ -1,20 +1,9 @@
-using System.Threading.Channels;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Cli.Infrastructure;
 using DtPipe.Core.Options;
-using DtPipe.Core.Security;
-using DtPipe.Core.Validation;
 using Microsoft.Extensions.Logging;
-using Apache.Arrow;
-using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
-using DtPipe.Core.Abstractions.Dag;
-using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Pipelines;
-using DtPipe.Configuration;
-using Apache.Arrow.Types;
-using DtPipe.Services;
 
 namespace DtPipe.Engine;
 
@@ -28,7 +17,6 @@ internal sealed partial class ExportRunState
     private readonly ExportRunServices _svc;
     internal readonly PipelineOptions Options;
     internal readonly string ProviderName;
-    internal readonly string OutputPath;
     internal readonly List<IDataTransformer> Pipeline;
     internal readonly IStreamReaderFactory ReaderFactory;
     internal readonly IDataWriterFactory WriterFactory;
@@ -43,11 +31,10 @@ internal sealed partial class ExportRunState
     internal IStreamReader Reader = null!;
     internal IDataWriter Writer = null!;
     internal IDataWriter EffectiveWriter = null!;
-    private ISampleModeSink? SampleSink;
+    private SampleModeSink? SampleSink;
     internal DtPipe.Core.Cursor.ICursorTracker? CursorTracker;
     internal IReadOnlyList<PipeColumnInfo> CurrentSchema = System.Array.Empty<PipeColumnInfo>();
     internal Dictionary<IDataTransformer, (IReadOnlyList<PipeColumnInfo> In, IReadOnlyList<PipeColumnInfo> Out)> TransformerSchemas = new();
-    internal List<PipelineSegment> Segments = new();
     internal IExportProgress Progress = null!;
     internal DtPipe.Core.Options.IHookAware? WriterHooks;
     internal CancellationTokenSource LinkedCts = null!;
@@ -62,9 +49,6 @@ internal sealed partial class ExportRunState
 
     /// <summary>The content-addressed key this run materialises under, when --checkpoint is set.</summary>
     internal string? CheckpointKey;
-
-    /// <summary>Where this run wrote its contract, when --contract-save is set and a stream completed.</summary>
-    internal string? ContractPath;
 
     /// <summary>How far this sample run could guarantee it would not write. Reported, never assumed.</summary>
     internal DtPipe.Sessions.SampleSafetyVerdict? SafetyVerdict;
@@ -100,7 +84,6 @@ internal sealed partial class ExportRunState
         ExportRunServices svc,
         PipelineOptions options,
         string providerName,
-        string outputPath,
         List<IDataTransformer> pipeline,
         IStreamReaderFactory readerFactory,
         IDataWriterFactory writerFactory,
@@ -114,7 +97,6 @@ internal sealed partial class ExportRunState
         _svc = svc;
         Options = options;
         ProviderName = providerName;
-        OutputPath = outputPath;
         Pipeline = pipeline;
         ReaderFactory = readerFactory;
         WriterFactory = writerFactory;
@@ -231,10 +213,8 @@ internal sealed partial class ExportRunState
             Observer.ShowColumnTypeInferenceSuggestion(autoCapable.AutoAppliedTypes, autoCapable.MaxSample, applied: true);
 
         // ── Schema ─────────────────────────────────────────────────────────
-        Logger.LogDebug("[Schema] initializing transformers and segmenting pipeline");
+        Logger.LogDebug("[Schema] initializing transformers");
         await InitializeTransformersAsync(ct);
-        Segments = PipelineSegmenter.GetSegments(Pipeline);
-        FillSegmentSchemas();
         await InferAdvisoryAsync(ct);
 
         // ── Execution ──────────────────────────────────────────────────────

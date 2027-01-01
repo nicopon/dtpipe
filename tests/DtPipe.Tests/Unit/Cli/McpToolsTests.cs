@@ -43,7 +43,6 @@ public class McpToolsTests
 
         _tools = new DtPipeMcpTools(
             readerFactories,
-            Array.Empty<IDataTransformerFactory>(),
             Array.Empty<IDataWriterFactory>(),
             _helpService,
             _serviceProvider);
@@ -62,14 +61,6 @@ public class McpToolsTests
         {
             throw ex.InnerException ?? ex;
         }
-    }
-
-    private string[] InvokeSplitArguments(string commandLine)
-    {
-        var method = typeof(DtPipeMcpTools).GetMethod("SplitArguments",
-            BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
-        Assert.NotNull(method);
-        return (string[])method.Invoke(null, new object[] { commandLine })!;
     }
 
     [Fact]
@@ -120,16 +111,6 @@ public class McpToolsTests
     public void ValidatePathSafety_DuckHubPrefix_NoLongerBlanketBypassed()
     {
         Assert.Throws<UnauthorizedAccessException>(() => InvokeValidatePathSafety("duck+sqlite:/../../outside.db"));
-    }
-
-    [Fact]
-    public void SplitArguments_SimpleAndQuotes_ParsedCorrectly()
-    {
-        var command = "dtpipe -i file.csv --sql \"SELECT * FROM table\" -o out.parquet";
-        var expected = new[] { "dtpipe", "-i", "file.csv", "--sql", "SELECT * FROM table", "-o", "out.parquet" };
-
-        var result = InvokeSplitArguments(command);
-        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -239,8 +220,7 @@ joined:
         services.AddSingleton<IEnumerable<IStreamReaderFactory>>(readers);
         services.AddSingleton<IEnumerable<IDataWriterFactory>>(Array.Empty<IDataWriterFactory>());
 
-        return new DtPipeMcpTools(readers, Array.Empty<IDataTransformerFactory>(),
-            Array.Empty<IDataWriterFactory>(), _helpService, services.BuildServiceProvider());
+        return new DtPipeMcpTools(readers, Array.Empty<IDataWriterFactory>(), _helpService, services.BuildServiceProvider());
     }
 
     /// <summary>Claims a branch the way the real processors do — by its provider-options key. Only
@@ -249,7 +229,6 @@ joined:
     {
         public string ComponentName => "sql";
         public string Category => "Stream Processors";
-        public bool RequiresArrowChannels => true;
         public int MinStreams => 1;
         public int MaxStreams => 1;
         public int MinLookups => 0;

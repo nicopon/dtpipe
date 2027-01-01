@@ -183,10 +183,8 @@ public class CheckpointStoreTests : IDisposable
         await project.InitializeAsync([new PipeColumnInfo("Id", typeof(int), false),
                                        new PipeColumnInfo("Name", typeof(string), true)]);
 
-        var executor = new PipelineExecutor(Microsoft.Extensions.Logging.Abstractions.NullLogger<PipelineExecutor>.Instance);
-
         var seen = 0;
-        await foreach (var batch in executor.ApplyColumnarSegmentAsync(
+        await foreach (var batch in PipelineExecutor.ApplyStepsAsync(
             _store.ReadAsync("key1"), [project], Moq.Mock.Of<IExportProgress>(), default))
         {
             using (batch)

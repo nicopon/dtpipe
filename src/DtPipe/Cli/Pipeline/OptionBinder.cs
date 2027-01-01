@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
 using DtPipe.Core.Attributes;
 using DtPipe.Core.Options;
@@ -8,14 +5,13 @@ using DtPipe.Core.Options;
 namespace DtPipe.Cli.Pipeline;
 
 /// <summary>
-/// The single option binder (F8). One implementation serves all binding surfaces:
-/// - <see cref="BindCli"/>: CLI tokens + FlagRegistry (replaces the legacy CLI binder)
-/// - <see cref="BindPairs"/>: pre-extracted (flag, value) transformer groups (replaces the legacy transformer args binder)
-/// - <see cref="BindYaml"/>: YAML provider-options dictionaries (replaces the legacy YAML configuration binder)
+/// The single option binder. One implementation serves all binding surfaces:
+/// - <see cref="BindCli"/>: CLI tokens + FlagRegistry
+/// - <see cref="BindPairs"/>: pre-extracted (flag, value) transformer groups
+/// - <see cref="BindYaml"/>: YAML provider-options dictionaries
 ///
-/// All surfaces resolve property names through <see cref="FlagNameDeriver"/>, share the
-/// arity-driven value-token rule (<see cref="FlagDef.ConsumesNextToken"/>), and enforce
-/// [ComponentOption(Required)] via <see cref="EnforceRequired"/> when asked.
+/// All surfaces resolve property names through <see cref="FlagNameDeriver"/> and share the
+/// arity-driven value-token rule (<see cref="FlagDef.ConsumesNextToken"/>).
 /// </summary>
 public static class OptionBinder
 {
@@ -69,7 +65,7 @@ public static class OptionBinder
             }
             else
             {
-                // Arity-driven consumption (F8): a scalar/repeatable flag always consumes
+                // Arity-driven consumption: a scalar/repeatable flag always consumes
                 // the token that follows it as its value — no shape sniffing on the token.
                 value = i + 1 < args.Length ? args[++i] : null;
                 if (value == null) continue;
@@ -115,7 +111,7 @@ public static class OptionBinder
         }
 
         foreach (var (prop, values) in accumulated)
-            SetProperty(target, prop, values, strict);
+            SetProperty(target, prop, values);
     }
 
     private static Dictionary<string, PropertyInfo> BuildFlagToPropertyMap(PropertyInfo[] props, Type type)
@@ -223,14 +219,6 @@ public static class OptionBinder
         var normalized = NormalizeKey(key);
         return properties.FirstOrDefault(p => NormalizeKey(p.Name) == normalized);
     }
-
-    /// <summary>
-    /// Whether <paramref name="key"/> names an option of <paramref name="optionsType"/> that would
-    /// bind. Documented examples are checked against this: a key published in a component's help
-    /// that binds nothing teaches a call that silently keeps every default.
-    /// </summary>
-    public static bool Binds(Type optionsType, string key)
-        => FindProperty(optionsType.GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite), key) is not null;
 
     /// <summary>
     /// Why <paramref name="key"/> did not bind, and what to write instead.
@@ -345,44 +333,16 @@ public static class OptionBinder
         => value.Split(',').Select(v => v.Trim()).Where(v => v.Length > 0).ToList();
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Required enforcement + value assignment
+    // Value assignment
     // ─────────────────────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Checks every [ComponentOption(Required = true)] property of the target and reports
-    /// unset ones: strict throws listing offenders, otherwise a warning is emitted.
-    /// Not invoked automatically by the bind methods — call sites opt in where a missing
-    /// required option is genuinely fatal at that point in the pipeline setup.
-    /// </summary>
-    public static void EnforceRequired(object target, bool strict)
-    {
-        var offenders = target.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
-            .Where(p => p.GetCustomAttribute<ComponentOptionAttribute>() is { Required: true })
-            .Where(p => IsUnset(p.GetValue(target)))
-            .Select(p => p.Name)
-            .ToList();
-
-        if (offenders.Count == 0) return;
-
-        var message = $"Required option(s) missing on {target.GetType().Name}: {string.Join(", ", offenders)}";
-        if (strict)
-            throw new InvalidOperationException(message);
-        Console.Error.WriteLine($"[dtpipe] Warning: {message}");
-    }
-
-    private static bool IsUnset(object? value)
-        => value is null
-           || (value is string s && s.Length == 0)
-           || (value is not string && !(value is System.Collections.IEnumerable) && Equals(value, Activator.CreateInstance(Nullable.GetUnderlyingType(value.GetType()) ?? value.GetType())));
 
     /// <summary>
     /// Assigns one CLI token to a property, through the same conversion the YAML surface uses.
     /// </summary>
     /// <remarks>
-    /// The conversion must stay shared. A per-type <c>if</c> chain here listed the types it knew
-    /// and assigned nothing for the rest, in silence: <c>--row-count 1000</c> on a <c>long</c>
-    /// property wrote 100 rows and exited 0, while the same option in YAML wrote 1000. A type
-    /// this routine cannot convert now refuses the value instead of keeping the default.
+    /// The conversion must stay shared. A per-type <c>if</c> chain here would assign nothing for a
+    /// type it does not list, in silence: the option would keep its default on the command line and
+    /// take its value in YAML. A type this routine cannot convert refuses the value.
     /// </remarks>
     private static void SetValue(object target, PropertyInfo prop, string value)
     {
@@ -392,7 +352,7 @@ public static class OptionBinder
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentException or NotSupportedException)
         {
-            throw new InvalidOperationException(DescribeUnbindableValue(prop, value, ex), ex);
+            throw new InvalidOperationException(DescribeUnbindableValue(prop, value), ex);
         }
     }
 
@@ -405,7 +365,7 @@ public static class OptionBinder
     /// something other than what was asked, which is worse than not running. An enum names its
     /// members, since "Requested value 'Banana' was not found" does not say what would have been.
     /// </remarks>
-    private static string DescribeUnbindableValue(PropertyInfo prop, string value, Exception ex)
+    private static string DescribeUnbindableValue(PropertyInfo prop, string value)
     {
         var type = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
         var flag = prop.GetCustomAttribute<ComponentOptionAttribute>()?.Name ?? prop.Name;
@@ -417,7 +377,7 @@ public static class OptionBinder
         return $"'{flag}' cannot take the value '{value}'.{accepted}";
     }
 
-    private static void SetProperty(object instance, PropertyInfo prop, List<string> values, bool strict)
+    private static void SetProperty(object instance, PropertyInfo prop, List<string> values)
     {
         var propType = prop.PropertyType;
         var underlying = Nullable.GetUnderlyingType(propType) ?? propType;
@@ -458,7 +418,7 @@ public static class OptionBinder
         }
         catch (Exception ex) when (ex is FormatException or InvalidCastException or OverflowException or ArgumentException)
         {
-            throw new InvalidOperationException(DescribeUnbindableValue(prop, values.Last(), ex), ex);
+            throw new InvalidOperationException(DescribeUnbindableValue(prop, values.Last()), ex);
         }
     }
 

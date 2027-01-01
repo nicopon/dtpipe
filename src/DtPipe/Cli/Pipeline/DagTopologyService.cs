@@ -1,6 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using DtPipe.Configuration;
 using DtPipe.Core.Abstractions;
@@ -55,17 +52,6 @@ public sealed class DagTopologyService
     /// text from the model.
     /// </summary>
     public DagTopology Describe(string yamlContent) => DagTopology.From(Build(yamlContent).Dag);
-
-    /// <summary>
-    /// <see cref="Describe"/> that folds a parse failure into <c>null</c> — the plan panel polls a
-    /// plan still under construction, which is not always valid YAML yet.
-    /// </summary>
-    public DagTopology? TryDescribe(string? yamlContent)
-    {
-        if (string.IsNullOrWhiteSpace(yamlContent)) return null;
-        try { return Describe(yamlContent); }
-        catch { return null; }
-    }
 }
 
 /// <summary>The hydrated jobs and the DAG built from one job file.</summary>

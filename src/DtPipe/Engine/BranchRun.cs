@@ -28,6 +28,6 @@ public sealed record BranchRun(JobDefinition Job)
     /// <summary>The run's options: how strictly flags bind, the sample's branch, quiet.</summary>
     public GlobalOptions? Globals { get; init; }
 
-    /// <summary>Cancelled by the user's interrupt alone, so the branch can answer 130 (F16).</summary>
+    /// <summary>Cancelled by the user's interrupt alone, so the branch can answer 130.</summary>
     public CancellationToken UserCancellation { get; init; }
 }

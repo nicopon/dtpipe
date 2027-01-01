@@ -200,12 +200,6 @@
       "stddev_ns": 854.34,
       "allocated_bytes": 198485
     },
-    "PgToCsvCellBenchmarks.B2_Bridge_ViaViewToArray": {
-      "mean_ns": 118817.993,
-      "min_ns": 118516.373,
-      "stddev_ns": 333.059,
-      "allocated_bytes": 647633
-    },
     "PgToCsvCellBenchmarks.B3_Bridge_ExtractionOnly": {
       "mean_ns": 255088.467,
       "min_ns": 254835.531,
@@ -265,18 +259,6 @@
       "min_ns": 2517416.016,
       "stddev_ns": 1179.56,
       "allocated_bytes": 3416682
-    },
-    "TypeConverterBenchmarks.ColumnConverterDelegate": {
-      "mean_ns": 13390.1,
-      "min_ns": 13382.58,
-      "stddev_ns": 12.287,
-      "allocated_bytes": 72000
-    },
-    "TypeConverterBenchmarks.ConvertValueDirectCall": {
-      "mean_ns": 16708.483,
-      "min_ns": 16648.984,
-      "stddev_ns": 59.609,
-      "allocated_bytes": 72000
     }
   }
 }

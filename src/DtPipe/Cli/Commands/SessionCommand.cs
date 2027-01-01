@@ -63,7 +63,7 @@ public class SessionCommand : Command
                 table.AddRow(
                     Markup.Escape(name),
                     checkpoints.ToString(),
-                    FormatSize(DirectorySize(path)),
+                    ByteSize.Format(DirectorySize(path)),
                     lastUsed.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
                     remaining > TimeSpan.Zero ? $"{(int)remaining.TotalDays}d" : "[yellow]expired[/]");
             }
@@ -91,16 +91,11 @@ public class SessionCommand : Command
             var name = parseResult.GetValue(nameArg);
             if (string.IsNullOrEmpty(name)) return;
 
-            var identity = SessionResolver.Resolve(name);
-            var store = new SessionStore(new SessionIdentity(name, identity.RootPath, identity.Origin));
-            if (!store.Exists)
-            {
-                _console.MarkupLine($"[red]No session '{Markup.Escape(name)}' in {Markup.Escape(identity.RootPath)}.[/]");
-                return;
-            }
+            if (Existing(name) is not { } store) return;
 
-            var checkpoints = new CheckpointStore(store).List();
-            if (checkpoints.Count == 0)
+            var checkpoints = new CheckpointStore(store);
+            var keys = checkpoints.List();
+            if (keys.Count == 0)
             {
                 _console.MarkupLine($"[grey]Session '{Markup.Escape(name)}' holds no checkpoints.[/]");
                 return;
@@ -111,11 +106,10 @@ public class SessionCommand : Command
             table.AddColumn("Size");
             table.AddColumn("Written");
 
-            foreach (var key in checkpoints)
+            foreach (var key in keys)
             {
-                var path = new CheckpointStore(store).PathFor(key);
-                var info = new FileInfo(path);
-                table.AddRow(Markup.Escape(key), FormatSize(info.Length), info.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
+                var info = new FileInfo(checkpoints.PathFor(key));
+                table.AddRow(Markup.Escape(key), ByteSize.Format(info.Length), info.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
             }
 
             _console.Write(table);
@@ -133,28 +127,32 @@ public class SessionCommand : Command
         cmd.SetAction(parseResult =>
         {
             var name = parseResult.GetValue(nameArg);
-            var identity = SessionResolver.Resolve(name);
-
             if (string.IsNullOrEmpty(name))
             {
-                var removed = SessionPurge.PurgeExpired(identity.RootPath);
+                var removed = SessionPurge.PurgeExpired(SessionResolver.Resolve().RootPath);
                 _console.MarkupLine(removed.Count == 0
                     ? "[grey]Nothing expired.[/]"
                     : $"[green]Purged {removed.Count} expired session(s): {Markup.Escape(string.Join(", ", removed))}[/]");
                 return;
             }
 
-            var store = new SessionStore(new SessionIdentity(name, identity.RootPath, identity.Origin));
-            if (!store.Exists)
-            {
-                _console.MarkupLine($"[red]No session '{Markup.Escape(name)}' in {Markup.Escape(identity.RootPath)}.[/]");
-                return;
-            }
+            if (Existing(name) is not { } store) return;
 
             SessionPurge.Remove(name, store.SessionPath);
             _console.MarkupLine($"[green]Purged session '{Markup.Escape(name)}' and destroyed its key.[/]");
         });
         return cmd;
+    }
+
+    /// <summary>The session of this name in the store found from here; null, once the console has been told, when it holds none.</summary>
+    private SessionStore? Existing(string name)
+    {
+        var identity = SessionResolver.Resolve(name);
+        var store = new SessionStore(new SessionIdentity(name, identity.RootPath, identity.Origin));
+        if (store.Exists) return store;
+
+        _console.MarkupLine($"[red]No session '{Markup.Escape(name)}' in {Markup.Escape(identity.RootPath)}.[/]");
+        return null;
     }
 
     private static long DirectorySize(string path)
@@ -168,12 +166,4 @@ public class SessionCommand : Command
             return 0;
         }
     }
-
-    private static string FormatSize(long bytes) => bytes switch
-    {
-        < 1024 => $"{bytes} B",
-        < 1024 * 1024 => $"{bytes / 1024.0:F1} KB",
-        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):F1} MB",
-        _ => $"{bytes / (1024.0 * 1024 * 1024):F2} GB"
-    };
 }

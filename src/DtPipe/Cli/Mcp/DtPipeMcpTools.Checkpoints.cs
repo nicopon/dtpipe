@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Text.Json;
-using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Sessions;
 using ModelContextProtocol.Server;

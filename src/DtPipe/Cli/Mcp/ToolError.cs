@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Text.RegularExpressions;
 using DtPipe.Core.Security;
 using YamlDotNet.Core;
@@ -20,10 +18,9 @@ namespace DtPipe.Cli.Mcp;
 /// <para>
 /// A line and column alone are not "where" for a caller that submitted its YAML as one escaped
 /// string: counting newlines in it is the step that fails. So when the source is at hand the
-/// offending line is quoted with a caret under the column. A recorded session spent four
-/// iterations on <c>description: "Description for " + "category"</c> — a quoted scalar with more
-/// after it — and escaped by deleting every expression in the job, delivering a plan that filled
-/// a thousand rows with one constant.
+/// offending line is quoted with a caret under the column: a model that cannot place the fault of
+/// <c>description: "Description for " + "category"</c>, a quoted scalar with more after it, deletes
+/// every expression of the job instead.
 /// </para>
 ///
 /// <para>
@@ -89,8 +86,8 @@ internal static class ToolError
     /// top level of a job is; the shape itself stays in 'help', which owns it.
     ///
     /// <para>
-    /// A recorded session answered this error by inventing a 'job:' wrapper, which parsed as a
-    /// branch of that name and validated — the wrong guess cost the rest of the turn.
+    /// A model that is not told answers this error with a 'job:' wrapper, which parses as a branch of
+    /// that name.
     /// </para>
     /// </summary>
     private static string ShapeHint(string reason, string? key)

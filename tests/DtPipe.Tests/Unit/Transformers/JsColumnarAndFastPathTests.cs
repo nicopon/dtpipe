@@ -576,7 +576,6 @@ public class JsColumnarAndFastPathTests : IDisposable
     public async Task AllFourColumnarTransformers_ReturnTrackingMemoryPoolToZero()
     {
         var pool = new TrackingMemoryPool();
-        var executor = new PipelineExecutor(NullLogger<PipelineExecutor>.Instance);
 
         var listType = new ListType(new Field("item", StringType.Default, true));
         var uuidMeta = new Dictionary<string, string> { ["ARROW:extension:name"] = "arrow.uuid" };
@@ -629,7 +628,7 @@ public class JsColumnarAndFastPathTests : IDisposable
         }
 
         int totalRows = 0;
-        await foreach (var outBatch in executor.ApplyColumnarSegmentAsync(Source(), pipeline, Mock.Of<IExportProgress>(), default))
+        await foreach (var outBatch in PipelineExecutor.ApplyStepsAsync(Source(), pipeline, Mock.Of<IExportProgress>(), default))
         {
             totalRows += outBatch.Length;
             outBatch.Dispose();

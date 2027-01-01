@@ -1,4 +1,3 @@
-using System;
 using System.Data;
 using Microsoft.Data.Sqlite;
 
@@ -15,32 +14,7 @@ public static class SqliteConnectionHelper
         if (connection is SqliteConnection { Handle: { } handle }) SQLitePCL.raw.sqlite3_interrupt(handle);
     }
 
-    public static bool CanHandle(string connectionString)
-    {
-        if (string.IsNullOrWhiteSpace(connectionString)) return false;
-
-
-
-        // Heuristics for file extensions
-        return connectionString.EndsWith(".sqlite", StringComparison.OrdinalIgnoreCase)
-               || connectionString.EndsWith(".sqlite3", StringComparison.OrdinalIgnoreCase);
-    }
-
-    public static string GetConnectionString(string original)
-    {
-        return original;
-
-    }
-
+    /// <summary><paramref name="pathOrConnectionString"/> as a connection string: the path of a file becomes its data source.</summary>
     public static string ToDataSourceConnectionString(string pathOrConnectionString)
-    {
-        var path = GetConnectionString(pathOrConnectionString);
-
-        if (path.Contains("Data Source=", StringComparison.OrdinalIgnoreCase))
-        {
-            return path;
-        }
-
-        return $"Data Source={path}";
-    }
+        => pathOrConnectionString.Contains("Data Source=", StringComparison.OrdinalIgnoreCase) ? pathOrConnectionString : $"Data Source={pathOrConnectionString}";
 }

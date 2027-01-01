@@ -50,13 +50,6 @@ public static class DuckDbMemoryBudget
     public static long ToMegabytes(long bytes) => Math.Max(1L, bytes / 1_000_000L);
 
     /// <summary>
-    /// Computes the DuckDB <c>memory_limit</c> formatted in decimal megabytes (<c>1_000_000</c> bytes),
-    /// matching DuckDB's <c>MB</c> unit parsing.
-    /// </summary>
-    public static long? ComputeMemoryLimitMb(long totalAvailableBytes, int concurrentRuns = 1)
-        => ComputeMemoryLimitBytes(totalAvailableBytes, concurrentRuns) is { } b ? ToMegabytes(b) : null;
-
-    /// <summary>
     /// Byte threshold above which a drained <c>--ref</c> source is materialized into a DuckDB
     /// <c>TEMP TABLE</c> (eligible to spill to <c>temp_directory</c>) and its Arrow batches released.
     /// </summary>

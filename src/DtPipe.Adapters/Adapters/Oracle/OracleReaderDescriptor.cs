@@ -1,8 +1,4 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
-using DtPipe.Core.Options;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 
 namespace DtPipe.Adapters.Oracle;
@@ -24,6 +20,6 @@ public class OracleReaderDescriptor : IProviderDescriptor<IStreamReader>, IState
     public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (OracleReaderOptions)options;
-        return new OracleReader(connectionString, statement, opt, 0);
+        return new OracleReader(connectionString, statement, opt, opt.QueryTimeout);
     }
 }

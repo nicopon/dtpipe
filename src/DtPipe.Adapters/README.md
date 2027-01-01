@@ -1,6 +1,6 @@
 # DtPipe.Adapters
 
-All built-in provider adapters (readers and writers) for DtPipe. Depends only on **DtPipe.Core**.
+All built-in provider adapters (readers and writers) for DtPipe.
 
 ---
 
@@ -19,6 +19,8 @@ All built-in provider adapters (readers and writers) for DtPipe. Depends only on
 | **XML** | ✅ | — | `xml:` / `.xml` |
 | **Apache Arrow** | ✅ | ✅ | `arrow:` / `.arrow` |
 | **Parquet** | ✅ | ✅ | `parquet:` / `.parquet` |
+| **Delta Lake** | ✅ | ✅ | `delta:` |
+| **Apache Iceberg** | ✅ | ✅ | `iceberg:` |
 | **S3 object storage** | ✅ | ✅ | `s3://` |
 | **Azure Blob** | ✅ | ✅ | `azure://` |
 | **Generate** | ✅ | — | `generate:N` |
@@ -35,23 +37,14 @@ Each adapter family lives in its own folder under `Adapters/`:
 
 ```
 DtPipe.Adapters/
+├── Common/              What several adapters share: ADO reading, text sources, object storage, SQL dialects
 └── Adapters/
-    ├── Common/          Shared helpers (GuidAsBytesConsumer, …)
-    ├── DuckDB/          DuckDbReaderOptions, DuckDbWriterOptions, DuckDbStreamReader, DuckDbDataWriter, ...
-    ├── Sqlite/          SqliteReaderOptions, SqliteWriterOptions, SqliteStreamReader, SqliteDataWriter, ...
-    ├── PostgreSQL/      PostgreSqlReaderOptions, PostgreSqlWriterOptions, PostgreSqlReader, PostgreSqlDataWriter, ...
-    ├── SqlServer/       SqlServerReaderOptions, SqlServerWriterOptions, SqlServerStreamReader, SqlServerDataWriter, ...
-    ├── Oracle/          OracleReaderOptions, OracleWriterOptions, OracleStreamReader, OracleDataWriter, ...
-    ├── MySql/           MySqlReaderOptions, MySqlWriterOptions, MySqlReader, MySqlDataWriter, ...
-    ├── Csv/             CsvStreamReader, CsvDataWriter, ...
-    ├── JsonL/           JsonLStreamReader, JsonLDataWriter, ...
-    ├── Xml/             XmlStreamReader, ...
-    ├── Arrow/           ArrowStreamReader, ArrowDataWriter, ...
-    ├── Parquet/         ParquetStreamReader, ParquetDataWriter, ...
-    ├── S3/, Azure/      Object-storage readers and writers
-    ├── Generate/        GenerateStreamReader (synthetic data)
-    ├── Null/            NullDataWriter
-    ├── Checksum/        ChecksumDataWriter
+    ├── DuckDB/, Sqlite/, PostgreSQL/, MySql/, SqlServer/, Oracle/    Databases
+    ├── Csv/, JsonL/, Xml/, Arrow/, Parquet/                          Files
+    ├── Delta/, Iceberg/                                              Tables of a lakehouse
+    ├── S3/, Azure/, ObjectStorage/                                   Object storage
+    ├── Generate/        Synthetic rows
+    ├── Null/, Checksum/ Writers that keep no row
     └── MemoryChannel/   In-process Arrow channels for DAG branch wiring
 ```
 

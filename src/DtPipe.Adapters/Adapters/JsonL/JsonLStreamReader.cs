@@ -2,7 +2,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using Apache.Arrow.Serialization.Mapping;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
@@ -11,8 +10,6 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using System.Linq;
-using System.Collections;
 using DtPipe.Core.Infrastructure.Discovery;
 
 namespace DtPipe.Adapters.JsonL;
@@ -89,11 +86,23 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
     // the array under --path.
     private long _position;
 
-    private void ReadAs(Dictionary<string, TypedColumn> typed)
+    /// <summary>
+    /// Publishes the columns of <paramref name="schema"/>, each with the reading of its values: a scalar's, a struct's or a list's. A text
+    /// column has none.
+    /// </summary>
+    private void Publish(Schema schema, string source)
     {
+        Schema = schema;
+        Columns = ArrowSchemaFactory.ToPipeColumns(schema);
         _readings = new ColumnsByName<ColumnReading>();
-        foreach (var column in Columns!)
-            _readings.TryAdd(column.Name, new ColumnReading(typed.GetValueOrDefault(column.Name), column.ClrType == typeof(string)));
+        foreach (var column in Columns)
+        {
+            var typed = JsonLTypedValue.BuildReader(column.ClrType, DecimalWidth.Of(column.Field)) is { } read ? new TypedColumn(column.Name, column.ClrType, read)
+                : JsonLNestedReader.Of(column.Field) is { } nested ? new TypedColumn(column.Name, column.ClrType, nested.Read, nested)
+                : null;
+            _readings.TryAdd(column.Name, new ColumnReading(typed, column.ClrType == typeof(string)));
+        }
+        _logger.LogInformation("JSONL: {Count} columns {Source}. Path: {Path}", Columns.Count, source, _options.Path ?? "(root)");
     }
 
     public async Task OpenAsync(CancellationToken ct = default)
@@ -102,14 +111,13 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         {
             // Highest priority: full Arrow schema provided (from --schema-load or --export-job YAML).
             // Captures complete structure including nested StructType / ListType.
-            BuildSchemaFromArrowJson(_options.Schema);
+            Publish(NestedTextColumns.Declared(ArrowSchemaSerializer.Deserialize(_options.Schema)), "declared by a schema");
             _shape = RecordShape.Of(Schema!, sampled: null);
             await ResetReaderAsync(ct);
         }
         else if (!string.IsNullOrWhiteSpace(_options.ColumnTypes))
         {
-            // Flat scalar type overrides declared by the user via --json-column-types.
-            BuildSchemaFromColumnTypes();
+            Publish(new Schema(TextColumnTypes.Declared(_options.ColumnTypes).Select(column => ArrowTypeMapper.GetField(column.Key, column.Value)), null), "declared by --column-types");
             _shape = RecordShape.Projecting(Schema!);
             await ResetReaderAsync(ct);
         }
@@ -130,25 +138,6 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
         _isBufferingActive = false; // Stop adding new records to buffer, but keep what we have.
         _bufferPos = 0; // Prepare to drain from start
-    }
-
-    private void BuildSchemaFromArrowJson(string schemaJson)
-    {
-        var arrowSchema = NestedTextColumns.Declared(DtPipe.Core.Infrastructure.Arrow.ArrowSchemaSerializer.Deserialize(schemaJson));
-        Schema = arrowSchema;
-        Columns = ArrowSchemaFactory.ToPipeColumns(arrowSchema);
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
-        for (var i = 0; i < Columns.Count; i++)
-        {
-            var column = Columns[i];
-            if (JsonLTypedValue.BuildReader(column.ClrType, DecimalWidth.Of(column.Precision, column.Scale)) is { } read)
-                typed[column.Name] = new TypedColumn(column.Name, column.ClrType, read);
-            else if (JsonLNestedReader.Of(arrowSchema.FieldsList[i]) is { } nested)
-                typed[column.Name] = new TypedColumn(column.Name, column.ClrType, nested.Read, nested);
-        }
-        ReadAs(typed);
-        _logger.LogInformation("JsonLStreamReader: Schema loaded from JSON ({Count} fields). Path: {Path}",
-            arrowSchema.FieldsList.Count, _options.Path ?? "(root)");
     }
 
     private async Task ResetReaderAsync(CancellationToken ct)
@@ -215,63 +204,28 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
         if (merged == null)
         {
-            Columns = System.Array.Empty<PipeColumnInfo>();
-            Schema = new Schema(Enumerable.Empty<Field>(), null);
+            Columns = [];
+            Schema = new Schema([], null);
             return;
         }
 
-        var columns = new List<PipeColumnInfo>();
-        var fields = new List<Field>();
-        var autoApplied = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
-
-        foreach (var kvp in merged)
-        {
-            var (type, arrowType) = InferTypes(kvp.Key, kvp.Value);
-            var inferred = NestedTextColumns.Declared(InferredField(kvp.Key, arrowType));
-            columns.Add(new PipeColumnInfo(inferred));
-            fields.Add(inferred);
-            if (JsonLTypedValue.BuildReader(type) is { } read)
-                typed[kvp.Key] = new TypedColumn(kvp.Key, type, read);
-            else if (JsonLNestedReader.Of(inferred) is { } nested)
-                typed[kvp.Key] = new TypedColumn(kvp.Key, type, nested.Read, nested);
-
-            var hint = DtPipe.Core.Helpers.TypeHelper.HintFor(type);
-            if (hint != null) autoApplied[kvp.Key] = hint;
-        }
-
-        _autoAppliedTypes = autoApplied;
-        Columns = columns;
-        Schema = new Schema(fields, null);
-        ReadAs(typed);
+        Publish(new Schema(FieldsOf(merged), null), "inferred from the sample");
+        _autoAppliedTypes = HintsOf(Columns!);
         _typesInferred = true;
-        _logger.LogInformation("JsonLStreamReader: Inferred schema with {Count} columns. Path: {Path}", columns.Count, _options.Path ?? "(root)");
     }
 
-    private void BuildSchemaFromColumnTypes()
+    /// <summary>The columns of a merged sample, a value whose type JSON says keeping it: a decimal among them declares no width.</summary>
+    private static IEnumerable<Field> FieldsOf(Dictionary<string, object?> merged)
+        => merged.Select(column => NestedTextColumns.Declared(TextColumnTypes.FieldOf(column.Key, column.Value, column.Key,
+            static (_, value) => value is long or double or decimal or bool ? value.GetType() : null)));
+
+    /// <summary>The type hint of each column one names: none does a struct's or a list's.</summary>
+    private static Dictionary<string, string> HintsOf(IEnumerable<PipeColumnInfo> columns)
     {
-        var overrides = ParseColumnTypesOption(_options.ColumnTypes);
-        var columns = new List<PipeColumnInfo>();
-        var fields = new List<Field>();
-        var typed = new Dictionary<string, TypedColumn>(StringComparer.Ordinal);
-
-        foreach (var kvp in overrides)
-        {
-            var clrType = DtPipe.Core.Helpers.TypeHelper.RequireTypeHint("--column-types", kvp.Key, kvp.Value);
-            var arrowResult = ArrowTypeMapper.GetLogicalType(clrType);
-            if (JsonLTypedValue.BuildReader(clrType) is { } read)
-                typed[kvp.Key] = new TypedColumn(kvp.Key, clrType, read);
-            var field = arrowResult.Metadata != null
-                ? new Field(kvp.Key, arrowResult.ArrowType, true, arrowResult.Metadata)
-                : new Field(kvp.Key, arrowResult.ArrowType, true);
-            columns.Add(new PipeColumnInfo(field));
-            fields.Add(field);
-        }
-
-        Columns = columns;
-        Schema = new Schema(fields, null);
-        ReadAs(typed);
-        _logger.LogInformation("JsonLStreamReader: Schema built from ColumnTypes with {Count} columns. Path: {Path}", columns.Count, _options.Path ?? "(root)");
+        var hints = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in columns)
+            if (TypeHelper.HintFor(column.ClrType) is { } hint) hints[column.Name] = hint;
+        return hints;
     }
 
     // ── IColumnTypeInferenceCapable ───────────────────────────────────────────
@@ -322,16 +276,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             }
         }
 
-        if (merged == null) return new Dictionary<string, string>();
-
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var kvp in merged)
-        {
-            var (clrType, _) = InferTypes(kvp.Key, kvp.Value);
-            var hint = DtPipe.Core.Helpers.TypeHelper.HintFor(clrType);
-            if (hint != null) result[kvp.Key] = hint;
-        }
-        return result;
+        return HintsOf(FieldsOf(merged ?? new()).Select(field => new PipeColumnInfo(field)));
     }
 
     // Raw material only: a line's text (classic) or a standalone JsonElement (hierarchical). Replaying
@@ -429,48 +374,6 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             throw Refused(fault);
         }
         return converted as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = converted };
-    }
-
-    private (Type ClrType, IArrowType ArrowType) InferTypes(string key, object? value)
-    {
-        return value switch
-        {
-            long => (typeof(long), Int64Type.Default),
-            double => (typeof(double), DoubleType.Default),
-            decimal => (typeof(decimal), ArrowTypeMap.DefaultDecimalType),
-            bool => (typeof(bool), BooleanType.Default),
-            Dictionary<string, object?> d => (typeof(object), InferStructType(d)),
-            List<object?> l => (typeof(object), InferListType(l)),
-            _ => (typeof(string), StringType.Default)
-        };
-    }
-
-    // Inference declares no width: a decimal it finds, nested ones included, carries the mark that says so.
-    private static Field InferredField(string name, IArrowType type)
-        => type is Decimal128Type
-            ? ArrowTypeMap.GetField(name, ArrowTypeMap.DefaultDecimal)
-            : new Field(name, type, true);
-
-    private IArrowType InferStructType(Dictionary<string, object?> dict)
-    {
-        var fields = new List<Field>();
-        foreach (var prop in dict)
-        {
-            var (_, arrowType) = InferTypes(prop.Key, prop.Value);
-            fields.Add(InferredField(prop.Key, arrowType));
-        }
-        return new StructType(fields);
-    }
-
-    private IArrowType InferListType(List<object?> list)
-    {
-        if (list.Any())
-        {
-            var first = list.First();
-            var (_, itemArrowType) = InferTypes("", first);
-            return new ListType(InferredField("item", itemArrowType));
-        }
-        return new ListType(StringType.Default);
     }
 
     public async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
@@ -667,24 +570,6 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         if (TextNumber.DoubleHolds(text, out var value)) return value;
 
         return TextNumber.HasDecimalForm(text, out var exact) ? exact : text;
-    }
-
-    // ── Type hint helpers ─────────────────────────────────────────────────────
-
-    private static Dictionary<string, string> ParseColumnTypesOption(string spec)
-    {
-        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (string.IsNullOrWhiteSpace(spec)) return result;
-        foreach (var entry in spec.Split(',', StringSplitOptions.RemoveEmptyEntries))
-        {
-            var idx = entry.IndexOf(':');
-            if (idx <= 0) continue;
-            var name = entry[..idx].Trim();
-            var typeName = entry[(idx + 1)..].Trim();
-            if (!string.IsNullOrEmpty(name) && !string.IsNullOrEmpty(typeName))
-                result[name] = typeName;
-        }
-        return result;
     }
 
     private bool _disposed;

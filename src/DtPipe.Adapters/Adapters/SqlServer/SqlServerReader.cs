@@ -1,11 +1,6 @@
 using System.Data;
-using System.Runtime.CompilerServices;
-using Apache.Arrow;
-using Apache.Arrow.Ado;
-using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Microsoft.Data.SqlClient;
@@ -18,7 +13,6 @@ namespace DtPipe.Adapters.SqlServer;
 /// </summary>
 public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlServerReaderOptions>
 {
-    private Func<IArrowType, int, IAdoConsumer>? _consumerFactory;
     private SqlTransaction? _transaction;
 
     public SqlServerReader(string connectionString, string query, SqlServerReaderOptions options, int queryTimeout = 0)
@@ -77,7 +71,6 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
 
         var dbColumns = ((SqlDataReader)Reader).GetColumnSchema();
 
-        // Build PipeColumnInfo from DB schema (CLR types) — authoritative for DtPipe pipeline
         var columns = new List<PipeColumnInfo>(dbColumns.Count);
         foreach (var col in dbColumns)
         {
@@ -91,26 +84,8 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
                 Scale: scale
             ));
         }
-        Columns = columns;
-
-        // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
-        Schema = ArrowSchemaFactory.Create(Columns);
-
-        // Build consumer factory with DtPipe type semantics (handles Guid → BinaryType)
-        var guidColumnIndexes = new HashSet<int>(
-            dbColumns.Select((c, i) => (c, i))
-                     .Where(x => x.c.DataType == typeof(Guid))
-                     .Select(x => x.i));
-
-        Config = DeclaredConversion();
-
-        _consumerFactory = (arrowType, colIdx) =>
-            guidColumnIndexes.Contains(colIdx)
-                ? new GuidAsBytesConsumer(colIdx)
-                : AdoConsumerFactory.Create(arrowType, colIdx);
+        Publish(columns);
     }
-
-    protected override Func<IArrowType, int, IAdoConsumer>? GetConsumerFactory() => _consumerFactory;
 
     private static (int? Precision, int? Scale) DeclaredWidth(System.Data.Common.DbColumn col)
         => SqlServerColumns.FixedWidthOf(col.DataTypeName) is { } width
@@ -134,7 +109,16 @@ public sealed class SqlServerReader : AdoColumnarReader, IRequiresOptions<SqlSer
             try { await _transaction.RollbackAsync(); } catch { }
             await _transaction.DisposeAsync();
             _transaction = null;
+            try { await RestoreIsolationAsync(); } catch { }
         }
         await base.DisposeAsync();
+    }
+
+    // The level of a transaction outlives it on the session, and the pool hands the session on as it is: the statements of
+    // the next connection would run under snapshot, and be refused where it is not allowed.
+    private async Task RestoreIsolationAsync()
+    {
+        await using var command = new SqlCommand("SET TRANSACTION ISOLATION LEVEL READ COMMITTED", (SqlConnection)Connection!);
+        await command.ExecuteNonQueryAsync();
     }
 }

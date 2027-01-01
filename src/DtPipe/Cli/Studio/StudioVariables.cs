@@ -151,7 +151,7 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
 
     /// <summary>
     /// The values a sample of <paramref name="yaml"/> is launched with, by variable name: each one's chosen
-    /// value, for <see cref="LaunchValues.Arm"/>. Refuses, naming them, the variables a run would leave unresolved.
+    /// value, for <see cref="Expressions.LaunchValues.Arm"/>. Refuses, naming them, the variables a run would leave unresolved.
     /// </summary>
     public IReadOnlyDictionary<string, string> LaunchEnvironment(string? job, string yaml)
     {
@@ -173,7 +173,7 @@ public sealed class StudioVariables(StudioLocalFiles local, ISecretsManager secr
 
     /// <summary>
     /// The values an action of <paramref name="yaml"/> gives its parameters, by name: only the texts the person chose, for
-    /// <see cref="ParameterOverride.Arm"/>, since a parameter without one takes its default when the job is read. Refuses, before
+    /// <see cref="Expressions.ParameterOverride.Arm"/>, since a parameter without one takes its default when the job is read. Refuses, before
     /// anything is read, written or created, a job whose parameters cannot all take a value, by the rule of
     /// <see cref="ParameterValues.ResolveAll"/>, those of its <paramref name="bricks"/> included. A text kept for a parameter
     /// the job no longer declares is not given, nor one that only a brick declares: the job it runs here holds no

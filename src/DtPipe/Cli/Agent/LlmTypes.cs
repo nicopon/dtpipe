@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Text.Json;
 
 namespace DtPipe.Cli.Agent;
@@ -45,4 +43,8 @@ public record LlmResponse(
     // Model reasoning kept OUT of Message.Content: it is never sent back in the conversation, only
     // shown to the user and stored on the trajectory step.
     string? Thinking = null
-);
+)
+{
+    /// <summary>The response of a call that gave no answer, and why.</summary>
+    internal static LlmResponse Failed(string? error) => new(new ChatMessage("assistant", null), true, error);
+}

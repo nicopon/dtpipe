@@ -1,4 +1,3 @@
-using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Nodes;
 
 namespace DtPipe.Coordinator.Server.Deployments;

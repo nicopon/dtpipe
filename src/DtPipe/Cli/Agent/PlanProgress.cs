@@ -1,5 +1,3 @@
-using System;
-using System.Linq;
 using System.Text.Json;
 using DtPipe.Cli.Mcp;
 
@@ -138,16 +136,6 @@ internal sealed class PlanProgress
             return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(property, out var v) && v.ValueKind != JsonValueKind.Null;
         }
         catch (JsonException) { return false; }
-    }
-
-    private static int? Code(string? resultJson)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(resultJson ?? "");
-            return doc.RootElement.TryGetProperty("code", out var c) && c.TryGetInt32(out var code) ? code : null;
-        }
-        catch (JsonException) { return null; }
     }
 
     /// <summary>Whether an <c>execute-yaml-job</c> result reports a real write (<c>applied: true</c> or <c>mode: "write"</c>).</summary>

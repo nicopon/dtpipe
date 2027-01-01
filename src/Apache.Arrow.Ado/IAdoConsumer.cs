@@ -1,6 +1,4 @@
-using System;
 using System.Data.Common;
-using Apache.Arrow;
 using Apache.Arrow.Types;
 
 namespace Apache.Arrow.Ado;

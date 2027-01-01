@@ -101,7 +101,7 @@ public sealed class MergeTransformer : IStreamTransformer
 
     private static InvalidOperationException Mismatch(string firstAlias, string alias, string detail)
         => new($"--merge: channels '{firstAlias}' and '{alias}' do not share a schema: {detail}. "
-             + "Align the branches (--column-type, --compute or --sql); nothing is converted.");
+             + "Align the branches (--column-types, --compute or --sql); nothing is converted.");
 
     public async IAsyncEnumerable<RecordBatch> ReadResultsAsync(
         IAsyncEnumerable<RecordBatch>? inputStream = null,

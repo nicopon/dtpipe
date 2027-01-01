@@ -1,4 +1,3 @@
-using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Types;
 

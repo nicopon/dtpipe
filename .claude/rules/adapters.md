@@ -128,8 +128,8 @@ holds (`ConcatenatedStreamReader`, local files and object stores alike).
 published is then a stand-in, and whoever compares two schemas judges that column by its name and its nullability alone. Only a
 source that gave no row marks a column, so a contract taken with rows holds no mark and keeps its hash; a reader handed a schema
 that carries marks reads its types off its rows. Never a guess of the type a table would have given.
-An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
-reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
+An ADO reader publishes its columns through `AdoColumnarReader.Publish`, whose schema its batches carry: never the driver's
+column schema. A reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
 `[CI: ContractDiffTests, SchemaCompatibilityAnalyzerTests (the mark)]` `[unchecked: a type read off a first row that holds a
 null, or off the first file of a glob; the mark past a SQL step]`
@@ -225,10 +225,11 @@ MAX column through `GetStream` and `GetTextReader` and cast a value that is not 
 
 ## A table that does not exist is created
 
-**No strategy means `Append`, and a database writer creates the missing table under every strategy, with its `--key`.** A
-writer's dispatch names the strategies that empty or drop the table and sends the rest, an absent `--strategy` included, through
-`ApplyAppendStrategyAsync`; `Upsert` and `Ignore` resolve their keys after it. A dispatch that lists `Append` as one more case
-leaves a null strategy with none, and the run fails at its first row on a table nobody created.
+**No strategy means `Append`, and a database writer creates the missing table under every strategy, with its `--key`.** The one
+dispatch is `BaseSqlDataWriter.ApplyWriteStrategyAsync`, off the name `GetWriteStrategy` gives: it names the strategies that empty
+or drop the table and sends the rest, an absent `--strategy` included, through `ApplyAppendStrategyAsync`; `Upsert` and `Ignore`
+resolve their keys after it (`ResolveKeysAsync`). DuckDB's writer, which the base does not hold, has its own. A dispatch that lists
+`Append` as one more case leaves a null strategy with none, and the run fails at its first row on a table nobody created.
 `[local: validate_upsert_dialect.sh — no strategy, Upsert and Ignore into a missing table, on every engine]`
 
 ## A table name reaches its table or is refused
@@ -291,8 +292,8 @@ Full patterns: `EXTENDING.md`.
 - A writer implements `IDataWriter`: it receives batches (`WriteRecordBatchAsync`), and reads a cell through its column's reading
   (`ArrowTypeMap.CompileValueReader`); a driver that takes records gets them from the batch inside the writer.
 - A database writer extends `BaseSqlDataWriter`, whose `ConversionAsync` gives it the batches read as the target's columns
-  (`TargetConversion`), never per-cell `ValueConverter.ConvertValue()`, and lists no pair of types itself. Its `ITypeMapper`
-  answers a field with a native type and a native type with a field; it overrides `Holding` for what its engine alone does.
+  (`TargetConversion`), and lists no pair of types itself. Its `ITypeMapper` answers a field with a native type and a native
+  type with a field; it overrides `Holding` for what its engine alone does.
 - Text readers implement `IColumnTypeInferenceCapable` for `--auto-column-types`, and their options, `TextSourceOptions`, carry
   the schema a branch declares (`IHasSchemaOverride`): the reader takes each type from it, at every depth it reads, and infers nothing.
 

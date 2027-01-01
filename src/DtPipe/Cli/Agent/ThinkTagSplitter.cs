@@ -1,4 +1,3 @@
-using System;
 using System.Text;
 
 namespace DtPipe.Cli.Agent;
@@ -20,9 +19,6 @@ internal sealed class ThinkTagSplitter
 
     private readonly StringBuilder _buffer = new();
     private bool _inThink;
-
-    /// <summary>Whether the stream is currently inside a think block (for the caller's own display).</summary>
-    public bool InThink => _inThink;
 
     public void Push(string delta, ILlmStreamObserver observer)
     {

@@ -1,14 +1,6 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using Apache.Arrow;
 using Apache.Arrow.Arrays;
 using Apache.Arrow.Serialization;
-using Apache.Arrow.Serialization.Mapping;
-using DtPipe.Core.Helpers;
 using DtPipe.Core.Infrastructure.Arrow;
 using Microsoft.Extensions.Logging;
 using Npgsql;
@@ -17,16 +9,16 @@ namespace DtPipe.Adapters.PostgreSQL;
 
 public sealed partial class PostgreSqlDataWriter
 {
-    private async Task WriteRecordBatchDirectAsync(RecordBatch batch, CancellationToken ct)
+    private async Task CopyAsync(string table, RecordBatch batch, CancellationToken ct)
     {
-        var copySql = BuildCopySql(_quotedTargetTableName);
+        var copySql = $"COPY {table} ({string.Join(", ", _targetNames!.Select(_dialect.Quote))}) FROM STDIN (FORMAT BINARY)";
         _logger.LogDebug("Executing PostgreSQL Columnar Binary Import ({Rows} rows): {Sql}", batch.Length, copySql);
         await using var writer = await ((NpgsqlConnection)_connection!).BeginBinaryImportAsync(copySql, ct);
         WriteColumnarToCopy(writer, batch, ct);
         await writer.CompleteAsync(ct);
     }
 
-    private void WriteColumnarToCopy(NpgsqlBinaryImporter writer, RecordBatch batch, CancellationToken ct = default)
+    private void WriteColumnarToCopy(NpgsqlBinaryImporter writer, RecordBatch batch, CancellationToken ct)
     {
         // Every cell is of the type its target's column holds (TargetConversion). A decimal is read through the canonical
         // reading of its column, which refuses a cell no decimal holds naming the column: the array's own reading rounds it.
@@ -70,19 +62,6 @@ public sealed partial class PostgreSqlDataWriter
                 break;
         }
         writer.Write(value, _columnTypes![j]);
-    }
-
-    private string BuildCopySql(string tableName)
-    {
-        var sb = new StringBuilder();
-        sb.Append($"COPY {tableName} (");
-        for (int i = 0; i < _targetNames!.Length; i++)
-        {
-            if (i > 0) sb.Append(", ");
-            sb.Append(_dialect.Quote(_targetNames[i]));
-        }
-        sb.Append(") FROM STDIN (FORMAT BINARY)");
-        return sb.ToString();
     }
 
     // The writer of one target column; `sourceColumn` is the name the query gives its source, which a

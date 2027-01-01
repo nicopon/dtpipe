@@ -107,14 +107,6 @@ public class DagTopologyServiceTests
     }
 
     [Fact]
-    public void TryDescribe_Folds_Malformed_Yaml_Into_Null()
-    {
-        Assert.Null(Service().TryDescribe("this: is: not: valid: yaml:"));
-        Assert.Null(Service().TryDescribe("   "));
-        Assert.Null(Service().TryDescribe(null));
-    }
-
-    [Fact]
     public void Describe_Propagates_A_Parse_Failure()
     {
         Assert.ThrowsAny<Exception>(() => Service().Describe("this: is: not: valid: yaml:"));
@@ -126,7 +118,6 @@ public class DagTopologyServiceTests
         public FakeSqlFactory(string name = "sql") => ComponentName = name;
         public string ComponentName { get; }
         public string Category => "Test";
-        public bool RequiresArrowChannels => false;
         public int MinStreams => 0;
         public int MaxStreams => -1;
         public int MinLookups => 0;

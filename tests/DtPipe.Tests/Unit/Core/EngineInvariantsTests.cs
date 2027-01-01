@@ -114,8 +114,6 @@ public class EngineInvariantsTests
     // Harness — a minimal branch executor mirroring JobExecutor's wiring
     // ─────────────────────────────────────────────────────────────────────────
 
-    private static readonly PipelineExecutor Executor = new(NullLogger<PipelineExecutor>.Instance);
-
     private static async Task<int> RunLinearBranchAsync(
         IStreamReaderFactory readerFactory,
         IDataWriterFactory writerFactory,
@@ -132,9 +130,7 @@ public class EngineInvariantsTests
         if (writer is not IDataWriter)
             throw new InvalidOperationException("Expected a writer of batches in these tests.");
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        await Executor.ExecuteSegmentedPipelineAsync(
-            reader, writer, new List<DtPipe.Core.Pipelines.PipelineSegment>(), columns, new PipelineOptions { BatchSize = 5 },
-            Mock.Of<IExportProgress>(), linkedCts, ct);
+        await PipelineExecutor.ExecuteAsync(reader, writer, [], new PipelineOptions { BatchSize = 5 }, Mock.Of<IExportProgress>(), ct);
         await writer.CompleteAsync(ct);
         return 0;
     }
@@ -248,10 +244,8 @@ public class EngineInvariantsTests
             }
 
             // Stream-transformer branch: resolve through the real factory + processor.
-            var transformer = sqlFactory.Create(
-                new[] { "--from", "src", "--sql", "SELECT Id FROM src" },
-                ctx,
-                serviceProvider);
+            var job = new JobDefinition { From = "src", ProviderOptions = new() { ["sql"] = new() { ["query"] = "SELECT Id FROM src" } } };
+            var transformer = sqlFactory.CreateFromJob(job, ctx, serviceProvider);
             return ConsumeTransformerAsync(transformer, sourceRows, ct);
         });
 

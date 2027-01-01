@@ -54,7 +54,7 @@ public class ComposedOptionsSchemaTests
         var csv = registry.Get<CsvReaderOptions>();
         csv.SchemaLoad = "loaded";
 
-        var state = new ExportRunState(null!, new PipelineOptions(), "azure", "out.csv", [], factory,
+        var state = new ExportRunState(null!, new PipelineOptions(), "azure", [], factory,
             new NoWriterFactory(), registry, null, null, true, false);
 
         var found = state.FindReaderOption<ISchemaPersistenceAware>();

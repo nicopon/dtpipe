@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using Azure;
 using Azure.Identity;
 using Azure.Storage;

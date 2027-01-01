@@ -20,7 +20,7 @@ public class OracleWriterOptions : DbWriterOptions, IProviderOptions, ITableAwar
     [ComponentOption(Description = "Mapping for DateTime columns")]
     public OracleDateTimeMapping DateTimeMapping { get; set; } = OracleDateTimeMapping.Date;
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Data write strategy")]

@@ -1,13 +1,11 @@
 using System.Data;
 using System.Data.Common;
-using System.Runtime.CompilerServices;
 using Apache.Arrow;
 using Apache.Arrow.Ado;
 using Apache.Arrow.Ado.Consumer;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Oracle.ManagedDataAccess.Client;
@@ -45,13 +43,16 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
     {
         await Connection!.OpenAsync(ct);
 
-        Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
-        Columns = ExtractColumns((OracleDataReader)Reader);
-
-        // Build Arrow schema from PipeColumnInfo via ArrowTypeMapper — guarantees consistency
-        Schema = ArrowSchemaFactory.Create(Columns);
-
-        Config = DeclaredConversion();
+        try
+        {
+            Reader = await ExecuteStatementAsync(CommandBehavior.SequentialAccess, ct);
+        }
+        catch (OperationCanceledException fault) when (!ct.IsCancellationRequested)
+        {
+            // ODP.NET ends a command at its limit as a cancelled task.
+            throw new TimeoutException($"The query gave no row within {Command!.CommandTimeout} seconds, the limit of --query-timeout.", fault);
+        }
+        Publish(ExtractColumns((OracleDataReader)Reader));
     }
 
     // The DateTime the driver gives stops at a tenth of a microsecond, where a TIMESTAMP(9) goes on for two digits.
@@ -132,10 +133,5 @@ public sealed class OracleReader : AdoColumnarReader, IRequiresOptions<OracleRea
         public IArrowArray BuildArray() => inner.BuildArray();
         public void Reset() => inner.Reset();
         public void Dispose() => inner.Dispose();
-    }
-
-    public override async ValueTask DisposeAsync()
-    {
-        await base.DisposeAsync();
     }
 }

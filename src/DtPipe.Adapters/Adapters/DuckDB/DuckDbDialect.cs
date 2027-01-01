@@ -41,9 +41,9 @@ public class DuckDbDialect : BaseSqlDialect
 
     public override string? TableDiscoveryQuery => "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_name";
 
-    // F9 — DuckDB requires a PRIMARY KEY/UNIQUE constraint matching the keys for native
+    // DuckDB requires a PRIMARY KEY/UNIQUE constraint matching the keys for native
     // ON CONFLICT. When the writer's introspection cannot verify it, fall back to a
-    // manual DELETE+INSERT script (same statements as before, now dialect-owned).
+    // manual DELETE+INSERT script.
     public override string BuildStagingMerge(MergeSpec spec)
     {
         if (spec.ConstraintVerified && spec.KeyColumns.Count > 0)

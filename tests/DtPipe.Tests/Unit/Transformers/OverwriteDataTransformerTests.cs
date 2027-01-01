@@ -110,7 +110,7 @@ public class OverwriteDataTransformerTests
     [InlineData("CITY:Paris", "", "Paris")]
     public async Task A_Job_Whose_Value_Is_Empty_Empties_The_Column(string key, string? value, string written)
     {
-        var options = (OverwriteOptions)new OverwriteDataTransformerFactory(new OptionsRegistry())
+        var options = (OverwriteOptions)new OverwriteDataTransformerFactory()
             .CreateOptionsFromYaml(new TransformerConfig { Type = "overwrite", Mappings = new() { [key] = value! } })!;
         var transformer = new OverwriteDataTransformer(options);
         var columns = new List<PipeColumnInfo> { new("CITY", typeof(string), true) };

@@ -143,7 +143,7 @@ none, so a run where several would write theirs is refused whatever the paths.
 
 **Every `RecordBatch` has exactly one owner. The owner disposes it exactly once, then never touches
 it. Ownership moves downstream when a batch is yielded, returned or written.**
-- The segment runner disposes its input after the chain, unless the transformer returned the same
+- The engine disposes a step's input after the step, unless the transformer returned the same
   reference (pass-through).
 - A transformer returning a **new** batch that reuses an input column **must** wrap it in
   `ArrowOwnership.RetainArray(...)`; without it the output points at freed buffers.
@@ -193,7 +193,7 @@ its child, are read once for the process, under the flag.
 ## Sample mode — there is no second engine
 
 `--dry-run N` is **the real execution over N source rows with the writer neutralised**: same reader,
-transformers and segmentation. Never add an analyser beside `PipelineExecutor`; a second
+same steps. Never add an analyser beside `PipelineExecutor`; a second
 engine disagrees with the real run. The sink takes the batches the real writer would take. Sample
 mode suppresses schema migration, all four hooks, the cursor and the metrics file. The
 neutralisation aims at writers that leave the process: the channel between two branches carries

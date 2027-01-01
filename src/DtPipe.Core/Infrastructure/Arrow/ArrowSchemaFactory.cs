@@ -2,7 +2,6 @@ using Apache.Arrow;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Core.Models;
-using System.Linq;
 
 namespace DtPipe.Core.Infrastructure.Arrow;
 

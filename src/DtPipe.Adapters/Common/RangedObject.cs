@@ -1,9 +1,3 @@
-using System;
-using System.IO;
-using System.Net.Http;
-using System.Threading;
-using System.Threading.Tasks;
-
 namespace DtPipe.Adapters.Common;
 
 /// <summary>The size of an object and the token naming its current version, such as an ETag.</summary>

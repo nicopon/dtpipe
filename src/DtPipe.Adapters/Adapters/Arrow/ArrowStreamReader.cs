@@ -4,7 +4,6 @@ using System.IO.Pipes;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Readers;
 
@@ -20,8 +19,6 @@ public class ArrowAdapterStreamReader : IStreamReader
     private static readonly TimeSpan PipeConnectTimeout = TimeSpan.FromSeconds(10);
 
     private readonly string _path;
-    private readonly ArrowReaderOptions _options;
-    private readonly ILogger _logger;
 
     private Stream? _inputStream;
     private ArrowStreamTerminationProbe? _probe;
@@ -38,8 +35,6 @@ public class ArrowAdapterStreamReader : IStreamReader
     public ArrowAdapterStreamReader(string path, ArrowReaderOptions options, ILogger? logger = null)
     {
         _path = path;
-        _options = options;
-        _logger = logger ?? NullLogger.Instance;
     }
 
     public async Task OpenAsync(CancellationToken ct = default)

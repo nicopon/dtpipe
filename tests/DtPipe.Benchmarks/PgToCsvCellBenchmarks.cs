@@ -109,10 +109,7 @@ public class PgToCsvCellBenchmarks
         _rows = new object?[RowCount][];
         var readers = ArrowTypeMapper.CompileValueReaders(_batch);
         for (int i = 0; i < RowCount; i++)
-        {
-            var view = new ArrowRowView(readers, i, NameIndex);
-            _rows[i] = view.ToArray();
-        }
+            _rows[i] = [.. readers.Select(read => read(i))];
 
         _columns = new[]
         {
@@ -157,23 +154,6 @@ public class PgToCsvCellBenchmarks
     public IArrowArray A4_ArrowBuild_String() => BuildStringArray(_names);
 
     // ── B. Batch to rows: what a writer that takes records pays ──────────────
-
-    /// <summary>
-    /// The same materialization without the async bridge: ArrowRowView.ToArray over a
-    /// plain loop, with the batch's readers compiled once as the bridge compiles them.
-    /// </summary>
-    [Benchmark(Description = "B2 Bridge — 5 columns, via ArrowRowView.ToArray")]
-    public int B2_Bridge_ViaViewToArray()
-    {
-        int n = 0;
-        var readers = ArrowTypeMapper.CompileValueReaders(_batch);
-        for (int i = 0; i < RowCount; i++)
-        {
-            var view = new ArrowRowView(readers, i, NameIndex);
-            n += view.ToArray().Length;
-        }
-        return n;
-    }
 
     /// <summary>
     /// Cell extraction alone, no row array at all: the floor the bridge cannot beat.
@@ -232,12 +212,6 @@ public class PgToCsvCellBenchmarks
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static readonly string[] CountryCodes = ["FR", "DE", "US", "JP", "BR", "IN", "ZA", "CA"];
-
-    private static readonly Dictionary<string, int> NameIndex =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["id"] = 0, ["name"] = 1, ["email"] = 2, ["amount"] = 3, ["country"] = 4,
-        };
 
     private static Schema BuildSchema()
     {

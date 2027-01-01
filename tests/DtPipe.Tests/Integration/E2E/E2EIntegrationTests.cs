@@ -97,7 +97,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
 
         var mockProgress = new Mock<IExportProgress>();
         mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
@@ -209,7 +208,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
 
         var mockProgress = new Mock<IExportProgress>();
         mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
@@ -317,7 +315,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
 
         var mockProgress = new Mock<IExportProgress>();
         mockProgress.Setup(p => p.GetMetrics()).Returns(new ExportMetrics(DateTime.UtcNow, DateTime.UtcNow, 0, 0, 0, 0, new Dictionary<string, long>()));
@@ -423,7 +420,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
 
         var mockProgress = new Mock<IExportProgress>();
@@ -443,7 +439,6 @@ public class E2EIntegrationTests : IAsyncLifetime
         var pipelineService = new DtPipe.Engine.LinearPipelineService(
             contributors,
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Moq.Mock.Of<DtPipe.Engine.IRunHost>()
         );

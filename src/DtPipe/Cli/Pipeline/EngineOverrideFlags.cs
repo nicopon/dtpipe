@@ -1,7 +1,7 @@
 namespace DtPipe.Cli.Pipeline;
 
 /// <summary>
-/// F11 — the flags a command line may give beside <c>--job</c>: the engine controls
+/// The flags a command line may give beside <c>--job</c>: the engine controls
 /// <c>PipelineToJobConverter</c> applies to every branch of the loaded job. The lexer refuses any other
 /// flag of a branch there, since a job file is the source of the branches and a flag the conversion
 /// does not read would be dropped in silence. A flag is listed only when the conversion reads it.
@@ -13,7 +13,7 @@ public static class EngineOverrideFlags
 {
     public static readonly IReadOnlyList<string> All =
     [
-        "--limit", "--batch-size", "-b", "--max-batch-bytes", "--metrics-path",
+        "--limit", "--batch-size", "--max-batch-bytes", "--metrics-path",
         "--cursor", "--state", "--sampling-rate", "--sampling-seed",
         "--prefix", "--dry-run", "--session", "--bind-compression", "--bind-compression-level",
         "--edges-only",

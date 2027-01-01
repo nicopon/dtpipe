@@ -3,7 +3,7 @@ namespace DtPipe.Cli.Agent;
 /// <summary>
 /// The role prompt of the agent of <c>dtpipe studio</c>. It states facts about the tools, never a rule the harness does not
 /// hold: a job's write waits for the person's answer in the tool call, and no tool writes a target, so a text that tells the
-/// model it cannot is true. The plan comes back as the <c>yamlContent</c> argument of a tool call (F6).
+/// model it cannot is true. The plan comes back as the <c>yamlContent</c> argument of a tool call.
 /// </summary>
 public static class AgentSystemPrompt
 {

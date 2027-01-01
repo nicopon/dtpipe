@@ -1,5 +1,6 @@
 using DtPipe.Adapters.Csv;
 using DtPipe.Core.Abstractions;
+using DtPipe.Core.Models;
 using DtPipe.Tests.Unit.Conformance;
 using AwesomeAssertions;
 using Xunit;
@@ -90,6 +91,18 @@ public sealed class CsvColumnarReaderTests : IDisposable
             await using var columnar = Open();
             (await ColumnsAsync(columnar, size)).Should().Equal(expected, label);
         }
+    }
+
+    /// <summary>The first row of a file without a header names the columns and counts in the sample: its text keeps the column text.</summary>
+    [Theory]
+    [InlineData("x,1\n5,2\n", "String:x|Int32:1", "String:5|Int32:2")]
+    [InlineData("7,8\n", "Int32:7|Int32:8")]
+    public async Task Inference_Reads_The_First_Row_Of_A_File_Without_A_Header(string content, params string[] rows)
+    {
+        await using var reader = new CsvStreamReader(File_(content), new CsvReaderOptions { HasHeader = false, AutoColumnTypes = true });
+
+        (await ColumnsAsync(reader, 100)).Should().Equal(rows);
+        reader.Schema!.FieldsList.Should().NotContain(field => PipeColumnInfo.IsTypeUnseen(field));
     }
 
     [Fact]

@@ -444,7 +444,6 @@ public class PipelineValidatorTests
 
         public string ComponentName { get; }
         public string Category => "Stream Processors";
-        public bool RequiresArrowChannels => true;
         public int MinStreams => 1;
         public int MaxStreams => -1;
         public int MinLookups => 0;

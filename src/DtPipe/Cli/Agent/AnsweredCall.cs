@@ -1,4 +1,3 @@
-using System;
 using System.Text.Json;
 
 namespace DtPipe.Cli.Agent;
@@ -9,9 +8,8 @@ namespace DtPipe.Cli.Agent;
 ///
 /// <para>
 /// The role prompt states the rule — repeating a call unchanged spends a turn for nothing — and
-/// nothing applied it. A recorded session emitted the same 2 250-character <c>validate-yaml-job</c>
-/// call twice in a row, with no reasoning and no thinking between them, and was handed the same
-/// error back as if it were news.
+/// this applies it: a model that emits the same <c>validate-yaml-job</c> call twice in a row is not
+/// handed the same error back as if it were news.
 /// </para>
 ///
 /// <para>

@@ -2,9 +2,7 @@ namespace DtPipe.Cli.Pipeline;
 
 using DtPipe.Core.Models;
 using DtPipe.Core.Pipelines.Dag;
-using System;
 using System.Collections.Generic;
-using System.IO;
 
 /// <summary>
 /// Validates incremental-cursor settings across a DAG: the cursor column and its state file are

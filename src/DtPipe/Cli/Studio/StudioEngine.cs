@@ -1,7 +1,6 @@
 using DtPipe.Cli.Mcp;
 using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Split;
-using DtPipe.Core.Models;
 
 namespace DtPipe.Cli.Studio;
 

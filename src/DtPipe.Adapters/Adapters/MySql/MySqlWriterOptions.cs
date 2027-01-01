@@ -17,7 +17,7 @@ public class MySqlWriterOptions : DbWriterOptions, IWriterOptions, ITableAwareOp
     public static string Prefix => MySqlConstants.ProviderName;
     public static string DisplayName => "MySQL Writer Options";
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Write strategy")]

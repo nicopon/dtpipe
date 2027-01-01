@@ -361,6 +361,28 @@ public class SerializationTests
         valCol.IsNull(1).Should().BeTrue();
     }
 
+    public class Series
+    {
+        public IEnumerable<int>? Values { get; set; }
+    }
+
+    /// <summary>A sequence is read once: one that gives its elements a single time is written whole.</summary>
+    [Fact]
+    public void A_Sequence_That_Is_Read_Once_Is_Written_Whole()
+    {
+        var left = new Queue<int>([1, 2, 3]);
+        IEnumerable<int> Once() { while (left.TryDequeue(out var value)) yield return value; }
+
+        using var batch = ArrowSerializer.Serialize(new[] { new Series { Values = Once() } });
+
+        ArrowDeserializer.Deserialize<Lists>(batch).Single().Values.Should().Equal(1, 2, 3);
+    }
+
+    public class Lists
+    {
+        public List<int>? Values { get; set; }
+    }
+
     public class Pair
     {
         public string? A { get; set; }

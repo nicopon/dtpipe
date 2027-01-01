@@ -1,18 +1,16 @@
-using System.Threading.Channels;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using Microsoft.Extensions.Logging;
 using Apache.Arrow;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Pipelines;
 using DtPipe.Jobs;
 using DtPipe.Services;
 
 namespace DtPipe.Engine;
 
 // ── Execution phase: writer preparation (cursor decorators, schema validation,
-//    pre-hook, progress) and the segmented pipeline execution with hooks/metrics. ──
+//    pre-hook, progress) and the pipeline execution with hooks/metrics. ──
 internal sealed partial class ExportRunState
 {
     internal async Task PrepareWriterAsync(CancellationToken ct)
@@ -152,7 +150,7 @@ internal sealed partial class ExportRunState
     }
 
     /// <summary>
-    /// Writer preparation for a sample run. Same reader, same transformers, same segmentation —
+    /// Writer preparation for a sample run. Same reader, same transformers —
     /// only the writer boundary differs, and three side effects the ordinary path performs are
     /// deliberately absent:
     ///
@@ -173,8 +171,7 @@ internal sealed partial class ExportRunState
     private async Task PrepareSampleWriterAsync(IReadOnlyList<PipeColumnInfo> exportableSchema, CancellationToken ct)
     {
         CursorTracker = null;
-        var sink = SampleModeSink.Wrap(Writer);
-        SampleSink = sink as ISampleModeSink;
+        var sink = SampleSink = new SampleModeSink(Writer);
         EffectiveWriter = sink;
 
         // The real run reads a target only where the writer says it needs to (ValidateAndMigrateAsync): a sample that read more would
@@ -202,7 +199,7 @@ internal sealed partial class ExportRunState
             ? DtPipe.Core.Validation.SchemaCompatibilityAnalyzer.Analyze(exportableSchema, inspected, (Writer as IHasSqlDialect)?.Dialect)
             : null;
         if (Writer is ITargetConversion conversion && InspectedTarget is { Exists: true } target)
-            ((SampleModeSinkWriter)sink).Conversion = conversion.Into(exportableSchema, target);
+            sink.Conversion = conversion.Into(exportableSchema, target);
         else
             EffectiveWriter = TargetColumnGuard.Wrap(EffectiveWriter, Writer, report, exportableSchema);
 
@@ -282,8 +279,7 @@ internal sealed partial class ExportRunState
 
     /// <summary>
     /// Names the stages the tap will be offered rows for: 0 is the reader, then the transformers
-    /// in pipeline order, each with the schema its InitializeAsync produced and the mode of the
-    /// segment it belongs to.
+    /// in pipeline order, each with the schema its InitializeAsync produced.
     /// </summary>
     private void DeclareSampleStages()
     {
@@ -319,7 +315,7 @@ internal sealed partial class ExportRunState
 
         try
         {
-            Logger.LogDebug("[Execution] running segmented pipeline");
+            Logger.LogDebug("[Execution] running pipeline");
             var effectiveOptions = IsSampleMode ? Options with { Limit = EffectiveLimit } : Options;
 
             Func<IAsyncEnumerable<Apache.Arrow.RecordBatch>, IAsyncEnumerable<Apache.Arrow.RecordBatch>>? materialise = null;
@@ -350,8 +346,7 @@ internal sealed partial class ExportRunState
                     : src => teeRef.TeeAsync(upstream(src), effectiveCt);
             }
 
-            await _svc.PipelineExecutor.ExecuteSegmentedPipelineAsync(
-                Reader, EffectiveWriter, Segments, exportableSchema, effectiveOptions, Progress, LinkedCts, effectiveCt, SampleTap, materialise);
+            await PipelineExecutor.ExecuteAsync(Reader, EffectiveWriter, Pipeline, effectiveOptions, Progress, effectiveCt, SampleTap, materialise);
 
             // The tee has committed: the stream was consumed to its end.
             if (CheckpointKey is not null) _svc.Reports?.RecordCheckpoint(Alias, CheckpointKey);
@@ -413,7 +408,7 @@ internal sealed partial class ExportRunState
         }
         catch (OperationCanceledException)
         {
-            // F16: cancellation must never mask as success. Re-throw so the caller can
+            // A cancellation must never mask as success. Re-throw so the caller can
             // discriminate user-initiated shutdown (exit code 130) from internal
             // cancellation. Orphaned producers stay a normal event: they are absorbed
             // by DagOrchestrator.ExecuteBranchAsync's documented orphaned-producer path.
@@ -519,7 +514,6 @@ internal sealed partial class ExportRunState
             Alias);
 
         contract.Write(Options.ContractSave!);
-        ContractPath = Options.ContractSave;
 
         Logger.LogDebug("[Contract] wrote {Path} ({Source}, {Hash})",
             Options.ContractSave, contract.SchemaSource, contract.Hash);
@@ -532,5 +526,5 @@ internal sealed partial class ExportRunState
     }
 
     private List<string> TransformerNames()
-        => Segments.SelectMany(s => s.Transformers.Select(t => t.GetType().Name.Replace("DataTransformer", ""))).ToList();
+        => Pipeline.Select(t => t.GetType().Name.Replace("DataTransformer", "")).ToList();
 }

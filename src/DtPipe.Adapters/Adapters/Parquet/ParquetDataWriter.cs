@@ -1,11 +1,9 @@
-using System.IO;
 using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Common;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Helpers;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using EngineeredWood.Parquet;
@@ -62,54 +60,6 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
     }
 
     public bool RequiresTargetInspection => false;
-
-    public async Task<TargetSchemaInfo?> InspectTargetAsync(CancellationToken ct = default)
-    {
-        if (!_output.IsLocal)
-        {
-            return null;
-        }
-
-        var outputPath = _output.LocalPath;
-
-        if (outputPath == "-")
-        {
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        if (string.IsNullOrEmpty(outputPath))
-        {
-            throw new InvalidOperationException("Output path is required. Use '-' for standard output.");
-        }
-
-        if (!File.Exists(outputPath))
-        {
-            return new TargetSchemaInfo([], false, null, null, null);
-        }
-
-        try
-        {
-            await using var reader = new ParquetStreamReader(ReaderInput.ForLocalFile(outputPath, validateAccess: true, missingErrorPrefix: "Parquet file"));
-            await reader.OpenAsync(ct);
-
-            var columns = reader.Columns!
-                .Select(c => new TargetColumnInfo(
-                    c.Name,
-                    c.ClrType.Name,
-                    c.Field,
-                    c.IsNullable,
-                    IsPrimaryKey: false,
-                    IsUnique: false))
-                .ToList();
-
-            return new TargetSchemaInfo(columns, true, await reader.CountRowsAsync(ct), new FileInfo(outputPath).Length, null);
-        }
-        catch
-        {
-            // If file is corrupted or unreadable
-            return null;
-        }
-    }
 
     /// <summary>
     /// The library's own pages and encodings for <see cref="ParquetPageProfile.V2"/>; version 1 pages with plain
@@ -235,9 +185,7 @@ public sealed class ParquetDataWriter : IDataWriter, IRequiresOptions<ParquetWri
 
     private async ValueTask DiscardFileAsync()
     {
-        await _output.AbandonAsync();
-        if (_writer != null) { await _writer.DisposeAsync(); _writer = null; }
-        if (_outputStream != null) { await _outputStream.DisposeAsync(); _outputStream = null; }
+        await DisposeAsync();
         _output.Discard();
     }
 

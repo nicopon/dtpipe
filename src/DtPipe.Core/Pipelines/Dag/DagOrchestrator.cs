@@ -2,7 +2,6 @@ using System.Threading.Channels;
 using Apache.Arrow;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Models;
 using DtPipe.Core.Abstractions.Dag;
 using Microsoft.Extensions.Logging;
 
@@ -40,13 +39,8 @@ public class DagOrchestrator : IDagOrchestrator
         _channelRegistry = channelRegistry;
     }
 
-    private sealed record BranchTaskMetadata(
-        string Id,
-        List<string> Consumes,
-        List<string> Produces,
-        CancellationTokenSource Cts,
-        bool IsTerminal
-    );
+    /// <summary>A task of the run: its name in the logs, the aliases it reads and its exit code.</summary>
+    private sealed record RunTask(string Id, IReadOnlyList<string> Reads, Task<int> ExitCode);
 
     public async Task<int> ExecuteAsync(JobDagDefinition dag, Func<BranchDefinition, BranchChannelContext, CancellationToken, Task<int>> branchExecutor, CancellationToken cancellationToken = default)
     {
@@ -61,240 +55,43 @@ public class DagOrchestrator : IDagOrchestrator
         _channelRegistry.Clear();
 
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var effectiveCt = linkedCts.Token;
-
-        // ──────────────────────────────────────────────────────────────────
-        // 1. Dependency Analysis & Lifecycle Tracking
-        // ──────────────────────────────────────────────────────────────────
-
-        var branchCts = new Dictionary<string, CancellationTokenSource>(StringComparer.OrdinalIgnoreCase);
-        var activeConsumerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        var taskToMetadata = new Dictionary<Task, BranchTaskMetadata>();
-
-        // Tracking broadcast tasks separately as they are also producers/consumers
-        var broadcastSubAliases = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        var fromConsumerCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var branch in dag.Branches)
-        {
-            var inputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var a in branch.StreamingAliases) inputs.Add(a);
-            foreach (var r in branch.RefAliases) inputs.Add(r);
-
-            foreach (var input in inputs)
-                fromConsumerCounts[input] = fromConsumerCounts.GetValueOrDefault(input) + 1;
-        }
-
-        foreach (var (alias, count) in fromConsumerCounts.Where(kv => kv.Value > 1))
-        {
-            var subs = new List<string>(count);
-            for (int i = 0; i < count; i++)
-                subs.Add($"{alias}{IChannelNaming.FanPrefix}{i}");
-            broadcastSubAliases[alias] = subs;
-        }
-
-        // Initialize active consumer counts for all registry channels
-        foreach (var branch in dag.Branches)
-        {
-            var inputs = new List<string>();
-            foreach (var a in branch.StreamingAliases) inputs.Add(a);
-            foreach (var r in branch.RefAliases) inputs.Add(r);
-
-            foreach (var input in inputs)
-                activeConsumerCounts[input] = activeConsumerCounts.GetValueOrDefault(input) + 1;
-        }
-
-        // ──────────────────────────────────────────────────────────────────
-        // 2. Launching Tasks
-        // ──────────────────────────────────────────────────────────────────
-
-        var tasks = new List<Task<int>>();
+        var fanOuts = FanOutsOf(dag);
         // Every task the run started, waited for at the exit whatever the verdict.
         var started = new List<Task>();
-        var broadcastAssignmentCursor = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-        foreach (var alias in broadcastSubAliases.Keys)
-            broadcastAssignmentCursor[alias] = 0;
 
         _logger.LogInformation("Orchestrating DAG execution with {BranchCount} branches.", dag.Branches.Count);
 
         try
         {
-            // 2.a Pre-register all output channels and fan-out buffers
+            RegisterChannels(dag, fanOuts);
+
+            var tasks = new List<RunTask>();
+            // What stops the branch behind each channel.
+            var producers = new Dictionary<string, CancellationTokenSource>(StringComparer.OrdinalIgnoreCase);
+            var unread = fanOuts.ToDictionary(fanOut => fanOut.Key, fanOut => new Queue<string>(fanOut.Value), StringComparer.OrdinalIgnoreCase);
+
             foreach (var branch in dag.Branches)
             {
-                if (string.IsNullOrEmpty(branch.Output))
-                {
-                    var arrowChannel = Channel.CreateBounded<Apache.Arrow.RecordBatch>(new BoundedChannelOptions(DefaultArrowChannelCapacity) { FullMode = BoundedChannelFullMode.Wait });
-                    _channelRegistry.RegisterArrowChannel(branch.Alias, arrowChannel, _emptySchema);
-                }
-            }
+                var stop = CancellationTokenSource.CreateLinkedTokenSource(linkedCts.Token);
+                if (WritesToAChannel(branch)) producers.TryAdd(branch.Alias, stop);
 
-            foreach (var (sourceAlias, subs) in broadcastSubAliases)
-            {
-                foreach (var subAlias in subs)
-                {
-                    var subArrow = Channel.CreateBounded<Apache.Arrow.RecordBatch>(new BoundedChannelOptions(DefaultArrowChannelCapacity) { SingleWriter = true, SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
-                    _channelRegistry.RegisterArrowChannel(subAlias, subArrow, _emptySchema);
-                }
-            }
-
-            // Start all branches
-            foreach (var branch in dag.Branches)
-            {
-                // Resolve streaming/ref aliases to their fan-out sub-aliases when applicable.
-                var actualStreamingAliases = branch.StreamingAliases
-                    .Select(a => ResolveInputAlias(a, broadcastSubAliases, broadcastAssignmentCursor))
-                    .ToArray();
-
-                var actualRefAliases = branch.RefAliases
-                    .Select(a => ResolveInputAlias(a, broadcastSubAliases, broadcastAssignmentCursor))
-                    .ToArray();
-
-                // Build the logical→physical alias map for this branch.
-                // All stream-transformer branches (SQL, merge, …) keep logical aliases in their args;
-                // the physical channel alias is resolved at factory time via this map.
-                // Fan-out consumer branches have their --from arg rewritten to the physical alias.
-                var aliasMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < branch.StreamingAliases.Count && i < actualStreamingAliases.Length; i++)
-                    if (!string.Equals(branch.StreamingAliases[i], actualStreamingAliases[i], StringComparison.OrdinalIgnoreCase))
-                        aliasMap[branch.StreamingAliases[i]] = actualStreamingAliases[i];
-                for (int i = 0; i < branch.RefAliases.Count && i < actualRefAliases.Length; i++)
-                    if (!string.Equals(branch.RefAliases[i], actualRefAliases[i], StringComparison.OrdinalIgnoreCase))
-                        aliasMap[branch.RefAliases[i]] = actualRefAliases[i];
-                var branchCtx = new BranchChannelContext { AliasMap = aliasMap };
-
-                // No argv mutation. Stream-transformer branches keep logical aliases in
-                // their args (factories resolve physical channels via AliasMap); fan-out
-                // consumers receive the physical sub-channel through their typed endpoint.
-                var updatedBranch = branch with { RefAliases = actualRefAliases };
-
-                var bCts = CancellationTokenSource.CreateLinkedTokenSource(effectiveCt);
-                branchCts[branch.Alias] = bCts;
-
-                var consumes = new List<string>(branch.StreamingAliases);
-                consumes.AddRange(branch.RefAliases);
-
-                var produces = new List<string>();
-                if (string.IsNullOrEmpty(branch.Output)) produces.Add(branch.Alias);
-
-                var metadata = new BranchTaskMetadata(
-                    Id: $"branch:{branch.Alias}",
-                    Consumes: consumes,
-                    Produces: produces,
-                    Cts: bCts,
-                    IsTerminal: !string.IsNullOrEmpty(branch.Output)
-                );
-
-                var actualFromAlias = actualStreamingAliases.Length > 0 ? actualStreamingAliases[0] : null;
-                var task = ExecuteBranchAsync(dag, updatedBranch, actualFromAlias, broadcastSubAliases, branchExecutor, bCts.Token, branchCtx);
-                taskToMetadata[task] = metadata;
-                tasks.Add(task);
+                var task = StartBranchAsync(branch, unread, branchExecutor, stop.Token);
+                tasks.Add(new RunTask($"branch:{branch.Alias}", InputsOf(branch), task));
                 started.Add(task);
             }
 
-            // Start Broadcast Tasks
-            foreach (var (sourceAlias, subs) in broadcastSubAliases)
+            foreach (var (alias, channels) in fanOuts)
             {
-                var bCts = CancellationTokenSource.CreateLinkedTokenSource(effectiveCt);
-                Task broadcastTask = StartArrowBroadcastAsync(sourceAlias, subs, bCts.Token);
-
-                var metadata = new BranchTaskMetadata(
-                    Id: $"broadcast:{sourceAlias}",
-                    Consumes: new List<string> { sourceAlias },
-                    Produces: new List<string>(subs),
-                    Cts: bCts,
-                    IsTerminal: false
-                );
-
-                var wrappedTask = broadcastTask.ContinueWith(t =>
-                {
-                    if (t.IsFaulted) throw t.Exception!;
-                    return 0;
-                }, effectiveCt);
-
-                taskToMetadata[wrappedTask] = metadata;
-                tasks.Add(wrappedTask);
-                // The wrapper is canceled with the run while the multiplexer may still be reading.
-                started.Add(broadcastTask);
-                started.Add(wrappedTask);
-
-                foreach (var sub in subs)
-                    activeConsumerCounts[sub] = 1;
+                var broadcast = StartArrowBroadcastAsync(alias, channels, linkedCts.Token);
+                // Canceled with the run, while the multiplexer may still be reading.
+                var exitCode = broadcast.ContinueWith(t => t.IsFaulted ? throw t.Exception! : 0, linkedCts.Token);
+                tasks.Add(new RunTask($"broadcast:{alias}", [alias], exitCode));
+                started.Add(broadcast);
+                started.Add(exitCode);
             }
-
-            // ──────────────────────────────────────────────────────────────────
-            // 3. Monitor Loop with Selective Termination
-            // ──────────────────────────────────────────────────────────────────
 
             _logger.LogInformation("All tasks started, waiting for completion...");
-            while (tasks.Count > 0)
-            {
-                var finishedTask = await Task.WhenAny(tasks);
-                tasks.Remove(finishedTask);
-
-                if (finishedTask.IsFaulted)
-                {
-                    // Preserve the full causal chain in logs instead of only the outermost message.
-                    var fault = finishedTask.Exception!;
-                    _logger.LogError(fault, "A task failed. Cancelling the entire DAG.\n{Chain}",
-                        Infrastructure.Diagnostics.ExceptionChainFlattener.Format(fault));
-                    var innerMsg = fault.GetBaseException().Message;
-                    OnLogEvent?.Invoke(new DagLogEvent(DagLogSeverity.Error, innerMsg));
-                    await linkedCts.CancelAsync();
-                    return 1;
-                }
-
-                if (finishedTask.IsCanceled)
-                    continue;
-
-                var exitCode = await finishedTask;
-                if (exitCode != 0)
-                {
-                    _logger.LogError("Task {Id} returned exit code {ExitCode}. Cancelling DAG.", taskToMetadata[finishedTask].Id, exitCode);
-                    await linkedCts.CancelAsync();
-                    return exitCode;
-                }
-
-                var finishedMeta = taskToMetadata[finishedTask];
-                _logger.LogDebug("Task {Id} finished. Updating dependencies...", finishedMeta.Id);
-
-                foreach (var inputAlias in finishedMeta.Consumes)
-                {
-                    if (activeConsumerCounts.ContainsKey(inputAlias))
-                    {
-                        activeConsumerCounts[inputAlias]--;
-                        if (activeConsumerCounts[inputAlias] <= 0)
-                        {
-                            _logger.LogInformation("Alias '{Alias}' has no more consumers. Triggering producer termination check.", inputAlias);
-
-                            foreach (var meta in taskToMetadata.Values)
-                            {
-                                if (meta.Produces.Contains(inputAlias, StringComparer.OrdinalIgnoreCase))
-                                {
-                                    bool allOrphaned = meta.Produces.All(p => activeConsumerCounts.GetValueOrDefault(p) <= 0);
-                                    if (allOrphaned && !meta.IsTerminal)
-                                    {
-                                        _logger.LogInformation("Producer {Id} is now orphaned. Cancelling.", meta.Id);
-                                        await meta.Cts.CancelAsync();
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Cancellation that raced with branch completion must not be reported as success:
-            // if every branch was orphaned by a global cancel, the run did not complete cleanly.
-            if (linkedCts.IsCancellationRequested)
-            {
-                _logger.LogWarning("DAG canceled during branch completion; returning 1.");
-                return 1;
-            }
-
-            _logger.LogInformation("DAG execution completed successfully.");
-            return 0;
+            return await VerdictAsync(tasks, producers, ReadersOf(dag), linkedCts);
         }
         catch (OperationCanceledException)
         {
@@ -341,11 +138,118 @@ public class DagOrchestrator : IDagOrchestrator
         }
     }
 
+    private static bool WritesToAChannel(BranchDefinition branch) => string.IsNullOrEmpty(branch.Output);
+
+    private static List<string> InputsOf(BranchDefinition branch) => [.. branch.StreamingAliases, .. branch.RefAliases];
+
+    /// <summary>How many times the branches read each alias.</summary>
+    private static Dictionary<string, int> ReadersOf(JobDagDefinition dag)
+        => dag.Branches.SelectMany(InputsOf).CountBy(alias => alias, StringComparer.OrdinalIgnoreCase).ToDictionary(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The aliases several branches read, with the channel each of these branches gets.</summary>
+    private static Dictionary<string, List<string>> FanOutsOf(JobDagDefinition dag)
+        => dag.Branches
+            .SelectMany(branch => InputsOf(branch).Distinct(StringComparer.OrdinalIgnoreCase))
+            .CountBy(alias => alias, StringComparer.OrdinalIgnoreCase)
+            .Where(readers => readers.Value > 1)
+            .ToDictionary(
+                readers => readers.Key,
+                readers => Enumerable.Range(0, readers.Value).Select(i => $"{readers.Key}{IChannelNaming.FanPrefix}{i}").ToList(),
+                StringComparer.OrdinalIgnoreCase);
+
+    private void RegisterChannels(JobDagDefinition dag, Dictionary<string, List<string>> fanOuts)
+    {
+        foreach (var branch in dag.Branches.Where(WritesToAChannel))
+            _channelRegistry.RegisterArrowChannel(branch.Alias, Channel.CreateBounded<RecordBatch>(
+                new BoundedChannelOptions(DefaultArrowChannelCapacity) { FullMode = BoundedChannelFullMode.Wait }), _emptySchema);
+
+        foreach (var channel in fanOuts.Values.SelectMany(channels => channels))
+            _channelRegistry.RegisterArrowChannel(channel, Channel.CreateBounded<RecordBatch>(
+                new BoundedChannelOptions(DefaultArrowChannelCapacity) { SingleWriter = true, SingleReader = true, FullMode = BoundedChannelFullMode.Wait }), _emptySchema);
+    }
+
+    /// <summary>
+    /// Starts a branch on the channels it reads. A stream-transformer branch keeps the aliases of its job and finds each
+    /// channel through the alias map; a fan-out consumer receives its channel through its typed endpoint.
+    /// </summary>
+    private Task<int> StartBranchAsync(
+        BranchDefinition branch,
+        Dictionary<string, Queue<string>> unread,
+        Func<BranchDefinition, BranchChannelContext, CancellationToken, Task<int>> branchExecutor,
+        CancellationToken ct)
+    {
+        string ChannelOf(string alias) => unread.TryGetValue(alias, out var channels) ? channels.Dequeue() : alias;
+        var streams = branch.StreamingAliases.Select(ChannelOf).ToArray();
+        var references = branch.RefAliases.Select(ChannelOf).ToArray();
+
+        var aliasMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (alias, channel) in InputsOf(branch).Zip([.. streams, .. references]))
+            if (!string.Equals(alias, channel, StringComparison.OrdinalIgnoreCase))
+                aliasMap[alias] = channel;
+
+        return ExecuteBranchAsync(branch with { RefAliases = references }, streams.FirstOrDefault(), branchExecutor, ct, new BranchChannelContext { AliasMap = aliasMap });
+    }
+
+    /// <summary>
+    /// Waits for the tasks one by one, up to the first that fails, whose code is the run's. A branch whose channel has lost
+    /// its last reader is stopped: nobody waits for its rows.
+    /// </summary>
+    private async Task<int> VerdictAsync(List<RunTask> tasks, Dictionary<string, CancellationTokenSource> producers, Dictionary<string, int> readers, CancellationTokenSource run)
+    {
+        while (tasks.Count > 0)
+        {
+            var ended = await Task.WhenAny(tasks.Select(task => task.ExitCode));
+            var finished = tasks.Find(task => task.ExitCode == ended)!;
+            tasks.Remove(finished);
+
+            if (ended.IsFaulted)
+            {
+                // Preserve the full causal chain in logs instead of only the outermost message.
+                var fault = ended.Exception!;
+                _logger.LogError(fault, "A task failed. Cancelling the entire DAG.\n{Chain}",
+                    Infrastructure.Diagnostics.ExceptionChainFlattener.Format(fault));
+                OnLogEvent?.Invoke(new DagLogEvent(DagLogSeverity.Error, fault.GetBaseException().Message));
+                await run.CancelAsync();
+                return 1;
+            }
+
+            if (ended.IsCanceled)
+                continue;
+
+            var exitCode = await ended;
+            if (exitCode != 0)
+            {
+                _logger.LogError("Task {Id} returned exit code {ExitCode}. Cancelling DAG.", finished.Id, exitCode);
+                await run.CancelAsync();
+                return exitCode;
+            }
+
+            _logger.LogDebug("Task {Id} finished. Updating dependencies...", finished.Id);
+            foreach (var alias in finished.Reads)
+            {
+                if (--readers[alias] > 0) continue;
+                _logger.LogInformation("Alias '{Alias}' has no more consumers. Triggering producer termination check.", alias);
+                if (!producers.TryGetValue(alias, out var stop)) continue;
+                _logger.LogInformation("Producer {Id} is now orphaned. Cancelling.", $"branch:{alias}");
+                await stop.CancelAsync();
+            }
+        }
+
+        // Cancellation that raced with branch completion must not be reported as success:
+        // if every branch was orphaned by a global cancel, the run did not complete cleanly.
+        if (run.IsCancellationRequested)
+        {
+            _logger.LogWarning("DAG canceled during branch completion; returning 1.");
+            return 1;
+        }
+
+        _logger.LogInformation("DAG execution completed successfully.");
+        return 0;
+    }
+
     private async Task<int> ExecuteBranchAsync(
-        JobDagDefinition dag,
         BranchDefinition branch,
         string? resolvedFromAlias,
-        Dictionary<string, List<string>> broadcastSubAliases,
         Func<BranchDefinition, BranchChannelContext, CancellationToken, Task<int>> branchExecutor,
         CancellationToken ct,
         BranchChannelContext ctx)
@@ -358,23 +262,12 @@ public class DagOrchestrator : IDagOrchestrator
         try
         {
             // Typed channel endpoints instead of a routing plan the CLI re-interprets.
-            InternalChannelEndpoint? inputEndpoint = null;
-            if (!branch.HasStreamTransformer && string.IsNullOrEmpty(branch.Input) && !string.IsNullOrEmpty(resolvedFromAlias))
-                inputEndpoint = new InternalChannelEndpoint(resolvedFromAlias, InternalChannelKind.Arrow);
-
-            InternalChannelEndpoint? outputEndpoint = null;
-            bool suppressStats = false;
-            if (string.IsNullOrEmpty(branch.Output))
-            {
-                outputEndpoint = new InternalChannelEndpoint(branch.Alias, InternalChannelKind.Arrow);
-                suppressStats = true;
-            }
-
+            var readsAChannel = !branch.HasStreamTransformer && string.IsNullOrEmpty(branch.Input) && !string.IsNullOrEmpty(resolvedFromAlias);
             var enrichedCtx = ctx with
             {
-                InputEndpoint = inputEndpoint,
-                OutputEndpoint = outputEndpoint,
-                SuppressStats = suppressStats
+                InputEndpoint = readsAChannel ? new InternalChannelEndpoint(resolvedFromAlias!, InternalChannelKind.Arrow) : null,
+                OutputEndpoint = WritesToAChannel(branch) ? new InternalChannelEndpoint(branch.Alias, InternalChannelKind.Arrow) : null,
+                SuppressStats = WritesToAChannel(branch)
             };
 
             try
@@ -458,16 +351,4 @@ public class DagOrchestrator : IDagOrchestrator
                 logger.LogInformation("Broadcast multiplexer for '{Alias}' completed.", sourceAlias);
             }
         }, ct);
-
-    private string ResolveInputAlias(string alias, Dictionary<string, List<string>> broadcastSubAliases, Dictionary<string, int> broadcastAssignmentCursor)
-    {
-        if (broadcastSubAliases.TryGetValue(alias, out var subs))
-        {
-            var idx = broadcastAssignmentCursor[alias];
-            var resolved = subs[idx];
-            broadcastAssignmentCursor[alias] = idx + 1;
-            return resolved;
-        }
-        return alias;
-    }
 }

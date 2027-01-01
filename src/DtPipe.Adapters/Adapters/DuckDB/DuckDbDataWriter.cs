@@ -2,11 +2,9 @@ using DtPipe.Adapters.Shared.Abstractions;
 using System.Data;
 using System.Text;
 using Apache.Arrow;
-using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Helpers;
-using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Expressions;
 using DtPipe.Core.Security;
@@ -146,7 +144,7 @@ public sealed class DuckDbDataWriter : IDataWriter, ISchemaInspector, IKeyValida
             var pkCols = targetInfo?.PrimaryKeyColumns ?? new List<string>();
             bool hasRequiredConstraints = _keyColumns.All(k => pkCols.Contains(k, StringComparer.OrdinalIgnoreCase));
 
-            // F9: SQL generation is dialect-owned — including the DELETE+INSERT
+            // SQL generation is dialect-owned — including the DELETE+INSERT
             // fallback when the target lacks matching constraints.
             var mode = _options.Strategy switch
             {

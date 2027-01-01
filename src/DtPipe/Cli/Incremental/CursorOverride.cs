@@ -1,3 +1,5 @@
+using DtPipe.Engine;
+
 namespace DtPipe.Cli.Incremental;
 
 /// <summary>
@@ -14,15 +16,11 @@ public static class CursorOverride
 
     private static readonly string? FromProcess = NonBlank(Environment.GetEnvironmentVariable(Variable));
 
-    private static readonly AsyncLocal<(string Value, string Origin)?> Armed = new();
+    private static readonly RunScoped<(string Value, string Origin)?> Armed = new();
 
     /// <summary>Gives <paramref name="value"/> to every cursor resolved inside the returned scope; null gives none.</summary>
-    public static IDisposable Arm(string? value, string? origin = null)
-    {
-        var previous = Armed.Value;
-        Armed.Value = NonBlank(value) is { } clean ? (clean, origin ?? "--cursor-from") : null;
-        return new Restorer(previous);
-    }
+    public static IDisposable Arm(string? value, string? origin = null) =>
+        Armed.Arm(NonBlank(value) is { } clean ? (clean, origin ?? "--cursor-from") : null);
 
     internal static string? Value => Armed.Value?.Value ?? FromProcess;
 
@@ -30,16 +28,4 @@ public static class CursorOverride
     internal static string? Origin => Armed.Value?.Origin ?? (FromProcess is not null ? Variable : null);
 
     private static string? NonBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
-
-    private sealed class Restorer((string Value, string Origin)? previous) : IDisposable
-    {
-        private bool _disposed;
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Armed.Value = previous;
-        }
-    }
 }

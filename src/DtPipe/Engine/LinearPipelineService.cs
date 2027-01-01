@@ -1,49 +1,43 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using Apache.Arrow;
+using DtPipe.Cli.Infrastructure;
+using DtPipe.Cli.Pipeline;
+using DtPipe.Cli.Services;
+using DtPipe.Contracts;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Abstractions.Dag;
-using DtPipe.Core.Models;
+using DtPipe.Core.Expressions;
 using DtPipe.Core.Helpers;
+using DtPipe.Core.Infrastructure.Diagnostics;
+using DtPipe.Core.Models;
 using DtPipe.Core.Options;
-using DtPipe.Core.Security;
-using DtPipe.Core.Pipelines.Dag;
 using DtPipe.Core.Pipelines;
-using DtPipe.Cli.Pipeline;
-using DtPipe.Cli.Infrastructure;
-using DtPipe.Cli.Services;
+using DtPipe.Core.Pipelines.Dag;
+using DtPipe.Core.Security;
+using DtPipe.Sessions;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace DtPipe.Engine;
 
+/// <summary>
+/// Runs one branch: binds its options, picks its reader, its steps and its writer, then exports. One instance runs one branch.
+/// </summary>
 public class LinearPipelineService
 {
     private readonly IEnumerable<ICliContributor> _contributors;
     private readonly IServiceProvider _serviceProvider;
-    private readonly IMemoryChannelRegistry _channelRegistry;
     private readonly OptionsRegistry _optionsRegistry;
     private readonly IRunHost _host;
     private readonly IEnumerable<IDataWriterFactory> _writerFactories;
     private readonly IEnumerable<IStreamReaderFactory> _readerFactories;
 
-    // Cancellation sources for user-vs-internal discrimination (F16):
-    // user-initiated shutdown reports exit code 130; internal cancellation propagates.
-    private CancellationToken _userCancellationToken;
-    private CancellationTokenSource? _internalCts;
-
     public LinearPipelineService(
         IEnumerable<ICliContributor> contributors,
         IServiceProvider serviceProvider,
-        IMemoryChannelRegistry channelRegistry,
         OptionsRegistry optionsRegistry,
         IRunHost host)
     {
         _contributors = contributors;
         _serviceProvider = serviceProvider;
-        _channelRegistry = channelRegistry;
         _optionsRegistry = optionsRegistry;
         _host = host;
         _writerFactories = _serviceProvider.GetRequiredService<IEnumerable<IDataWriterFactory>>();
@@ -51,382 +45,240 @@ public class LinearPipelineService
     }
 
     /// <summary>
-    /// Why this branch stopped, when it stopped on a fault — the same chain written to the console.
-    ///
-    /// <para>
-    /// One instance runs one branch, so this needs no threading. It exists because the console is
-    /// the only place the reason went, and a caller that silenced the console to read a tool result
-    /// got <c>exitCode: 1</c> with nothing to act on: a sample run reported failure and an empty
-    /// error, while the reason — a projected column absent from the source — was printed where
-    /// nobody was listening.
-    /// </para>
+    /// Why this branch stopped, when it stopped on a fault: the chain the host is shown, for a caller that reads no console and
+    /// would otherwise hold an exit code alone.
     /// </summary>
     public string? Failure { get; private set; }
 
     public async Task<int> ExecuteAsync(BranchRun run, CancellationToken token)
     {
-        // Internal cancellation models non-user sources (DAG branch faults, host teardown);
-        // the working token honors both so a Ctrl-C still stops the pipeline cooperatively.
-        _userCancellationToken = run.UserCancellation;
-        using var internalCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        _internalCts = internalCts;
-        using var workCts = CancellationTokenSource.CreateLinkedTokenSource(internalCts.Token, run.UserCancellation);
+        // The branch stops on the run's cancellation (a failed sibling, the host's end) as on the user's interrupt.
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(token, run.UserCancellation);
+
+        Prepared branch;
         try
         {
-            return await ExecuteCoreAsync(run, workCts.Token);
+            branch = await PrepareAsync(run, work.Token);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // A branch stopped before its run: the host still receives the exception, and a caller
-            // that reads no console reads the reason here.
-            Failure = DtPipe.Core.Infrastructure.Diagnostics.ExceptionChainFlattener.Format(ex);
+            // Stopped before its run: the host still receives the exception.
+            Failure = ExceptionChainFlattener.Format(ex);
             throw;
-        }
-    }
-
-    private async Task<int> ExecuteCoreAsync(BranchRun run, CancellationToken token)
-    {
-        var context = run.Context;
-        var ctx = run.Channels;
-
-        // Resolve the input and the output once (keyring://, ${{NAME}}), before binding: binding
-        // gates each flag on factory.CanHandle, which an unresolved indirection fails for every
-        // provider, so the bind would be skipped in silence.
-        var resolver = _serviceProvider.GetService<DtPipe.Core.Expressions.IStringContentResolver>();
-        var job = run.Job;
-        if (resolver != null)
-        {
-            if (job.Input != null)
-            {
-                var resolvedInput = await resolver.ResolveAsync(job.Input, token);
-                if (resolvedInput != null) job = job with { Input = resolvedInput };
-            }
-            if (job.Output != null)
-            {
-                var resolvedOutput = await resolver.ResolveAsync(job.Output, token);
-                if (resolvedOutput != null) job = job with { Output = resolvedOutput };
-            }
-        }
-
-        // Bind options from JobDefinition to the registry (for providers/transformers)
-        new DtPipe.Cli.Services.ProviderConfigurationService(_contributors, _optionsRegistry, _serviceProvider.GetService<FlagRegistry>())
-            .BindOptions(job, context, run.Globals);
-
-        var exportService = _serviceProvider.GetRequiredService<ExportService>();
-        var currentRawArgs = context?.Arguments ?? System.Array.Empty<string>();
-
-        if (job.Limit < 0)
-            throw new ArgumentException($"--limit value must be >= 0 (got {job.Limit}).");
-
-        // Consume the orchestrator's typed channel endpoints directly — no CLI flag
-        // syntax is synthesized; reader/writer factories are selected by capability.
-        InternalChannelEndpoint? inputEndpoint = ctx?.InputEndpoint;
-        InternalChannelEndpoint? outputEndpoint = ctx?.OutputEndpoint;
-        if (ctx?.SuppressStats == true && !job.NoStats)
-            job = job with { NoStats = true };
-
-        // 1. Resolve Reader. A typed input endpoint bypasses connection-string resolution
-        // entirely: the factory is picked by capability and the channel alias handed over.
-        // --from-checkpoint and --from-contract resolve like a typed endpoint, by capability:
-        // neither value is a connection string, and letting them into the ComponentSelector
-        // grammar is how a hex key gets read as a component prefix — or 'C:\contracts\o.json'
-        // as the component 'C'.
-        (IStreamReaderFactory? readerFactory, string cleanedInput, string? inputVariant) =
-            !string.IsNullOrEmpty(job.FromCheckpoint)
-                ? (new DtPipe.Sessions.CheckpointReaderFactory(job.FromCheckpoint, job.Session), job.FromCheckpoint, (string?)null)
-            : !string.IsNullOrEmpty(job.FromContract)
-                ? (new DtPipe.Contracts.ContractReaderFactory(job.FromContract), job.FromContract, (string?)null)
-            : inputEndpoint != null
-                ? (PickChannelReader(inputEndpoint.Kind), inputEndpoint.Alias, (string?)null)
-                : ResolveFactory<IStreamReaderFactory>(job.Input ?? "", _readerFactories);
-
-        // 2. Resolve Stream Transformer (SQL / Merge / …): CLI args when present, else the YAML JobDefinition.
-        //    Each factory owns both surfaces (Create for CLI tokens, CreateFromJob for provider-options);
-        //    this dispatcher stays free of any processor-specific knowledge.
-        var streamTransformerFactories = _serviceProvider.GetRequiredService<IEnumerable<IStreamTransformerFactory>>();
-
-        IStreamTransformer? streamTransformer = null;
-        if (currentRawArgs.Length > 0)
-        {
-            var cliFactory = streamTransformerFactories.FirstOrDefault(f => f.IsApplicable(currentRawArgs));
-            if (cliFactory != null)
-                streamTransformer = cliFactory.Create(currentRawArgs, ctx ?? new BranchChannelContext(), _serviceProvider);
-        }
-        else
-        {
-            var yamlFactory = streamTransformerFactories.FirstOrDefault(f => f.IsApplicable(job));
-            if (yamlFactory != null)
-                streamTransformer = yamlFactory.CreateFromJob(job, ctx ?? new BranchChannelContext(), _serviceProvider);
-        }
-
-        if (streamTransformer != null)
-        {
-            readerFactory = new StreamTransformerReaderAdapter(streamTransformer);
-            cleanedInput = "";
-        }
-
-        if (readerFactory == null)
-        {
-            if (string.IsNullOrEmpty(cleanedInput))
-                throw new InvalidOperationException("No input source specified and no stream transformer detected. When combining multiple branches ('from'/'ref'), specify a stream transformer query under 'provider-options -> sql -> query: \"SELECT ... FROM branch1 JOIN branch2 ON ...\"'.");
-            throw new InvalidOperationException(
-                $"No reader factory resolved for input '{ConnectionStringSanitizer.Redact(job.Input)}'");
-        }
-
-        // 3. Resolve Writer — typed output endpoint first (capability-selected), then
-        // connection-string resolution for explicit -o targets.
-        IDataWriterFactory? writerFactory = null;
-        string cleanedOutput;
-        string? outputVariant = null;
-        if (outputEndpoint != null)
-        {
-            writerFactory = PickChannelWriter(outputEndpoint.Kind);
-            cleanedOutput = outputEndpoint.Alias;
-        }
-        else
-        {
-            cleanedOutput = job.Output ?? "";
-            if (!string.IsNullOrEmpty(job.Output))
-            {
-                (writerFactory, cleanedOutput, outputVariant) = ResolveFactory<IDataWriterFactory>(job.Output, _writerFactories);
-            }
-        }
-
-        // Universal pipeline options (engine controls only; adapter options are in the registry).
-        // Registered BEFORE any factory-options probe below: stream-transformer branches alias
-        // their factory OptionsType to PipelineOptions, so an early Get would miss and warn.
-        var pipelineOptions = new PipelineOptions
-        {
-            MetricsPath = job.MetricsPath,
-            Limit = job.Limit,
-            SamplingRate = job.SamplingRate,
-            SamplingSeed = job.SamplingSeed,
-            BatchSize = job.BatchSize,
-            MaxBatchBytes = job.MaxBatchBytes,
-            DryRunCount = job.DryRunCount,
-            NoStats = job.NoStats,
-            DryRunInteractiveBranch = run.Globals?.DryRunInteractiveBranch,
-            Cursor = job.Cursor,
-            State = job.State,
-            ResolvedParameters = job.ResolvedParameters,
-            CursorKey = job.CursorKey,
-            Checkpoint = job.Checkpoint,
-            FromCheckpoint = job.FromCheckpoint,
-            DefinitionFingerprint = ctx?.DefinitionFingerprint
-                ?? BranchFingerprint.Of(job, context, System.Array.Empty<(string, string)>(), namesInputs: false),
-            ContractSave = job.ContractSave,
-            FromContract = job.FromContract,
-            SchemaLoad = job.SchemaLoad,
-            SchemaLoadMode = job.SchemaLoadMode,
-            SchemaRefusal = run.Globals?.SchemaRefusal,
-            Session = job.Session
-        };
-        _optionsRegistry.Register(pipelineOptions);
-
-        // 3b. Query file resolution: OptionBinder sets readerOpts.Query
-        // from --query flag or YAML — resolve file refs here.
-        // This is separate from 3b because job.Query is null for CLI branches.
-        {
-            DtPipe.Core.Options.IQueryAwareOptions? readerOptsForLoad = null;
-            if (_optionsRegistry.TryGetByType(readerFactory.OptionsType, out var readerOptsRaw))
-                readerOptsForLoad = readerOptsRaw as DtPipe.Core.Options.IQueryAwareOptions;
-            if (readerOptsForLoad != null && !string.IsNullOrWhiteSpace(readerOptsForLoad.Query))
-            {
-                var resolved = await (resolver ?? DtPipe.Core.Expressions.DefaultStringContentResolver.Instance).ResolveAsync(readerOptsForLoad.Query, token);
-                if (resolved != readerOptsForLoad.Query)
-                    readerOptsForLoad.Query = resolved;
-            }
-        }
-
-        // 3c. Load hook content from files for adapter options (CLI path: already bound by OptionBinder)
-        if (writerFactory != null)
-        {
-            var writerHookOpts = _optionsRegistry.Get(writerFactory.OptionsType) as DtPipe.Core.Options.IHookAware;
-            if (writerHookOpts != null)
-            {
-                if (!string.IsNullOrEmpty(writerHookOpts.PreExec))
-                    writerHookOpts.PreExec = await (resolver ?? DtPipe.Core.Expressions.DefaultStringContentResolver.Instance).ResolveAsync(writerHookOpts.PreExec, token);
-                if (!string.IsNullOrEmpty(writerHookOpts.PostExec))
-                    writerHookOpts.PostExec = await (resolver ?? DtPipe.Core.Expressions.DefaultStringContentResolver.Instance).ResolveAsync(writerHookOpts.PostExec, token);
-                if (!string.IsNullOrEmpty(writerHookOpts.OnErrorExec))
-                    writerHookOpts.OnErrorExec = await (resolver ?? DtPipe.Core.Expressions.DefaultStringContentResolver.Instance).ResolveAsync(writerHookOpts.OnErrorExec, token);
-                if (!string.IsNullOrEmpty(writerHookOpts.FinallyExec))
-                    writerHookOpts.FinallyExec = await (resolver ?? DtPipe.Core.Expressions.DefaultStringContentResolver.Instance).ResolveAsync(writerHookOpts.FinallyExec, token);
-            }
-        }
-
-        // 3d. RequiresQuery auto-build: if the reader needs a SQL query and none was provided,
-        // check (in order): reader's own --table, writer's --table, YAML job.Query.
-        if (readerFactory.RequiresQuery)
-        {
-            DtPipe.Core.Options.IQueryAwareOptions? readerOpts = null;
-            if (_optionsRegistry.TryGetByType(readerFactory.OptionsType, out var readerOptsObj))
-                readerOpts = readerOptsObj as DtPipe.Core.Options.IQueryAwareOptions;
-            if (readerOpts != null && string.IsNullOrWhiteSpace(readerOpts.Query))
-            {
-                // The source dialect, so a qualified name is split and quoted the way this engine
-                // spells it — and the way the matching writer already spelled it.
-                var dialect = (readerFactory as DtPipe.Core.Abstractions.IHasSqlDialect)?.Dialect;
-
-                // 1. Reader's own --table (e.g. DuckDB reader: --table source_table)
-                var readerTable = (readerOpts as ITableAwareOptions)?.Table;
-                if (!string.IsNullOrWhiteSpace(readerTable))
-                {
-                    var quotedTable = SqlIdentifierHelper.QuoteQualifiedName(dialect, readerTable);
-                    readerOpts.Query = $"SELECT * FROM {quotedTable}";
-                    _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = readerTable, QuotedTable = quotedTable, Query = readerOpts.Query });
-                }
-                else
-                {
-                    // 2. Writer's --table (same-name read/write)
-                    object? writerOpts = null;
-                    if (writerFactory != null)
-                        _optionsRegistry.TryGetByType(writerFactory.OptionsType, out writerOpts);
-                    var tableVal = (writerOpts as ITableAwareOptions)?.Table;
-                    if (!string.IsNullOrWhiteSpace(tableVal))
-                    {
-                        var quotedTable = SqlIdentifierHelper.QuoteQualifiedName(dialect, tableVal);
-                        readerOpts.Query = $"SELECT * FROM {quotedTable}";
-                        _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = tableVal, QuotedTable = quotedTable, Query = readerOpts.Query });
-                    }
-                }
-            }
-        }
-
-        // 4. Register routing so factory Create() methods can resolve adapter connection strings.
-        _optionsRegistry.Register(new DtPipe.Cli.Infrastructure.ConnectionRoute(cleanedInput, cleanedOutput, inputVariant, outputVariant));
-
-        // 5. Build Pipeline (Transformers)
-        // For CLI-originated branches (have raw args), always use TransformerPipelineBuilder
-        // which calls CreateFromConfiguration — the correct format for CLI flags.
-        // BuildPipelineFromYaml is reserved for YAML-only jobs (no raw args) because
-        // TransformerConfig.Mappings format doesn't match CLI syntax for expression transformers (--filter).
-        var tFactories = _contributors.OfType<IDataTransformerFactory>().ToList();
-        List<IDataTransformer> pipeline;
-
-        // Use PipelineArguments (transformer scope only) when available; fall back to full RawArgs.
-        var transformerArgs = context?.PipelineArguments is { Length: > 0 }
-            ? context.PipelineArguments
-            : currentRawArgs;
-
-        if (transformerArgs.Length > 0)
-        {
-            var pipelineBuilder = new TransformerPipelineBuilder(tFactories);
-            pipeline = pipelineBuilder.Build(transformerArgs);
-        }
-        else if (job.Transformers != null && job.Transformers.Count > 0)
-        {
-            pipeline = BuildPipelineFromYaml(job, tFactories, strict: run.Globals?.StrictBindings == true);
-        }
-        else
-        {
-            pipeline = new List<IDataTransformer>();
         }
 
         try
         {
-            // 6. Final Export Execution
-            if (writerFactory == null)
-            {
-                if (string.IsNullOrEmpty(job.Output))
-                {
-                    if (run.IsDag)
-                    {
-                        if (pipelineOptions.DryRunCount <= 0)
-                            return 0; // Upstream branch to memory channel handled elsewhere
-                    }
-                    else
-                    {
-                        // PipelineValidator refuses a branch with no output that nothing reads
-                        // before any branch starts, a lone branch included, so a non-DAG run
-                        // reaching here found none configured is a caller that skipped
-                        // validation, not a legitimate "no output" job.
-                        throw new InvalidOperationException(
-                            "Invariant violated: PipelineValidator should have refused a branch with no output "
-                          + "before execution reached here.");
-                    }
+            if (WriterOf(branch, run) is not { } writer) return 0;
 
-                    (writerFactory, _, _) = ResolveFactory<IDataWriterFactory>("null:", _writerFactories);
-                }
-
-                if (writerFactory == null)
-                {
-                    throw new InvalidOperationException(
-                        $"No writer factory resolved for output '{ConnectionStringSanitizer.Redact(job.Output ?? "null:")}'");
-                }
-            }
-
-            await exportService.RunExportAsync(pipelineOptions, readerFactory.ComponentName, cleanedOutput, token, pipeline, readerFactory, writerFactory, _optionsRegistry, run.IsDag ? run.Alias : null, run.Results, quiet: run.Globals?.Quiet ?? false, branchName: run.Alias);
+            await _serviceProvider.GetRequiredService<ExportService>().RunExportAsync(
+                branch.Options, branch.Reader.ComponentName, branch.Output, work.Token, branch.Steps, branch.Reader, writer,
+                _optionsRegistry, run.IsDag ? run.Alias : null, run.Results, quiet: run.Globals?.Quiet ?? false, branchName: run.Alias);
             return 0;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (run.UserCancellation.IsCancellationRequested && !token.IsCancellationRequested)
         {
-            // F16: cancellation must not mask as success. User-initiated shutdown
-            // (Ctrl-C) reports the POSIX SIGINT convention; internal cancellation
-            // propagates to the caller (DAG orchestrator / host) for correct reporting.
-            if (_userCancellationToken.IsCancellationRequested
-                && _internalCts is { Token.IsCancellationRequested: false })
-            {
-                _host.ShowUserCancellation();
-                return 130;
-            }
-            throw;
+            // A cancellation must not mask as success. The user's interrupt answers the POSIX SIGINT code; any other
+            // cancellation goes up to whoever asked for it.
+            _host.ShowUserCancellation();
+            return 130;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            var chain = DtPipe.Core.Infrastructure.Diagnostics.ExceptionChainFlattener.Format(ex);
-            Failure = chain;
-            _host.ShowBranchFault(chain, ex);
+            Failure = ExceptionChainFlattener.Format(ex);
+            _host.ShowBranchFault(Failure, ex);
             return 1;
         }
     }
 
-    /// <summary>
-    /// Routes a connection string to its provider. The "{component}[+{variant}]:" grammar — including
-    /// the rule that a remote URI is not a selector — belongs to <see cref="ComponentSelector"/>, so
-    /// every routing site in the CLI resolves identically.
-    /// </summary>
-    private static (T? Factory, string Cleaned, string? Variant) ResolveFactory<T>(string raw, IEnumerable<T> factories) where T : class, IDataFactory
+    /// <summary>A branch ready to run. <see cref="Writer"/> is null when its output names none.</summary>
+    private sealed record Prepared(
+        JobDefinition Job, PipelineOptions Options, IStreamReaderFactory Reader, List<IDataTransformer> Steps, IDataWriterFactory? Writer, string Output);
+
+    private async Task<Prepared> PrepareAsync(BranchRun run, CancellationToken ct)
     {
-        raw = raw.Trim();
-        foreach (var factory in factories)
+        var resolver = _serviceProvider.GetService<IStringContentResolver>() ?? DefaultStringContentResolver.Instance;
+
+        // The input and the output are resolved (keyring://, ${{NAME}}) before binding: binding gates each flag on
+        // factory.CanHandle, which an unresolved indirection fails for every provider, so the bind would be skipped in silence.
+        var job = run.Job with
         {
-            var selection = ComponentSelector.Select(raw, factory.ComponentName);
-            if (selection.Matched)
-                return (factory, selection.Cleaned, selection.Variant);
-        }
-        var match = factories.FirstOrDefault(f => f.CanHandle(raw));
-        return (match, raw, null);
+            Input = await resolver.ResolveAsync(run.Job.Input, ct),
+            Output = await resolver.ResolveAsync(run.Job.Output, ct),
+            NoStats = run.Job.NoStats || run.Channels?.SuppressStats == true
+        };
+        new ProviderConfigurationService(_contributors, _optionsRegistry, _serviceProvider.GetService<FlagRegistry>())
+            .BindOptions(job, run.Context, run.Globals);
+
+        if (job.Limit < 0)
+            throw new ArgumentException($"--limit value must be >= 0 (got {job.Limit}).");
+
+        var (reader, input, inputVariant) = SourceOf(job, run);
+        var (writer, output, outputVariant) = TargetOf(job, run.Channels?.OutputEndpoint);
+
+        // Registered before the options of a factory are read: a processor's reader reads these (its OptionsType).
+        var options = OptionsOf(job, run);
+        _optionsRegistry.Register(options);
+
+        await ResolveTextsAsync(reader, writer, resolver, ct);
+        BuildMissingQuery(reader, writer);
+        _optionsRegistry.Register(new ConnectionRoute(input, output, inputVariant, outputVariant));
+
+        return new Prepared(job, options, reader, StepsOf(job, run), writer, output);
     }
 
-    // Capability-based selection of internal channel transports, which are absent from
-    // the factories ResolveFactory routes by name.
-    private IStreamReaderFactory? PickChannelReader(InternalChannelKind kind)
-        => _serviceProvider.GetRequiredService<InternalChannelTransports>().Reader(kind);
-
-    private IDataWriterFactory? PickChannelWriter(InternalChannelKind kind)
-        => _serviceProvider.GetRequiredService<InternalChannelTransports>().Writer(kind);
-
-
-    private List<IDataTransformer> BuildPipelineFromYaml(JobDefinition job, List<IDataTransformerFactory> factories, bool strict)
+    /// <summary>
+    /// What the branch reads, and the connection its factory opens. A processor, a checkpoint, a contract and a channel are
+    /// picked for what they are, never through the selector's grammar: that grammar would read a hex key as a component's
+    /// prefix, and <c>C:\contracts\o.json</c> as the component <c>C</c>.
+    /// </summary>
+    private (IStreamReaderFactory Factory, string Connection, string? Variant) SourceOf(JobDefinition job, BranchRun run)
     {
-        var pipeline = new List<IDataTransformer>();
-        var configs = job.Transformers ?? new List<TransformerConfig>();
+        if (ProcessorOf(job, run) is { } processor) return (new StreamTransformerReaderAdapter(processor), "", null);
+        if (!string.IsNullOrEmpty(job.FromCheckpoint)) return (new CheckpointReaderFactory(job.FromCheckpoint, job.Session), job.FromCheckpoint, null);
+        if (!string.IsNullOrEmpty(job.FromContract)) return (new ContractReaderFactory(job.FromContract), job.FromContract, null);
+
+        var (factory, connection, variant) = run.Channels?.InputEndpoint is { } channel
+            ? (Channels.Reader(channel.Kind), channel.Alias, null)
+            : ComponentRouting.Route(job.Input ?? "", _readerFactories);
+        if (factory is not null) return (factory, connection, variant);
+
+        throw new InvalidOperationException(string.IsNullOrEmpty(connection)
+            ? "No input source specified and no stream transformer detected. When combining multiple branches ('from'/'ref'), specify a stream transformer query under 'provider-options -> sql -> query: \"SELECT ... FROM branch1 JOIN branch2 ON ...\"'."
+            : $"No reader factory resolved for input '{ConnectionStringSanitizer.Redact(job.Input)}'");
+    }
+
+    private (IDataWriterFactory? Factory, string Connection, string? Variant) TargetOf(JobDefinition job, InternalChannelEndpoint? channel)
+        => channel is not null ? (Channels.Writer(channel.Kind), channel.Alias, null)
+            : string.IsNullOrEmpty(job.Output) ? (null, "", null)
+            : ComponentRouting.Route(job.Output, _writerFactories);
+
+    // The transports between two branches: no connection string names one, so the factories routed by name hold none.
+    private InternalChannelTransports Channels => _serviceProvider.GetRequiredService<InternalChannelTransports>();
+
+    /// <summary>
+    /// The processor (SQL, merge, …) of the branch. Its job names it, whichever surface wrote the branch: the flags of a command
+    /// line are in the job's provider options (<see cref="IStreamTransformerFactory.ExportToProviderOptions"/>).
+    /// </summary>
+    private IStreamTransformer? ProcessorOf(JobDefinition job, BranchRun run)
+        => _serviceProvider.GetRequiredService<IEnumerable<IStreamTransformerFactory>>()
+            .FirstOrDefault(f => f.IsApplicable(job))
+            ?.CreateFromJob(job, run.Channels ?? new BranchChannelContext(), _serviceProvider);
+
+    /// <summary>The options every branch has, whatever it reads and writes; those of a provider are in the registry.</summary>
+    private static PipelineOptions OptionsOf(JobDefinition job, BranchRun run) => new()
+    {
+        MetricsPath = job.MetricsPath,
+        Limit = job.Limit,
+        SamplingRate = job.SamplingRate,
+        SamplingSeed = job.SamplingSeed,
+        BatchSize = job.BatchSize,
+        MaxBatchBytes = job.MaxBatchBytes,
+        DryRunCount = job.DryRunCount,
+        NoStats = job.NoStats,
+        DryRunInteractiveBranch = run.Globals?.DryRunInteractiveBranch,
+        Cursor = job.Cursor,
+        State = job.State,
+        ResolvedParameters = job.ResolvedParameters,
+        CursorKey = job.CursorKey,
+        Checkpoint = job.Checkpoint,
+        FromCheckpoint = job.FromCheckpoint,
+        DefinitionFingerprint = run.Channels?.DefinitionFingerprint
+            ?? BranchFingerprint.Of(job, run.Context, System.Array.Empty<(string, string)>(), namesInputs: false),
+        ContractSave = job.ContractSave,
+        FromContract = job.FromContract,
+        SchemaLoad = job.SchemaLoad,
+        SchemaLoadMode = job.SchemaLoadMode,
+        SchemaRefusal = run.Globals?.SchemaRefusal,
+        Session = job.Session
+    };
+
+    // The options of a factory as what the caller asks of them, null when they are not that or none were bound.
+    private T? BoundTo<T>(IDataFactory? factory) where T : class
+        => factory is not null && _optionsRegistry.TryGetByType(factory.OptionsType, out var options) ? options as T : null;
+
+    /// <summary>Reads what the reader's query and the writer's hooks refer to (<c>@file</c>, <c>${{NAME}}</c>).</summary>
+    private async Task ResolveTextsAsync(IStreamReaderFactory reader, IDataWriterFactory? writer, IStringContentResolver resolver, CancellationToken ct)
+    {
+        if (BoundTo<IQueryAwareOptions>(reader) is { } source)
+            source.Query = await resolver.ResolveAsync(source.Query, ct);
+
+        if (BoundTo<IHookAware>(writer) is { } hooks)
+        {
+            hooks.PreExec = await resolver.ResolveAsync(hooks.PreExec, ct);
+            hooks.PostExec = await resolver.ResolveAsync(hooks.PostExec, ct);
+            hooks.OnErrorExec = await resolver.ResolveAsync(hooks.OnErrorExec, ct);
+            hooks.FinallyExec = await resolver.ResolveAsync(hooks.FinallyExec, ct);
+        }
+    }
+
+    /// <summary>
+    /// A source that needs a query and was given none reads a whole table: its own <c>--table</c>, else the writer's. The name
+    /// is split and quoted by the source's dialect, as the matching writer spells it.
+    /// </summary>
+    private void BuildMissingQuery(IStreamReaderFactory reader, IDataWriterFactory? writer)
+    {
+        if (!reader.RequiresQuery || BoundTo<IQueryAwareOptions>(reader) is not { } source || !string.IsNullOrWhiteSpace(source.Query)) return;
+
+        var table = (source as ITableAwareOptions)?.Table;
+        if (string.IsNullOrWhiteSpace(table)) table = BoundTo<ITableAwareOptions>(writer)?.Table;
+        if (string.IsNullOrWhiteSpace(table)) return;
+
+        var quoted = SqlIdentifierHelper.QuoteQualifiedName((reader as IHasSqlDialect)?.Dialect, table);
+        source.Query = $"SELECT * FROM {quoted}";
+        _optionsRegistry.Register(new AutoBuiltSourceQuery { Table = table, QuotedTable = quoted, Query = source.Query });
+    }
+
+    /// <summary>
+    /// The steps, in order. A typed branch builds them from its arguments, the steps' own when they are set apart; a YAML branch
+    /// has none and builds them from its job, whose mappings do not hold the syntax of an expression step (<c>--filter</c>).
+    /// </summary>
+    private List<IDataTransformer> StepsOf(JobDefinition job, BranchRun run)
+    {
+        var factories = _contributors.OfType<IDataTransformerFactory>().ToList();
+        var args = run.Context?.PipelineArguments is { Length: > 0 } own ? own : run.Context?.Arguments;
+        return args is { Length: > 0 }
+            ? new TransformerPipelineBuilder(factories).Build(args)
+            : StepsFromYaml(job.Transformers ?? [], factories, strict: run.Globals?.StrictBindings == true);
+    }
+
+    private static List<IDataTransformer> StepsFromYaml(List<TransformerConfig> configs, List<IDataTransformerFactory> factories, bool strict)
+    {
+        var steps = new List<IDataTransformer>();
         foreach (var config in configs)
         {
-            var factory = factories.FirstOrDefault(f => f.ComponentName.Equals(config.Type, StringComparison.OrdinalIgnoreCase));
-            if (factory == null) throw new InvalidOperationException($"Transformer factory '{config.Type}' not found.");
-            var transformer = YamlTransformerBuilder.Build(factory, config, strict);
-            if (transformer != null) pipeline.Add(transformer);
+            var factory = factories.FirstOrDefault(f => f.ComponentName.Equals(config.Type, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException($"Transformer factory '{config.Type}' not found.");
+            if (YamlTransformerBuilder.Build(factory, config, strict) is { } step) steps.Add(step);
         }
 
-        if (Environment.GetEnvironmentVariable("DEBUG") == "1")
+        if (configs.Count > 0 && Environment.GetEnvironmentVariable("DEBUG") == "1")
         {
-            Console.Error.WriteLine($"[DEBUG] BuildPipelineFromYaml count: {pipeline.Count}");
-            foreach (var t in pipeline) Console.Error.WriteLine($"[DEBUG] Transformer: {t.GetType().Name}");
+            Console.Error.WriteLine($"[DEBUG] Steps of the YAML branch: {steps.Count}");
+            foreach (var step in steps) Console.Error.WriteLine($"[DEBUG] Transformer: {step.GetType().Name}");
         }
+        return steps;
+    }
 
-        return pipeline;
+    /// <summary>
+    /// The writer the branch exports to, null when it has nothing to do: a branch of a DAG with no output, which a sample alone
+    /// runs, to show its rows.
+    /// </summary>
+    private IDataWriterFactory? WriterOf(Prepared branch, BranchRun run)
+    {
+        var writer = branch.Writer;
+        if (writer is null && string.IsNullOrEmpty(branch.Job.Output))
+        {
+            // PipelineValidator refuses a branch with no output that nothing reads before any branch starts, a lone branch
+            // included: outside a DAG, this is a caller that skipped validation.
+            if (!run.IsDag)
+                throw new InvalidOperationException(
+                    "Invariant violated: PipelineValidator should have refused a branch with no output before execution reached here.");
+            if (branch.Options.DryRunCount <= 0) return null;
+            writer = ComponentRouting.Route("null:", _writerFactories).Factory;
+        }
+        return writer ?? throw new InvalidOperationException(
+            $"No writer factory resolved for output '{ConnectionStringSanitizer.Redact(branch.Job.Output ?? "null:")}'");
     }
 }
 

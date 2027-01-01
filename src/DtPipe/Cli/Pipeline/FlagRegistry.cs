@@ -1,7 +1,3 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-
 namespace DtPipe.Cli.Pipeline;
 
 public enum FlagArity
@@ -48,7 +44,7 @@ public record FlagDef(
     bool BooleanValued = false)
 {
     /// <summary>
-    /// F8 single source of value-token semantics: a flag consumes the token that follows it
+    /// Single source of value-token semantics: a flag consumes the token that follows it
     /// unless it is boolean. The lexer, the option binders and shell completion all share
     /// this rule (arity-driven consumption — no shape sniffing on the token itself). The lexer
     /// then refuses a consumed value that is itself a registered flag: the value was left out.

@@ -16,8 +16,9 @@ namespace DtPipe.Transformers.Services;
 /// </summary>
 /// <param name="step">The flag that ran the script, to open every message.</param>
 /// <param name="rowAdvice">What to return instead of an element that is no object.</param>
+/// <param name="undefinedAdvice">What to write in place of an undefined cell.</param>
 /// <param name="keepAdvice">How to keep a key no column carries, given the key.</param>
-internal sealed class ScriptRows(string step, string rowAdvice, Func<string, string> keepAdvice)
+internal sealed class ScriptRows(string step, string rowAdvice, string undefinedAdvice, Func<string, string> keepAdvice)
 {
     private readonly HashSet<string> _reportedKeys = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<string> _columnNames = [];
@@ -39,12 +40,40 @@ internal sealed class ScriptRows(string step, string rowAdvice, Func<string, str
         _shape = null;
     }
 
-    /// <summary>What <paramref name="row"/>, the last one <see cref="Row"/> gave, holds for the column of this rank.</summary>
+    /// <summary>
+    /// The rows <paramref name="script"/> returned, each to be read by <see cref="Cell"/> before the next one is asked for.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The script returned no array, or an element of it is no object.</exception>
+    public IEnumerable<ObjectInstance> Read(Engine engine, JsValue result, string script)
+    {
+        foreach (var element in Elements(engine, result, script))
+        {
+            if (!element.IsObject())
+                throw Refusal(script, $"an element of the array is {Describe(element)}. {rowAdvice}");
+
+            var row = element.AsObject();
+            _keys = KeysOf(row, script);
+            yield return row;
+        }
+    }
+
+    /// <summary>What <paramref name="row"/>, the last one <see cref="Read"/> gave, holds for the column of this rank.</summary>
     public JsValue Cell(ObjectInstance row, int column) => row.Get(_keys[column]);
 
-    /// <summary>The elements of what <paramref name="script"/> returned, each of them to be read by <see cref="Row"/>.</summary>
-    /// <exception cref="InvalidOperationException">The script returned no array.</exception>
-    public IEnumerable<JsValue> Elements(Engine engine, JsValue result, string script)
+    /// <summary>Writes the rows <paramref name="script"/> returned into <paramref name="columns"/>, and gives their number.</summary>
+    public int Write(Engine engine, JsValue result, string script, ProducedColumn[] columns)
+    {
+        int written = 0;
+        foreach (var row in Read(engine, result, script))
+        {
+            for (int c = 0; c < columns.Length; c++)
+                JsValueConversion.AppendJsValueToBuilder(columns[c], Cell(row, c), step, undefinedAdvice);
+            written++;
+        }
+        return written;
+    }
+
+    private IEnumerable<JsValue> Elements(Engine engine, JsValue result, string script)
     {
         if (result.IsArray())
             return result.AsArray();
@@ -61,18 +90,6 @@ internal sealed class ScriptRows(string step, string rowAdvice, Func<string, str
             _ => ""
         };
         throw Refusal(script, $"it returned {Describe(result)}.{advice}");
-    }
-
-    /// <summary>The row object <paramref name="element"/> is.</summary>
-    /// <exception cref="InvalidOperationException">The element is no object.</exception>
-    public ObjectInstance Row(JsValue element, string script)
-    {
-        if (!element.IsObject())
-            throw Refusal(script, $"an element of the array is {Describe(element)}. {rowAdvice}");
-
-        var row = element.AsObject();
-        _keys = KeysOf(row, script);
-        return row;
     }
 
     /// <summary><paramref name="script"/> as a message quotes it.</summary>

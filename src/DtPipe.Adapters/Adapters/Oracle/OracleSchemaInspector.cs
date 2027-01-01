@@ -35,29 +35,31 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         await using var connection = new OracleConnection(_connectionString);
         await connection.OpenAsync(ct);
 
+        // The catalog of a named schema is in the ALL_ views, each row with its owner; the session's own is in the USER_ ones.
         var hasOwner = _schema.Length > 0;
-        string GetView(string viewSuffix) => hasOwner ? $"ALL_{viewSuffix}" : $"USER_{viewSuffix}";
+        var views = hasOwner ? "ALL" : "USER";
 
-        // Case-insensitive catalog lookup to find the actual table name and its size
-        var tablesView = GetView("TABLES");
-        // Oracle has no ALL_SEGMENTS: the size of a table of a named schema is in a view only an administrator reads.
-        var findSql = hasOwner
-            ? $@"SELECT t.table_name, t.num_rows, NULL
-                 FROM {tablesView} t
+        OracleCommand CatalogCommand(string sql, string table)
+        {
+            var cmd = connection.CreateCommand();
+            cmd.BindByName = true;
+            cmd.CommandText = sql;
+            if (hasOwner) cmd.Parameters.Add(new OracleParameter("p_owner", _schema));
+            cmd.Parameters.Add(new OracleParameter("p_table", table));
+            if (_logger.IsEnabled(LogLevel.Debug)) _logger.LogDebug("Inspecting {Table}: {Sql}", table, sql);
+            return cmd;
+        }
+
+        // The name as the catalog spells it, and the table's size. Oracle has no ALL_SEGMENTS: the size of a table of a named schema
+        // is in a view only an administrator reads.
+        using var findCmd = CatalogCommand(hasOwner
+            ? @"SELECT t.table_name, t.num_rows, NULL
+                 FROM ALL_TABLES t
                  WHERE UPPER(t.owner) = UPPER(:p_owner) AND UPPER(t.table_name) = UPPER(:p_table)"
-            : $@"SELECT t.table_name, t.num_rows, s.bytes
-                 FROM {tablesView} t
+            : @"SELECT t.table_name, t.num_rows, s.bytes
+                 FROM USER_TABLES t
                  LEFT JOIN USER_SEGMENTS s ON t.table_name = s.segment_name AND s.segment_type = 'TABLE'
-                 WHERE UPPER(t.table_name) = UPPER(:p_table)";
-
-        using var findCmd = connection.CreateCommand();
-        findCmd.BindByName = true;
-        findCmd.CommandText = findSql;
-        if (hasOwner) findCmd.Parameters.Add(new OracleParameter("p_owner", _schema));
-        findCmd.Parameters.Add(new OracleParameter("p_table", _table));
-
-        if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Case-insensitive table lookup with size: {Sql} with table={Table}", findSql, _table);
+                 WHERE UPPER(t.table_name) = UPPER(:p_table)", _table);
 
         var matches = new List<(string TableName, long? RowCount, long? SizeBytes)>();
         using (var findReader = await findCmd.ExecuteReaderAsync(ct))
@@ -78,93 +80,46 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             return new TargetSchemaInfo([], false, null, null, null);
         }
 
-        // Resolve ambiguity: if multiple tables match case-insensitively, prefer exact match
-        string tableName;
-        long? rowCount;
-        long? sizeBytes;
+        // Tables whose names differ by their case alone: the name as it was given, else in upper case, which is Oracle's own.
+        var (tableName, rowCount, sizeBytes) = matches
+            .OrderByDescending(m => m.TableName == _table).ThenByDescending(m => m.TableName == _table.ToUpperInvariant()).First();
+        if (matches.Count > 1 && tableName != _table)
+            _logger.LogWarning("Ambiguous table name '{Input}': found {Count} matches ({Names}). Using '{Resolved}'.",
+                _table, matches.Count, string.Join(", ", matches.Select(m => m.TableName)), tableName);
 
-        if (matches.Count == 1)
+        var keyed = new List<(string Column, string Constraint)>();
+        using (var cmd = CatalogCommand($@"SELECT cols.column_name, cons.constraint_type
+                 FROM {views}_CONSTRAINTS cons
+                 JOIN {views}_CONS_COLUMNS cols ON cons.constraint_name = cols.constraint_name{(hasOwner ? " AND cons.owner = cols.owner" : "")}
+                 WHERE {(hasOwner ? "UPPER(cons.owner) = UPPER(:p_owner) AND " : "")}cons.table_name = :p_table AND cons.constraint_type IN ('P', 'U')", tableName))
+        using (var constraints = await cmd.ExecuteReaderAsync(ct))
         {
-            tableName = matches[0].TableName;
-            rowCount = matches[0].RowCount;
-            sizeBytes = matches[0].SizeBytes;
+            while (await constraints.ReadAsync(ct)) keyed.Add((constraints.GetString(0), constraints.GetString(1)));
         }
-        else
-        {
-            // Multiple matches (e.g., "MaTable" and "MATABLE" both exist)
-            var exactMatch = matches.FirstOrDefault(m => m.TableName == _table);
-            if (exactMatch.TableName != null)
-            {
-                tableName = exactMatch.TableName;
-                rowCount = exactMatch.RowCount;
-                sizeBytes = exactMatch.SizeBytes;
-            }
-            else
-            {
-                // No exact match — use uppercase version (Oracle default)
-                var upperMatch = matches.FirstOrDefault(m => m.TableName == _table.ToUpperInvariant());
-                if (upperMatch.TableName != null)
-                {
-                    tableName = upperMatch.TableName;
-                    rowCount = upperMatch.RowCount;
-                    sizeBytes = upperMatch.SizeBytes;
-                }
-                else
-                {
-                    tableName = matches[0].TableName;
-                    rowCount = matches[0].RowCount;
-                    sizeBytes = matches[0].SizeBytes;
-                }
+        HashSet<string> ColumnsUnder(string constraint)
+            => keyed.Where(c => c.Constraint == constraint).Select(c => c.Column).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pkColumns = ColumnsUnder("P");
+        var uniqueColumns = ColumnsUnder("U");
 
-                if (_logger.IsEnabled(LogLevel.Warning))
-                    _logger.LogWarning("Ambiguous table name '{Input}': found {Count} matches ({Names}). Using '{Resolved}'.",
-                        _table, matches.Count, string.Join(", ", matches.Select(m => m.TableName)), tableName);
-            }
-        }
-
-        void AddOwnerParam(OracleCommand cmd)
-        {
-            if (hasOwner) cmd.Parameters.Add(new OracleParameter("p_owner", _schema));
-        }
-
-        var colView = GetView("TAB_COLUMNS");
-        var columnsSql = hasOwner
-            ? $@"SELECT
+        using var columnsCmd = CatalogCommand($@"SELECT
                 column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}, data_default
-            FROM {colView}
-            WHERE UPPER(owner) = UPPER(:p_owner) AND table_name = :p_table
-            ORDER BY column_id"
-            : $@"SELECT
-                column_name, data_type, nullable, data_length, data_precision, data_scale, char_length, {CharacterSet}, data_default
-            FROM {colView}
-            WHERE table_name = :p_table
-            ORDER BY column_id";
-
-        using var columnsCmd = connection.CreateCommand();
-        columnsCmd.BindByName = true;
-        columnsCmd.CommandText = columnsSql;
+            FROM {views}_TAB_COLUMNS
+            WHERE {(hasOwner ? "UPPER(owner) = UPPER(:p_owner) AND " : "")}table_name = :p_table
+            ORDER BY column_id", tableName);
         columnsCmd.InitialLONGFetchSize = -1; // data_default is a LONG, which the driver reads whole only when asked to
-        AddOwnerParam(columnsCmd);
-        columnsCmd.Parameters.Add(new OracleParameter("p_table", tableName));
-
-        var allConstraints = await GetAllConstraintColumnsAsync(connection, GetView("CONSTRAINTS"), GetView("CONS_COLUMNS"), hasOwner, _schema, tableName, ct);
-        var pkColumns = allConstraints.Where(c => c.Type == "P").Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var uniqueColumns = allConstraints.Where(c => c.Type == "U").Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var columns = new List<TargetColumnInfo>();
-        if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("Retrieving columns with SQL: {Sql}", columnsSql);
         using var reader = await columnsCmd.ExecuteReaderAsync(ct);
+        int? NumberAt(int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetInt32(ordinal);
         while (await reader.ReadAsync(ct))
         {
             var colName = reader.GetString(0);
             var dataType = reader.GetString(1);
             var isNullable = reader.GetString(2) == "Y";
-            var dataLength = reader.IsDBNull(3) ? (int?)null : reader.GetInt32(3);
-            var precision = reader.IsDBNull(4) ? (int?)null : reader.GetInt32(4);
-            var scale = reader.IsDBNull(5) ? (int?)null : reader.GetInt32(5);
-            var charLength = reader.IsDBNull(6) ? (int?)null : reader.GetInt32(6);
-
+            var dataLength = NumberAt(3);
+            var precision = NumberAt(4);
+            var scale = NumberAt(5);
+            var charLength = NumberAt(6);
             var characterSet = reader.IsDBNull(7) ? "" : reader.GetString(7);
             var filled = reader.IsDBNull(8) ? "" : reader.GetString(8).Trim(); // an identity is a default too
 
@@ -202,34 +157,6 @@ public sealed class OracleSchemaInspector : ISchemaInspector
             IsRowCountEstimate: true
         );
     }
-
-    private async Task<List<(string Name, string Type)>> GetAllConstraintColumnsAsync(OracleConnection connection, string consView, string consColView, bool hasOwner, string owner, string tableName, CancellationToken ct)
-    {
-        string sql = hasOwner
-            ? $@"SELECT cols.column_name, cons.constraint_type
-                 FROM {consView} cons
-                 JOIN {consColView} cols ON cons.constraint_name = cols.constraint_name AND cons.owner = cols.owner
-                 WHERE UPPER(cons.owner) = UPPER(:p_owner) AND cons.table_name = :p_table AND cons.constraint_type IN ('P', 'U')"
-            : $@"SELECT cols.column_name, cons.constraint_type
-                 FROM {consView} cons
-                 JOIN {consColView} cols ON cons.constraint_name = cols.constraint_name
-                 WHERE cons.table_name = :p_table AND cons.constraint_type IN ('P', 'U')";
-
-        using var cmd = connection.CreateCommand();
-        cmd.BindByName = true;
-        cmd.CommandText = sql;
-        if (hasOwner) cmd.Parameters.Add(new OracleParameter("p_owner", owner));
-        cmd.Parameters.Add(new OracleParameter("p_table", tableName));
-
-        var results = new List<(string Name, string Type)>();
-        using var reader = await cmd.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
-        {
-            results.Add((reader.GetString(0), reader.GetString(1)));
-        }
-        return results;
-    }
-
 
     /// <summary>
     /// Resolves a table name using DBMS_UTILITY.NAME_RESOLVE.
@@ -285,28 +212,4 @@ public sealed class OracleSchemaInspector : ISchemaInspector
         string s => s,
         _ => value.ToString() ?? "",
     };
-
-    /// <summary>
-    /// Quotes an identifier only if necessary (i.e. contains lowercase, spaces, or special characters).
-    /// Oracle defaults to UPPERCASE for unquoted identifiers.
-    /// </summary>
-    public static string GetSmartQuotedIdentifier(string identifier)
-    {
-        if (string.IsNullOrEmpty(identifier)) return "";
-
-        bool isAllUpper = true;
-        bool isValidChars = true;
-
-        if (!char.IsLetter(identifier[0])) isValidChars = false;
-
-        foreach (var c in identifier)
-        {
-            if (char.IsLower(c)) isAllUpper = false;
-            if (!char.IsLetterOrDigit(c) && c != '_' && c != '$' && c != '#') isValidChars = false;
-        }
-
-        if (isAllUpper && isValidChars) return identifier;
-
-        return $"\"{identifier}\"";
-    }
 }

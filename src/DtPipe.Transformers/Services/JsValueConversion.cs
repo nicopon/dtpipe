@@ -1,10 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using Jint;
 using Jint.Native;
-using Jint.Native.Error;
 using Jint.Native.Object;
 using Jint.Runtime;
 using Jint.Runtime.Interop;
@@ -30,11 +28,6 @@ internal static class JsValueConversion
 
     /// <summary>Deeper than any Arrow column nests, and reached at once by an object that holds itself.</summary>
     private const int MaxDepth = 64;
-
-    private static readonly ConditionalWeakTable<Engine, ErrorConstructor> RefErrorCache = new();
-
-    public static ErrorConstructor GetReferenceErrorConstructor(Engine engine)
-        => RefErrorCache.GetValue(engine, static e => (ErrorConstructor)e.GetValue("ReferenceError"));
 
     public static JsValue ClrToJsValue(Engine engine, object? val) => val switch
     {

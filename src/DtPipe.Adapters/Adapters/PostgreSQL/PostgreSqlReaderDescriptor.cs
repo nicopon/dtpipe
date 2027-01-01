@@ -1,8 +1,4 @@
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
-using DtPipe.Core.Options;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 
 
 namespace DtPipe.Adapters.PostgreSQL;
@@ -24,6 +20,6 @@ public class PostgreSqlReaderDescriptor : IProviderDescriptor<IStreamReader>, IS
     public IStreamReader Create(string connectionString, object options, SourceStatement statement, IServiceProvider serviceProvider)
     {
         var opt = (PostgreSqlReaderOptions)options;
-        return new PostgreSqlReader(connectionString, statement, 0);
+        return new PostgreSqlReader(connectionString, statement, opt.QueryTimeout);
     }
 }

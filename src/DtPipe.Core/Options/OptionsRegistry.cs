@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 namespace DtPipe.Core.Options;
 
 /// <summary>
@@ -10,13 +8,12 @@ namespace DtPipe.Core.Options;
 /// registers every <c>IDataFactory</c>'s options type unconditionally, so after a configuration
 /// pass every type is present whatever became of the individual keys — a miss therefore means
 /// "no configuration pass reached this flow", a wiring condition, and can never mean "a value was
-/// lost". A warning here told whoever passed nothing that their values had been skipped, on the
-/// one path where there were none, and stayed silent on the path where there would be. The
-/// invariant is worth keeping and is kept, as a test over the whole catalogue; a caller that
-/// genuinely must not default has <see cref="Require{T}"/>.
+/// lost": a warning here would tell whoever passed nothing that their values were skipped. A test
+/// over the whole catalogue holds the invariant; a caller that genuinely must not default has
+/// <see cref="Require{T}"/>.
 /// </para>
 /// </summary>
-public class OptionsRegistry : IOptionsProvider
+public class OptionsRegistry
 {
     private readonly AsyncLocal<Dictionary<Type, object>> _options = new();
 
@@ -135,14 +132,6 @@ public class OptionsRegistry : IOptionsProvider
         throw new InvalidOperationException(
             $"Options of type '{typeof(T).Name}' were required but never bound. " +
             "Ensure the component's flags were provided and the options were registered before use.");
-    }
-
-    /// <summary>
-    /// Checks if options of a specific type are registered.
-    /// </summary>
-    public bool Has<T>() where T : class, IOptionSet
-    {
-        return CurrentOptions.ContainsKey(typeof(T));
     }
 
     /// <summary>

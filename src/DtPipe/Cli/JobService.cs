@@ -1,11 +1,4 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading;
-using System.Threading.Tasks;
 using System.CommandLine;
-using System.CommandLine.Parsing;
-using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Commands;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -28,8 +21,6 @@ public class JobService : IRunHost
     private readonly IAnsiConsole _console;
     private readonly ILoggerFactory _loggerFactory;
     private readonly JobExecutor _executor;
-
-    public string[]? RawArgs { get; set; }
 
     public JobService(
         IServiceProvider serviceProvider,
@@ -93,7 +84,7 @@ public class JobService : IRunHost
 
     IDisposable IRunHost.BeginRun(Pipeline.GlobalOptions globals, CancellationTokenSource userCts)
     {
-        // Translate Ctrl-C into cooperative cancellation (F16).
+        // Translate Ctrl-C into cooperative cancellation.
         var cancelHandler = new ConsoleCancelEventHandler((_, e) =>
         {
             e.Cancel = true; // graceful shutdown; exit code is reported by the pipeline
@@ -175,7 +166,7 @@ public class JobService : IRunHost
     void IRunHost.ShowResults(IReadOnlyList<DtPipe.Feedback.BranchSummary> results, JobDagDefinition dag, int exitCode)
     {
         _console.WriteLine();
-        DagRenderer.PrintUnifiedResultsTable(results.ToList(), dag, isDag: true, _console, exitCode);
+        DagRenderer.PrintUnifiedResultsTable(results, dag, _console, exitCode);
     }
 
     void IRunHost.ShowRefusal(RunRefusal refusal, IEnumerable<string> errors)

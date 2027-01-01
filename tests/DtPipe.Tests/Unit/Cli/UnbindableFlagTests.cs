@@ -189,11 +189,19 @@ public class UnbindableFlagTests
         Assert.Equal(2, jobs.Count);
     }
 
+    /// <summary>The run finds a branch's processor in its job, so one that exports no option is named there all the same.</summary>
+    [Fact]
+    public void A_Processor_That_Exports_No_Option_Is_Named_By_Its_Job()
+    {
+        var (jobs, _, _) = Convert("-i", "csv:in.csv", "--alias", "s", "--from", "s", "--sql", "SELECT 1 FROM s", "--alias", "q", "-o", "csv:out.csv");
+
+        Assert.Empty(jobs["q"].ProviderOptions!["sql"]);
+    }
+
     private sealed class SqlLikeProcessorFactory : IStreamTransformerFactory
     {
         public string ComponentName => "sql";
         public string Category => "Stream Processors";
-        public bool RequiresArrowChannels => true;
         public int MinStreams => 1;
         public int MaxStreams => 1;
         public int MinLookups => 0;

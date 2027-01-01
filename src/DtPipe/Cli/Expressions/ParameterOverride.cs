@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DtPipe.Core.Helpers;
+using DtPipe.Engine;
 using DtPipe.Jobs;
 
 namespace DtPipe.Cli.Expressions;
@@ -15,15 +16,10 @@ public static class ParameterOverride
 {
     private static readonly (IReadOnlyDictionary<string, string> Values, string? Fault) FromProcess = ReadProcess();
 
-    private static readonly AsyncLocal<IReadOnlyDictionary<string, string>?> Armed = new();
+    private static readonly RunScoped<IReadOnlyDictionary<string, string>> Armed = new();
 
     /// <summary>Gives <paramref name="values"/> to every parameter resolved inside the returned scope; null gives none.</summary>
-    public static IDisposable Arm(IReadOnlyDictionary<string, string>? values)
-    {
-        var previous = Armed.Value;
-        Armed.Value = values;
-        return new Restorer(previous);
-    }
+    public static IDisposable Arm(IReadOnlyDictionary<string, string>? values) => Armed.Arm(values);
 
     /// <summary>
     /// The values of a <c>--params</c> flag: <c>name=value</c> pairs separated by commas, or <c>@file</c> holding the pairs one
@@ -82,18 +78,6 @@ public static class ParameterOverride
         catch (JsonException)
         {
             return (none, $"{ParameterValues.Variable} is not a JSON object of name to value, every value a string.");
-        }
-    }
-
-    private sealed class Restorer(IReadOnlyDictionary<string, string>? previous) : IDisposable
-    {
-        private bool _disposed;
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            Armed.Value = previous;
         }
     }
 }

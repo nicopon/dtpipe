@@ -59,7 +59,7 @@ public class MyProviderWriterOptions : IProviderOptions, IKeyAwareOptions
 
     public string? Key { get; set; }  // propagated by ProviderConfigurationService
 
-    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name", Required = true)]
+    [ComponentOption("--table", Aliases = new[] { "-t" }, Description = "Target table name")]
     public string Table { get; set; } = string.Empty;
 
     [ComponentOption("--strategy", Aliases = new[] { "-s" }, Description = "Write strategy")]
@@ -157,7 +157,9 @@ target is, from the native type and the width its catalog reports.
 
 A writer that extends `BaseSqlDataWriter` describes the columns of its target with them
 (`TargetColumnInfo`). It then receives each batch read as those columns: a value is converted, or
-refused naming its record and its column, in a run and under `--dry-run` alike.
+refused naming its record and its column, in a run and under `--dry-run` alike. It names the
+strategy it was given (`GetWriteStrategy`), and the base drops, empties or creates the table before
+the first row; where the engine cannot index the type of a key column, `KeyTypeOf` gives another.
 
 ### Step 6 — Tests
 
@@ -192,7 +194,7 @@ public class MyTransformerOptions : ITransformerOptions
 }
 ```
 
-`[ComponentOption]` supports `Name`, `Description`, `Aliases` and `Required`.
+`[ComponentOption]` supports `Name`, `Description` and `Aliases`.
 If `Name` is omitted, the flag name is derived automatically from the property name and the prefix
 (e.g. property `Mode` with prefix `my` → `--my-mode`).
 
@@ -281,14 +283,13 @@ shows that its boxed value costs too much, with a test that it reads the cell as
 ### Step 3 — IDataTransformerFactory
 
 Derive from `TransformerFactoryBase<TOptions>` (`DtPipe.Transformers.Abstract`), which supplies
-`CanHandle` and `CreateFromOptions`. Four members remain:
+`CanHandle` and `CreateFromOptions`. Three members remain:
 
 - `IsDeclarative` — `true` when the options say all the step does: it evaluates no code and reads
   nothing but the rows it receives. Answer `false` for a step that takes a script or a file. A data
   node lets a source brick carry a step only on this answer, so there is no default.
 - `CreateFromTypedOptions(options)` — a transformer from options already bound, whether they came
   from the command line or a job file.
-- `CreateFromConfiguration(...)` — the `(flag, value)` pairs of one step, in the order written.
 - `CreateOptionsFromYaml(TransformerConfig)` — the options a job file's `mappings:` describe, or
   `null` when there is nothing to build. The caller binds the block's `options:` onto the object
   you return, by property name.
@@ -306,14 +307,6 @@ public class MyTransformerFactory : TransformerFactoryBase<MyTransformerOptions>
 
     protected override IDataTransformer? CreateFromTypedOptions(MyTransformerOptions options) =>
         new MyTransformer(options);
-
-    public override IDataTransformer CreateFromConfiguration(
-        IEnumerable<(string Option, string Value)> configuration) =>
-        new MyTransformer(new MyTransformerOptions
-        {
-            Columns = configuration.Where(x => x.Option == "--my-column")
-                                   .Select(x => x.Value).ToArray()
-        });
 
     public override object? CreateOptionsFromYaml(TransformerConfig config) =>
         config.Mappings is { Count: > 0 }

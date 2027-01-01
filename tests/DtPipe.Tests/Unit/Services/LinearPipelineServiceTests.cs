@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using DtPipe.Cli.Pipeline;
 using DtPipe.Cli.Services;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
@@ -148,7 +147,6 @@ public class LinearPipelineServiceTests
         public ProbeTransformerFactory(ProbeTransformer transformer) => _transformer = transformer;
         public string ComponentName => "probe";
         public string Category => "Test";
-        public bool RequiresArrowChannels => false;
         public int MinStreams => 0;
         public int MaxStreams => -1;
         public int MinLookups => 0;
@@ -170,16 +168,11 @@ public class LinearPipelineServiceTests
     {
         var observer = Mock.Of<IExportObserver>();
         var exportService = new ExportService(
-            readerFactories: new List<IStreamReaderFactory> { readerFactory },
-            writerFactories: new List<IDataWriterFactory> { writerFactoryOverride ?? new NullWriterFactory() },
-            transformerFactories: new List<IDataTransformerFactory>(),
-            optionsRegistry: new OptionsRegistry(),
             observer: observer,
             logger: NullLogger<ExportService>.Instance,
             hookExecutor: new HookExecutor(observer, NullLogger<HookExecutor>.Instance),
             metricsService: new MetricsService(observer, NullLogger<MetricsService>.Instance),
             schemaValidator: new SchemaValidationService(observer, NullLogger<SchemaValidationService>.Instance),
-            pipelineExecutor: new PipelineExecutor(NullLogger<PipelineExecutor>.Instance),
             channelRegistry: new MemoryChannelRegistry());
 
         var services = new ServiceCollection();
@@ -197,7 +190,6 @@ public class LinearPipelineServiceTests
         var service = new LinearPipelineService(
             contributors: Array.Empty<DtPipe.Cli.Infrastructure.ICliContributor>(),
             serviceProvider: serviceProvider,
-            channelRegistry: new MemoryChannelRegistry(),
             optionsRegistry: serviceRegistry,
             host: hostMock.Object);
         return (service, hostMock, serviceRegistry);
@@ -323,9 +315,9 @@ public class LinearPipelineServiceTests
         var (service, _, registry) = BuildService(
             new StubReaderFactory(() => new MarkerReader()),
             streamTransformerFactory: new ProbeTransformerFactory(transformer));
-        transformer.Probe = () => registry.Has<DtPipe.Core.Models.PipelineOptions>();
+        transformer.Probe = () => registry.TryGet<DtPipe.Core.Models.PipelineOptions>(out _);
 
-        await service.ExecuteAsync(new BranchRun(new JobDefinition { Input = "stub:x", Output = "null:" }) { Context = new CliJobContext(null, null, null, new[] { "--stubproc" }) }, CancellationToken.None);
+        await service.ExecuteAsync(new BranchRun(new JobDefinition { Output = "null:", ProviderOptions = new() { ["probe"] = new() } }), CancellationToken.None);
 
         // The flag being evaluated at all proves execution reached OpenAsync;
         // it must hold by then (writerless branch may still end with a non-zero exit).
@@ -374,7 +366,7 @@ public class LinearPipelineServiceTests
         Program.ConfigureServices(services);
         var sp = services.BuildServiceProvider();
         return new LinearPipelineService(
-            sp.GetServices<DtPipe.Cli.Infrastructure.ICliContributor>(), sp, new MemoryChannelRegistry(), new OptionsRegistry(), Mock.Of<IRunHost>());
+            sp.GetServices<DtPipe.Cli.Infrastructure.ICliContributor>(), sp, new OptionsRegistry(), Mock.Of<IRunHost>());
     }
 
     [Theory]

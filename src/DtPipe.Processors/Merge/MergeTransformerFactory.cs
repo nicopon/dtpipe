@@ -11,11 +11,10 @@ namespace DtPipe.Processors.Merge;
 /// Activated when branch arguments contain the boolean flag <c>--merge</c> (no value).
 /// Streaming sources are declared via <c>--from a,b,c</c> (comma-separated).
 /// </summary>
-public class MergeTransformerFactory : IStreamTransformerFactory, IStreamProcessorMarker
+public class MergeTransformerFactory : IStreamTransformerFactory
 {
     public string ComponentName => "merge";
     public string Category => "Stream Processors";
-    public bool RequiresArrowChannels => true;
 
     public int MinStreams => 2;
     public int MaxStreams => -1;
@@ -45,28 +44,13 @@ public class MergeTransformerFactory : IStreamTransformerFactory, IStreamProcess
     public Dictionary<string, object?>? ExportToProviderOptions(string[] branchArgs)
         => IsApplicable(branchArgs) ? new Dictionary<string, object?>() : null;
 
-    public IStreamTransformer Create(string[] branchArgs, BranchChannelContext ctx, IServiceProvider serviceProvider)
-    {
-        var fromValue = BranchArgParser.ExtractValue(branchArgs, "--from")
-            ?? throw new ArgumentException("--from <aliases> is required for MergeTransformer");
-
-        return CreateFromOptions(Split(fromValue), ctx, serviceProvider);
-    }
-
     public IStreamTransformer CreateFromJob(JobDefinition job, BranchChannelContext ctx, IServiceProvider serviceProvider)
     {
         var fromValue = job.From
             ?? throw new ArgumentException("'from' with at least 2 comma-separated sources is required for the merge stream processor.");
 
-        return CreateFromOptions(Split(fromValue), ctx, serviceProvider);
-    }
+        var fromAliases = fromValue.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-    private static string[] Split(string csv)
-        => csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-    // Shared convergence point for the CLI (Create) and YAML (CreateFromJob) surfaces.
-    private static IStreamTransformer CreateFromOptions(string[] fromAliases, BranchChannelContext ctx, IServiceProvider serviceProvider)
-    {
         // Resolve logical→physical aliases via AliasMap (fan-out sub-channels).
         var aliases = fromAliases
             .Select(a => ctx.AliasMap.GetValueOrDefault(a, a))

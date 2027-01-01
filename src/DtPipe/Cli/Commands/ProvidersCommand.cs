@@ -1,10 +1,5 @@
-using System;
-using System.Linq;
-using System.Threading.Tasks;
 using System.CommandLine;
 using DtPipe.Core.Abstractions;
-using DtPipe.Core.Models;
-using DtPipe.Cli.Infrastructure;
 using DtPipe.Cli.Pipeline;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console;

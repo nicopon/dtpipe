@@ -50,9 +50,9 @@ public partial class GenerateReader : IStreamReader, IRequiresOptions<GenerateRe
     /// What this reader takes is a row count, and anything else is refused rather than dropped.
     ///
     /// <para>
-    /// Ignoring it silently fell back to the default 100 rows: a recorded session wrote
-    /// 'generate:id' — meaning "an id column" — and got a hundred rows of something it never asked
-    /// for, with nothing said. A connection string is not the place to name a column.
+    /// Ignored, it would fall back to the default 100 rows: whoever writes 'generate:id', meaning "an
+    /// id column", would get a hundred rows of something else with nothing said. A connection string
+    /// is not the place to name a column.
     /// </para>
     /// </summary>
     private static InvalidOperationException Reject(string part) =>

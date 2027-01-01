@@ -374,7 +374,6 @@ public class OrderedPipelineTests
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
 
         var mockProgress = new Mock<IExportProgress>();
@@ -395,7 +394,6 @@ public class OrderedPipelineTests
         var pipelineService = new LinearPipelineService(
             new List<ICliContributor>(),
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Mock.Of<IRunHost>());
 
@@ -440,7 +438,6 @@ public class OrderedPipelineTests
             services.AddSingleton<HookExecutor>();
             services.AddSingleton<MetricsService>();
             services.AddSingleton<SchemaValidationService>();
-            services.AddSingleton<PipelineExecutor>();
             services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
             services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(System.Array.Empty<IStreamTransformerFactory>());
             var mockProgress = new Mock<IExportProgress>();
@@ -453,7 +450,6 @@ public class OrderedPipelineTests
             var pipelineService = new LinearPipelineService(
                 new List<ICliContributor>(),
                 serviceProvider,
-                serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
                 registry,
                 Mock.Of<IRunHost>());
 
@@ -493,7 +489,6 @@ public class OrderedPipelineTests
         services.AddSingleton<HookExecutor>();
         services.AddSingleton<MetricsService>();
         services.AddSingleton<SchemaValidationService>();
-        services.AddSingleton<PipelineExecutor>();
         services.AddSingleton<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry, DtPipe.Core.Pipelines.Dag.MemoryChannelRegistry>();
         services.AddSingleton<IEnumerable<IStreamTransformerFactory>>(System.Array.Empty<IStreamTransformerFactory>());
 
@@ -505,12 +500,11 @@ public class OrderedPipelineTests
         services.AddSingleton(mockObserver.Object);
 
         var serviceProvider = services.BuildServiceProvider();
-        var project = new CliDataTransformerFactory(new DtPipe.Transformers.Arrow.Project.ProjectDataTransformerFactory(registry));
+        var project = new CliDataTransformerFactory(new DtPipe.Transformers.Arrow.Project.ProjectDataTransformerFactory());
 
         var pipelineService = new LinearPipelineService(
             new List<ICliContributor> { project },
             serviceProvider,
-            serviceProvider.GetRequiredService<DtPipe.Core.Abstractions.Dag.IMemoryChannelRegistry>(),
             registry,
             Mock.Of<IRunHost>());
 
@@ -542,7 +536,6 @@ public class OrderedPipelineTests
 
         public string ComponentName => "merge";
         public string Category => "Stream Processors";
-        public bool RequiresArrowChannels => true;
         public int MinStreams => 2;
         public int MaxStreams => -1;
         public int MinLookups => 0;

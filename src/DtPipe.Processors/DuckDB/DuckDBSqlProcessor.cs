@@ -1,5 +1,6 @@
-using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using Apache.Arrow;
+using Apache.Arrow.Serialization.Mapping;
 using Apache.Arrow.Types;
 using DtPipe.Adapters.Shared.Infrastructure;
 using DtPipe.Adapters.Shared.Infrastructure.DuckDb;
@@ -10,7 +11,6 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Infrastructure.Runtime;
 using DtPipe.Core.Models;
 using DtPipe.Core.Security;
-using DtPipe.Processors.Sql;
 using DuckDB.NET.Data;
 using Microsoft.Extensions.Logging;
 
@@ -30,7 +30,6 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
     private readonly bool _edgesOnly;
 
     private readonly List<DuckDbArrowTableSource> _sources = new();
-    private int _streamOrdinal;
 
     private DuckDBConnection? _conn;
     private DuckDbArrowResultReader? _resultReader;
@@ -94,49 +93,43 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
         _spillDirectory = Path.Combine(spillBase, $"dtpipe-duck-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_spillDirectory);
 
-        using (var cmd = conn.CreateCommand())
+        // Arrow extension types are exported faithfully (UUID -> FixedSizeBinary(16)+arrow.uuid), and the spill
+        // directory is this processor's own, set before --duck-init runs or the configuration is locked.
+        List<string> settings =
+        [
+            "arrow_lossless_conversion = true",
+            $"temp_directory = '{_spillDirectory.Replace("'", "''")}'",
+        ];
+        if (_edgesOnly)
         {
-            // Export Arrow extension types faithfully (UUID -> FixedSizeBinary(16)+arrow.uuid)
-            cmd.CommandText = "SET arrow_lossless_conversion = true";
-            await cmd.ExecuteNonQueryAsync(ct);
-
-            // Configure a dedicated per-processor spill directory before locking configuration or running --duck-init.
-            var escapedSpill = _spillDirectory.Replace("'", "''");
-            cmd.CommandText = $"SET temp_directory = '{escapedSpill}'";
-            await cmd.ExecuteNonQueryAsync(ct);
-
-            if (_edgesOnly)
-            {
-                // No file, database, extension or ATTACH: the query reads the channels its branch declares,
-                // while DuckDB still spills to its dedicated temporary directory. Memory is bounded from the
-                // container quota divided by the configured fragment concurrency so sibling runs stay within
-                // the cgroup budget. The configuration is locked so the query cannot turn a setting back.
-                if (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes is > 0 and var available
-                    && DuckDbMemoryBudget.ComputeMemoryLimitBytes(available, DuckDbMemoryBudget.ConfiguredConcurrency()) is { } limitBytes)
-                {
-                    _memoryLimitBytes = limitBytes;
-                    cmd.CommandText = $"SET memory_limit = '{DuckDbMemoryBudget.ToMegabytes(limitBytes)}MB'";
-                    await cmd.ExecuteNonQueryAsync(ct);
-                }
-                cmd.CommandText = "SET enable_external_access = false";
-                await cmd.ExecuteNonQueryAsync(ct);
-                cmd.CommandText = $"SET threads = {Environment.ProcessorCount}";
-                await cmd.ExecuteNonQueryAsync(ct);
-                cmd.CommandText = "SET lock_configuration = true";
-                await cmd.ExecuteNonQueryAsync(ct);
-            }
+            // No file, database, extension or ATTACH: the query reads the channels its branch declares,
+            // while DuckDB still spills to its dedicated temporary directory. Memory is bounded from the
+            // container quota divided by the configured fragment concurrency so sibling runs stay within
+            // the cgroup budget. The configuration is locked so the query cannot turn a setting back.
+            _memoryLimitBytes = DuckDbMemoryBudget.ComputeMemoryLimitBytes(
+                GC.GetGCMemoryInfo().TotalAvailableMemoryBytes, DuckDbMemoryBudget.ConfiguredConcurrency());
+            if (_memoryLimitBytes is { } limit)
+                settings.Add($"memory_limit = '{DuckDbMemoryBudget.ToMegabytes(limit)}MB'");
+            settings.Add("enable_external_access = false");
+            settings.Add($"threads = {Environment.ProcessorCount}");
+            settings.Add("lock_configuration = true");
         }
+        foreach (var setting in settings)
+            await ExecuteAsync(conn, $"SET {setting}", ct);
 
         await DuckInitSqlRunner.RunAsync(conn, _initSql, _resolver, ct);
 
-        ValidateAliases();
+        RefuseNamesDifferingByCase("stream aliases", _refChannelAliases.Prepend(_mainChannelAlias).Where(a => !string.IsNullOrEmpty(a)));
 
-        if (_refAliases.Length > 0)
-            await RegisterRefTablesAsync(ct);
+        await RegisterRefTablesAsync(conn, ct);
 
         DuckDbArrowTableSource? mainSource = null;
         if (!string.IsNullOrEmpty(_mainAlias))
-            mainSource = await RegisterStreamingTableAsync(_mainAlias, _mainChannelAlias, ct);
+        {
+            var (schema, reader) = await OpenChannelAsync(_mainChannelAlias, ct);
+            mainSource = Register(conn, _mainAlias, schema, refBatches: null, reader, ct);
+            await ExposeAsync(conn, "VIEW", mainSource, ct);
+        }
 
         mainSource?.BeginPrepare();
         try
@@ -160,29 +153,19 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
     // temp_directory. Multiple --ref sources drain concurrently (wait time dominates), then materialize into
     // TEMP TABLE when their estimated size reaches the spill threshold; all registration mutates the single
     // DuckDB connection sequentially in _refAliases order.
-    private async Task RegisterRefTablesAsync(CancellationToken ct)
+    private async Task RegisterRefTablesAsync(DuckDBConnection conn, CancellationToken ct)
     {
         if (_edgesOnly && _refAliases.Length == 1)
         {
-            var alias = _refAliases[0];
-            var channelAlias = _refChannelAliases[0];
-            var schema = await _registry.WaitForArrowChannelSchemaAsync(channelAlias, ct);
-            ValidateSchema(channelAlias, schema);
+            var (schema, reader) = await OpenChannelAsync(_refChannelAliases[0], ct);
             if (CanMaterializeAsTempTable(schema))
             {
-                var channelTuple = _registry.GetArrowChannel(channelAlias)
-                    ?? throw new Exception($"Arrow channel '{channelAlias}' not found");
-                WarnUnhandledExtensions(schema);
-                var fnName = NextFunctionName();
-                var source = DuckDbArrowTableSource.RegisterStream(
-                    _conn!.NativeConnection, fnName, alias, schema, channelTuple.Channel.Reader, ct, _logger);
-                _sources.Add(source);
-                await CreateTempTableAsync(alias, fnName, ct);
+                await ExposeAsync(conn, "TEMP TABLE", Register(conn, _refAliases[0], schema, refBatches: null, reader, ct), ct);
                 return;
             }
         }
 
-        var drains = _refAliases.Select((_, i) => DrainRefAsync(_refChannelAliases[i], ct)).ToArray();
+        var drains = _refChannelAliases.Select(alias => DrainRefAsync(alias, ct)).ToArray();
         try
         {
             await Task.WhenAll(drains);
@@ -200,32 +183,21 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
         for (var i = 0; i < drains.Length; i++)
         {
             var (schema, batches) = drains[i].Result;
-            var taken = false;
             try
             {
-                WarnUnhandledExtensions(schema);
-                var fnName = NextFunctionName();
-                var source = DuckDbArrowTableSource.RegisterRef(_conn!.NativeConnection, fnName, _refAliases[i], schema, batches, _logger);
-                _sources.Add(source);
-                taken = true;
-
+                var source = Register(conn, _refAliases[i], schema, batches, stream: null, ct);
                 if (CanMaterializeAsTempTable(schema) && EstimateBatchBytes(batches) >= spillThreshold)
                 {
-                    await CreateTempTableAsync(_refAliases[i], fnName, ct);
+                    await ExposeAsync(conn, "TEMP TABLE", source, ct);
                     source.ReleaseRefBatches();
                 }
                 else
                 {
-                    await CreateSourceViewAsync(_refAliases[i], fnName, ct);
+                    await ExposeAsync(conn, "VIEW", source, ct);
                 }
             }
             catch
             {
-                if (!taken)
-                {
-                    foreach (var batch in batches)
-                        batch.Dispose();
-                }
                 DisposeDrained(drains, from: i + 1);
                 throw;
             }
@@ -234,161 +206,115 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
 
     private static void DisposeDrained(Task<(Schema Schema, List<RecordBatch> Batches)>[] drains, int from)
     {
-        for (var i = from; i < drains.Length; i++)
-        {
-            if (!drains[i].IsCompletedSuccessfully) continue;
-            foreach (var batch in drains[i].Result.Batches)
-                batch.Dispose();
-        }
+        foreach (var drain in drains.Skip(from).Where(d => d.IsCompletedSuccessfully))
+            DisposeAll(drain.Result.Batches);
+    }
+
+    private static void DisposeAll(List<RecordBatch> batches)
+    {
+        foreach (var batch in batches)
+            batch.Dispose();
     }
 
     // Materialises a --ref source fully into an in-memory list of RecordBatches.
     // Draining is required because ref tables may be scanned multiple times and inform join cardinality.
     private async Task<(Schema Schema, List<RecordBatch> Batches)> DrainRefAsync(string channelAlias, CancellationToken ct)
     {
-        var schema = await _registry.WaitForArrowChannelSchemaAsync(channelAlias, ct);
-        ValidateSchema(channelAlias, schema);
-        var channelTuple = _registry.GetArrowChannel(channelAlias)
-            ?? throw new Exception($"Arrow channel '{channelAlias}' not found");
-
+        var (schema, reader) = await OpenChannelAsync(channelAlias, ct);
         var batches = new List<RecordBatch>();
         try
         {
-            await foreach (var batch in channelTuple.Channel.Reader.ReadAllAsync(ct))
+            await foreach (var batch in reader.ReadAllAsync(ct))
                 batches.Add(batch);
         }
         catch
         {
-            foreach (var batch in batches)
-                batch.Dispose();
+            DisposeAll(batches);
             throw;
         }
 
         return (schema, batches);
     }
 
-    private async Task<DuckDbArrowTableSource> RegisterStreamingTableAsync(string alias, string channelAlias, CancellationToken ct)
+    // A branch's channel, once the branch has announced its columns.
+    private async Task<(Schema Schema, ChannelReader<RecordBatch> Reader)> OpenChannelAsync(string channelAlias, CancellationToken ct)
     {
         var schema = await _registry.WaitForArrowChannelSchemaAsync(channelAlias, ct);
-        ValidateSchema(channelAlias, schema);
-        var channelTuple = _registry.GetArrowChannel(channelAlias)
-            ?? throw new Exception($"Arrow channel '{channelAlias}' not found");
-
-        WarnUnhandledExtensions(schema);
-        var fnName = NextFunctionName();
-        var source = DuckDbArrowTableSource.RegisterStream(
-            _conn!.NativeConnection, fnName, alias, schema, channelTuple.Channel.Reader, ct, _logger);
-        _sources.Add(source);
-        await CreateSourceViewAsync(alias, fnName, ct);
-        return source;
+        RefuseNamesDifferingByCase($"columns for stream '{channelAlias}'", schema.FieldsList.Select(f => f.Name));
+        var channel = _registry.GetArrowChannel(channelAlias)
+            ?? throw new InvalidOperationException($"Arrow channel '{channelAlias}' not found");
+        return (schema, channel.Channel.Reader);
     }
 
-    private string NextFunctionName() => $"__dtp_scan_{Interlocked.Increment(ref _streamOrdinal)}";
-
-    private async Task CreateSourceViewAsync(string alias, string fnName, CancellationToken ct)
+    // DuckDB reads an identifier without its case: two names that differ by it alone would be one.
+    private static void RefuseNamesDifferingByCase(string what, IEnumerable<string> names)
     {
-        _logger.LogDebug("DuckDBSqlProcessor: Exposing '{Alias}' over table function {Function}", alias, fnName);
-        using var cmd = _conn!.CreateCommand();
-        cmd.CommandText = $"CREATE VIEW {QuoteIdentifier(alias)} AS SELECT * FROM {fnName}()";
-        await cmd.ExecuteNonQueryAsync(ct);
+        var ambiguous = names.GroupBy(n => n.ToLowerInvariant())
+            .Where(g => g.Count() > 1)
+            .Select(g => $"'{string.Join("' vs '", g)}'")
+            .ToList();
+        if (ambiguous.Count > 0)
+            throw new InvalidOperationException($"Case ambiguity detected in {what}: {string.Join(", ", ambiguous)}");
     }
 
-    private async Task CreateTempTableAsync(string alias, string fnName, CancellationToken ct)
-    {
-        _logger.LogDebug("DuckDBSqlProcessor: Materializing '{Alias}' into TEMP TABLE from {Function}", alias, fnName);
-        using var cmd = _conn!.CreateCommand();
-        cmd.CommandText = $"CREATE TEMP TABLE {QuoteIdentifier(alias)} AS SELECT * FROM {fnName}()";
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
-    internal static bool CanMaterializeAsTempTable(Schema schema)
+    private DuckDbArrowTableSource Register(
+        DuckDBConnection conn, string alias, Schema schema,
+        List<RecordBatch>? refBatches, ChannelReader<RecordBatch>? stream, CancellationToken ct)
     {
         foreach (var field in schema.FieldsList)
         {
-            if (!CanMaterializeField(field))
-                return false;
-        }
-        return true;
-    }
-
-    private static bool CanMaterializeField(Field field)
-    {
-        if (field.HasMetadata && field.Metadata.TryGetValue("ARROW:extension:name", out var ext)
-            && !string.Equals(ext, "arrow.uuid", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        return field.DataType switch
-        {
-            StructType s => s.Fields.All(CanMaterializeField),
-            ListType l => CanMaterializeField(l.ValueField),
-            LargeListType ll => CanMaterializeField(ll.ValueField),
-            FixedSizeListType fsl => CanMaterializeField(fsl.ValueField),
-            MapType m => CanMaterializeField(m.KeyField) && CanMaterializeField(m.ValueField),
-            _ => true,
-        };
-    }
-
-    internal static long EstimateBatchBytes(IEnumerable<RecordBatch> batches)
-    {
-        long total = 0;
-        foreach (var batch in batches)
-        {
-            foreach (var column in batch.Arrays)
-                total += EstimateArrayDataBytes(column.Data);
-        }
-        return total;
-    }
-
-    private static long EstimateArrayDataBytes(ArrayData? data)
-    {
-        if (data is null) return 0;
-        long total = 0;
-        if (data.Buffers is not null)
-        {
-            foreach (var buffer in data.Buffers)
-            {
-                if (!buffer.IsEmpty)
-                    total += buffer.Length;
-            }
-        }
-        if (data.Children is not null)
-        {
-            foreach (var child in data.Children)
-                total += EstimateArrayDataBytes(child);
-        }
-        if (data.Dictionary is not null)
-            total += EstimateArrayDataBytes(data.Dictionary);
-        return total;
-    }
-
-    private void WarnUnhandledExtensions(Schema schema)
-    {
-        foreach (var f in schema.FieldsList)
-        {
-            if (f.HasMetadata && f.Metadata.TryGetValue("ARROW:extension:name", out var ext)
-                && ext is not ("arrow.uuid" or "arrow.json" or "arrow.bool8" or "arrow.opaque" or "arrow.parquet.variant"))
+            if (ArrowExtensionInfo.TryRead(field, out var extension)
+                && extension.Name is not ("arrow.uuid" or "arrow.json" or "arrow.bool8" or "arrow.opaque" or "arrow.parquet.variant"))
             {
                 _logger.LogWarning(
                     "DuckDBSqlProcessor: Unhandled canonical Arrow extension '{Extension}' on field '{Field}'. Falling back to physical type.",
-                    ext, f.Name);
+                    extension.Name, field.Name);
             }
         }
+
+        var source = new DuckDbArrowTableSource(
+            conn.NativeConnection, $"__dtp_scan_{_sources.Count + 1}", alias, schema, refBatches, stream, ct, _logger);
+        _sources.Add(source);
+        return source;
     }
+
+    // Gives the query its source under the alias it knows it by: a view reads the source in place, a temporary
+    // table takes its rows now.
+    private Task ExposeAsync(DuckDBConnection conn, string kind, DuckDbArrowTableSource source, CancellationToken ct)
+    {
+        _logger.LogDebug("DuckDBSqlProcessor: Exposing '{Alias}' as a {Kind} over table function {Function}", source.Alias, kind, source.FunctionName);
+        return ExecuteAsync(conn, $"CREATE {kind} {QuoteIdentifier(source.Alias)} AS SELECT * FROM {source.FunctionName}()", ct);
+    }
+
+    private static async Task ExecuteAsync(DuckDBConnection conn, string sql, CancellationToken ct)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = sql;
+        await cmd.ExecuteNonQueryAsync(ct);
+    }
+
+    internal static bool CanMaterializeAsTempTable(Schema schema) => schema.FieldsList.All(CanMaterializeField);
+
+    private static bool CanMaterializeField(Field field)
+        => (!ArrowExtensionInfo.TryRead(field, out var extension) || extension.Is("arrow.uuid"))
+            && (field.DataType is not NestedType nested || nested.Fields.All(CanMaterializeField));
+
+    private static long EstimateBatchBytes(List<RecordBatch> batches)
+        => batches.Sum(batch => batch.Arrays.Sum(column => EstimateArrayDataBytes(column.Data)));
+
+    private static long EstimateArrayDataBytes(ArrayData? data)
+        => data is null
+            ? 0
+            : (data.Buffers?.Sum(buffer => (long)buffer.Length) ?? 0)
+                + (data.Children?.Sum(EstimateArrayDataBytes) ?? 0)
+                + EstimateArrayDataBytes(data.Dictionary);
 
     private static string QuoteIdentifier(string name) => "\"" + name.Replace("\"", "\"\"") + "\"";
 
     // ── Streaming output ─────────────────────────────────────────────────────────────
 
     public IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(CancellationToken ct = default)
-        => _resultReader?.ReadRecordBatchesAsync(ct) ?? EmptyBatches();
-
-    private static async IAsyncEnumerable<RecordBatch> EmptyBatches()
-    {
-        await Task.CompletedTask;
-        yield break;
-    }
+        => _resultReader?.ReadRecordBatchesAsync(ct) ?? AsyncEnumerable.Empty<RecordBatch>();
 
     // ── Disposal ──────────────────────────────────────────────────────────────────────
 
@@ -403,26 +329,17 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
         _conn?.Dispose();
         _conn = null;
 
-        DisposeSources();
-        CleanupSpillDirectory();
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        _resultReader?.Dispose();
-        _resultReader = null;
-
-        if (_conn is not null) { await _conn.DisposeAsync(); _conn = null; }
-
-        DisposeSources();
-        CleanupSpillDirectory();
-    }
-
-    private void DisposeSources()
-    {
         foreach (var source in _sources)
             source.Dispose();
         _sources.Clear();
+
+        CleanupSpillDirectory();
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        Dispose();
+        return ValueTask.CompletedTask;
     }
 
     private void CleanupSpillDirectory()
@@ -439,12 +356,4 @@ public sealed class DuckDBSqlProcessor : IStreamReader, ISqlBearing, IDisposable
             _logger.LogDebug(ex, "DuckDBSqlProcessor: Failed to remove temporary directory '{Directory}'", dir);
         }
     }
-
-    // ── Helpers ───────────────────────────────────────────────────────────────────────
-
-    private void ValidateAliases()
-        => SqlProcessorHelpers.ValidateAliases(_mainChannelAlias, _refChannelAliases);
-
-    private static void ValidateSchema(string alias, Schema schema)
-        => SqlProcessorHelpers.ValidateSchema(alias, schema);
 }

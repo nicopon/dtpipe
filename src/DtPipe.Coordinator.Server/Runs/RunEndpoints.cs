@@ -3,7 +3,6 @@ using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server.Access;
 using DtPipe.Coordinator.Server.Cursors;
 using DtPipe.Coordinator.Server.Deployments;
@@ -114,14 +113,8 @@ internal static partial class RunEndpoints
         // when they are named. X-Total-Count is how many runs answer those two filters before the page cuts them, from the page's snapshot.
         api.MapGet("/runs", (string? pipeline, string? state, int? limit, RunJournal journal, HttpContext http) =>
         {
-            RunState? only = null;
-            if (!string.IsNullOrEmpty(state))
-            {
-                // A table of the words, not Enum.TryParse, which takes "1" for a value.
-                only = Enum.GetValues<RunState>().Cast<RunState?>().FirstOrDefault(s => string.Equals(s!.Value.Word(), state, StringComparison.OrdinalIgnoreCase));
-                if (only is null)
-                    return Results.BadRequest(new { error = $"'{state}' is no run state: {string.Join(", ", Enum.GetValues<RunState>().Select(s => s.Word()))}." });
-            }
+            var (only, refusal) = StateWords.RunStateOf(state);
+            if (refusal is not null) return Results.BadRequest(new { error = refusal });
             var (runs, total) = journal.Page(pipeline, Math.Clamp(limit ?? DefaultPage, 1, MaxPage), only);
             http.Response.Headers["X-Total-Count"] = total.ToString(CultureInfo.InvariantCulture);
             return Results.Ok(runs);

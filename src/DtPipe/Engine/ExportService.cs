@@ -1,17 +1,9 @@
-using System.Threading.Channels;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
 using DtPipe.Core.Security;
-using DtPipe.Core.Validation;
 using Microsoft.Extensions.Logging;
-using Apache.Arrow;
-using System.Runtime.CompilerServices;
 using DtPipe.Core.Abstractions.Dag;
-using DtPipe.Core.Infrastructure.Arrow;
-using DtPipe.Core.Pipelines;
-using DtPipe.Configuration;
-using Apache.Arrow.Types;
 using DtPipe.Services;
 
 namespace DtPipe.Engine;
@@ -19,29 +11,21 @@ namespace DtPipe.Engine;
 public class ExportService
 {
     private readonly ILogger<ExportService> _logger;
-    private readonly IExportObserver _observer;
     private readonly ExportRunServices _runServices;
     internal const int HookTimeoutSeconds = 30;
 
     public ExportService(
-        IEnumerable<IStreamReaderFactory> readerFactories,
-        IEnumerable<IDataWriterFactory> writerFactories,
-        IEnumerable<IDataTransformerFactory> transformerFactories,
-        OptionsRegistry optionsRegistry,
         IExportObserver observer,
         ILogger<ExportService> logger,
         HookExecutor hookExecutor,
         MetricsService metricsService,
         SchemaValidationService schemaValidator,
-        PipelineExecutor pipelineExecutor,
         IMemoryChannelRegistry? channelRegistry = null,
         DtPipe.DryRun.SampleReportCollector? reports = null,
         DtPipe.Core.Expressions.IStringContentResolver? resolver = null)
     {
         _logger = logger;
-        _observer = observer;
-        _runServices = new ExportRunServices(observer, logger, hookExecutor, metricsService, schemaValidator,
-            pipelineExecutor, channelRegistry, reports, resolver);
+        _runServices = new ExportRunServices(observer, logger, hookExecutor, metricsService, schemaValidator, channelRegistry, reports, resolver);
     }
 
     /// <param name="alias">The branch of a DAG this is: it names its channel, its summary and its report. Null for a lone branch.</param>
@@ -70,7 +54,7 @@ public class ExportService
         bool silenceInternal = quiet;
         bool outputIsStdio = string.Equals(outputPath, "-", StringComparison.Ordinal);
 
-        var state = new ExportRunState(_runServices, options, providerName, outputPath, pipeline, readerFactory, writerFactory,
+        var state = new ExportRunState(_runServices, options, providerName, pipeline, readerFactory, writerFactory,
             registry, alias, resultsCollector, silenceInternal, outputIsStdio, branchName);
         await state.RunAsync(ct);
     }

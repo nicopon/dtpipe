@@ -1,7 +1,4 @@
-using System.Collections.Generic;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 
 namespace DtPipe.Cli.Agent;
 
@@ -101,4 +98,8 @@ internal sealed class AccumulatingLlmStreamObserver : ILlmStreamObserver
 
     public string? ThinkingOrNull => Thinking.Length > 0 ? Thinking.ToString() : null;
     public string? ContentOrNull => Content.Length > 0 ? Content.ToString() : null;
+
+    /// <summary>The response of a call stopped before its end, and why. It keeps the text so far: the evidence of what the model was doing.</summary>
+    public LlmResponse Stopped(string error, LlmUsage? usage = null) =>
+        new(new ChatMessage("assistant", ContentOrNull), true, error, usage, ThinkingOrNull);
 }
