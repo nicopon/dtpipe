@@ -10,6 +10,7 @@ using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Npgsql;
 using Oracle.ManagedDataAccess.Client;
 using Xunit;
 
@@ -87,6 +88,42 @@ public sealed class ServerCancellationTests
 
         var ended = await read.Should().ThrowAsync<Exception>().WaitAsync(TimeSpan.FromSeconds(40));
         ended.Which.Should().NotBeAssignableTo<OperationCanceledException>();
+    }
+
+    // PostgreSQL sees that a connection is cut when it writes into it: a query no run waits for would hold a backend to its end.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_Query_Of_PostgreSql_That_The_Run_Leaves_Stops_On_The_Server(bool afterItsFirstRows, bool cancelled)
+    {
+        var mark = $"left_{Guid.NewGuid():N}";
+        var silent = $"SELECT count(*) AS {mark} FROM generate_series(1, 200000) a, generate_series(1, 2000000) b WHERE (a + b) % 7 = 3";
+        var query = afterItsFirstRows ? $"SELECT i::bigint AS {mark} FROM generate_series(1, 50000) i UNION ALL {silent}" : silent;
+
+        using var stop = new CancellationTokenSource();
+        await using (var reader = new PostgreSqlReader(Connection("pg"), query, timeout: cancelled ? 0 : 2))
+        {
+            if (cancelled) stop.CancelAfter(TimeSpan.FromSeconds(2));
+            var read = async () =>
+            {
+                await reader.OpenAsync(stop.Token);
+                await foreach (var batch in reader.ReadRecordBatchesAsync(stop.Token)) batch.Dispose();
+            };
+            await read.Should().ThrowAsync<Exception>().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        await using var watch = new NpgsqlConnection(Connection("pg"));
+        await watch.OpenAsync(TestContext.Current.CancellationToken);
+        await using var count = new NpgsqlCommand($"SELECT count(*) FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'COPY%{mark}%'", watch);
+        var running = 1L;
+        for (var attempt = 0; attempt < 20 && running > 0; attempt++)
+        {
+            await Task.Delay(100, TestContext.Current.CancellationToken);
+            running = (long)(await count.ExecuteScalarAsync(TestContext.Current.CancellationToken))!;
+        }
+        running.Should().Be(0, "the server must not run a query the run has left");
     }
 
     [Fact]

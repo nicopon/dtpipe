@@ -176,7 +176,8 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
             throw new InvalidOperationException("Call OpenAsync first.");
 
         var copySql = $"COPY ({_query}) TO STDOUT (FORMAT BINARY)";
-        await using var exporter = await _connection.BeginBinaryExportAsync(copySql, ct);
+        var process = _connection.ProcessID;
+        await using var exporter = await AnswerAsync(process, copySql, () => _connection.BeginBinaryExportAsync(copySql, ct), ct);
 
         // Fixed part of a row's size, from the Arrow schema; variable-width columns add their
         // payload per value through the AddBytes callback below (see the dual bound in the inner loop).
@@ -184,14 +185,41 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
         for (int i = 0; i < Columns.Count; i++)
             fixedBytesPerRow += Apache.Arrow.Ado.ArrowByteSize.FixedWidth(Schema.FieldsList[i].DataType);
 
-        // The exporter reads a cell synchronously, where the token does not reach it: a row whose cells cross two
-        // packets holds the run as long as the query needs for the second.
         Func<Task<(RecordBatch? Batch, bool Ended)>> next = () => ReadBatchAsync(exporter, fixedBytesPerRow, ct);
         while (true)
         {
-            var (batch, ended) = await InterruptibleCall.RunAsync(() => CancelOnTheServer(_connection.ProcessID, copySql), next, ct);
+            var (batch, ended) = await AnswerAsync(process, copySql, next, ct);
             if (batch is not null) yield return batch;
             if (ended) break;
+        }
+    }
+
+    /// <summary>
+    /// What the COPY answers to <paramref name="call"/>. When the run stops waiting for it, cancelled or past its limit,
+    /// Npgsql only leaves the connection, and the server sees that when it next writes into it: it is told to stop the query.
+    /// </summary>
+    /// <remarks>
+    /// It is told while the call still waits too: the exporter reads a cell synchronously, where the token does not reach it,
+    /// and a row whose cells cross two packets holds the run as long as the query needs for the second.
+    /// </remarks>
+    private async Task<T> AnswerAsync<T>(int process, string copySql, Func<Task<T>> call, CancellationToken ct)
+    {
+        Action cancel = () => CancelOnTheServer(process, copySql);
+        try
+        {
+            return await InterruptibleCall.RunAsync(cancel, call, ct);
+        }
+        catch (Exception fault) when (ct.IsCancellationRequested || fault.InnerException is TimeoutException)
+        {
+            try
+            {
+                cancel();
+            }
+            catch (Exception)
+            {
+                // The run reports why it stopped waiting, not why the server could not be told.
+            }
+            throw;
         }
     }
 
@@ -201,9 +229,11 @@ public sealed partial class PostgreSqlReader : IStreamReader, IBatchSizeConfigur
     {
         using var connection = new NpgsqlConnection(_sessionConnectionString);
         connection.Open();
+        // A server that answers no more does not hold the run that stops.
         using var cancel = new NpgsqlCommand(
             "SELECT pg_cancel_backend(pid) FROM pg_stat_activity WHERE pid = @process AND query <> '' AND left(@statement, length(query)) = query",
-            connection);
+            connection)
+        { CommandTimeout = 30 };
         cancel.Parameters.AddWithValue("process", process);
         cancel.Parameters.AddWithValue("statement", statement);
         cancel.ExecuteNonQuery();
