@@ -100,10 +100,12 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     /// <summary>
     /// The conversion every ADO reader hands its rows to, built once <see cref="Columns"/> is set: a column has the type and
     /// the nullability the reader published, so a batch carries the schema a source with no row has. Never leave either
-    /// to the driver's own column schema: the contract of a source then depends on its rows.
+    /// to the driver's own column schema: the contract of a source then depends on its rows. Nor to the type names
+    /// <c>Apache.Arrow.Ado</c> knows, which it reads before it asks the resolver: SQLite takes any word as a declared type.
     /// </summary>
     protected AdoToArrowConfig DeclaredConversion()
         => new AdoToArrowConfigBuilder()
+            .ClearDataTypeNameOverrides()
             .SetTypeResolver(DeclaredTypeResolver)
             .SetNullabilityResolver(col => Published(col)?.IsNullable ?? true)
             .SetTargetBatchSize(BatchSize)
