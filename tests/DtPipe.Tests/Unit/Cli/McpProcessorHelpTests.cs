@@ -21,7 +21,7 @@ public class McpProcessorHelpTests
     private static readonly ComponentCatalog Catalog = ComponentCatalog.Discover(
         typeof(DtPipe.Program).Assembly,
         typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
-        typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly);
+        typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).Assembly);
 
     private static IStreamTransformerFactory[] Processors() => Catalog.StreamTransformers
         .Select(e => (IStreamTransformerFactory)Activator.CreateInstance(e.ImplementationType)!)

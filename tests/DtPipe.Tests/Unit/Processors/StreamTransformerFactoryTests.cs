@@ -146,19 +146,4 @@ public class BranchArgParserTests
         var args = new[] { "--from", "src", "--sql" };
         Assert.Null(BranchArgParser.ExtractValue(args, "--sql"));
     }
-
-    [Fact]
-    public void ExtractAllValues_MultipleOccurrences_ReturnsAll()
-    {
-        var args = new[] { "--ref", "a", "--ref", "b", "--ref", "c" };
-        var values = BranchArgParser.ExtractAllValues(args, "--ref").ToList();
-        Assert.Equal(["a", "b", "c"], values);
-    }
-
-    [Fact]
-    public void ExtractAllValues_NoOccurrence_ReturnsEmpty()
-    {
-        var args = new[] { "--from", "src", "--sql", "SELECT 1" };
-        Assert.Empty(BranchArgParser.ExtractAllValues(args, "--ref"));
-    }
 }

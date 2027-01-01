@@ -43,15 +43,6 @@ public sealed class ComponentCatalog
         => _instances is not null && _instances.TryGetValue(implementationType, out var instance) ? instance : null;
 
     /// <summary>
-    /// Concrete types that exist in an assembly but are intentionally NOT registered:
-    /// another component uses them directly.
-    /// </summary>
-    public static readonly IReadOnlySet<string> ExcludedTypes = new HashSet<string>(StringComparer.Ordinal)
-    {
-        typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).FullName!,
-    };
-
-    /// <summary>
     /// Returns a validated catalog cached per assembly set for the lifetime of the process,
     /// avoiding repeated assembly reflection and instantiation in resident workers.
     /// </summary>
@@ -89,7 +80,6 @@ public sealed class ComponentCatalog
                 {
                     if (type.IsInterface || type.IsAbstract || type.ContainsGenericParameters) continue;
                     if (!seen.Add(type.FullName!)) continue;
-                    if (ExcludedTypes.Contains(type.FullName!)) continue;
 
                     // Host-side DI wrappers (CliProviderFactory & co.) require service
                     // arguments and are registered explicitly instead — never discovered.

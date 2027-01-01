@@ -244,10 +244,8 @@ public class EngineInvariantsTests
             }
 
             // Stream-transformer branch: resolve through the real factory + processor.
-            var transformer = sqlFactory.Create(
-                new[] { "--from", "src", "--sql", "SELECT Id FROM src" },
-                ctx,
-                serviceProvider);
+            var job = new JobDefinition { From = "src", ProviderOptions = new() { ["sql"] = new() { ["query"] = "SELECT Id FROM src" } } };
+            var transformer = sqlFactory.CreateFromJob(job, ctx, serviceProvider);
             return ConsumeTransformerAsync(transformer, sourceRows, ct);
         });
 

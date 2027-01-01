@@ -27,37 +27,39 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
     /// <summary>Its references are drained before DuckDB prepares the query, which gives the branch its schema.</summary>
     public bool SchemaFollowsRows => true;
 
+    public string Description => "Run a DuckDB SQL query over the branches this branch reads (join, aggregate, filter).";
+
+    public string UsageNotes =>
+        """
+        The query runs in DuckDB, never in the SQL dialect of a source or target database.
+        Each alias named by 'from' and 'ref' is a table of that name in the query.
+        Example:
+          main:
+            from: orders
+            ref: [ customers ]
+            provider-options:
+              sql:
+                query: SELECT c.name, sum(o.amount) AS total FROM orders o JOIN customers c ON o.customer_id = c.id GROUP BY c.name
+                duck-init: <optional DuckDB statement run before the query>
+            output: "<adapter>:<target>"
+        Column types are those DuckDB gives the result. An untyped NULL literal takes an integer type,
+        which a text column of the target refuses: write CAST(NULL AS VARCHAR), or the type the target
+        holds. 'dry-run' lists each column whose type differs from the target's.
+        """;
+
     public IReadOnlyList<(string Flag, bool IsBoolean)> CliTriggerFlags => [("--sql", false)];
 
     public bool IsApplicable(string[] branchArgs)
-        => BranchArgParser.ExtractValue(branchArgs, "--sql") != null ||
-           (BranchArgParser.ExtractValue(branchArgs, "--from") != null && BranchArgParser.GetPositionalQuery(branchArgs) != null);
+        => BranchArgParser.ExtractValue(branchArgs, "--sql") != null;
 
     public Dictionary<string, object?>? ExportToProviderOptions(string[] branchArgs)
     {
-        var query = BranchArgParser.ExtractValue(branchArgs, "--sql") ?? BranchArgParser.GetPositionalQuery(branchArgs);
-        if (query == null) return null;
+        if (BranchArgParser.ExtractValue(branchArgs, "--sql") is not { } query) return null;
 
         var options = new Dictionary<string, object?> { ["query"] = query };
         var initSql = BranchArgParser.ExtractValue(branchArgs, "--duck-init");
         if (!string.IsNullOrEmpty(initSql)) options["duck-init"] = initSql;
         return options;
-    }
-
-    public IStreamTransformer Create(string[] branchArgs, BranchChannelContext ctx, IServiceProvider serviceProvider)
-    {
-        var query = BranchArgParser.ExtractValue(branchArgs, "--sql")
-            ?? BranchArgParser.GetPositionalQuery(branchArgs)
-            ?? throw new ArgumentException("--sql <query> or a positional SQL query is required for DuckDBSqlTransformer");
-
-        var from = BranchArgParser.ExtractValue(branchArgs, "--from") ?? "";
-        var refAliases = BranchArgParser.ExtractAllValues(branchArgs, "--ref")
-            .SelectMany(r => r.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-            .ToArray();
-
-        var initSql = BranchArgParser.ExtractValue(branchArgs, "--duck-init");
-
-        return CreateFromOptions(query, from, refAliases, initSql, ctx, serviceProvider);
     }
 
     public IStreamTransformer CreateFromJob(JobDefinition job, BranchChannelContext ctx, IServiceProvider serviceProvider)
@@ -67,29 +69,17 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
         if (string.IsNullOrEmpty(query))
             throw new ArgumentException("provider-options.sql.query is required for the SQL stream processor.");
 
-        var from = job.From ?? "";
-        var refAliases = job.Ref;
-        var initSql = sqlOpts?.GetValueOrDefault("duck-init") as string;
-
-        return CreateFromOptions(query, from, refAliases, initSql, ctx, serviceProvider);
-    }
-
-    // Shared convergence point for the CLI (Create) and YAML (CreateFromJob) surfaces.
-    private static IStreamTransformer CreateFromOptions(
-        string query, string from, string[] refAliases, string? initSql,
-        BranchChannelContext ctx, IServiceProvider serviceProvider)
-    {
         // Only one source streams into a SQL branch; the others are materialized through 'ref'.
-        var sources = from.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var sources = (job.From ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (sources.Length > 1)
             throw new ArgumentException(
-                $"A SQL query takes a single streaming source, but 'from' names several ('{from}'). Keep one there and give " +
+                $"A SQL query takes a single streaming source, but 'from' names several ('{job.From}'). Keep one there and give " +
                 $"the others to 'ref': --from {sources[0]} --ref {string.Join(",", sources[1..])} on the command line, " +
                 $"'from: {sources[0]}' and 'ref: [{string.Join(", ", sources[1..])}]' in a job file.");
 
         var mainAlias = sources.FirstOrDefault() ?? "";
         var mainChannelAlias = ctx.AliasMap.GetValueOrDefault(mainAlias, mainAlias);
-        var refChannelAliases = refAliases
+        var refChannelAliases = job.Ref
             .Select(a => ctx.AliasMap.GetValueOrDefault(a, a))
             .ToArray();
 
@@ -102,10 +92,10 @@ public class DuckDBSqlTransformerFactory : IStreamTransformerFactory
             query: query,
             mainAlias: mainAlias,
             mainChannelAlias: mainChannelAlias,
-            refAliases: refAliases,
+            refAliases: job.Ref,
             refChannelAliases: refChannelAliases,
             logger: loggerFactory.CreateLogger<DuckDBSqlProcessor>(),
-            initSql: initSql,
+            initSql: sqlOpts?.GetValueOrDefault("duck-init") as string,
             resolver: resolver,
             edgesOnly: ctx.EdgesOnly);
 

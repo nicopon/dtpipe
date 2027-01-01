@@ -391,7 +391,7 @@ class Program
         var catalog = ComponentCatalog.DiscoverCached(
             typeof(Program).Assembly,
             typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
-            typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
+            typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).Assembly,
             typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly);
         if (Environment.GetEnvironmentVariable("DTPIPE_DEBUG_CATALOG") == "1")
         {

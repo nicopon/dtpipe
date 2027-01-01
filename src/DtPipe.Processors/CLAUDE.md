@@ -2,8 +2,8 @@
 
 Each processor lives in its own subdirectory (`DuckDB/`, `Merge/`…) with a matching sub-namespace.
 
-`CompositeSqlTransformerFactory` is the DI entry point for `--sql` branches. The only engine is
-DuckDB — `DuckDBSqlTransformerFactory` / `DuckDBSqlProcessor`: Arrow C Data table functions on read
+`DuckDBSqlTransformerFactory` is the DI entry point for `--sql` branches, and DuckDB the only engine
+(`DuckDBSqlProcessor`): Arrow C Data table functions on read
 (`--from` and `--ref`), lazy streaming fetch on write, schema inferred from the prepared statement before
 execution. The fetch goes through the shared DuckDB read path; never reimplement it here
 (`src/DtPipe.Adapters.Shared/CLAUDE.md`).

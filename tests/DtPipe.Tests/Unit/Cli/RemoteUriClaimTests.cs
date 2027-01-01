@@ -38,7 +38,7 @@ public class RemoteUriClaimTests
         var catalog = ComponentCatalog.Discover(
             typeof(DtPipe.Program).Assembly,
             typeof(DtPipe.Adapters.Csv.CsvReaderDescriptor).Assembly,
-            typeof(DtPipe.Processors.Sql.CompositeSqlTransformerFactory).Assembly,
+            typeof(DtPipe.Processors.DuckDB.DuckDBSqlTransformerFactory).Assembly,
             typeof(DtPipe.Transformers.Services.JsEngineProvider).Assembly);
 
         return catalog.Readers.Concat(catalog.Writers)
