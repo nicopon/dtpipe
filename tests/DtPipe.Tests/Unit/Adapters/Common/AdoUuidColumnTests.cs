@@ -49,9 +49,7 @@ public class AdoUuidColumnTests
             foreach (var value in values) table.Rows.Add(value);
 
             Reader = table.CreateDataReader();
-            Columns = [new PipeColumnInfo("id", typeof(Guid), true)];
-            Schema = ArrowSchemaFactory.Create(Columns);
-            Config = DeclaredConversion();
+            Publish([new PipeColumnInfo("id", typeof(Guid), true)]);
             return Task.CompletedTask;
         }
     }

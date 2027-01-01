@@ -128,8 +128,8 @@ holds (`ConcatenatedStreamReader`, local files and object stores alike).
 published is then a stand-in, and whoever compares two schemas judges that column by its name and its nullability alone. Only a
 source that gave no row marks a column, so a contract taken with rows holds no mark and keeps its hash; a reader handed a schema
 that carries marks reads its types off its rows. Never a guess of the type a table would have given.
-An ADO reader builds its batches through `AdoColumnarReader.DeclaredConversion`, never off the driver's column schema. A
-reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
+An ADO reader publishes its columns through `AdoColumnarReader.Publish`, whose schema its batches carry: never the driver's
+column schema. A reader that breaks the rule is corrected itself, never compensated in `ArrowTypeMapper` or in the contract.
 `[CI: SourceSchemaTests, ConcatenatedStreamReaderTests]` `[local: validate_type_conformance.sh — ServerSourceSchemaTests]`
 `[CI: ContractDiffTests, SchemaCompatibilityAnalyzerTests (the mark)]` `[unchecked: a type read off a first row that holds a
 null, or off the first file of a glob; the mark past a SQL step]`

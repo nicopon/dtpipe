@@ -22,7 +22,6 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     protected DbConnection? Connection;
     protected DbCommand? Command;
     protected DbDataReader? Reader;
-    protected AdoToArrowConfig? Config;
 
     private bool _readToEnd;
 
@@ -78,43 +77,15 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
     }
 
     /// <summary>
-    /// Publishes the columns of the open result: their schema, and the conversion its rows are read by. Every ADO reader calls it
-    /// once from <see cref="OpenAsync"/>, so the schema of a batch is the one published.
+    /// Publishes the columns of the open result and their schema, which every batch carries: the one a source with no row has. Every ADO
+    /// reader calls it once from <see cref="OpenAsync"/>. Never leave a type or a nullability to the driver's own column schema: the
+    /// contract of a source then depends on its rows.
     /// </summary>
-    private protected void Publish(IReadOnlyList<PipeColumnInfo> columns)
+    protected void Publish(IReadOnlyList<PipeColumnInfo> columns)
     {
         Columns = columns;
         Schema = ArrowSchemaFactory.Create(columns);
-        Config = DeclaredConversion();
     }
-
-    /// <summary>
-    /// The one type resolver the ADO readers share: a column of the batches is the field <see cref="Columns"/> publishes for it
-    /// (matched by ordinal), its decimal width and its marks included, whatever the driver reports. A column nobody published
-    /// takes the type the driver gives it.
-    /// </summary>
-    protected Func<DbColumn, ArrowTypeResult> DeclaredTypeResolver => col => Published(col)?.Field is { } published
-        ? new ArrowTypeResult(published.DataType, published.HasMetadata ? published.Metadata : null)
-        : ArrowTypeMapper.GetLogicalType(col.DataType ?? typeof(string));
-
-    /// <summary>
-    /// The conversion every ADO reader hands its rows to, built once <see cref="Columns"/> is set: a column has the type and
-    /// the nullability the reader published, so a batch carries the schema a source with no row has. Never leave either
-    /// to the driver's own column schema: the contract of a source then depends on its rows. Nor to the type names
-    /// <c>Apache.Arrow.Ado</c> knows, which it reads before it asks the resolver: SQLite takes any word as a declared type.
-    /// </summary>
-    protected AdoToArrowConfig DeclaredConversion()
-        => new AdoToArrowConfigBuilder()
-            .ClearDataTypeNameOverrides()
-            .SetTypeResolver(DeclaredTypeResolver)
-            .SetNullabilityResolver(col => Published(col)?.IsNullable ?? true)
-            .SetTargetBatchSize(BatchSize)
-            .SetMaxBatchBytes(MaxBatchBytes)
-            .Build();
-
-    /// <summary>The column of <see cref="Columns"/> the driver describes as <paramref name="col"/>, matched by ordinal.</summary>
-    private PipeColumnInfo? Published(DbColumn col)
-        => col.ColumnOrdinal is int i && Columns is { } columns && i >= 0 && i < columns.Count ? columns[i] : null;
 
     public virtual async IAsyncEnumerable<RecordBatch> ReadRecordBatchesAsync(
         [EnumeratorCancellation] CancellationToken ct = default)
@@ -124,7 +95,7 @@ public abstract partial class AdoColumnarReader : IStreamReader, IBatchSizeConfi
 
         // No yield inside a try that catches: the enumerator is driven by hand so the refusal below
         // wraps the read of a batch and never the consumer of the stream.
-        await using var batches = AdoToArrow.ReadToArrowBatchesAsync(Reader, Config, GetConsumerFactory(), ct)
+        await using var batches = AdoToArrow.ReadToArrowBatchesAsync(Reader, Schema, BatchSize, MaxBatchBytes, GetConsumerFactory(), ct)
             .GetAsyncEnumerator(ct);
         Func<Task<bool>> next = () => batches.MoveNextAsync().AsTask();
         while (true)
