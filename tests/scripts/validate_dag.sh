@@ -412,7 +412,7 @@ if [ $EXIT_CODE -eq 0 ]; then
     fail "Duplicate State File: Pipeline should have failed DAG validation, but succeeded."
 fi
 
-if tr -d '\n' < "$A/t15_error.log" | grep -q "Each writer must have its own --state file"; then
+if tr -s '[:space:]' ' ' < "$A/t15_error.log" | grep -qF "Each writer must have its own --state file"; then
     pass "Duplicate State File: Properly rejected before the run."
 else
     echo -e "${RED}  FAIL: Duplicate State File: Failed with unexpected error message:${NC}"
