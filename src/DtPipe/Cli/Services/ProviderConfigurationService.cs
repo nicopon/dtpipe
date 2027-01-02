@@ -119,9 +119,6 @@ public class ProviderConfigurationService
                 _registry.RegisterByType(optionsType, instance);
             }
         }
-
-        // Propagate global --key default to any writer that did not receive a per-branch key
-        PropagateKey(globals?.AllFlags.GetValueOrDefault("--key")?.ToString());
     }
 
     /// <summary>
@@ -227,24 +224,4 @@ public class ProviderConfigurationService
         return ComponentSelector.Matches(raw, factory.ComponentName)
             || factory.CanHandle(raw);
     }
-
-    private void PropagateKey(string? key)
-    {
-        if (string.IsNullOrEmpty(key)) return;
-        foreach (var contributor in _contributors.OfType<IDataWriterFactory>())
-        {
-            var optionsType = contributor.GetSupportedOptionTypes().FirstOrDefault();
-            if (optionsType != null)
-            {
-                var instance = _registry.Get(optionsType);
-                if (instance is IKeyAwareOptions keyAware && string.IsNullOrEmpty(keyAware.Key))
-                {
-                    keyAware.Key = key;
-                    _registry.RegisterByType(optionsType, instance);
-                }
-            }
-        }
-    }
-
 }
-
