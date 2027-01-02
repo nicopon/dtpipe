@@ -21,6 +21,9 @@ internal static class LibraryEndpoints
             DesignValidator validator, DeploymentManager deployments, EventBus bus, CancellationToken ct) =>
         {
             if (Refusal(request.Bindings) is { } malformed) return Results.BadRequest(new { error = malformed });
+            // Judged here, whoever the client is, and before the check, which hands the text to a runner.
+            if (JobSecrets.LibraryRefusal(request.Yaml) is { } secrets)
+                return Results.Json(new LibraryRefused("The job holds a credential as a value: nothing was saved.", secrets), statusCode: StatusCodes.Status422UnprocessableEntity);
             // The check samples each brick on the node its binding names: the one this save carries over the one kept. What a check
             // pins is written with them; a pin the request brings is not read.
             var held = Bindings.Prune(request.Yaml, (await library.GetAsync(id, ct))?.Bindings ?? new Dictionary<string, Binding>());

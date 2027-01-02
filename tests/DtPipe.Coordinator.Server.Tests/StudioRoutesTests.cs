@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using DtPipe.Coordinator.Contracts;
 using DtPipe.Coordinator.Server;
 using DtPipe.Coordinator.Server.Access;
@@ -215,6 +216,36 @@ public sealed class StudioRoutesTests : IDisposable
         Assert.Equal((first.Saved!.Commit, "a:\n  input: x\n"), (doc!.Commit, doc.Yaml));
         Assert.Null(await library.GetAsync("never", Ct));
         Assert.Equal("a:\n  input: z\n", _checked);
+    }
+
+    /// <summary>
+    /// A library keeps its history and its remote a copy, so the server refuses a credential whoever the client is, before the check
+    /// that hands the text to a runner. It says where the credential stands, never what it is.
+    /// </summary>
+    [Theory]
+    [InlineData("read:\n  input: pg:Host=db;Username=u;Password=hunter2witness\n", "read.input")]
+    [InlineData("read:\n  input: 'duck::memory:'\n  provider-options:\n    duck:\n      query: SET s3_secret_access_key='hunter2witness'\n", "read.provider-options.duck.query")]
+    public async Task A_Save_That_Spells_A_Credential_Out_Is_Refused_By_Its_Place_And_Writes_Nothing(string yaml, string place)
+    {
+        using var refused = await Put(As(CoordinatorHost.Designer), "orders", yaml);
+
+        var answer = await refused.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.StatusCode);
+        Assert.DoesNotContain("hunter2witness", answer);
+        var body = JsonSerializer.Deserialize<LibraryRefused>(answer, JsonSerializerOptions.Web);
+        Assert.Contains("a credential as a value: nothing was saved", body!.Error);
+        Assert.StartsWith(place + ": ", body.Report);
+        Assert.Null(_checked);
+        Assert.Null(await _host.Services.GetRequiredService<PipelineLibrary>().GetAsync("orders", Ct));
+    }
+
+    [Fact]
+    public async Task A_Save_That_Points_At_Its_Credentials_Is_Taken()
+    {
+        const string yaml = "read:\n  input: pg:Host=db;Username=u;Password=${{PG_PASSWORD}}\n"
+            + "  provider-options:\n    pg:\n      query: SET s3_secret_access_key='${{keyring://aws-key}}'\n";
+
+        Assert.Equal(HttpStatusCode.OK, (await Save("orders", yaml)).Status);
     }
 
     private const string Orders = "a:\n  input: brick:n1/orders\n";

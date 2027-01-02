@@ -31,6 +31,9 @@ Proxy requirements:
   never logs it.
 - Restrict access to container inspection (`docker inspect`, pod specs) wherever secrets are passed
   as environment variables.
+- The library keeps every version of a pipeline, and its remote a copy. A save that holds a
+  credential as a value is refused (422), whichever client sends it, and the refusal names where it
+  stands: write `${{NAME}}` or `keyring://alias`. It knows common keys only.
 
 ## What leaves a data node
 

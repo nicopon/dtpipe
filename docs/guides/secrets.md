@@ -64,7 +64,8 @@ main:
   sampling-rate: 1
 ```
 
-The file is safe to commit. A password you typed as a literal is exported as a literal.
+The file is safe to commit. A password you typed as a literal is exported as a literal, and a
+coordinator refuses to save such a job in its library.
 
 ## What dtpipe prints
 
