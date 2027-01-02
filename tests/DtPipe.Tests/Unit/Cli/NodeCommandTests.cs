@@ -120,4 +120,27 @@ public sealed class NodeCommandTests
         Assert.Empty(bricks);
         Assert.Contains("provider-options.delta-writer.key", refusal);
     }
+
+    /// <summary>A step names the columns it writes or hides, and one called like a credential is the first a job has to hide.</summary>
+    [Theory]
+    [InlineData("mask", "password", "'***'")]
+    [InlineData("\"null\"", "token", "~")]
+    [InlineData("overwrite", "secret", "hidden")]
+    [InlineData("compute", "key", "row.id * 2")]
+    public void A_Column_Of_A_Step_Is_No_Credential_Whatever_Its_Name(string type, string column, string written)
+    {
+        var (bricks, refusal) = NodeBricks.Read($"a:\n  input: csv:c.csv\n  transformers:\n    - type: {type}\n      mappings: {{ {column}: {written} }}\n");
+
+        Assert.Null(refusal);
+        Assert.Single(bricks);
+    }
+
+    [Fact]
+    public void A_Credential_Written_Into_A_Step_Is_Still_Refused()
+    {
+        var (bricks, refusal) = NodeBricks.Read("a:\n  input: csv:c.csv\n  transformers:\n    - type: overwrite\n      mappings: { source: Password=hunter2 }\n");
+
+        Assert.Empty(bricks);
+        Assert.Contains("transformers.mappings.source", refusal);
+    }
 }

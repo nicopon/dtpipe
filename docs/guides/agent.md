@@ -88,8 +88,8 @@ feedback) for diagnostics.
 
 ## Pitfalls
 
-- Unknown credential parameter names are not flagged; columns named like credentials may trigger a
-  prompt.
+- Unknown credential parameter names are not flagged; a query that compares a column named like a
+  credential may trigger a prompt.
 - A job with a coordinator brick is checked and previewed by the agent only while you are signed in
   to the coordinator: the preview is the page's own, the node's first rows reach the model like any
   source's and a sink brick writes a throwaway file. Signed out, `validate-yaml-job` and `dry-run`

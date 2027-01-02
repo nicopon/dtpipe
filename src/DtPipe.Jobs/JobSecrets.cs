@@ -52,19 +52,19 @@ public static class JobSecrets
         foreach (var (path, value) in Scalars(branch, ""))
         {
             var key = path[(path.LastIndexOf('.') + 1)..];
-            if (Judged(value) || (!IsKeyColumns(path) && Judged($"{key}={value}"))) yield return path;
+            if (Judged(value) || (!NamesColumns(path) && Judged($"{key}={value}"))) yield return path;
         }
     }
 
     /// <summary>
-    /// A component's <c>key</c>, the YAML of <c>--key</c>, names the columns an Upsert or an Ignore matches rows by, never a
-    /// credential: judged with its name it reads as one, and refuses every brick that upserts. Its value is still judged alone.
+    /// Where the words of a credential are those of a column: under a step's <c>mappings:</c>, whose keys are the columns it writes or
+    /// hides, and a component's <c>key</c>, the YAML of <c>--key</c>, which names the columns an Upsert or an Ignore matches rows by.
+    /// Judged with its name, a value there refuses the step that masks a column called <c>password</c>, and every brick that upserts.
+    /// It is still judged alone.
     /// </summary>
-    private static bool IsKeyColumns(string path)
-    {
-        var segments = path.Split('.');
-        return segments is [JobKeys.ProviderOptions, _, var name] && name.Equals("key", StringComparison.OrdinalIgnoreCase);
-    }
+    private static bool NamesColumns(string path)
+        => path.StartsWith($"{JobKeys.Transformers}.mappings.", StringComparison.Ordinal)
+            || path.Split('.') is [JobKeys.ProviderOptions, _, var name] && name.Equals("key", StringComparison.OrdinalIgnoreCase);
 
     private static bool Judged(string text) => SecretText.CarriesLiteral(text);
 

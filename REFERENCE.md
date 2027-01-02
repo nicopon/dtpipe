@@ -2035,7 +2035,8 @@ new job when none is open. Guide: [The agent](./docs/guides/agent.md).
   the agent gives lands on its steps, unsaved; a change of yours since it last read them is kept. A
   job that holds a credential value (`Password=…`) is held behind a card that names where, never the
   value, and asks whether to send it or stop the turn; `read-job` asks the same. The check is
-  best-effort: a credential under an unknown key passes, and a column named like one is flagged.
+  best-effort: a credential under an unknown key passes, and a query that compares a column named
+  like one is flagged.
   `${{NAME}}` and `keyring://` references pass.
 - **What the tools read goes to the model's address**, schemas and rows included. The panel shows
   the provider and the address, read only, and warns when the address is not this machine. The key
