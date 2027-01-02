@@ -228,8 +228,9 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   **A credential written as a value is refused before anything is sent** (`JobSecrets.LibraryRefusal`, in `DtPipe.Jobs`):
   a 422 with the same `{ error, report }` shape, the report naming each `branch.path` and never the value, and advising
   `JobSecrets.UseAReference`. A library is shared and keeps its history, so a published secret cannot be taken back. The judge is
-  best-effort in both directions, and the coordinator does not repeat the check.
-  `[CI: StudioPublishTests]` `[unchecked: a client that publishes without the studio]`
+  best-effort in both directions. `/api/publish/check` gives the same report before it samples a brick, and the coordinator judges
+  every save again, for a client that is not the studio.
+  `[CI: StudioPublishTests, StudioPublicationCheckTests]`
 - **A command line imports through `--export-job`'s own path.** `POST /api/import` takes the
   arguments as the array the page split (never one string to cut here) and answers the text
   `CommandLineJob.Export` gives, which `Program.cs` shares for its refusal of `--bind-input`/

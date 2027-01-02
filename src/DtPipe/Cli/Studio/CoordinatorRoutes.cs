@@ -163,8 +163,9 @@ internal sealed class CoordinatorRoutes(
     }
 
     /// <summary>
-    /// What a publication of a job would refuse, judged as the coordinator's runner judges it (<see cref="PublicationCheck"/>):
-    /// the job saved in the folder (<c>path</c> and the <c>hash</c> the page saved) or the cards' composition (<c>yaml</c>).
+    /// What a publication of a job would refuse: a credential it holds as a value, then what the coordinator's runner refuses
+    /// (<see cref="PublicationCheck"/>). The job is the one saved in the folder (<c>path</c> and the <c>hash</c> the page saved) or the
+    /// cards' composition (<c>yaml</c>).
     /// Each source brick is bound to the first row its node sends through the coordinator, as a publication's check samples it,
     /// and each sink brick to a throwaway file. Only while a person is signed in: a brick's rows come through the coordinator,
     /// and a verdict without them would be another check. Asked by the page, never at each edit: it starts a process.
@@ -215,6 +216,7 @@ internal sealed class CoordinatorRoutes(
 
     private async Task<PublicationVerdict> JudgeForPublicationAsync(CoordinatorLink link, string yaml, CancellationToken ct)
     {
+        if (JobSecrets.LibraryRefusal(yaml) is { } secrets) return new PublicationVerdict(false, secrets);
         var catalog = link.Catalog ?? new BrickCatalogView([], []);
         IReadOnlyDictionary<string, BrickReference> references;
         try { references = BrickRef.In(JobYaml.Parse(yaml)); }

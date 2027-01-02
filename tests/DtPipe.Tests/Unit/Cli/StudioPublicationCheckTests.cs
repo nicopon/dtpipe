@@ -112,6 +112,22 @@ public sealed class StudioPublicationCheckTests : IAsyncLifetime
         if (said is not null) Assert.Contains(said, report);
     }
 
+    /// <summary>The runner takes this job and the library does not: the verdict names the place, and no brick is read for it.</summary>
+    [Fact]
+    public async Task A_credential_written_as_a_value_is_refused_by_its_place_before_any_row_is_asked_for()
+    {
+        await SignInAsync();
+
+        var (status, verdict) = await CallAsync(HttpMethod.Post, "/api/publish/check",
+            new { yaml = Job(query: "SELECT *, 'api_key=hunter2witness' AS note FROM src") });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.False(verdict.GetProperty("ok").GetBoolean(), verdict.ToString());
+        Assert.StartsWith("q.provider-options.sql.query: ", verdict.GetProperty("report").GetString());
+        Assert.DoesNotContain("hunter2witness", verdict.ToString());
+        Assert.Equal(0, _fakes.SampleCalls);
+    }
+
     [Fact]
     public void The_child_is_this_dtpipe_started_through_the_host_that_runs_it()
     {
