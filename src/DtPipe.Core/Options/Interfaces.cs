@@ -46,8 +46,8 @@ public interface IQueryAwareOptions
 }
 
 /// <summary>
-/// Implemented by writer options that accept a keyring alias.
-/// Allows ProviderConfigurationService to propagate the global --key without reflection.
+/// Implemented by writer options that take the key columns of a row.
+/// Allows ProviderConfigurationService to hand over the --key of the branch to options that declare no flag for it.
 /// </summary>
 public interface IKeyAwareOptions
 {

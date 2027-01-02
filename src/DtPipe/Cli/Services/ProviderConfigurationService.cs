@@ -3,6 +3,7 @@ using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Processors;
 
 
 namespace DtPipe.Cli.Services;
@@ -104,6 +105,10 @@ public class ProviderConfigurationService
                     foreach (var f in contributor.GetFlagDefs()) tempRegistry.Register(f);
                     Pipeline.OptionBinder.BindCli(instance, stageArgs, tempRegistry,
                         strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
+
+                    // A writer whose options declare no flag for the key is given the one its own arguments hold.
+                    if (isWriter && instance is IKeyAwareOptions { Key: null or "" } keyed)
+                        keyed.Key = BranchArgParser.ExtractValue(stageArgs, "--key") ?? BranchArgParser.ExtractValue(stageArgs, "-k");
 
                     foreach (var extraType in activeOptionTypes.Skip(1))
                     {

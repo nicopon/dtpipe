@@ -96,4 +96,40 @@ public sealed class BranchFlagScopeTests : IDisposable
         Assert.Equal("two", options.Get<DuckDbWriterOptions>().Table);
         Assert.Null(options.Get<DuckDbWriterOptions>().Key);
     }
+
+    [Fact]
+    public void A_writer_whose_options_declare_no_flag_for_the_key_is_given_the_one_of_its_branch()
+    {
+        var (line, jobs, contexts) = Read(
+            "-i", "generate:1", "--alias", "a", "-o", "keyed:a", "--key", "id",
+            "-i", "generate:1", "--alias", "b", "-o", "keyed:b", "-k", "code",
+            "-i", "generate:1", "--alias", "c", "-o", "keyed:c");
+
+        string? KeyOf(string alias)
+        {
+            var options = new OptionsRegistry();
+            new ProviderConfigurationService([new CliDataWriterFactory(new KeyedWriter(), options, _services)], options)
+                .BindOptions(jobs[alias], contexts[alias], line.Globals);
+            return options.Get<KeyedOptions>().Key;
+        }
+
+        Assert.Equal(("id", "code", null), (KeyOf("a"), KeyOf("b"), KeyOf("c")));
+    }
+
+    private sealed class KeyedWriter : IProviderDescriptor<IDataWriter>
+    {
+        public string ComponentName => "keyed";
+        public string Category => "Writer Options";
+        public Type OptionsType => typeof(KeyedOptions);
+        public bool RequiresQuery => false;
+        public bool CanHandle(string connectionString) => connectionString.StartsWith("keyed:", StringComparison.Ordinal);
+        public IDataWriter Create(string connectionString, object options, IServiceProvider serviceProvider) => throw new NotSupportedException();
+    }
+
+    private sealed class KeyedOptions : IWriterOptions, IKeyAwareOptions
+    {
+        public static string Prefix => "keyed";
+        public static string DisplayName => "Keyed Writer";
+        public string? Key { get; set; }
+    }
 }
