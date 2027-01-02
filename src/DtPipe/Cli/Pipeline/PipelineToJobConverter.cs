@@ -177,7 +177,7 @@ public static class PipelineToJobConverter
         return DeriveEngineSettings(globals, branch.Flags).ApplyTo(job);
     }
 
-    /// <summary>The engine controls of a branch: its own flag, else the last one given on the line.</summary>
+    /// <summary>The engine controls of a branch: its own flag, else the one the line gives for every branch.</summary>
     private static BranchEngineSettings DeriveEngineSettings(GlobalOptions globals, IReadOnlyDictionary<string, List<string>> branchFlags)
     {
         string? Own(string flag) => branchFlags.GetValueOrDefault(flag)?.LastOrDefault();
@@ -196,19 +196,19 @@ public static class PipelineToJobConverter
             Prefix: Text("--prefix"),
             Cursor: Text("--cursor"),
             State: Text("--state"),
-            Checkpoint: Text("--checkpoint"),
-            FromCheckpoint: Text("--from-checkpoint"),
-            ContractSave: Text("--contract-save"),
-            FromContract: Text("--from-contract"))
+            // From here the branch's own flags alone: each names an artefact or a source of one branch.
+            Checkpoint: Own("--checkpoint"),
+            FromCheckpoint: Own("--from-checkpoint"),
+            ContractSave: Own("--contract-save"),
+            FromContract: Own("--from-contract"))
         {
-            // The branch's own flags alone: a schema describes one source, so none is a default for the others.
             SchemaLoad = Own("--" + DtPipe.Contracts.DeclaredSchema.Key),
             SchemaLoadMode = Own("--" + DtPipe.Contracts.DeclaredSchema.ModeKey),
         };
     }
 
-    /// <summary>The value the line gave <paramref name="flag"/> last, on whichever branch.</summary>
-    private static string? OnTheLine(GlobalOptions globals, string flag) => globals.AllFlags.GetValueOrDefault(flag)?.ToString();
+    /// <summary>The value the line gives <paramref name="flag"/> for every branch.</summary>
+    private static string? OnTheLine(GlobalOptions globals, string flag) => globals.LineFlags.GetValueOrDefault(flag)?.ToString();
 
     private static T? Number<T>(string? text) where T : struct, IParsable<T>
         => T.TryParse(text, CultureInfo.InvariantCulture, out var value) ? value : null;

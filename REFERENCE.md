@@ -1066,6 +1066,21 @@ Neither `--sql` nor boolean processor flags (e.g. `--merge`) trigger a split, an
 `--job`: it is given once per command line, `-j` being the same flag, and a second one is refused
 with both files named. A job file holds as many branches as it declares.
 
+#### A setting belongs to its branch
+
+A flag applies to the branch it is written on and to no other: after the last `-o`, `--limit 1`
+limits that branch, not the source it reads. Written before the first `-i`, the engine controls
+`--limit`, `--batch-size`, `--max-batch-bytes`, `--sampling-rate`, `--sampling-seed` and `--prefix`
+apply to every branch, and a later branch may give its own:
+
+```bash
+# Counts 100 rows and writes one
+dtpipe -i generate:100 --alias a --from a --sql "SELECT count(*) AS c FROM a" -o out.csv --limit 1
+
+# Reads two rows of each source
+dtpipe --limit 2 -i generate:10 -o a.csv -i generate:10 -o b.csv
+```
+
 #### Duplicate flags are an error
 
 A flag of the branch itself — the DAG flags (`--alias`, `--ref`, `-o`) and the engine controls

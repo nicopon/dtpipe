@@ -24,6 +24,11 @@ Implicit branch split — exactly two tokens:
 Neither `--sql` nor boolean processor flags (`--merge`) split. Each processor declares its trigger
 flags via `IStreamTransformerFactory.CliTriggerFlags`.
 
+**A flag is the setting of the branch it stands on and of no other.** `GlobalOptions.LineFlags`, the
+default of every branch, holds the global flags and the engine controls of `EngineOverrideFlags.All`
+written before the first `-i` or `--from`. A flag of a branch put there too would reach the branches
+it reads: a `--limit` on the output would stop its source, with exit 0. `[CI: BranchFlagScopeTests]`
+
 `--job` / `-j` opens no branch: it is a global flag, and the lexer refuses a second one, naming both
 files, since a command line runs one job file (a job file itself holds as many branches as it
 declares). The file is the source of the branches: `PipelineToJobConverter.ConvertFromJobFile` never

@@ -10,7 +10,6 @@ public record GlobalOptions
     public string? LogPath { get; init; }
     public string? JobFile { get; init; }
     public string? ExportJobFile { get; init; }
-    public bool IgnoreNulls { get; init; }
     public string? DryRunInteractiveBranch { get; set; }
 
     /// <summary>--session &lt;name&gt;. Head of the session precedence chain (see SessionResolver).</summary>
@@ -52,8 +51,11 @@ public record GlobalOptions
     /// </summary>
     public bool Quiet { get; init; }
 
-    /// <summary>All raw flag values (key→value) for passthrough to PipelineToJobConverter.</summary>
-    public IReadOnlyDictionary<string, object?> AllFlags { get; init; } = new Dictionary<string, object?>(System.StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// What the line gives for all its branches, raw, by flag: its global flags, and the engine controls of
+    /// <see cref="EngineOverrideFlags"/> written before the first branch. A branch's own flag is in <see cref="BranchSpec.Flags"/> and wins.
+    /// </summary>
+    public IReadOnlyDictionary<string, object?> LineFlags { get; init; } = new Dictionary<string, object?>(System.StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
