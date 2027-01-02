@@ -98,6 +98,9 @@ public class CsvStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBatc
 
         // Build column parsers from --column-types option (or auto-inferred types)
         var typeOverrides = TextColumnTypes.Declared(_options.ColumnTypes);
+        if (_headers.Length > 0 && typeOverrides.Keys.Except(_headers, StringComparer.OrdinalIgnoreCase).ToList() is { Count: > 0 } missing)
+            throw new InvalidOperationException(
+                $"CSV: --column-types names a column {TextDecoding.SourceName(_input.DisplayName)} does not have: {string.Join(", ", missing.Select(name => $"'{name}'"))}. It has: {string.Join(", ", _headers)}.");
 
         var unseen = false;
 

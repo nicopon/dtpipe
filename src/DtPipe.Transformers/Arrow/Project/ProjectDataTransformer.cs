@@ -30,9 +30,13 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
             => [.. lists.SelectMany(list => list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
     }
 
+    /// <summary>Whether one of the three lists names a column: a list of commas names none.</summary>
+    internal bool NamesAColumn => _projected is { Count: > 0 } || _dropped.Count > 0 || _renames.Count > 0;
+
     public override ValueTask<IReadOnlyList<PipeColumnInfo>> InitializeAsync(IReadOnlyList<PipeColumnInfo> columns, CancellationToken ct = default)
     {
         if (_projected is null && _dropped.Count == 0 && _renames.Count == 0) return new(columns);
+        NamedColumns.RequireAll("--drop", _dropped, columns);
 
         var byName = new StepColumns(columns);
         var newNames = new Dictionary<int, string>();
@@ -49,7 +53,7 @@ public class ProjectDataTransformer : BaseColumnarTransformer, IRequiresOptions<
                 throw new InvalidOperationException($"Rename source column '{parts[0]}' not found in source schema.");
         }
 
-        // --drop wins over --project: a name both give is not looked for.
+        // --drop wins over --project.
         var ranks = _projected is null
             ? Enumerable.Range(0, columns.Count).Where(rank => !_dropped.Contains(columns[rank].Name))
             : _projected.Where(name => !_dropped.Contains(name)).Select(name => byName.TryFind("--project", name, out var rank) ? rank

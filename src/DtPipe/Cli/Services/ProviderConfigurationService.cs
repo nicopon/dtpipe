@@ -3,6 +3,7 @@ using DtPipe.Cli.Pipeline;
 using DtPipe.Core.Abstractions;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Processors;
 
 
 namespace DtPipe.Cli.Services;
@@ -105,6 +106,10 @@ public class ProviderConfigurationService
                     Pipeline.OptionBinder.BindCli(instance, stageArgs, tempRegistry,
                         strict: globals?.StrictBindings == true, lineFlags: _lineFlags);
 
+                    // A writer whose options declare no flag for the key is given the one its own arguments hold.
+                    if (isWriter && instance is IKeyAwareOptions { Key: null or "" } keyed)
+                        keyed.Key = BranchArgParser.ExtractValue(stageArgs, "--key") ?? BranchArgParser.ExtractValue(stageArgs, "-k");
+
                     foreach (var extraType in activeOptionTypes.Skip(1))
                     {
                         var extraInstance = _registry.Get(extraType);
@@ -119,9 +124,6 @@ public class ProviderConfigurationService
                 _registry.RegisterByType(optionsType, instance);
             }
         }
-
-        // Propagate global --key default to any writer that did not receive a per-branch key
-        PropagateKey(globals?.AllFlags.GetValueOrDefault("--key")?.ToString());
     }
 
     /// <summary>
@@ -227,24 +229,4 @@ public class ProviderConfigurationService
         return ComponentSelector.Matches(raw, factory.ComponentName)
             || factory.CanHandle(raw);
     }
-
-    private void PropagateKey(string? key)
-    {
-        if (string.IsNullOrEmpty(key)) return;
-        foreach (var contributor in _contributors.OfType<IDataWriterFactory>())
-        {
-            var optionsType = contributor.GetSupportedOptionTypes().FirstOrDefault();
-            if (optionsType != null)
-            {
-                var instance = _registry.Get(optionsType);
-                if (instance is IKeyAwareOptions keyAware && string.IsNullOrEmpty(keyAware.Key))
-                {
-                    keyAware.Key = key;
-                    _registry.RegisterByType(optionsType, instance);
-                }
-            }
-        }
-    }
-
 }
-

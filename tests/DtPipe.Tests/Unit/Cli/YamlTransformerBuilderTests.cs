@@ -79,13 +79,9 @@ public class YamlTransformerBuilderTests
         Assert.Contains("seed-row", ex.Message);
     }
 
-    /// <summary>
-    /// A block that sets options and produces no transformer is refused, not skipped. The null
-    /// transformer took its columns from 'mappings:', so 'options: {columns: b}' left the column
-    /// untouched, exit 0, not a word — the pipeline that ran was not the one that was written.
-    /// </summary>
+    /// <summary>A step configured under <c>mappings:</c> takes no column from its options: the refusal says which ones it was given.</summary>
     [Fact]
-    public void An_Options_Block_That_Produces_No_Transformer_Is_Refused()
+    public void An_Options_Block_With_No_Mappings_Is_Refused_By_The_Options_It_Sets()
     {
         var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory();
         var config = Config("null", options: new() { ["columns"] = "b" });
@@ -94,16 +90,6 @@ public class YamlTransformerBuilderTests
 
         Assert.Contains("columns", ex.Message);
         Assert.Contains("mappings", ex.Message);
-    }
-
-    /// <summary>A block with nothing in it asked for nothing; only a block that sets options and
-    /// yields no transformer is a contradiction.</summary>
-    [Fact]
-    public void An_Empty_Block_Is_Still_Skipped_Quietly()
-    {
-        var factory = new DtPipe.Transformers.Arrow.Null.NullDataTransformerFactory();
-
-        Assert.Null(YamlTransformerBuilder.Build(factory, Config("null")));
     }
 
     /// <summary>An option set in the block wins over what the mappings implied.</summary>

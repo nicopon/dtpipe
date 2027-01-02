@@ -133,6 +133,8 @@ come out in any order: add an `--sql` step with an `ORDER BY` if the order matte
 - **A step reads a branch once.** `--from s,s` is refused, and so is a step whose inputs are two
   branches of `s`: one can wait for the other, and the run would never end. Do both in one
   `--sql` step over `s`, or open the source twice: `-i src --alias s1 -i src --alias s2`.
+- **A setting applies to the branch it is written on.** `--limit 1` after the last `-o` limits that
+  branch, not the source it reads. Written before the first `-i`, it applies to every branch.
 - **A flag belongs to the stage it sits in.** Reader options go before the alias, writer options
   after `-o`. A flag given twice in one stage is refused, and so is a branch flag such as
   `--alias` given twice anywhere in the branch.

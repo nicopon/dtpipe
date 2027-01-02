@@ -141,7 +141,9 @@ read: those rows are lost in code 0. `[CI: XmlSampleTests, JsonLStdinPathTests]`
 
 **A name a record carries and the schema has no column for stops the run, naming it**, through `RecordShape` (`DtPipe.Adapters`,
 `Common/`) for every reader whose records name their own fields (JSONL, XML), whether the schema comes from a sample or from a
-declaration: dropped, the value is lost in code 0. `--column-types` alone projects. **A name that differs from a column's by case
+declaration: dropped, the value is lost in code 0. `--column-types` alone projects, and a column it names that no record of the
+sample has, while they hold a value it leaves out, is refused (`RecordShape.RequireColumnsAsync`): misspelled, it reads as null. A
+field the records merely lack is not. `[CI: DeclaredColumnNamesTests]` **A name that differs from a column's by case
 alone is that column**, since discovery merges the two, and a record that gives a value to both is refused, naming them; under a
 schema that declares both, each name is the one spelled so. A reader looks a column up through `ColumnsByName`, never a dictionary
 of its own that ignores case: the value is then read as the column's type and handed on under a name no column has. Never judge

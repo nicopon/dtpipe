@@ -85,7 +85,10 @@ Core/Abstractions declare]`
 - **`Sanitize`** scans text with no grammar (a driver exception, a YAML excerpt, a tool argument)
   for keys that look sensitive. Best-effort by construction.
 
-Both consult the same safe list, so they never disagree about one key.
+Both consult the same safe list, so they never disagree about one key. The vocabulary (the keys, the
+shapes, what is a reference) is `src/shared/SecretText.cs`, an internal class compiled into Core and into
+`DtPipe.Jobs`, whose `JobSecrets` judges a job with it: neither project references the other, and a
+second list would drift.
 
 A value can be a secret by its shape: a coordinator's identity key (`dtp_{client id}_{43 base64url}`)
 is masked by both wherever it stands, under any key or none, and makes `CarriesLiteralSecret` true.

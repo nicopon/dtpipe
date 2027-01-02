@@ -30,8 +30,8 @@ public class ValueTokenParityTests
     {
         var pipeline = MakeLexer().Parse(new[] { "-i", "generate:5", "--sampling-seed", "-5", "--sampling-rate", "-0.5", "-o", "out.csv" });
 
-        Assert.Equal("-5", pipeline.Globals.AllFlags["--sampling-seed"]);
-        Assert.Equal("-0.5", pipeline.Globals.AllFlags["--sampling-rate"]);
+        Assert.Equal(["-5"], pipeline.Branches[0].Flags["--sampling-seed"]);
+        Assert.Equal(["-0.5"], pipeline.Branches[0].Flags["--sampling-rate"]);
     }
 
     [Fact]

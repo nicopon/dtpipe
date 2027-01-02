@@ -20,9 +20,7 @@ public class WindowDataTransformerFactory : TransformerFactoryBase<WindowOptions
     public override bool IsDeclarative => false;
 
     protected override IDataTransformer? CreateFromTypedOptions(WindowOptions options)
-    {
-        return new WindowDataTransformer(options, _jsEngineProvider);
-    }
+        => string.IsNullOrWhiteSpace(options.Script) ? null : new WindowDataTransformer(options, _jsEngineProvider);
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

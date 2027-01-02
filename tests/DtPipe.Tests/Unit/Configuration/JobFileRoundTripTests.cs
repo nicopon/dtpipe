@@ -139,7 +139,7 @@ public class JobFileRoundTripTests
             "--from", "a,b", "--merge", "-o", "merged.csv",
         }, out var parsed);
 
-        Assert.True(parsed.Globals.AllFlags.ContainsKey("--merge"));
+        Assert.True(parsed.Branches[^1].Flags.ContainsKey("--merge"));
 
         var mergeBranch = reparsed.Values.First(j => j.ProviderOptions?.ContainsKey("merge") == true);
         Assert.Equal("a,b", mergeBranch.From);

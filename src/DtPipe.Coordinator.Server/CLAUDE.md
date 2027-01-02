@@ -292,7 +292,10 @@ holds what a host calls and what no domain owns. The rules below name classes, n
   `PUT /api/library/{id}` passes the text as received to `DesignValidator`, after the rights and the
   CSRF header and before `SaveAsync`: a job it refuses answers 422 with `LibraryRefused` (its report),
   and with no runner or no brick node online the check cannot run, so it refuses by name; never a
-  commit that was not checked. It covers the studio and the pages alike, and `PUT /api/library/{id}/bindings`, which
+  commit that was not checked. **A credential written as a value is refused first** (`JobSecrets.LibraryRefusal`, `DtPipe.Jobs`), with
+  the same 422: the history and the remote keep what is saved once, and the check would hand the text to a runner. The report names
+  each `branch.path`, never the value; best-effort, as the studio's own refusal is. A text the library already holds is not judged
+  again: it runs, and its next save is refused. The check covers the studio and the pages alike, and `PUT /api/library/{id}/bindings`, which
   checks the job the library holds under the bindings it receives; `DeleteAsync` and the seeds loaded at
   start check nothing, and the arming checks a seed's references (see "A binding decides"). The push to the library's remote comes after the check and the write, never before. `[CI: StudioRoutesTests] [local: the lab's smoke.py bricks — a library save's check, a sink that refuses]`
 - **A save may say which version it read.** `PUT /api/library/{id}` with `If-None-Match: *` creates

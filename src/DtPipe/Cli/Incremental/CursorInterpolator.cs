@@ -10,7 +10,7 @@ namespace DtPipe.Cli.Incremental;
 
 /// <summary>
 /// Resolves <c>${{cursor://path|default}}</c>: a value given for the run, else the value the state file keeps under the run's key,
-/// else the default. The key is the values of the parameters that key the file's cursor in this run, empty when none does and
+/// else the default, and a token that gives none is refused. The key is the values of the parameters that key the file's cursor in this run, empty when none does and
 /// outside a job file: the loader knows it only once it has linked the job's branches, so a job whose parameters key a cursor is
 /// read once beforehand with its tokens reading nothing (<see cref="Probe"/>), then with each file's key (<see cref="Record"/>).
 /// A token reads the entry of its key exactly and never judges it: the values a kept start is judged against are those the branch
@@ -54,7 +54,7 @@ public sealed class CursorInterpolator : IStringInterpolator
 
         // 2. A token that names no file
         if (!names)
-            return Read(defaultValue ?? "", "the token's default");
+            return Read(defaultValue ?? throw NoStart(expressionBody, "it names no state file"), "the token's default");
         if (EdgesOnlyScope.IsArmed)
             throw new InvalidOperationException(EdgesOnlyScope.FileRefusal);
 
@@ -66,8 +66,19 @@ public sealed class CursorInterpolator : IStringInterpolator
             return Read(entry.Cursor.Value, $"kept in {path}{For(key)}");
 
         // 4. Return default if the file keeps no entry of that key
-        return Read(defaultValue ?? "", $"the token's default: {path} keeps none{For(key)}");
+        return Read(
+            defaultValue ?? throw NoStart(expressionBody, $"the state file '{path}' keeps none{For(key)}"),
+            $"the token's default: {path} keeps none{For(key)}");
     }
+
+    /// <summary>
+    /// The refusal of a token that nothing gives a value: an empty text in its place compares with no row, so the run would end well
+    /// having read none, keep no value, and leave the next one where it stands.
+    /// </summary>
+    private static InvalidOperationException NoStart(string body, string why) => new(
+        $"'${{{{{Scheme}{body}}}}}' has no value to start from: {why}. "
+        + "Write '${{cursor://FILE|VALUE}}', where FILE is the file '--state' names (none in a brick) and VALUE is where the first run starts, "
+        + "such as 0 or 1970-01-01T00:00:00.000. '--cursor-from VALUE' gives one to this run alone.");
 
     /// <summary><paramref name="value"/>, noted with where it came from for the run's output (<see cref="RunInputs"/>).</summary>
     private static string Read(string value, string origin)

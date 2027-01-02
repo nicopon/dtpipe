@@ -3,6 +3,7 @@ using DtPipe.Core.Abstractions;
 using DtPipe.Core.Infrastructure.Arrow;
 using DtPipe.Core.Models;
 using DtPipe.Core.Options;
+using DtPipe.Transformers.Abstract;
 using DtPipe.Transformers.Services;
 
 namespace DtPipe.Transformers.Arrow.Overwrite;
@@ -26,11 +27,8 @@ public class OverwriteDataTransformer : BaseColumnarTransformer, IRequiresOption
         _skipNull = options.SkipNull;
         foreach (var mapping in options.Overwrite)
         {
-            // One with no separator says no value: dropping it would let the column out as it came, without a word.
-            var parts = mapping.Split(Separators, 2);
-            if (parts.Length != 2)
-                throw new InvalidOperationException($"Invalid overwrite format: '{mapping}'. Expected 'COLUMN:value', or 'COLUMN:' to write an empty text.");
-            _staticMappings[parts[0].Trim()] = parts[1];
+            var (column, value) = ColumnMapping.Of("overwrite", mapping, "'COLUMN:value', or 'COLUMN:' to write an empty text", Separators);
+            _staticMappings[column.Trim()] = value;
         }
     }
 

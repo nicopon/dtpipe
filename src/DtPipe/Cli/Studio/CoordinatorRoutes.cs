@@ -131,7 +131,7 @@ internal sealed class CoordinatorRoutes(
         var job = ws.Folder.ReadJob(path);
         if (asked.Hash is null || asked.Hash != job.Hash)
             throw new StudioRefusal(409, $"{path} is not the job saved last: save it, then publish.");
-        if (CoordinatorLink.SecretsRefusal(job.Text) is { } secrets)
+        if (JobSecrets.LibraryRefusal(job.Text) is { } secrets)
         {
             context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
             await StudioHttp.JsonAsync(context, new { error = "the job holds a credential as a value.", report = secrets });
@@ -163,8 +163,9 @@ internal sealed class CoordinatorRoutes(
     }
 
     /// <summary>
-    /// What a publication of a job would refuse, judged as the coordinator's runner judges it (<see cref="PublicationCheck"/>):
-    /// the job saved in the folder (<c>path</c> and the <c>hash</c> the page saved) or the cards' composition (<c>yaml</c>).
+    /// What a publication of a job would refuse: a credential it holds as a value, then what the coordinator's runner refuses
+    /// (<see cref="PublicationCheck"/>). The job is the one saved in the folder (<c>path</c> and the <c>hash</c> the page saved) or the
+    /// cards' composition (<c>yaml</c>).
     /// Each source brick is bound to the first row its node sends through the coordinator, as a publication's check samples it,
     /// and each sink brick to a throwaway file. Only while a person is signed in: a brick's rows come through the coordinator,
     /// and a verdict without them would be another check. Asked by the page, never at each edit: it starts a process.
@@ -195,7 +196,7 @@ internal sealed class CoordinatorRoutes(
     /// What the coordinator's nodes would do with the edges of a job, as the coordinator words it (<see cref="CoordinatorLink.EdgeProtectionsAsync"/>):
     /// the job saved in the folder or the cards' composition, as a publication's check is asked. A read: no process starts, nothing is
     /// kept, and the answer stops nothing, a publication included. The job goes to the coordinator as a publication would send it, so a
-    /// credential written as a value is refused here first, as <see cref="CoordinatorLink.SecretsRefusal"/> words it, and the answer then says the job
+    /// credential written as a value is refused here first, as <see cref="JobSecrets.LibraryRefusal"/> words it, and the answer then says the job
     /// cannot be judged. Only while a person is signed in.
     /// </summary>
     private async Task PublicationEdgesAsync(HttpContext context)
@@ -204,7 +205,7 @@ internal sealed class CoordinatorRoutes(
         if (link.Status().State != CoordinatorLink.SignedIn)
             throw new StudioRefusal(409, "Sign in to the coordinator: what its nodes would do with the job's edges is read from it.");
         var yaml = await JobToJudgeAsync(context);
-        if (CoordinatorLink.SecretsRefusal(yaml) is { } secrets)
+        if (JobSecrets.LibraryRefusal(yaml) is { } secrets)
         {
             await StudioHttp.JsonAsync(context, new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", []));
             return;
@@ -215,6 +216,7 @@ internal sealed class CoordinatorRoutes(
 
     private async Task<PublicationVerdict> JudgeForPublicationAsync(CoordinatorLink link, string yaml, CancellationToken ct)
     {
+        if (JobSecrets.LibraryRefusal(yaml) is { } secrets) return new PublicationVerdict(false, secrets);
         var catalog = link.Catalog ?? new BrickCatalogView([], []);
         IReadOnlyDictionary<string, BrickReference> references;
         try { references = BrickRef.In(JobYaml.Parse(yaml)); }

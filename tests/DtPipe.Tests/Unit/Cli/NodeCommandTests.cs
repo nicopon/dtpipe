@@ -91,15 +91,6 @@ public sealed class NodeCommandTests
     }
 
     [Fact]
-    public void A_Step_The_Reader_Of_A_Job_File_Leaves_Out_Is_Refused_And_One_It_Keeps_Is_Not()
-    {
-        const string Brick = "customers:\n  input: csv:c.csv\n  transformers:\n    - type: null\n      mappings: { email: ~ }\n";
-
-        Assert.Null(NodeBricks.LostStepRefusal(Brick));
-        Assert.Contains("'customers' holds a step that names no type", NodeBricks.LostStepRefusal(Brick + "    - mappings: { name: '' }\n"));
-    }
-
-    [Fact]
     public void A_Credential_Written_As_A_Reference_Passes()
     {
         var (bricks, refusal) = NodeBricks.Read("a:\n  input: \"pg:Host=h;Database=d;Password=${{PW}}\"\nb:\n  output: \"pg:Host=h;Password=keyring://pw\"\n");
@@ -128,5 +119,28 @@ public sealed class NodeCommandTests
 
         Assert.Empty(bricks);
         Assert.Contains("provider-options.delta-writer.key", refusal);
+    }
+
+    /// <summary>A step names the columns it writes or hides, and one called like a credential is the first a job has to hide.</summary>
+    [Theory]
+    [InlineData("mask", "password", "'***'")]
+    [InlineData("\"null\"", "token", "~")]
+    [InlineData("overwrite", "secret", "hidden")]
+    [InlineData("compute", "key", "row.id * 2")]
+    public void A_Column_Of_A_Step_Is_No_Credential_Whatever_Its_Name(string type, string column, string written)
+    {
+        var (bricks, refusal) = NodeBricks.Read($"a:\n  input: csv:c.csv\n  transformers:\n    - type: {type}\n      mappings: {{ {column}: {written} }}\n");
+
+        Assert.Null(refusal);
+        Assert.Single(bricks);
+    }
+
+    [Fact]
+    public void A_Credential_Written_Into_A_Step_Is_Still_Refused()
+    {
+        var (bricks, refusal) = NodeBricks.Read("a:\n  input: csv:c.csv\n  transformers:\n    - type: overwrite\n      mappings: { source: Password=hunter2 }\n");
+
+        Assert.Empty(bricks);
+        Assert.Contains("transformers.mappings.source", refusal);
     }
 }

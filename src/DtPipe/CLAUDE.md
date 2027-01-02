@@ -24,6 +24,11 @@ Implicit branch split — exactly two tokens:
 Neither `--sql` nor boolean processor flags (`--merge`) split. Each processor declares its trigger
 flags via `IStreamTransformerFactory.CliTriggerFlags`.
 
+**A flag is the setting of the branch it stands on and of no other.** `GlobalOptions.LineFlags`, the
+default of every branch, holds the global flags and the engine controls of `EngineOverrideFlags.All`
+written before the first `-i` or `--from`. A flag of a branch put there too would reach the branches
+it reads: a `--limit` on the output would stop its source, with exit 0. `[CI: BranchFlagScopeTests]`
+
 `--job` / `-j` opens no branch: it is a global flag, and the lexer refuses a second one, naming both
 files, since a command line runs one job file (a job file itself holds as many branches as it
 declares). The file is the source of the branches: `PipelineToJobConverter.ConvertFromJobFile` never
@@ -244,8 +249,8 @@ would not read back, prints nothing else on stdout, and with `--out` creates the
   convert to its setting's type prints the setting and the type, never the value: the binder's message repeats it, and a key
   pasted into the wrong setting must not be echoed. Any other failure to start (a state directory that cannot be made) reaches
   the host and keeps that trace; both exit 1. `[CI: PipelineNode.Tests NodeCommandTests]`
-- **A brick holds no credential as a value.** Its version is the hash of its text; `JobSecrets` (the one walk of
-  `ConnectionStringSanitizer.CarriesLiteralSecret`, which the studio's agent shares) judges every scalar of the branch as
+- **A brick holds no credential as a value.** Its version is the hash of its text; `JobSecrets` (`DtPipe.Jobs`, the one walk of
+  a job for literal secrets, which the studio, its agent and the coordinator share) judges every scalar of the branch as
   written, with its key, and a hit stops the start by naming the branch. Best-effort by
   construction, in both directions (the vocabulary is the one `Sanitize` uses): an unknown key passes, a query comparing a
   column named like a credential is refused. The rule a brick's owner keeps is the reference.

@@ -37,7 +37,7 @@ public class CursorAdvisoryTests
         var only = Assert.Single(advisories);
         Assert.Contains("main", only);
         Assert.Contains("order_id", only);
-        Assert.Contains("cursor://", only);
+        Assert.Contains("${{cursor://orders.state.json|VALUE}}", only);
     }
 
     [Fact]

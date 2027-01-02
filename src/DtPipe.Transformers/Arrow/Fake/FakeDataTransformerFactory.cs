@@ -13,9 +13,7 @@ public class FakeDataTransformerFactory : TransformerFactoryBase<FakeOptions>
     public override bool IsDeclarative => true;
 
     protected override IDataTransformer? CreateFromTypedOptions(FakeOptions options)
-    {
-        return new FakeDataTransformer(options);
-    }
+        => options.Fake.Count > 0 ? new FakeDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

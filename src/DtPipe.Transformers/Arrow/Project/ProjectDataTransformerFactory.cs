@@ -14,9 +14,7 @@ public class ProjectDataTransformerFactory : TransformerFactoryBase<ProjectOptio
     public override Type OptionsType => typeof(DtPipe.Transformers.Arrow.Project.ProjectOptions);
 
     protected override IDataTransformer? CreateFromTypedOptions(ProjectOptions options)
-    {
-        return new ProjectDataTransformer(options);
-    }
+        => new ProjectDataTransformer(options) is { NamesAColumn: true } step ? step : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

@@ -13,9 +13,7 @@ public class OverwriteDataTransformerFactory : TransformerFactoryBase<OverwriteO
     public override bool IsDeclarative => true;
 
     protected override IDataTransformer? CreateFromTypedOptions(OverwriteOptions options)
-    {
-        return new OverwriteDataTransformer(options);
-    }
+        => options.Overwrite.Any() ? new OverwriteDataTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config)
     {

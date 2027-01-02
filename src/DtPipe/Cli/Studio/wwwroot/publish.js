@@ -114,7 +114,7 @@ const brokenNote = () => {
 const askPublication = (saved) => Promise.all([checkPublication(saved), judgeEdges(saved)]);
 
 const refusalView = (check) => [
-  el("p", { class: "warn" }, "The dry run refuses this job:"),
+  el("p", { class: "warn" }, "A publication would refuse this job:"),
   el("pre", {}, check.report || ""),
   brickBranches().length ? null
     : el("p", { class: "hint" }, "No step is a coordinator brick: a published job reads and writes bricks."),

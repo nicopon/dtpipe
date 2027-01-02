@@ -23,9 +23,11 @@ public class FilterDataTransformerFactory : TransformerFactoryBase<FilterOptions
 
     protected override IDataTransformer? CreateFromTypedOptions(FilterOptions options)
     {
-        var resolved = options.Filters?.Select(f =>
-            _resolver.ResolveAsync(f).GetAwaiter().GetResult() ?? f
-        ).ToArray();
+        if (options.Filters is not { Length: > 0 } filters) return null;
+
+        var resolved = filters.Select(f => _resolver.ResolveAsync(f).GetAwaiter().GetResult() ?? f).ToArray();
+        if (Array.FindIndex(resolved, string.IsNullOrWhiteSpace) is >= 0 and var empty)
+            throw new InvalidOperationException($"The --filter expression '{filters[empty]}' is empty, and would keep no row. Write one that reads a column, such as 'row.amount > 0'.");
 
         var newOptions = new FilterOptions { Filters = resolved };
         return new FilterDataTransformer(newOptions, _jsEngineProvider);

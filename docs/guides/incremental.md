@@ -18,7 +18,7 @@ dtpipe -i "pg:Host=prod;Database=app;Username=app" \
 |:---|:---|
 | `--cursor COLUMN` | The column to watch, by its name after the steps. dtpipe records the highest value it wrote |
 | `--state PATH` | The file that keeps that value. There is no default path |
-| `${{cursor://PATH\|DEFAULT}}` | In the query, the value from the last run: **this is what filters**. `PATH` is the same file as `--state`; `DEFAULT` is used before the file exists |
+| `${{cursor://PATH\|DEFAULT}}` | In the query, the value from the last run: **this is what filters**. `PATH` is the same file as `--state`; `DEFAULT` is where the first run starts, and that run is refused without it |
 | `--cursor-from VALUE` | Optional: start from this value for one run, for a backfill or a replay |
 
 `--cursor` and `--state` go together, and the query needs the `${{cursor://…}}` filter. Without

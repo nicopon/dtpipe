@@ -24,9 +24,9 @@ public class ExpandDataTransformerFactory : TransformerFactoryBase<ExpandOptions
 
     protected override IDataTransformer? CreateFromTypedOptions(ExpandOptions options)
     {
-        var resolved = options.Expand?.Select(e =>
-            _resolver.ResolveAsync(e).GetAwaiter().GetResult() ?? e
-        ).ToArray();
+        if (options.Expand is not { Length: > 0 } expressions) return null;
+
+        var resolved = expressions.Select(e => _resolver.ResolveAsync(e).GetAwaiter().GetResult() ?? e).ToArray();
         return new ExpandDataTransformer(
             new ExpandOptions { Expand = resolved, ExpandTypes = options.ExpandTypes },
             _jsEngineProvider);

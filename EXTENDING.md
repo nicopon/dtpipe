@@ -289,10 +289,11 @@ Derive from `TransformerFactoryBase<TOptions>` (`DtPipe.Transformers.Abstract`),
   nothing but the rows it receives. Answer `false` for a step that takes a script or a file. A data
   node lets a source brick carry a step only on this answer, so there is no default.
 - `CreateFromTypedOptions(options)` — a transformer from options already bound, whether they came
-  from the command line or a job file.
+  from the command line or a job file, or `null` when they give it nothing to do: the run is then
+  refused, never started without the step.
 - `CreateOptionsFromYaml(TransformerConfig)` — the options a job file's `mappings:` describe, or
-  `null` when there is nothing to build. The caller binds the block's `options:` onto the object
-  you return, by property name.
+  `null` when there is nothing to build, which is refused too. The caller binds the block's
+  `options:` onto the object you return, by property name.
 
 ```csharp
 using DtPipe.Core.Abstractions;
@@ -306,7 +307,7 @@ public class MyTransformerFactory : TransformerFactoryBase<MyTransformerOptions>
     public override bool IsDeclarative => true;
 
     protected override IDataTransformer? CreateFromTypedOptions(MyTransformerOptions options) =>
-        new MyTransformer(options);
+        options.Columns.Any() ? new MyTransformer(options) : null;
 
     public override object? CreateOptionsFromYaml(TransformerConfig config) =>
         config.Mappings is { Count: > 0 }
@@ -330,16 +331,17 @@ anything beyond what `ComponentCatalog.TryGetComponentName` supplies is skipped 
 
 ### Step 5 — YAML syntax
 
-The YAML key must match `ComponentName`. The `mappings` dictionary structure varies by transformer.
+A step names its transformer by `type`, which is the `ComponentName`; one with no `type` is refused.
+The `mappings` dictionary structure varies by transformer.
 
 ```yaml
 transformers:
-  - my:
-      mappings:
-        ColumnA: ~         # key = column name; value semantics depend on transformer
-        ColumnB: someValue
-      options:
-        my-mode: fast      # matches [ComponentOption] names (hyphenated)
+  - type: my
+    mappings:
+      ColumnA: ~         # key = column name; value semantics depend on transformer
+      ColumnB: someValue
+    options:
+      my-mode: fast      # matches [ComponentOption] names (hyphenated)
 ```
 
 ---

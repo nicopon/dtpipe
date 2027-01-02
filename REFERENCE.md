@@ -104,8 +104,8 @@ depend on the context.
 2. **Inline substitution** (applied to the result of step 1):
    - `${{ENV_VAR}}` — substitute an environment variable
    - `${{keyring://alias}}` — substitute an inline keyring secret
-   - `${{cursor://path|default}}` — substitute a cursor value from a state file (with optional
-     default value if the state file does not exist)
+   - `${{cursor://path|default}}` — substitute the cursor value a state file keeps, or the default
+     while it keeps none (without a default, that run is [refused](#incremental-loading))
    - `${{param://name}}` — substitute a parameter the branch declares, from `--params` or its
      default (job files only: [Parameters of a branch](#parameters-of-a-branch))
 
@@ -304,7 +304,7 @@ strings:
 | `--csv-separator` | `","` | CSV field separator |
 | `--csv-has-header` | `false` | Whether the CSV has a header row (default: `true`). Takes `true` or `false`: see [Boolean flags](#boolean-flags) |
 | `--encoding` | `windows-1252` | Encoding of a text source (CSV, JSONL, XML; default: `UTF-8`, or what an XML document declares), a code page included. A byte order mark wins over it. Bytes it does not decode stop the run, naming the line |
-| `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type is refused — see [Type hints](#type-hints) |
+| `--column-types` | `"Id:uuid,Qty:int32"` | Explicit column type declarations for text readers. A hint naming no type, an entry without its `:type` and a column the source does not have are refused — see [Type hints](#type-hints) |
 | `--auto-column-types` | | Infer column types from a sample of rows (size is `--max-sample`, default varies by reader) |
 | `--max-sample` | `500` | Rows sampled to infer schema or column types for a text reader (CSV, JSONL, XML); `0` disables inference. Default: 100 for CSV, 1000 for JSONL and XML. A later JSONL or XML record that holds a key, an element or an attribute the sample did not stops the run, naming it. The rows of the sample are rows of the run, on standard input too. A name that differs from a column's by case alone is that column, and a record that gives a value to both spellings stops the run, unless a schema declares a column for each |
 | `--path` | `"//Product"` | XPath / JSON path for record selection (XML, JsonL) |
@@ -331,6 +331,9 @@ sits in, wherever it falls among the step's flags.
 - **One step holds one value per option.** Giving the same option twice in a step is accepted when
   both values agree and refused when they differ. To run two `--fake` groups with different
   locales or seeds, put another transformer's flag between them, or use a separate branch.
+- **A step with nothing to do is refused.** `--fake-seed 42` alone, or cut off from its `--fake` by
+  another transformer's flag, makes a step that anonymizes nothing: the run stops before it reads,
+  and so does `--drop ","` or an empty `--not-null ""`.
 - **A step's mappings read the columns the step receives.** `--compute "b:1" --compute
   "c:row.b + 1"` fails with `Column 'b' not found`: both are one step, and `b` does not exist yet.
   Put the dependent mapping in a later step — another transformer's flag between the two, or a
@@ -366,7 +369,7 @@ sits in, wherever it falls among the step's flags.
 | `--overwrite` | `"Status:Active"` | Set a static value for every row in a column. `"Status:"`, or `Status: ''` in a job file, writes an empty text; a mapping with no `:` is refused. The value is text and the column becomes a string; for a typed constant use `--compute "Col:12345" --compute-types "Col:int32"` |
 | `--format` | `"Display:{First} {Last}"` | [.NET Composite Format](https://learn.microsoft.com/en-us/dotnet/standard/base-types/composite-formatting) using column names as placeholders. With no format of its own, a date is written `2024-03-01`, a time of day `10:11:12.5` and a timestamp `2024-03-01 10:11:12.123456`. A binary, struct or list value has no text form and is refused, naming the column and the placeholder: render it to text first with `--compute`, or convert it in the SQL query |
 | `--compute` | `"Col:row.A * 2"` | JS expression, returned as is; a body of statements needs `return`. A result of `undefined` is an error, `null` is an empty value |
-| `--compute-types` | `"Col:int32"` | Declare the CLR type of a computed or new column. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
+| `--compute-types` | `"Col:int32"` | Declare the CLR type of a column a `--compute` beside it writes; any other column is refused. Same vocabulary as `--column-types` — see [Type hints](#type-hints) |
 | `--filter` | `"row.Val > 100"` | Drop rows where the JS expression returns falsy. Columns are read off `row`; a name the schema does not carry is an error, not an empty result. Any other error of the script fails the run, except reading a property of a `null` value, which is no match |
 | `--expand` | `"row.Tags.split(',').map(t => ({ ...row, Tag: t }))"` | Expand one row into multiple. Must return an array of **row objects**, `[]` for none: anything else is refused (`undefined`, `null`, a single object, a `Set`, an array of plain values), and so is an object that leaves a column `undefined`; `null` is an empty value |
 | `--expand-types` | `"Tag:string"` | Declare a column `--expand` creates, which every row object then sets. Undeclared keys are not in the output schema and are dropped, with a warning. A key that differs from a column's name by case alone is that column, and a row that sets both (`{ ...row, ID: 9 }` over `id`) stops the run; `--window-script` reads its rows the same way |
@@ -385,6 +388,13 @@ on a fake value.
 
 `--column-types`, `--compute-types` and `--expand-types` share one vocabulary. A hint that names no
 type is **refused**, rather than leaving the column at whatever type it already had.
+
+A column `--column-types` names is one the source has, or the run is refused. A CSV says its columns
+in its header. JSONL and XML say them record by record, and a field that only some records have
+reads as null in the others: a name is refused when none of the first `--max-sample` records has it
+while they hold a value under a name that is not listed, which is how a misspelled or renamed field
+looks. Each file of a glob is held to the names on its own. For a field that a whole file may lack,
+set `--max-sample 0`, which takes the names as they are.
 
 A `datetime` column is a wall clock and a `datetimeoffset` column an instant. On every machine, a
 text with an offset under `datetime` reads as its UTC value, and a text with no offset under
@@ -467,7 +477,7 @@ when each value is written as one, and a `string` when not, so a number is never
 |:---|:---|:---|
 | `--rename` | `"OldName:NewName"` | Rename a column |
 | `--project` | `"Id,Name,Email"` | Keep only these columns (whitelist) |
-| `--drop` | `"InternalId"` | Remove a column (blacklist) |
+| `--drop` | `"InternalId"` | Remove a column (blacklist). A column the incoming rows do not have is refused |
 
 ### Collection columns
 
@@ -1056,6 +1066,21 @@ Neither `--sql` nor boolean processor flags (e.g. `--merge`) trigger a split, an
 `--job`: it is given once per command line, `-j` being the same flag, and a second one is refused
 with both files named. A job file holds as many branches as it declares.
 
+#### A setting belongs to its branch
+
+A flag applies to the branch it is written on and to no other: after the last `-o`, `--limit 1`
+limits that branch, not the source it reads. Written before the first `-i`, the engine controls
+`--limit`, `--batch-size`, `--max-batch-bytes`, `--sampling-rate`, `--sampling-seed` and `--prefix`
+apply to every branch, and a later branch may give its own:
+
+```bash
+# Counts 100 rows and writes one
+dtpipe -i generate:100 --alias a --from a --sql "SELECT count(*) AS c FROM a" -o out.csv --limit 1
+
+# Reads two rows of each source
+dtpipe --limit 2 -i generate:10 -o a.csv -i generate:10 -o b.csv
+```
+
 #### Duplicate flags are an error
 
 A flag of the branch itself — the DAG flags (`--alias`, `--ref`, `-o`) and the engine controls
@@ -1175,6 +1200,10 @@ branch-name:
 
 ### Transformer YAML reference
 
+Each step is an entry of `transformers:` that names its `type` and what it does, under `mappings:`
+or in its `options:`. One that lacks either is refused before the run: skipped, it would let out as
+it came the value it was written to hide.
+
 | Transformer | YAML key structure | Notes |
 |:---|:---|:---|
 | `fake` | `mappings: {col: dataset.method}` + `options: {locale, seed, seed-column, seed-row, skip-null}` | A mapped column that the incoming rows do not have is **created**; a value that is not a known faker path is **refused** |
@@ -1187,7 +1216,7 @@ branch-name:
 | `filter` | `mappings: {expression: ~}` | JS boolean expression, carried by the key |
 | `expand` | `mappings: {expression: ~}` | Carried by the key; must return an array of objects |
 | `window` | `options: {count: N, script: "..."}` | Mapping values are taken as script lines when no `script` option is set |
-| `project` | `options: {project: "a,b", drop: "c", rename: "Old:New"}` | One transformer covers all three; `--export-job` emits this shape |
+| `project` | `options: {project: "a,b", drop: "c", rename: "Old:New"}` | One transformer covers all three; `--export-job` emits this shape; a column to keep or to drop the incoming rows do not have is refused |
 
 An `options:` key is the **property name**, which is not always the command-line flag: the compute
 output type is `--compute-types` on the command line and `compute-types` in YAML, but DuckDB's init
@@ -1626,6 +1655,11 @@ Incremental loading uses two key mechanisms:
 2. **Query Interpolation**: The SQL query uses the `${{cursor://path|default}}` resolver to filter
    for records greater than (or equal to) the last saved value.
 
+`path` is the file `--state` names, and `default` is where the run starts while that file keeps no
+value: `0`, or `1970-01-01T00:00:00.000`. A token with no `|default` stops such a run with exit code
+`1`, naming the file, since an empty text in its place selects no row, and a run that reads no row
+saves no value. To start from an empty text all the same, write the `|` with nothing after it.
+
 ### CLI Flags
 
 - `--cursor COLUMN` — Specifies the column to observe for tracking the maximum value (e.g.
@@ -2001,7 +2035,8 @@ new job when none is open. Guide: [The agent](./docs/guides/agent.md).
   the agent gives lands on its steps, unsaved; a change of yours since it last read them is kept. A
   job that holds a credential value (`Password=…`) is held behind a card that names where, never the
   value, and asks whether to send it or stop the turn; `read-job` asks the same. The check is
-  best-effort: a credential under an unknown key passes, and a column named like one is flagged.
+  best-effort: a credential under an unknown key passes, and a query that compares a column named
+  like one is flagged.
   `${{NAME}}` and `keyring://` references pass.
 - **What the tools read goes to the model's address**, schemas and rows included. The panel shows
   the provider and the address, read only, and warns when the address is not this machine. The key
@@ -2022,7 +2057,7 @@ must list you, and `Coordinator:Studio:ClientId` names the studio's client.
 |:---|:---|
 | Palette | Offers the bricks of the coordinator's nodes, searchable (title, id, node, parameter name, enum value) and filterable (with parameters, with a cursor, sources, sinks), folded by group then node (by node alone when the coordinator sends no group), an offline node greyed out, with each node's dtpipe version. A brick shows sliders and the number of parameters it declares, and one bookmark with its role when its node announced a cursor; a dashed bookmark with `?` is a node that does not say |
 | Brick card and inspector | A brick's card shows one `name=value` chip per parameter: the value chosen in **Variables**, else the node's default in italics, else `name=unset`. The inspector lists the parameters as announced and the cursor (role, column or token); values are chosen in **Variables** only |
-| **Publish** | Sends the saved job to the library through a modal dialog under an id you choose, after runner and edge pre-checks. Replaces only the version you last read; on conflict (412), shows a diff to pull first or overwrite. A deployed pipeline keeps running its armed version until deployed again |
+| **Publish** | Sends the saved job to the library through a modal dialog under an id you choose, after runner and edge pre-checks. A job that holds a credential as a value is refused, naming where. Replaces only the version you last read; on conflict (412), shows a diff to pull first or overwrite. A deployed pipeline keeps running its armed version until deployed again |
 | **Library** panel | Separate left-bar panel listing the coordinator's pipelines with **Preview** (read-only), **Pull…** (with target path and collision options), **Open local**, and **Pull update…** (with line diff) |
 
 A preview with bricks reads at most 100 rows of each source brick through the coordinator; a sink

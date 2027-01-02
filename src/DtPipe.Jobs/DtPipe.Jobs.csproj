@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The vocabulary of a credential, which DtPipe.Core compiles too: neither references the other. -->
+    <Compile Include="..\shared\SecretText.cs" Link="SecretText.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 

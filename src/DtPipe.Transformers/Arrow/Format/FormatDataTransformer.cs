@@ -46,8 +46,8 @@ public sealed partial class FormatDataTransformer : BaseColumnarTransformer, IRe
         _skipNull = options.SkipNull;
         foreach (var mapping in options.Format)
         {
-            var parts = mapping.Split(':', 2);
-            if (parts.Length == 2) _mappings[parts[0].Trim()] = parts[1];
+            var (column, template) = ColumnMapping.Of("format", mapping, "'COLUMN:template', or 'COLUMN:' to write an empty text", ':');
+            _mappings[column.Trim()] = template;
         }
     }
 

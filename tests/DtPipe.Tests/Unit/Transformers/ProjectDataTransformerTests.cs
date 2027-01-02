@@ -113,4 +113,17 @@ public class ProjectDataTransformerTests
         Assert.Single(result!.Schema.FieldsList);
         Assert.Equal(3.14, ((DoubleArray)result.Column(0)).GetValue(0));
     }
+
+    /// <summary>A name <c>--drop</c> does not find is refused, as <c>--mask</c> refuses it: passed over, the column it meant goes out in clear.</summary>
+    [Theory]
+    [InlineData("E")]
+    [InlineData("B:")]
+    public async Task A_Column_To_Drop_The_Input_Does_Not_Have_Is_Refused_By_Name(string name)
+    {
+        var transformer = new ProjectDataTransformer(new ProjectOptions { Drop = ["A", name] });
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(async () => await transformer.InitializeAsync(_sourceSchema, TestContext.Current.CancellationToken));
+
+        Assert.Equal($"--drop names a column its input does not have: '{name}'. It has: A, B, C, D.", refused.Message);
+    }
 }

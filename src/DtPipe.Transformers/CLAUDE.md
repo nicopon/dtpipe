@@ -7,6 +7,10 @@ sub-namespace.
   reads nothing but the rows it receives. A data node runs a brick's step on that word alone, beside data the coordinator never sees,
   so a step that gains a script or a file changes its answer in the same commit. `[CI: ProvidersCommandTests — a factory handed the
   JavaScript engine or the file resolver]` `[unchecked: a factory that reaches code or a file another way]`
+- **A factory answers `null` for options that give its step nothing to do**, and both surfaces refuse the run
+  (`TransformerPipelineBuilder`, `YamlTransformerBuilder`): a step that passes every row hands on, in code 0, what it was
+  written to hide. `[CI: StepConformanceTests — every transformer of the catalogue, with no mapping]`
+  `[unchecked: an option a step leaves aside]`
 - **A columnar transformer that returns a new `RecordBatch` reusing any input column must wrap that
   column in `ArrowOwnership.RetainArray(...)`.** The engine disposes the input after the
   step; without the retain the output points at freed buffers. Returning the *same* reference is
@@ -66,9 +70,9 @@ sub-namespace.
   takes a new `PipeColumnInfo` (`Rewritten`) whose field describes what it writes; a column a script
   writes keeps no width the source declared (`ProducedValue.Written`). `[CI: StepConformanceTests]`
 - **A step that hides a column or vouches for it refuses, from `InitializeAsync`, one its input lacks** (`NamedColumns.RequireAll`:
-  `--mask`, `--null`, `--not-null`), so it stops on no row as on many: passed over, the value leaves in clear in code 0. `--fake`
+  `--mask`, `--null`, `--drop`, `--not-null`), so it stops on no row as on many: passed over, the value leaves in clear in code 0. `--fake`
   and `--overwrite` write a column, so they create one that is missing.
-  `[CI: MaskDataTransformerTests, NullDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
+  `[CI: MaskDataTransformerTests, NullDataTransformerTests, ProjectDataTransformerTests, NotNullDataTransformerTests, ExecuteYamlJobRealRunTests]`
   `[unchecked: a new step that hides a column]`
 - **A step finds a column by its name through `StepColumns`**, which takes the one spelled so, else the one that differs by
   case alone, and refuses a name several columns bear; a row view refuses it when a script reads it. Never a dictionary of names

@@ -120,6 +120,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             Publish(new Schema(TextColumnTypes.Declared(_options.ColumnTypes).Select(column => ArrowTypeMapper.GetField(column.Key, column.Value)), null), "declared by --column-types");
             _shape = RecordShape.Projecting(Schema!);
             await ResetReaderAsync(ct);
+            await _shape.RequireColumnsAsync(RawRecordsAsync(ct).Select(KeysOf), _options.MaxSample, _input.DisplayName, "JSONL", "key");
         }
         else
         {
@@ -190,13 +191,10 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         Dictionary<string, object?>? merged = null;
         int count = 0;
 
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
+        await foreach (var raw in RawRecordsAsync(ct))
         {
-            if (record is Dictionary<string, object?> current)
-            {
-                merged ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
-                SchemaDiscoveryHelper.DeepMergeSchemas(merged, current);
-            }
+            merged ??= new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+            SchemaDiscoveryHelper.DeepMergeSchemas(merged, RecordOf(raw));
 
             count++;
             if (count >= _options.MaxSample) break;
@@ -279,11 +277,10 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         return HintsOf(FieldsOf(merged ?? new()).Select(field => new PipeColumnInfo(field)));
     }
 
-    // Raw material only: a line's text (classic) or a standalone JsonElement (hierarchical). Replaying
-    // a buffered sample record through the same builder a fresh read uses — rather than keeping the
-    // dict built while buffering — means its text columns are never decided before the schema is: the
-    // schema (and _readings) is known only once InferSchemaAsync returns, after the buffer fills.
-    private async IAsyncEnumerable<object?> EnumerateRawRecordsAsync([EnumeratorCancellation] CancellationToken ct)
+    // Raw material only: a line's text (classic) or a standalone JsonElement (hierarchical), which RecordOf reads. A record the
+    // sample took is read again through it, as a fresh one is, rather than kept as it was first read: the schema (and _readings)
+    // is known only once the sample is over, so its text columns would have been decided before it.
+    private async IAsyncEnumerable<object> RawRecordsAsync([EnumeratorCancellation] CancellationToken ct)
     {
         if (_streamReader == null) yield break;
 
@@ -296,7 +293,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
             if (ct.IsCancellationRequested) yield break;
             var (raw, position) = _inferenceBuffer[_bufferPos++];
             _position = position;
-            yield return isHierarchical ? ToRecord((JsonElement)raw) : ParseLineToDictionary((string)raw, typed: true);
+            yield return raw;
         }
         _position = streamPosition;
 
@@ -313,7 +310,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
 
                 if (_isBufferingActive) _inferenceBuffer.Add((line, _position));
                 _bufferPos++;
-                yield return ParseLineToDictionary(line, typed: true);
+                yield return line;
             }
         }
         else
@@ -333,7 +330,7 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
                 _position++;
                 if (_isBufferingActive) _inferenceBuffer.Add((element, _position));
                 _bufferPos++;
-                yield return ToRecord(element);
+                yield return element;
             }
         }
     }
@@ -360,6 +357,23 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         {
             yield return item.Clone();
         }
+    }
+
+    /// <summary>The fields of a raw record, each read as its column: a line is an object, and an item of the array that is none has one field, <c>value</c>.</summary>
+    private Dictionary<string, object?> RecordOf(object raw)
+        => raw is JsonElement element ? ToRecord(element) : ParseLineToDictionary((string)raw, typed: true);
+
+    /// <summary>The keys of a raw record and whether each holds a value, none of which is read.</summary>
+    private static IReadOnlyList<(string Name, bool HasValue)> KeysOf(object raw)
+    {
+        if (raw is JsonElement item)
+            return item.ValueKind == JsonValueKind.Object ? Keys(item) : [("value", item.ValueKind != JsonValueKind.Null)];
+
+        using var line = JsonDocument.Parse((string)raw);
+        return Keys(line.RootElement);
+
+        static IReadOnlyList<(string, bool)> Keys(JsonElement record)
+            => [.. record.EnumerateObject().Select(key => (key.Name, key.Value.ValueKind != JsonValueKind.Null))];
     }
 
     private Dictionary<string, object?> ToRecord(JsonElement element)
@@ -391,9 +405,9 @@ public class JsonLStreamReader : IStreamReader, IColumnTypeInferenceCapable, IBa
         var batch = new List<Dictionary<string, object?>>(batchSize);
         long number = 0;
 
-        await foreach (var record in EnumerateRawRecordsAsync(ct))
+        await foreach (var raw in RawRecordsAsync(ct))
         {
-            var dict = record as Dictionary<string, object?> ?? new Dictionary<string, object?> { ["value"] = record };
+            var dict = RecordOf(raw);
             number++;
             _shape?.Settle(dict, number, "JSONL", "key");
             batch.Add(dict);

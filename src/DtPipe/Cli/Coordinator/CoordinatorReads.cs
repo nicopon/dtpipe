@@ -1,4 +1,5 @@
 using System.Text.Json;
+using DtPipe.Jobs;
 using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Cli.Coordinator;
@@ -130,7 +131,7 @@ internal static class CoordinatorReads
     {
         if (string.IsNullOrWhiteSpace(yaml)) throw new CoordinatorRefusal(RefusalKind.Invalid, "check-edges needs the job's text as 'yamlContent'.");
         return Json(await host.ReadAsync(async (link, token) =>
-            CoordinatorLink.SecretsRefusal(yaml) is { } secrets
+            JobSecrets.LibraryRefusal(yaml) is { } secrets
                 ? new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", [])
                 : await link.EdgeProtectionsAsync(yaml, token), ct));
     }

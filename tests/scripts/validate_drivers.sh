@@ -286,8 +286,8 @@ EOF
   --fake "val_id:random.number" \
   --fake "val_price:commerce.price" \
   --fake "val_date:date.past" \
-  --drop "GenerateIndex" \
   --fake-seed 42 \
+  --drop "GenerateIndex" \
   -o "$ARTIFACTS_DIR/drv_ref.csv" --no-stats
 
 "$DTPIPE" -i "$ARTIFACTS_DIR/drv_ref.csv" --column-types "seq_id:int,val_id:int,val_price:double,val_date:string" -o "$PG" --table "chain_table" --strategy Recreate --no-stats

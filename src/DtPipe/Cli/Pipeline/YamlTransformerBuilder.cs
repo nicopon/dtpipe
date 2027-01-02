@@ -23,27 +23,25 @@ namespace DtPipe.Cli.Pipeline;
 /// </summary>
 public static class YamlTransformerBuilder
 {
-    public static IDataTransformer? Build(IDataTransformerFactory factory, TransformerConfig config, bool strict = false)
+    /// <summary>The step <paramref name="config"/> describes.</summary>
+    /// <exception cref="InvalidOperationException">
+    /// It gives the step nothing to do. Left out, the pipeline that runs is not the one that was written: every row passes as it
+    /// came, and nothing afterwards can show the difference.
+    /// </exception>
+    public static IDataTransformer Build(IDataTransformerFactory factory, TransformerConfig config, bool strict = false)
     {
         var options = factory.CreateOptionsFromYaml(config);
-        if (options is null)
-        {
-            // A block that sets options and produces nothing is refused, not skipped — even outside
-            // strict mode, and unlike an unrecognised key, which leaves the rest of the block
-            // working. Here the whole transformer disappears, so the pipeline that runs is not the
-            // one that was written, and nothing afterwards can show the difference.
-            if (config.Options is { Count: > 0 })
-                throw new InvalidOperationException(
-                    $"Transformer '{config.Type}' sets options ({string.Join(", ", config.Options.Keys)}) "
-                  + "but has no 'mappings:', so it produces no transformer. This transformer is "
-                  + "configured through 'mappings:'; the options block only refines it.");
-
-            return null;
-        }
-
-        if (config.Options is { Count: > 0 })
+        if (options is not null && config.Options is { Count: > 0 })
             OptionBinder.BindYaml(options, config.Options.ToDictionary(kv => kv.Key, kv => (object?)kv.Value), strict);
 
-        return factory.CreateFromOptions(options);
+        return (options is null ? null : factory.CreateFromOptions(options)) ?? throw NothingToDo(factory, config);
+    }
+
+    private static InvalidOperationException NothingToDo(IDataTransformerFactory factory, TransformerConfig config)
+    {
+        var say = OptionObjectExporter.PrimaryMappingPropertyFor(factory.OptionsType) is null
+            ? $", or one of its options: {string.Join(", ", OptionBinder.KeysOf(factory.OptionsType))}."
+            : config.Options is { Count: > 0 } set ? $": its options ({string.Join(", ", set.Keys)}) only refine them." : ".";
+        return new($"Transformer '{config.Type}' has nothing to do, and every row would pass as it came. Give it 'mappings:'{say}");
     }
 }

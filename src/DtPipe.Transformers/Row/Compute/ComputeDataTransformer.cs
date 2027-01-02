@@ -46,16 +46,13 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
 
         foreach (var mapping in options.Compute)
         {
-            var parts = mapping.Split(':', 3);
-            if (parts.Length == 3 && TypeHelper.ParseTypeHint(parts[1]) is { } type)
+            var (column, script) = ColumnMapping.Of("compute", mapping, "'COLUMN:script' or 'COLUMN:type:script'", ':');
+            if (script.Split(':', 2) is [var hint, var body] && TypeHelper.ParseTypeHint(hint) is { } type)
             {
-                _typeHints[parts[0]] = type;
-                _mappings[parts[0]] = parts[2];
+                _typeHints[column] = type;
+                script = body;
             }
-            else if (parts.Length > 1)
-            {
-                _mappings[parts[0]] = mapping[(parts[0].Length + 1)..];
-            }
+            _mappings[column] = script;
         }
     }
 
@@ -89,11 +86,14 @@ public sealed class ComputeDataTransformer : BaseColumnarTransformer, IRequiresO
         foreach (var rank in written)
             output[rank] = ProducedValue.Written(output[rank], output[rank].ClrType);
 
-        // A type hint describes what a script writes: a column no script writes keeps the cells it came with.
+        // A type hint describes what a script writes: a column no script writes keeps the cells it came with, so a type for it is refused.
         foreach (var (name, type) in _typeHints)
         {
-            if (byName.TryFind("--compute-types", name, out var rank) && written.Contains(rank))
-                output[rank] = ProducedValue.Written(output[rank], type);
+            if (!byName.TryFind("--compute-types", name, out var rank) || !written.Contains(rank))
+                throw new InvalidOperationException(
+                    $"--compute-types gives a type to '{name}', which no --compute of its step writes. It writes: {string.Join(", ", written.Select(byName.NameOf))}. "
+                    + $"To convert a column, write it: --compute \"{name}:row['{name}']\".");
+            output[rank] = ProducedValue.Written(output[rank], type);
         }
 
         _scripts = scripts;

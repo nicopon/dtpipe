@@ -300,13 +300,23 @@ public class CompositeStringContentResolverTests : IAsyncLifetime
         Assert.Equal("SELECT * FROM orders WHERE updated_at >= '1970-01-01'", result);
     }
 
-    [Fact]
-    public async Task CursorInline_FileNotExists_NoDefault_SubstitutesEmpty()
+    /// <summary>
+    /// Read as an empty text, a token with nowhere to start from selected no row, so the run kept no value and the next one selected
+    /// none either, in code 0. An empty start is one its author writes.
+    /// </summary>
+    [Theory]
+    [InlineData("", "names no state file")]
+    [InlineData("nonexistent.sync", "'nonexistent.sync' keeps none")]
+    public async Task A_Cursor_Token_With_Nowhere_To_Start_From_Is_Refused(string path, string said)
     {
-        var path = Path.Combine(Path.GetTempPath(), "nonexistent_" + Guid.NewGuid().ToString("N") + ".sync");
-        var input = "SELECT * FROM orders WHERE updated_at >= '${{cursor://" + path + "}}'";
-        var result = await _resolver.ResolveAsync(input);
-        Assert.Equal("SELECT * FROM orders WHERE updated_at >= ''", result);
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => _resolver.ResolveAsync("id > '${{cursor://" + path + "}}'"));
+
+        Assert.Contains(said, refusal.Message);
+        Assert.Contains("${{cursor://FILE|VALUE}}", refusal.Message);
+        Assert.Contains("--cursor-from", refusal.Message);
+        Assert.Equal("id > ''", await _resolver.ResolveAsync("id > '${{cursor://" + path + "|}}'"));
+        using (DtPipe.Cli.Incremental.CursorOverride.Arm("4"))
+            Assert.Equal("id > '4'", await _resolver.ResolveAsync("id > '${{cursor://" + path + "}}'"));
     }
 
     [Fact]

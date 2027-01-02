@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using DtPipe.Adapters.Common;
 using Xunit;
 
@@ -72,6 +73,7 @@ public sealed class LocalFileOutputTests : IDisposable
     }
 
     [Fact]
+    [UnsupportedOSPlatform("windows")]
     public async Task A_Link_Stays_And_Its_File_Is_Replaced_With_The_Same_Mode()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "a link needs a privilege there, and a file has no mode");

@@ -123,6 +123,7 @@ public class McpHelpService : IMcpHelpService
         sw.WriteLine("  - in the reader's query, for a source that takes one — the source does the filtering;");
         sw.WriteLine("  - otherwise in a filter transformer expression — every row is read, then dropped.");
         sw.WriteLine("  Without it, every run re-reads the whole source and writes it again.");
+        sw.WriteLine("  <default> is where the first run starts (0, 1970-01-01T00:00:00.000): without one that run is refused.");
         sw.WriteLine("  Call 'list-cursors' for the state files a workspace already holds.");
         sw.WriteLine();
 

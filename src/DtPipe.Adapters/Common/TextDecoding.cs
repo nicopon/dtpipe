@@ -22,8 +22,11 @@ internal static class TextDecoding
         Encoding.CreateTranscodingStream(stream, new CheckedEncoding(encoding, format, name), new UTF8Encoding(false), leaveOpen: true);
 
     public static UndecodableTextException Refusal(string format, string name, long line, string encoding) =>
-        new($"{format} line {line} of {(name is "" or "-" ? "the standard input" : name)} holds bytes that are not text in {encoding}. "
+        new($"{format} line {line} of {SourceName(name)} holds bytes that are not text in {encoding}. "
             + "Give the encoding the text is written in with '--encoding' (windows-1252, UTF-16…).");
+
+    /// <summary>What a refusal calls the source a reader was given as <paramref name="name"/>.</summary>
+    public static string SourceName(string name) => name is "" or "-" ? "the standard input" : name;
 
     /// <summary>
     /// An encoding by its name. The framework knows a code page (windows-1252, shift_jis) through its provider alone, asked

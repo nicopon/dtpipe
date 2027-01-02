@@ -58,7 +58,7 @@ DtPipe.Core/
 |---|---|
 | `IOptionSet` | Base contract for all Options classes |
 | `IQueryAwareOptions` | Implement on reader options to receive the global `--query` |
-| `IKeyAwareOptions` | Implement on writer options to receive the global `--key` |
+| `IKeyAwareOptions` | Implement on writer options to receive the `--key` of their branch |
 
 ---
 

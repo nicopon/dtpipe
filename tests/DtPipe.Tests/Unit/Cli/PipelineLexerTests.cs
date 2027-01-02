@@ -110,8 +110,8 @@ public class PipelineLexerTests
         var args = new[] { "--batch-size", "1000", "--limit", "5000", "-i", "gen:10", "-o", "out.csv" };
         var pipeline = _lexer.Parse(args);
 
-        Assert.Equal("1000", pipeline.Globals.AllFlags["--batch-size"]?.ToString());
-        Assert.Equal("5000", pipeline.Globals.AllFlags["--limit"]?.ToString());
+        Assert.Equal("1000", pipeline.Globals.LineFlags["--batch-size"]?.ToString());
+        Assert.Equal("5000", pipeline.Globals.LineFlags["--limit"]?.ToString());
     }
 
     // ── Stage validation (strict) ──────────────────────────────────────

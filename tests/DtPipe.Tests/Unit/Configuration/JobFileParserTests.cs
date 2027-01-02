@@ -20,6 +20,25 @@ public class JobFileParserTests
         read.Should().Throw<InvalidOperationException>().WithMessage("*'people'*schema-save*does not exist any more*--contract-save*");
     }
 
+    /// <summary>
+    /// A step the loader cannot name would leave the job, and the rows would go out as they came, in code 0: it is refused, a job
+    /// read as written included.
+    /// </summary>
+    [Theory]
+    [InlineData("    - mappings: { email: '' }\n", 4)]
+    [InlineData("    - type: null\n      mappings: { id: ~ }\n    - type:\n      mappings: { email: '' }\n", 6)]
+    [InlineData("    - type: null\n      mappings: { id: ~ }\n    -\n", 6)]
+    [InlineData("    - mask\n", 4)]
+    public void A_Step_That_Names_No_Type_Is_Refused_By_Its_Branch_And_Line(string steps, int line)
+    {
+        foreach (var interpolate in new[] { true, false })
+        {
+            var read = () => JobFileParser.ParseContent("people:\n  input: csv:a.csv\n  transformers:\n" + steps + "  output: csv:b.csv\n", interpolate: interpolate);
+
+            read.Should().Throw<InvalidOperationException>().WithMessage($"Branch 'people' holds a step that names no type*'- type: *(at line {line}, *");
+        }
+    }
+
     [Fact]
     public void Parse_ShouldSucceed_WhenQueryIsMissing()
     {

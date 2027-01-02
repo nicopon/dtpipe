@@ -14,6 +14,8 @@ namespace DtPipe.Cli.Pipeline;
 /// (<see cref="FlagStage.Any"/>) takes one value on each side; a global scalar flag at most once
 /// per command line, <c>--job</c> and <c>-j</c> included, since a command line runs one job file.
 /// Duplicates are hard errors, not warnings: a silent last-wins drops a value the user gave.
+/// A flag is the setting of the branch it is written on and of no other. An engine control of
+/// <see cref="EngineOverrideFlags"/> written before the first <c>-i</c> or <c>--from</c> is every branch's.
 /// Beside <c>--job</c> no branch is given: the file holds them, and the only flags of a branch the
 /// line may carry are the engine controls of <see cref="EngineOverrideFlags"/>.
 /// </summary>
@@ -59,7 +61,7 @@ public class PipelineLexer
 
     public ParsedPipeline Parse(string[] args)
     {
-        var globalDict = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
+        var lineFlags = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase);
         var branches = new List<BranchSpec>();
 
         var branch = new OpenBranch();
@@ -132,9 +134,10 @@ public class PipelineLexer
                 else if (def.Stage == FlagStage.Pipeline && branch.Stage == LexStage.Reader)
                     branch.Stage = LexStage.Pipeline;
 
-                // Global flags go to globalDict only.
-                // Per-branch flags go to both globalDict (for global defaults) and the current branch.
-                globalDict[def.Name] = value ?? "true";
+                // What the whole line gives: a global flag, and an engine control that stands before any branch is open.
+                var noBranchYet = branches.Count == 0 && !state.HasInput && !state.HasFrom;
+                if (def.Scope == FlagScope.Global || noBranchYet && EngineOverrideFlags.All.Contains(def.Name, StringComparer.OrdinalIgnoreCase))
+                    lineFlags[def.Name] = value ?? "true";
 
                 if (def.Scope == FlagScope.Global)
                 {
@@ -193,7 +196,6 @@ public class PipelineLexer
                     // Unknown flag — store as boolean, captured in RawArgs for OptionBinder.
                     lastUnknownFlag = token;
                     firstUnknownFlag ??= token;
-                    globalDict[token] = "true";
                     if (!branch.TakeOnceAt(branch.Stage, token))
                         throw new InvalidOperationException(
                             $"Flag '{token}' appears more than once in the same branch stage ({branch.Stage.ToString().ToLowerInvariant()}).");
@@ -237,7 +239,7 @@ public class PipelineLexer
 
         // Judged here, the one place that reads the whole line: a component's binder sees the tokens of its own stage,
         // and none of a line that runs a job file.
-        var globals = MapGlobals(globalDict);
+        var globals = MapGlobals(lineFlags);
         if (globals.StrictBindings && firstUnknownFlag != null)
             throw new InvalidOperationException(
                 $"Unrecognized flag '{firstUnknownFlag}': no component and no command declares it. Check its spelling "
@@ -364,10 +366,9 @@ public class PipelineLexer
             BindCompressionLevel = Value("--bind-compression-level"),
             EdgesOnly = dict.ContainsKey("--edges-only"),
             SchemaRefusal = NamedFile("--schema-refusal", Value("--schema-refusal")),
-            IgnoreNulls = dict.ContainsKey("--ignore-nulls"),
             CursorFrom = Value("--cursor-from"),
             Params = Value("--params"),
-            AllFlags = dict
+            LineFlags = dict
         };
     }
 
