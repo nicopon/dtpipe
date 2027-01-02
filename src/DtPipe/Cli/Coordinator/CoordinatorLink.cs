@@ -6,8 +6,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using DtPipe.Cli.Node;
-using DtPipe.Cli.Security;
 using DtPipe.Jobs.Coordinator;
 
 namespace DtPipe.Cli.Coordinator;
@@ -288,20 +286,6 @@ public sealed class CoordinatorLink : IDisposable
     {
         var catalog = Catalog;
         return keys.All(key => catalog?.Bricks.Any(b => b.Key == key) == true) ? catalog : await RefreshCatalogAsync(ct);
-    }
-
-    /// <summary>
-    /// Why <paramref name="yaml"/> is not sent to a coordinator: the places of the job that spell a credential out as a value, never
-    /// the value, and what to write instead; null when it holds none. A library is shared and keeps its history, so a published
-    /// credential cannot be taken back. Judged by <see cref="JobSecrets"/>, best-effort in both directions, as a brick's own refusal is.
-    /// </summary>
-    public static string? SecretsRefusal(string yaml)
-    {
-        var at = JobSecrets.Literals(yaml);
-        if (at.Count == 0) return null;
-        const int Named = 8;
-        var places = string.Join(", ", at.Take(Named)) + (at.Count > Named ? $" and {at.Count - Named} more" : "");
-        return $"{places}: a library is shared and its history is kept, so a credential published there cannot be taken back. {NodeBricks.UseAReference}";
     }
 
     /// <summary>

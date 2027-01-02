@@ -202,7 +202,7 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   `POST /api/publish/edges` asks the coordinator, for the saved job or the cards' composition as `/api/publish/check` does, for the
   judgment a launch would make now of each edge (`CoordinatorLink.EdgeProtectionsAsync`: the rule of the plan route, over the replicas
   connected now) and hands it to the page as written. A read: no process starts, nothing is kept, and only while a person is signed in
-  (409 otherwise). A job holding a credential written as a value is not sent (`SecretsRefusal`) and the answer says it was not judged.
+  (409 otherwise). A job holding a credential written as a value is not sent (`JobSecrets.LibraryRefusal`) and the answer says it was not judged.
   The page shows it as a third verdict of Problems, apart from the composition's and the publication check's, asked with that check
   and before *Publish*, never at each edit: an edge is broken when the coordinator gave it a refusal, shown as written, and the page
   compares no two levels and reads no refusal's text. **A broken edge never stops a publication**: it is said in the status and
@@ -225,9 +225,9 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   later one replaces only the commit published last from here (`<job>-publish.json`, under
   `.dtpipe/studio/`), and a 412 is replaced only when the person names the commit in place. A 422 is
   the coordinator's check refusing the job: the report is shown and nothing was published.
-  **A credential written as a value is refused before anything is sent** (`SecretsRefusal`, through `JobSecrets.Literals`):
+  **A credential written as a value is refused before anything is sent** (`JobSecrets.LibraryRefusal`, in `DtPipe.Jobs`):
   a 422 with the same `{ error, report }` shape, the report naming each `branch.path` and never the value, and advising
-  `NodeBricks.UseAReference`. A library is shared and keeps its history, so a published secret cannot be taken back. The judge is
+  `JobSecrets.UseAReference`. A library is shared and keeps its history, so a published secret cannot be taken back. The judge is
   best-effort in both directions, and the coordinator does not repeat the check.
   `[CI: StudioPublishTests]` `[unchecked: a client that publishes without the studio]`
 - **A command line imports through `--export-job`'s own path.** `POST /api/import` takes the
@@ -436,7 +436,7 @@ The page runs dtpipe with the person's access, so the server is guarded like a s
   for the whole exchange, never from a field, and refuses before any request when no coordinator is connected (`StudioHttp.NoCoordinator`)
   or nobody is signed in, in words the model relays (a `CoordinatorRefusal`, whose kind the page's routes map to a status). A library job is held to the card of `read-job` (`WithheldAsync`, `MaySendAsync`), and the link is
   released before that card, which waits for the person as long as it takes; a candidate job that holds a credential as a value is not sent
-  (`SecretsRefusal`). None of them takes the engine slot or is a `[RunsPipeline]` tool, and none publishes, deploys or starts a run: a
+  (`JobSecrets.LibraryRefusal`). None of them takes the engine slot or is a `[RunsPipeline]` tool, and none publishes, deploys or starts a run: a
   new one writes nothing to the coordinator. `[CI: StudioAgentTests]`
 - **The page connects the agent; a key stays bound to its address and no answer holds one.** At start the agent is the one
   `--llm-provider` names (its key a reference, read once, kept in the client) or, with no flag, the connection remembered in

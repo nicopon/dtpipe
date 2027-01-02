@@ -1,20 +1,37 @@
-using DtPipe.Core.Security;
-using DtPipe.Jobs;
+using DtPipe.Shared;
 using YamlDotNet.RepresentationModel;
 
-namespace DtPipe.Cli.Security;
+namespace DtPipe.Jobs;
 
 /// <summary>
 /// Where a job holds a credential as a value, judged as written: every scalar of each branch, with its key, through
-/// <see cref="ConnectionStringSanitizer.CarriesLiteralSecret"/>. A <c>${{NAME}}</c> or <c>keyring://</c> reference passes, a value
+/// <see cref="SecretText.CarriesLiteral"/>. A <c>${{NAME}}</c> or <c>keyring://</c> reference passes, a value
 /// does not. Best-effort by construction, in both directions: a credential under a key the vocabulary does not know passes,
 /// and a query that compares a column named like one (<c>token_count = 5</c>) is reported. It names where, never the value.
 /// </summary>
 public static class JobSecrets
 {
-    /// <summary>Each <c>branch.path</c> that carries a literal secret. A text that does not parse is judged line by line.</summary>
-    public static IReadOnlyList<string> Literals(string yaml)
+    /// <summary>What a refusal of a credential written as a value tells to do instead, in the words every host of the rule uses.</summary>
+    public const string UseAReference = "Use ${{NAME}} or keyring://alias.";
+
+    /// <summary>
+    /// Why a library does not take <paramref name="yaml"/>: the places of the job that spell a credential out as a value, never
+    /// the value, and what to write instead; null when it holds none. A library is shared and keeps its history, so a published
+    /// credential cannot be taken back.
+    /// </summary>
+    public static string? LibraryRefusal(string? yaml)
     {
+        var at = Literals(yaml);
+        if (at.Count == 0) return null;
+        const int Named = 8;
+        var places = string.Join(", ", at.Take(Named)) + (at.Count > Named ? $" and {at.Count - Named} more" : "");
+        return $"{places}: a library is shared and its history is kept, so a credential published there cannot be taken back. {UseAReference}";
+    }
+
+    /// <summary>Each <c>branch.path</c> that carries a literal secret. A text that does not parse is judged line by line.</summary>
+    public static IReadOnlyList<string> Literals(string? yaml)
+    {
+        if (string.IsNullOrWhiteSpace(yaml)) return [];
         YamlMappingNode job;
         try { job = JobYaml.Parse(yaml); }
         catch (Exception)
@@ -49,7 +66,7 @@ public static class JobSecrets
         return segments is [JobKeys.ProviderOptions, _, var name] && name.Equals("key", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool Judged(string text) => ConnectionStringSanitizer.CarriesLiteralSecret(text);
+    private static bool Judged(string text) => SecretText.CarriesLiteral(text);
 
     private static IEnumerable<(string Path, string Value)> Scalars(YamlNode node, string path)
     {

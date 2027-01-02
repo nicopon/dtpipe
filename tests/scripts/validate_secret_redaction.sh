@@ -146,8 +146,10 @@ pass "Sanitize receives only declared prose"
 #    capital, so \b(secret)\b finds no boundary in s3_secret_access_key: four forms
 #    the product builds itself passed through in the clear under that pattern.
 # ----------------------------------------------------------------------------
-if grep -qE '\\b\(password' "$PROJECT_ROOT/src/DtPipe.Core/Security/ConnectionStringSanitizer.cs"; then
-    fail "the sensitive-key pattern is word-boundary anchored again (see ConnectionStringSanitizer)"
+VOCABULARY="$PROJECT_ROOT/src/shared/SecretText.cs"
+[ -f "$VOCABULARY" ] || fail "the vocabulary of a credential is not at $VOCABULARY"
+if grep -qE '\\b\(password' "$VOCABULARY"; then
+    fail "the sensitive-key pattern is word-boundary anchored again (see SecretText)"
 fi
 pass "sensitive keys are matched without a word boundary"
 

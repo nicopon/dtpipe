@@ -131,7 +131,7 @@ internal sealed class CoordinatorRoutes(
         var job = ws.Folder.ReadJob(path);
         if (asked.Hash is null || asked.Hash != job.Hash)
             throw new StudioRefusal(409, $"{path} is not the job saved last: save it, then publish.");
-        if (CoordinatorLink.SecretsRefusal(job.Text) is { } secrets)
+        if (JobSecrets.LibraryRefusal(job.Text) is { } secrets)
         {
             context.Response.StatusCode = StatusCodes.Status422UnprocessableEntity;
             await StudioHttp.JsonAsync(context, new { error = "the job holds a credential as a value.", report = secrets });
@@ -195,7 +195,7 @@ internal sealed class CoordinatorRoutes(
     /// What the coordinator's nodes would do with the edges of a job, as the coordinator words it (<see cref="CoordinatorLink.EdgeProtectionsAsync"/>):
     /// the job saved in the folder or the cards' composition, as a publication's check is asked. A read: no process starts, nothing is
     /// kept, and the answer stops nothing, a publication included. The job goes to the coordinator as a publication would send it, so a
-    /// credential written as a value is refused here first, as <see cref="CoordinatorLink.SecretsRefusal"/> words it, and the answer then says the job
+    /// credential written as a value is refused here first, as <see cref="JobSecrets.LibraryRefusal"/> words it, and the answer then says the job
     /// cannot be judged. Only while a person is signed in.
     /// </summary>
     private async Task PublicationEdgesAsync(HttpContext context)
@@ -204,7 +204,7 @@ internal sealed class CoordinatorRoutes(
         if (link.Status().State != CoordinatorLink.SignedIn)
             throw new StudioRefusal(409, "Sign in to the coordinator: what its nodes would do with the job's edges is read from it.");
         var yaml = await JobToJudgeAsync(context);
-        if (CoordinatorLink.SecretsRefusal(yaml) is { } secrets)
+        if (JobSecrets.LibraryRefusal(yaml) is { } secrets)
         {
             await StudioHttp.JsonAsync(context, new EdgeProtectionsResponse(false, $"The job was not sent: {secrets}", []));
             return;
